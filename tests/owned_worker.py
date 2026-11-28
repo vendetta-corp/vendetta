@@ -205,6 +205,53 @@ def chats_directory(env):
 CHATS = 'Chats'
 
 
+GIT_QUIET = {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+
+
+def git(folder, *args):
+    """git in `folder`, with no system or user config but a name to commit as."""
+    return subprocess.run(['git', '-c', 'init.defaultBranch=main', '-c', 'user.name=Test', '-c',
+                           'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', *args],
+                          cwd=folder, env={**os.environ, **GIT_QUIET}, check=True,
+                          capture_output=True, text=True)
+
+
+def git_repo(folder):
+    """A repository at `folder` with no remote, on `main`, one commit in: its
+    project file is read from `main` (docs/dev/projects.md)."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    git(folder, 'init', '-q')
+    git(folder, 'commit', '-q', '--allow-empty', '-m', 'start')
+    return Path(folder)
+
+
+class Committed:
+    """A repository's `vendetta.toml` whose every write is committed on its
+    `main`, where the worker reads it, as a pushed edit would be."""
+
+    def __init__(self, folder, name='vendetta.toml'):
+        self.folder, self.name = Path(folder), name
+        self.path = self.folder / name
+
+    def __truediv__(self, other):
+        return self.path / other
+
+    def read_text(self):
+        return self.path.read_text()
+
+    def exists(self):
+        return self.path.exists()
+
+    def write_text(self, text):
+        self.path.write_text(text)
+        git(self.folder, 'add', '--', self.name)
+        git(self.folder, 'commit', '-q', '--allow-empty', '-m', 'project file')
+
+    def unlink(self):
+        git(self.folder, 'rm', '-q', '--', self.name)
+        git(self.folder, 'commit', '-q', '-m', 'no project file')
+
+
 def master_start(command=None):
     """`[master.start]` config lines, which turn the Master on: started with
     `command`, else the default harness's launcher. A test that places its

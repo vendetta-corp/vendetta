@@ -7,7 +7,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileStatus {
+    /// The project's root: its repository's main checkout, or a container
+    /// project's clone.
     pub folder: String,
+    /// Its project's record id, by which it is trusted.
+    #[serde(default)]
+    pub id: String,
+    /// The default branch it is read from, as `REMOTE/BRANCH`, or the local
+    /// branch of a repository with no remote.
+    #[serde(default)]
+    pub branch: String,
     pub project: String,
     /// `untrusted`, `invalid`, `missing`, or `trusted`.
     #[serde(deserialize_with = "file_state")]

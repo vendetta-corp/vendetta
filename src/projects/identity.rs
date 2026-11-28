@@ -135,17 +135,29 @@ fn get<'a>(
         .map(|(.., value)| value.as_str())
 }
 
-/// The remote URL that names the repository: its origin's, else its default
-/// branch's upstream remote's.
-pub fn remote_url(common: &Path) -> Option<String> {
+/// The remote that names the repository: origin, else its default branch's
+/// upstream remote.
+pub fn remote_name(common: &Path) -> Option<String> {
     let config = entries(&read(&common.join("config")).unwrap_or_default());
-    if let Some(url) = get(&config, "remote", "origin", "url") {
-        return Some(url.to_owned());
+    if get(&config, "remote", "origin", "url").is_some() {
+        return Some("origin".into());
     }
     let head = read(&common.join("HEAD"))?;
     let branch = head.trim().strip_prefix("ref: refs/heads/")?;
     let remote = get(&config, "branch", branch, "remote")?;
-    get(&config, "remote", remote, "url").map(str::to_owned)
+    get(&config, "remote", remote, "url").map(|_| remote.to_owned())
+}
+
+/// The URL of [`remote_name`]'s remote.
+pub fn remote_url(common: &Path) -> Option<String> {
+    let remote = remote_name(common)?;
+    let config = entries(&read(&common.join("config")).unwrap_or_default());
+    get(&config, "remote", &remote, "url").map(str::to_owned)
+}
+
+/// A small file of the repository's, such as a ref, bounded.
+pub fn read_small(path: &Path) -> Option<String> {
+    read(path)
 }
 
 /// A remote URL as an id's: host lower-cased, no scheme, credentials, port,
