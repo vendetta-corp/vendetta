@@ -39,6 +39,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
   coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`): every worker with its registry
   state, each change a `workers` event (`State::set_workers`). ntfy keeps quiet the same way.
+  A chat names a worker only by the name `list_workers` gave, never its id: until the first
+  poll it names none, and each chat whose worker's name arrives or changes is told again
+  (`State::set_worker_names`).
 
 ## The web page's policy
 

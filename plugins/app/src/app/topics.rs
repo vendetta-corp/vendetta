@@ -507,24 +507,60 @@ impl State {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
         }
-        // Another worker's chat whose agent the listings lack: still that worker's.
+        // Another worker's chat whose agent the listings lack: still that
+        // worker's, once its name is known; its id is never shown as one.
         if let Some(id) = self.key_workers.get(topic) {
-            // Both lists are `list_workers`' own order.
-            let name = self
-                .worker_ids
-                .iter()
-                .position(|known| known == id)
-                .and_then(|index| self.worker_names.get(index))
-                .map_or_else(|| id.clone(), Clone::clone);
-            return Some(wire::TopicWorker {
+            return self.worker_name(id).map(|name| wire::TopicWorker {
                 id: id.clone(),
-                name,
+                name: name.to_owned(),
             });
         }
         self.locals
             .contains(topic)
             .then(|| self.own_worker.clone())
             .flatten()
+    }
+
+    /// Worker `id`'s name, as `list_workers` last gave it.
+    fn worker_name(&self, id: &str) -> Option<&str> {
+        // Both lists are `list_workers`' own order.
+        self.worker_ids
+            .iter()
+            .position(|known| known == id)
+            .and_then(|index| self.worker_names.get(index))
+            .map(String::as_str)
+    }
+
+    /// The fleet's workers, ids and names in `list_workers`' order: a chat
+    /// named by a worker whose name changed, or was not known, is told again.
+    pub(crate) fn set_worker_names(&mut self, ids: Vec<String>, names: Vec<String>) {
+        if self.worker_ids == ids && self.worker_names == names {
+            return;
+        }
+        let before: HashMap<String, Option<String>> = self
+            .key_workers
+            .iter()
+            .map(|(topic, id)| (topic.clone(), self.worker_name(id).map(str::to_owned)))
+            .collect();
+        self.worker_ids = ids;
+        self.worker_names = names;
+        let mut changed: Vec<String> = before
+            .into_iter()
+            .filter(|(topic, name)| {
+                self.key_workers
+                    .get(topic)
+                    .is_some_and(|id| self.worker_name(id) != name.as_deref())
+            })
+            .map(|(topic, _)| topic)
+            .collect();
+        changed.sort();
+        for topic in changed {
+            if let Some(meta) = self.persisted.topics.get(&topic).cloned()
+                && !meta.deleted
+            {
+                self.emit_topic(&meta);
+            }
+        }
     }
 
     /// On the coordinator's own app, a chat of a worker that left or was
