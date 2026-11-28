@@ -7,7 +7,9 @@ const CHECKPOINT: &str = "messaging-telegram-account-owner.json";
 fn checkpoint(router: &Router, directory: &TempDir) -> PathBuf {
     let path = directory.path().join(CHECKPOINT);
     let (mut store, _) = StateFile::open(path.clone()).unwrap();
-    store.save(&router.state).unwrap();
+    let mut state: State =
+        serde_json::from_value(serde_json::to_value(&router.state).unwrap()).unwrap();
+    store.save(&mut state).unwrap();
     path
 }
 
@@ -81,6 +83,8 @@ fn resume_retirement_preserves_full_state_and_all_other_fences() {
     assert!(receipt["retired_at_ms"].as_i64().unwrap() > 0);
     assert!(after["topics"][0]["pending"].is_null());
     after["topics"][0]["pending"] = before["topics"][0]["pending"].clone();
+    // Each write of the file is the next generation.
+    after["generation"] = before["generation"].clone();
     assert_eq!(after, before);
 }
 
@@ -183,7 +187,7 @@ fn later_resume_retirement_appends_receipts_and_capacity_never_evicts() {
         sequence: 21,
         previous_process: state.topics[0].process_key.clone(),
     });
-    store.save(&state).unwrap();
+    store.save(&mut state).unwrap();
     let before = fs::read(&path).unwrap();
     let (revision, operation) = selected(&directory, "resume");
     assert!(
@@ -231,7 +235,9 @@ fn later_resume_retirement_appends_receipts_and_capacity_never_evicts() {
         "previous_process":full["topics"][0]["process_key"],
     });
     let (mut store, _) = StateFile::open(path.clone()).unwrap();
-    store.save(&serde_json::from_value(full).unwrap()).unwrap();
+    store
+        .save(&mut serde_json::from_value(full).unwrap())
+        .unwrap();
     let before = fs::read(&path).unwrap();
     let inspection = recovery::inspect(directory.path()).unwrap().remove(0);
     assert!(!inspection.operations[0].retire_supported);
