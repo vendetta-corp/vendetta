@@ -1,6 +1,7 @@
-// One project with all of its agents: live chats, exited chats, and exited
-// conversations to resume, plus its tasks, schedules, and pin.
-import { CalendarClock, ChevronDown, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search } from "lucide-react";
+// One project with all of its agents: live chats, by checkout or worktree when they run in
+// more than one, exited chats, and exited conversations to resume, plus its tasks, schedules,
+// pin, and settings.
+import { CalendarClock, ChevronDown, GitBranch, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import type { Topic } from "../kit/models";
@@ -10,7 +11,7 @@ import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { filesOf, placeDeclared } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
 import { HistoryRow } from "./HistoryRow";
 import { NewChat } from "./NewChat";
 import { TopicRow, teamProps } from "./TopicRow";
@@ -18,6 +19,8 @@ import { resumeConfirmation } from "./chatActions";
 import { DeclaredRow, ProjectFileCard } from "./ProjectFiles";
 import { ProjectSharing, useSharedStart } from "./Sharing";
 import { usePullToRefresh } from "./touch";
+import { ProjectSettings } from "./Places";
+import { checkoutGroups } from "../kit/places";
 
 export function Project({ project }: { project: string }) {
   const state = useApp((s) => s.view);
@@ -35,6 +38,7 @@ export function Project({ project }: { project: string }) {
   const files = useMemo(() => filesOf(allFiles, project), [allFiles, project]);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [newAgent, setNewAgent] = useState(false);
+  const [settings, setSettings] = useState(false);
   /** Filters the project's agents and resumable conversations by name. */
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [project]);
@@ -63,6 +67,9 @@ export function Project({ project }: { project: string }) {
   useEffect(() => {
     if (online && !sharedBy && !store.projects) void store.refreshProjects();
   }, [online, sharedBy]);
+  // Its record, whose name, colour, and default place the owner sets: its group names it before the records are read.
+  const record = useApp((s) => (sharedBy ? undefined : s.projectRecord(name)));
+  const hasRecord = !sharedBy && (!!group?.projectId || !!record);
   const rows = useMemo(() => matchingRows(all, query), [all, query]);
   const searching = query.trim() !== "";
   const topics = rows.map((r) => r.topic);
@@ -88,6 +95,8 @@ export function Project({ project }: { project: string }) {
   const shownLive = simple ? flat(simpleShown) : foldTeams(live, foldedTeams);
   const shownExited = simple ? flat([]) : foldTeams(exited, foldedTeams);
   const moreChats = simple && !expanded ? simpleList.hidden.length : 0;
+  // Live agents by checkout; declared agents with no chat yet join the first.
+  const byCheckout = useMemo(() => checkoutGroups(shownLive.rows), [shownLive.rows]);
   // Declared agents no chat shows yet sit among the agents, in their declared teams, as on iOS.
   const chatOfKey = useMemo(() => new Map((history ?? []).flatMap((e) => (e.topic ? [[e.conversationKey, e.topic] as [string, string]] : []))), [history]);
   const placed = simple
@@ -130,7 +139,13 @@ export function Project({ project }: { project: string }) {
             Mark as read
           </Button>
         )}
-                <ProjectColorButton project={project} group={group} />
+        {hasRecord ? (
+          <Button variant="ghost" icon={<SlidersHorizontal size={16} />} onClick={() => setSettings(true)}>
+            Settings
+          </Button>
+        ) : (
+          <ProjectColorButton project={project} group={group} />
+        )}
         {!simple && (
           <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
             {pinned ? "Unpin project" : "Pin project"}
@@ -167,7 +182,20 @@ export function Project({ project }: { project: string }) {
             )}
           </nav>
           {!simple && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
-          {placed.length > 0 && (
+          {/* Each checkout or worktree its own section, once there is more than one. */}
+          {!simple && byCheckout.length > 1 &&
+            byCheckout.map((checkout, index) => (
+              <section key={checkout.id} className="project-group" aria-label={checkout.title}>
+                <h2>
+                  <GitBranch size={14} aria-hidden className="project-group__branch" /> {checkout.title} <span className="num muted">{new Set(checkout.rows.map((r) => r.topic.id)).size}</span>
+                </h2>
+                <div className="list">
+                  {checkout.rows.map(row(shownLive.teams))}
+                  {index === 0 && placed.map((p) => (p.kind === "chat" ? null : <DeclaredRow key={`${p.file.folder}#${p.agent.id}`} file={p.file} agent={p.agent} depth={p.depth} onConfirm={setConfirm} />))}
+                </div>
+              </section>
+            ))}
+          {placed.length > 0 && !(!simple && byCheckout.length > 1) && (
             <section className="project-group" aria-label={simple ? "Chats" : "Agents"}>
               <h2>
                 {simple ? "Chats" : "Agents"} <span className="num muted">{(simple ? simpleList.shown.length + simpleList.hidden.length : placed.length)}</span>
@@ -222,6 +250,7 @@ export function Project({ project }: { project: string }) {
         </div>
       </div>
       {newAgent && <NewChat project={project} onClose={() => setNewAgent(false)} />}
+      {settings && (record ? <ProjectSettings project={record} onClose={() => setSettings(false)} /> : <SettingsLoading onClose={() => setSettings(false)} />)}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );
@@ -241,5 +270,15 @@ function ProjectColorButton({ project, group }: { project: string; group?: { id:
       </Button>
       {menu.at && <Menu at={menu.at} onClose={menu.close} items={colorItems(color, dark, (index) => void store.setProjectColor(target.project, index, target.person))} />}
     </>
+  );
+}
+
+/** Project settings while the records are read. */
+function SettingsLoading({ onClose }: { onClose: () => void }) {
+  useEffect(() => void store.refreshProjects(), []);
+  return (
+    <Dialog title="Project settings" onClose={onClose} closeLabel="Cancel">
+      <SkeletonRows count={3} label="Loading the project" />
+    </Dialog>
   );
 }

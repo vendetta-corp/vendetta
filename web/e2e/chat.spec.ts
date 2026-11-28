@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: wp-chat's parity items (Share, Resend, and the home's).
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, sentFrames, online, test } from "./helpers";
+import { MOCK, open, sentFrames, online, test, recordId } from "./helpers";
 
 
 /** A stand-in system share sheet that records what it was given. */
@@ -161,7 +161,7 @@ test("a project's + opens the new chat screen on that project, and its menu find
   await expect(project).toHaveAccessibleName("Project: garden-planner");
   await screen.getByRole("textbox", { name: "First message" }).fill("Plan the beds");
   await screen.getByRole("button", { name: "Start in garden-planner" }).click();
-  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["garden-planner"]);
+  await expect.poll(async () => (await launched()).map((l) => l.project_id)).toEqual([recordId("garden-planner")]);
 });
 
 test("a project's page starts an agent there", async ({ page }) => {
@@ -170,7 +170,7 @@ test("a project's page starts an agent there", async ({ page }) => {
   const screen = page.getByRole("dialog", { name: "New chat" });
   await screen.getByRole("textbox", { name: "First message" }).fill("Check the cart");
   await screen.getByRole("button", { name: "Start in acme-art.shop" }).click();
-  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["acme-art.shop"]);
+  await expect.poll(async () => (await launched()).map((l) => l.project_id)).toEqual([recordId("acme-art.shop")]);
 });
 
 test("a project's page searches its agents and earlier conversations by name", async ({ page }) => {

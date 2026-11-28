@@ -1,0 +1,85 @@
+#!/bin/bash
+# Projects across places in isim, on the app's own mock (-UITestScenario paired), with some of
+# vendetta's chats in its worktree (MUX_CHECKOUTS=1): home and vendetta's screen group its chats
+# by checkout; a new agent in shop offers its default place, gpu-box, which clones it first, and
+# its place picker lists every place with its system, tags, and checkout, mac-mini refusing with
+# why; peak-coach's default refuses, so Start waits; shop's settings show its name, colour, and
+# default place.
+# One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
+# here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
+#
+# Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] ios/scripts/isim-places.sh [--build]
+# Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
+# first builds this checkout's app there, incrementally (isim-build.sh).
+set -uo pipefail
+export ISIM_MEMORY_MAX=${ISIM_MEMORY_MAX:-6G}
+. "$(dirname "$0")/isim-scenario.sh"
+scenario places "${1:-}"
+
+has() { grep -q "id=$2\b" "$out/$1.txt"; }
+says() { grep -q "text=.*$2" "$out/$1.txt"; }
+at() { grep -n -m1 "$2" "$out/$1.txt" | cut -d: -f1; }
+above() {
+  local a b
+  a=$(at "$1" "$2") b=$(at "$1" "$3")
+  [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
+}
+
+home() { until_has checkout-places; look home; to "shot $out/home.png"; }
+checkouts() {
+  until_says Master; to "openurl vendetta://project/vendetta"
+  until_has project-checkout-places
+  look checkouts; to "shot $out/checkouts.png"
+}
+# A new agent from the project's + on home.
+new_in() {
+  until_has "project-new-$1"; to "tapid project-new-$1"
+  until_says "What should it do"
+  until_has new-chat-place
+}
+clone() {
+  new_in shop
+  look clone; to "shot $out/clone.png; tapid new-chat-place"
+  until_has new-chat-place-mac-mini
+  look picker; to "shot $out/picker.png"
+}
+refused() { new_in peak-coach; until_has new-chat-place-note; look refused; to "shot $out/refused.png"; }
+settings() {
+  until_says Master; to "openurl vendetta://project/shop"
+  until_has project-actions; to "tapid project-actions"
+  wait_for grep -qE "id=(project-settings|menu-Project Settings…)\b"
+  to "tapid project-settings; tapid menu-Project Settings…"
+  until_has project-settings-name
+  look settings; to "shot $out/settings.png"
+}
+# vendetta pinned, so its section shows first.
+drive home home MUX_CHECKOUTS=1 MUX_PINS=vendetta
+drive checkouts checkouts MUX_CHECKOUTS=1
+drive clone clone
+drive refused refused
+drive settings settings
+cases_done
+
+# Home: vendetta's chats under each checkout's folder, shop's (one checkout) under none.
+check has home checkout-vendetta
+check has home checkout-places
+not has home checkout-shop
+# vendetta's screen: a section per checkout.
+check has checkouts project-checkout-vendetta
+check has checkouts project-checkout-places
+# shop starts on gpu-box, cloning first; the picker lists every place, mac-mini with why.
+check says clone "gpu-box"
+check says clone "On gpu-box"
+check says clone "Clones shop there first"
+check says picker "This computer"
+check says picker "forge.example does not answer from mac-mini"
+# peak-coach's default refuses: the note says why.
+check says refused "On mac-mini"
+check says refused "Can.t start here: forge.example does not answer from mac-mini"
+# Settings: name, colours, and places, the default checked.
+check has settings project-settings-color-0
+check has settings project-settings-place-gpu-box
+check has settings project-settings-save
+
+if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
+exit $failed

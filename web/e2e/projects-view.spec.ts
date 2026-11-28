@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the projects view and audio files.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, projectGroup, titled, launched, projectRow, test } from "./helpers";
+import { MOCK, open, projectGroup, titled, launched, projectRow, test, recordId } from "./helpers";
 
 const countsOf = (scope: ReturnType<Page["locator"]>) => scope.locator(".state-counts").first();
 
@@ -20,7 +20,7 @@ test("counts each project's agents by state beside its name in the tree, and sta
   await expect(screen.getByRole("button", { name: "Type: Agent" })).toBeVisible();
   await screen.getByRole("textbox", { name: "First message" }).fill("Tidy the README");
   await screen.getByRole("button", { name: "Start in vendetta" }).click();
-  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["vendetta"]);
+  await expect.poll(async () => (await launched()).map((l) => l.project_id)).toEqual([recordId("vendetta")]);
 });
 
 test("lists projects with their agents by state, remembered, and opens one to its agents and back", async ({ page }) => {
@@ -227,7 +227,7 @@ test("a project whose chats are all gone stays, opens to New agent, and starts o
   await expect(screen.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: homelab");
   await screen.getByRole("textbox", { name: "First message" }).fill("Renew the certificates");
   await screen.getByRole("button", { name: "Start in homelab" }).click();
-  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["homelab"]);
+  await expect.poll(async () => (await launched()).map((l) => l.project_id)).toEqual([recordId("homelab")]);
   // The tree lists it too, beneath the projects with agents.
   await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Tree" }).click();
   await expect(projectGroup(page, "homelab")).toBeVisible();

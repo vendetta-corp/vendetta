@@ -101,6 +101,8 @@ struct Hub {
     scans: crate::control::methods::SharedScan,
     /// What agents did, kept in memory only while a connection subscribes to it.
     activity: crate::worker::activity::Ring,
+    /// This worker's own listing events, for its coordinator's link to pass on.
+    fleet_tap: Option<SyncSender<Event>>,
 }
 
 /// The connections of plugins that show agents' replies, holding alerts until
@@ -135,7 +137,24 @@ pub(crate) fn tasks_published() -> u64 {
 }
 
 impl Hub {
+    /// An event of this worker's own: its subscribers hear it, and so does
+    /// its coordinator's link.
     fn publish(&mut self, event: &Event) {
+        if let Some(tap) = &self.fleet_tap
+            && crate::worker::fleet::passed_on(event)
+            && matches!(
+                tap.try_send(event.clone()),
+                Err(TrySendError::Disconnected(_))
+            )
+        {
+            self.fleet_tap = None;
+        }
+        self.deliver_event(event);
+    }
+
+    /// Delivers an event to this worker's subscribers only: another
+    /// worker's, from the coordinator, which never goes back up.
+    fn deliver_event(&mut self, event: &Event) {
         PUBLISHED.fetch_add(1, Ordering::AcqRel);
         if matches!(event, Event::Tasks) {
             TASKS_PUBLISHED.fetch_add(1, Ordering::AcqRel);
@@ -208,6 +227,8 @@ impl Hub {
 
 pub(crate) struct Server {
     path: PathBuf,
+    tmux_socket: PathBuf,
+    supervision: Supervision,
     hub: Arc<Mutex<Hub>>,
     stop: Arc<AtomicBool>,
     connections: Connections,
@@ -248,6 +269,49 @@ impl Server {
     pub(crate) fn publisher(&self) -> Box<dyn Fn(&Event) + Send + Sync> {
         let hub = self.hub.clone();
         Box::new(move |event| hub.lock().unwrap().publish(event))
+    }
+
+    /// What the coordinator's link needs of this worker: connections served
+    /// as the owner's, its own listing events to pass on, and a way to tell
+    /// its subscribers of other workers' changes.
+    pub(crate) fn fleet_hooks(&self) -> crate::worker::fleet::Hooks {
+        let (tap, events) = std::sync::mpsc::sync_channel(256);
+        self.hub.lock().unwrap().fleet_tap = Some(tap);
+        let (hub, tmux_socket, supervision, stop) = (
+            self.hub.clone(),
+            self.tmux_socket.clone(),
+            self.supervision.clone(),
+            self.stop.clone(),
+        );
+        let connect = Box::new(move || -> Result<UnixStream> {
+            let (near, far) = UnixStream::pair()?;
+            let (hub, tmux_socket, supervision, stop) = (
+                hub.clone(),
+                tmux_socket.clone(),
+                supervision.clone(),
+                stop.clone(),
+            );
+            thread::Builder::new()
+                .name("coordinator-connection".into())
+                .spawn(move || {
+                    let _ = serve_as(
+                        far,
+                        &tmux_socket,
+                        &hub,
+                        std::process::id(),
+                        &supervision,
+                        &stop,
+                        true,
+                    );
+                })?;
+            Ok(near)
+        });
+        let hub = self.hub.clone();
+        crate::worker::fleet::Hooks {
+            connect,
+            events: Mutex::new(events),
+            deliver: Box::new(move |event| hub.lock().unwrap().deliver_event(event)),
+        }
     }
 
     /// What another person's link needs of this worker: its events, its
@@ -431,6 +495,7 @@ impl Server {
         };
         let acceptor = {
             let (stop, connections, hub) = (stop.clone(), connections.clone(), hub.clone());
+            let (tmux_socket, supervision) = (tmux_socket.clone(), supervision.clone());
             thread::Builder::new()
                 .name("control-accept".into())
                 .spawn(move || {
@@ -446,6 +511,8 @@ impl Server {
         };
         Ok(Self {
             path,
+            tmux_socket,
+            supervision,
             hub,
             stop,
             connections,
@@ -567,6 +634,21 @@ fn serve(
     supervision: &Supervision,
     stop: &AtomicBool,
 ) -> Result<()> {
+    serve_as(stream, tmux_socket, hub, peer_pid, supervision, stop, false)
+}
+
+/// One connection. `coordinator`: the coordinator's link, which relays
+/// other workers' owner calls here; it sees this worker's own agents and
+/// machines, never what this worker got from the coordinator or its people.
+fn serve_as(
+    stream: UnixStream,
+    tmux_socket: &Path,
+    hub: &Arc<Mutex<Hub>>,
+    peer_pid: u32,
+    supervision: &Supervision,
+    stop: &AtomicBool,
+    coordinator: bool,
+) -> Result<()> {
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
     let mut reader = BufReader::new(stream);
     let Some(Frame::Request { id, method, params }) = vendetta_protocol::read_frame(&mut reader)?
@@ -619,13 +701,14 @@ fn serve(
                         .is_some_and(|(_, manifest)| manifest.approves_secrets)
             }
         })
-        .owner(if reporter {
+        .owner(if reporter || coordinator {
             crate::control::owner::Owner::Always
         } else {
             crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer_pid)))
         })
         .peer(peer_pid)
-        .machine_link(reporter)
+        .machine_link(reporter || coordinator)
+        .coordinator_link(coordinator)
         .prompts(prompts)
         .sharing_scans(scans);
     // The supervised plugin calling `method`, refused to any other caller.

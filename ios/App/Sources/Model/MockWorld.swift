@@ -189,6 +189,7 @@ extension MockSocket {
         }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
+        topic["checkout"] = checkout(id, group: group)
         topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false] }
         for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
         return withKeep(.object(topic))
@@ -512,8 +513,12 @@ extension MockSocket {
         }
         let sharing = MockSharing.shared
         snapshot["groups"] = .array(groups.map { group in
-            guard case .object(var object) = group, let machine = sharing.groupMachine(group["id"].string ?? "") else { return group }
-            object["machine"] = machine
+            guard case .object(var object) = group else { return group }
+            let id = group["id"].string ?? ""
+            if let machine = sharing.groupMachine(id) { object["machine"] = machine }
+            // Each group of one's own is a record's, named as it is now.
+            if let name = Self.groupNames[id] { object["name"] = .string(name) }
+            if let record = Self.record(named: object["name"]?.string ?? "") { object["project_id"] = .string(record.id) }
             return .object(object)
         } + sharing.groups + Self.extraGroups())
         snapshot["topics"] = .array(

@@ -1,7 +1,7 @@
 // The home list: Master, projects and their agents, history, and search. Its rows
 // and dialogs are TopicRow, HistoryRow, NewAgentDialog, AddToManagerDialog, and PinsDialog.
 import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin/slots";
-import { AudioLines, Headset, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Headset, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X, GitBranch } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { CHATS } from "../kit/constants";
@@ -25,6 +25,7 @@ import { AddToManagerDialog } from "./AddToManagerDialog";
 import { useFlip } from "./flip";
 import { HistoryRow, HistoryList } from "./HistoryRow";
 import { NewAgentDialog } from "./NewAgentDialog";
+import { checkoutGroups } from "../kit/places";
 import { MarkAllRead } from "./MarkAllRead";
 import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
@@ -369,7 +370,19 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.title);
   // Folded teams show only their managers, but a search shows every match.
   const filtering = !!query.trim();
-  const shownRows = useMemo(() => new Map(tree.sections.map((section) => [section.id, foldTeams(section.rows, filtering ? [] : s.foldedTeams)])), [tree, filtering, s.foldedTeams]);
+  // A project in several checkouts or worktrees lists each one's chats together, under its folder.
+  const shownRows = useMemo(
+    () =>
+      new Map(
+        tree.sections.map((section) => {
+          const shown = foldTeams(section.rows, filtering ? [] : s.foldedTeams);
+          const groups = checkoutGroups(shown.rows);
+          const captions = new Map(groups.flatMap((g) => (g.title ? [[chat.rowKey(g.rows[0]), g.title] as [string, string]] : [])));
+          return [section.id, { ...shown, rows: groups.flatMap((g) => g.rows), captions }];
+        }),
+      ),
+    [tree, filtering, s.foldedTeams],
+  );
   const rowsOf = (section: chat.TreeSection) => shownRows.get(section.id)?.rows ?? section.rows;
   const expanded = (section: chat.TreeSection) => s.expandedProjects.includes(section.title);
   const limitOf = (section: chat.TreeSection) => {
@@ -421,7 +434,12 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                 rowsOf(section)
                   .slice(0, limit)
                   .map((r) => ({ ...r, key: chat.rowKey(r) }))
-                  .map(({ topic, depth, above, managedBy, elsewhere, key }) => (
+                  .map(({ topic, depth, above, managedBy, elsewhere, key }) => [
+                    shownRows.get(section.id)?.captions.has(key) && (
+                      <p key={`checkout:${key}`} className="checkout-caption" role="heading" aria-level={3}>
+                        <GitBranch size={11} aria-hidden /> {shownRows.get(section.id)!.captions.get(key)}
+                      </p>
+                    ),
                     <TopicRow
                       key={key}
                       above={above?.join("\n")}
@@ -436,8 +454,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                       elsewhere={elsewhere}
                       onPick={pick}
                       {...teamProps(shownRows.get(section.id)?.teams.get(topic.id), !filtering)}
-                    />
-                  ))}
+                    />,
+                  ])}
               {/* Here, where it was asked: the project's page is a click on its name. */}
               {!hidden && rowsOf(section).length > limit && (
                 <button type="button" className="see-all" onClick={() => store.expandProject(section.title, true)}>

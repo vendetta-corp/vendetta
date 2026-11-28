@@ -1,4 +1,4 @@
-import { holdToRecord, test } from "./helpers";
+import { holdToRecord, test, recordId } from "./helpers";
 // The new chat screen: a big composer, its project and ephemeral at the top, chips for
 // what the agent runs on, Send to start it, and To Master.
 import { type Page, expect } from "@playwright/test";
@@ -94,7 +94,7 @@ for (const size of [
       }
       await send.click();
       await expect(screen(page)).toHaveCount(0);
-      await expect.poll(launches).toEqual([expect.objectContaining({ project: "dot", ephemeral: true, prompt: "Summarize the **open** issues" })]);
+      await expect.poll(launches).toEqual([expect.objectContaining({ project_id: recordId("dot"), ephemeral: true, prompt: "Summarize the **open** issues" })]);
       // Its chat opens with the timer mark.
       const chat = page.getByRole("main", { name: /New / });
       await expect(chat.locator(".chat__head").getByRole("img", { name: "Ephemeral" })).toBeVisible({ timeout: 10_000 });
@@ -143,7 +143,7 @@ test("opened from a project, it starts there; a manager takes the text as its re
   await request.pressSequentially("today");
   await expect.poll(launches).toEqual([]);
   await request.press("Enter");
-  await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project: "homelab", manager: true, task: "Upgrade the cluster\ntoday" })]);
+  await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project_id: recordId("homelab"), manager: true, task: "Upgrade the cluster\ntoday" })]);
 });
 
 test("a manager takes a voice note as its request, shown in its chat", async ({ page }) => {

@@ -1,0 +1,349 @@
+//! The fleet on a worker: while it is linked to a coordinator, its listings
+//! hold every other linked worker's entries too, keys wrapped
+//! `worker:ID:inner` and handles of this connection's own, and a call about
+//! one of them goes through the coordinator to its worker. Its own entries
+//! stay unwrapped. What the coordinator sends back is never passed on again:
+//! the coordinator's link is answered with this worker's own entries only
+//! (`Control::coordinator_link`), and the fleet's events reach only this
+//! worker's subscribers.
+//!
+//! This worker checks its caller's rights before forwarding, as for its
+//! machines' agents; the other worker runs the call as its owner's.
+
+use crate::control::methods::Control;
+use crate::coordinator::link::Link;
+use crate::people::remote::{SECTIONS, extend, restore_id, sort_overview, text};
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::{
+    os::unix::net::UnixStream,
+    sync::{Arc, Mutex, mpsc::Receiver},
+    time::Duration,
+};
+use vendetta_protocol::{Event, worker_identity};
+
+/// What the coordinator's link needs of the control server.
+pub struct Hooks {
+    /// A connection served as the owner's, without the fleet: for each
+    /// channel the coordinator opens.
+    pub connect: Box<dyn Fn() -> Result<UnixStream> + Send + Sync>,
+    /// This worker's own listing events, to pass on.
+    pub events: Mutex<Receiver<Event>>,
+    /// Tells this worker's subscribers of another worker's change, and no one else.
+    pub deliver: Box<dyn Fn(&Event) + Send + Sync>,
+}
+
+/// The events a worker passes on to its fleet: what makes a listing change.
+pub fn passed_on(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Agents
+            | Event::History
+            | Event::Machines
+            | Event::Projects
+            | Event::Transcript { .. }
+    )
+}
+
+static LINK: Mutex<Option<Arc<Link>>> = Mutex::new(None);
+
+/// The coordinator's link while it is up.
+pub fn set_link(link: Option<Arc<Link>>) {
+    *LINK.lock().unwrap() = link;
+}
+
+fn link() -> Option<Arc<Link>> {
+    LINK.lock().unwrap().clone().filter(|link| !link.closed())
+}
+
+/// What a handle for another worker's agent or entry names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Target {
+    /// Its wrapped key: a process key for a live agent, a conversation key
+    /// for a history entry.
+    pub key: String,
+    pub history: bool,
+}
+
+impl crate::people::remote::Target for Target {
+    const PREFIX: &'static str = "worker";
+}
+
+pub type Handles = crate::people::remote::Handles<Target>;
+
+const LISTING_TIME: Duration = Duration::from_secs(20);
+const CALL_TIME: Duration = Duration::from_secs(660);
+
+/// Calls by handle that may name another worker's agent or entry.
+const BY_ID: &[&str] = &[
+    "read_agent",
+    "agent_place",
+    "read_agent_messages",
+    "prepare_agent_messages",
+    "read_agent_progress",
+    "read_agent_todos",
+    "read_agent_question",
+    "answer_agent_question",
+    "read_agent_approval",
+    "answer_agent_approval",
+    "send_message",
+    "interrupt_agent",
+    "close_agent",
+    "close_idle_agent",
+    "idle_agent_status",
+    "wait_for_agent",
+    "read_agent_history",
+    "resume_agent",
+    "agent_info",
+    "agent_commands",
+    "rename_agent",
+    "screen",
+];
+
+/// Of [`BY_ID`], those only the owner makes of another worker's agent.
+const OWNER_ONLY: &[&str] = &["answer_agent_approval", "screen", "resume_agent"];
+
+/// Routes one call, or `None` for this worker to answer alone.
+pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+    let Some(link) = link() else {
+        return Ok(None);
+    };
+    match name {
+        "list_agents" => listing(control, &link, name, args, "agents", false).map(Some),
+        "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
+        "list_machines" => listing(control, &link, name, args, "machines", false).map(Some),
+        "overview" => overview(control, &link, args).map(Some),
+        "list_projects" => projects(control, &link, args).map(Some),
+        "create_agent" => create(control, &link, args),
+        _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
+        _ => Ok(None),
+    }
+}
+
+/// Asks the coordinator, on a channel of this worker's.
+fn ask(link: &Arc<Link>, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+    link.lease()?.call(method, params, timeout)
+}
+
+/// The other workers' answers to `method`, as the coordinator merged them:
+/// `(id, name, result)`, a worker unreachable or slow left out. Without the
+/// coordinator, none.
+fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, Value)> {
+    let answer = match ask(
+        link,
+        "fleet_list",
+        json!({"method": method, "params": args}),
+        LISTING_TIME,
+    ) {
+        Ok(answer) => answer,
+        Err(error) => {
+            eprintln!("Coordinator: {method} of the fleet: {error:#}");
+            return Vec::new();
+        }
+    };
+    answer["workers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|worker| worker["id"].as_str().is_some())
+        .map(|worker| {
+            (
+                text(worker, "id").to_owned(),
+                text(worker, "name").to_owned(),
+                worker["result"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// An entry of another worker's, marked as its, with this connection's handle.
+fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history: bool) -> Value {
+    let field = if history {
+        "conversation_key"
+    } else {
+        "process_key"
+    };
+    if let Some(map) = entry.as_object_mut() {
+        map.insert("worker".into(), json!(id));
+        map.insert("worker_name".into(), json!(name));
+    }
+    let key = text(&entry, field).to_owned();
+    if entry.get("id").is_some() {
+        entry["id"] = if worker_identity(&key).is_some() {
+            json!(control.fleet_handle(Target { key, history }))
+        } else {
+            Value::Null
+        };
+    }
+    entry
+}
+
+fn listing(
+    control: &mut Control,
+    link: &Arc<Link>,
+    method: &str,
+    args: &Value,
+    list: &str,
+    history: bool,
+) -> Result<Value> {
+    let mut listing = control.call_inner(method, args.clone())?;
+    let mut added = Vec::new();
+    for (id, name, result) in fleet(link, method, args) {
+        for entry in result[list].as_array().cloned().unwrap_or_default() {
+            added.push(adopt(control, &id, &name, entry, history));
+        }
+    }
+    extend(&mut listing, list, added);
+    Ok(listing)
+}
+
+fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    let mut board = control.call_inner("overview", args.clone())?;
+    for (id, name, result) in fleet(link, "overview", args) {
+        for section in SECTIONS {
+            let added: Vec<Value> = result[section]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| adopt(control, &id, &name, entry, false))
+                .collect();
+            extend(&mut board, section, added);
+        }
+    }
+    sort_overview(&mut board);
+    Ok(board)
+}
+
+/// Projects: each other worker's places join the record they share,
+/// `WORKER` for its own and `WORKER/PLACE` for its machines'; a project only
+/// another worker has is listed with its places alone.
+fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    let mut listing = control.call_inner("list_projects", args.clone())?;
+    for (id, name, result) in fleet(link, "list_projects", args) {
+        for mut project in result["projects"].as_array().cloned().unwrap_or_default() {
+            let places: Vec<Value> = project["places"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|mut place| {
+                    let own = text(&place, "place").to_owned();
+                    place["place"] = json!(if own == vendetta_protocol::rpc::projects::HOST {
+                        name.clone()
+                    } else {
+                        format!("{name}/{own}")
+                    });
+                    place["worker"] = json!(id);
+                    place
+                })
+                .collect();
+            let record = text(&project, "id").to_owned();
+            let known = listing["projects"]
+                .as_array_mut()
+                .and_then(|projects| projects.iter_mut().find(|p| text(p, "id") == record));
+            match known {
+                Some(known) => extend(known, "places", places),
+                None => {
+                    project["places"] = json!(places);
+                    extend(&mut listing, "projects", vec![project]);
+                }
+            }
+        }
+    }
+    Ok(listing)
+}
+
+/// A launch at another worker's place, `WORKER` or `WORKER/PLACE`.
+fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
+    let Some(place) = args["place"].as_str() else {
+        return Ok(None);
+    };
+    let (worker, rest) = match place.split_once('/') {
+        Some((worker, rest)) => (worker, Some(rest)),
+        None => (place, None),
+    };
+    // This worker's own places, and its machines', stay here.
+    if worker == vendetta_protocol::rpc::projects::HOST
+        || crate::people::machines::link::links().is_some_and(|links| links.get(worker).is_some())
+    {
+        return Ok(None);
+    }
+    control.require_owner("create_agent")?;
+    let mut forwarded = args.clone();
+    match rest {
+        Some(rest) => forwarded["place"] = json!(rest),
+        None => {
+            if let Some(map) = forwarded.as_object_mut() {
+                map.remove("place");
+            }
+        }
+    }
+    let result = ask(
+        link,
+        "fleet_create",
+        json!({"worker": worker, "params": forwarded}),
+        CALL_TIME,
+    )?;
+    Ok(Some(result))
+}
+
+fn by_id(
+    control: &mut Control,
+    link: &Arc<Link>,
+    name: &str,
+    args: &Value,
+) -> Result<Option<Value>> {
+    let target = match args["id"].as_str() {
+        Some(id) => match control.fleet_target(id) {
+            Some(target) => target,
+            None => return Ok(None),
+        },
+        None => match args["conversation_key"]
+            .as_str()
+            .filter(|key| worker_identity(key).is_some())
+        {
+            Some(key) => Target {
+                key: key.to_owned(),
+                history: true,
+            },
+            None => return Ok(None),
+        },
+    };
+    if OWNER_ONLY.contains(&name) {
+        control.require_owner(name)?;
+    }
+    let mut forwarded = args.clone();
+    if name == "send_message" {
+        // Who sends it is this worker's to say, as for its machines' agents.
+        forwarded["origin"] = control.origin_for_machine(args.get("origin").cloned())?;
+    }
+    let host_id = args["id"].clone();
+    let mut result = ask(
+        link,
+        "fleet_call",
+        json!({"key": target.key, "history": target.history, "method": name, "params": forwarded}),
+        CALL_TIME,
+    )?;
+    restore_id(&mut result, host_id);
+    Ok(Some(result))
+}
+
+/// The fleet's change, told to this worker's subscribers.
+pub fn delivered(hooks: &Hooks, event: Event) {
+    if passed_on(&event) {
+        (hooks.deliver)(&event);
+    }
+}
+
+/// The link went down or came up: listings change either way.
+pub fn changed(hooks: &Hooks) {
+    for event in [
+        Event::Agents,
+        Event::History,
+        Event::Machines,
+        Event::Projects,
+    ] {
+        (hooks.deliver)(&event);
+    }
+}
