@@ -232,9 +232,7 @@ impl Projects {
         if changed {
             write_private(&self.path, &serde_json::to_vec(&*file)?)?;
         }
-        // A sync that changed only the caller's own places tells no one.
-        let told = changed && (file.projects != before.projects || file.trust != before.trust);
-        Ok((answer, told))
+        Ok((answer, changed))
     }
 
     /// Drops what a removed worker filed: its checkouts and places.
