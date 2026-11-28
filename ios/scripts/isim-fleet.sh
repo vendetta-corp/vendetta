@@ -77,7 +77,8 @@ late_keys() {
   until_says Master; to "openurl vendetta://topic/t-thinking"; until_has composer
   to "tapid composer; type Kept across the switch"; until_says "Kept across the switch"
   to "openurl vendetta://mock-fleet/down"; until_says "Direct to desk"
-  to "openurl vendetta://mock-fleet/up"; wait_for gone; to "wait 3"; look late-back; to "shot $out/late-back.png"
+  # The coordinator's snapshot is in once its marks show: desk names none while direct.
+  to "openurl vendetta://mock-fleet/up"; wait_for gone; until_has worker-mark-desk; to "wait 2"; look late-back; to "shot $out/late-back.png"
   to "openurl vendetta://mock-fleet/keys"; to "wait 2"; look late-named; to "shot $out/late-named.png"
 }
 # QA: Simple mode through the coordinator: each project's header names its chats' workers.
