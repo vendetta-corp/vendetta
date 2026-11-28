@@ -6,7 +6,7 @@ an agent in no repository is in Chats; list_projects lists them, Chats first;
 project_set renames and recolours, announced as `projects`; a launch by record
 starts in its checkout, clones the origin first as a job when it has none here,
 and is refused before anything starts when it cannot; so does a schedule by
-record as it runs."""
+record as it runs. A repository open in a terminal session is a checkout too."""
 import json
 import os
 from pathlib import Path
@@ -142,6 +142,34 @@ def main():
                 assert by_id['git:github.com/else/api']['name'] == 'else/api', by_id
                 assert by_id['chats']['agents'] == 1, by_id['chats']
                 print('PASS list_projects lists Chats first, each project with its checkouts, agents, and host place')
+
+                # A repository open in a terminal session is a checkout, agents in it or not; where a
+                # shell in it wanders is not.
+                shell_repo, wander = temp / 'd/shell', temp / 'd/wander'
+                for folder, url in ((shell_repo, 'https://git.example.dev/team/shell.git'),
+                                    (wander, 'https://git.example.dev/team/wander.git')):
+                    folder.mkdir(parents=True)
+                    git(folder, 'init', '-q')
+                    git(folder, 'remote', 'add', 'origin', url)
+                subprocess.run([*tmux, 'new-session', '-d', '-s', 'shell-only', '-c', str(shell_repo)], env=env,
+                               check=True)
+                subprocess.run([*tmux, 'send-keys', '-t', 'shell-only', f'cd {wander}', 'Enter'], env=env, check=True)
+                teams.wait_for(lambda: subprocess.run([*tmux, 'display-message', '-p', '-t', 'shell-only',
+                                                       '#{pane_current_path}'], env=env, capture_output=True,
+                                                      text=True).stdout.strip() == str(wander),
+                               'The shell did not move')
+                shell_id = 'git:git.example.dev/team/shell'
+
+                def record_of(id):
+                    return next((p for p in rpc.call('list_projects')['projects'] if p['id'] == id), None)
+                opened = teams.wait_for(lambda: record_of(shell_id), 'The repository open in a session made no record')
+                assert [c['path'] for c in opened['checkouts']] == [str(shell_repo)], opened
+                assert opened['agents'] == 0, opened
+                ids = {p['id'] for p in rpc.call('list_projects')['projects']}
+                assert 'git:git.example.dev/team/wander' not in ids, ids
+                subprocess.run([*tmux, 'kill-session', '-t', 'shell-only'], env=env, check=True)
+                print('PASS a repository open in a terminal session is a checkout of its project with no agent in it; '
+                      'where its shell moves to is not')
 
                 history = rpc.call('list_history', {'limit': 50})['entries']
                 assert any(entry.get('project_id') == api_id and entry.get('checkout', {}).get('path') == str(api)
