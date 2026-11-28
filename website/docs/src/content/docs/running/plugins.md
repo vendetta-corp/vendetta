@@ -487,6 +487,11 @@ the lease and stops when it loses it. `chat` and `forges` keep running while the
 coordinator is unreachable; `personal-hub` stops within a minute. Without a
 `[coordinator]` table, `lease` is ignored and the plugin runs as any other.
 
+Before a write the lease guards, such as telling an outside service what ran, a
+leased plugin asks its worker `lease_fence {}`: it is refused `lease_stale` once its
+worker no longer holds the job ([protocol](/building/protocol/#leases)). The schedules it keeps
+run on the worker that holds its lease.
+
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed
 ([Configuration](/running/configuration/)). Check the plugin's state:

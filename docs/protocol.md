@@ -634,6 +634,9 @@ in its folder. A reusing schedule's record carries `conversation:
 taken this way; a
 run that found it deleted or missing started another, and its receipt has
 `replaced: {session_id, reason}`, `reason` `deleted` or `missing`.
+With a [coordinator](#schedules), `place` (`WORKER` or `WORKER/MACHINE`) says which
+worker runs it; `update_schedule` without `place` keeps it. Alone, a worker keeps
+`place` and runs every schedule itself.
 
 Additional methods, for any client:
 
@@ -1824,8 +1827,9 @@ channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
 `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
-the worker that runs the Master, below), the project calls below, and its
-[lease](#leases) calls.
+the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
+(`run_schedule` on the worker a [schedule](#schedules) runs on), the project calls below,
+and its [lease](#leases) and schedule calls.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;
@@ -1931,6 +1935,48 @@ first linked worker that asks. While the
 coordinator cannot be reached, `chat:*` and `forges` run on with their holder;
 `personal-hub` and `refresh:*` stop when their grant expires. Removing or leaving a
 worker drops its grants.
+
+`lease_fence {lease: {job, epoch}}` changes nothing: it answers `{}` while the caller
+holds the job at that epoch, for a write elsewhere that its lease guards. A leased plugin
+asks its worker first with `lease_fence {}` (supervised plugins only): `{}` with no
+coordinator; with one linked, as the coordinator answers for the job its worker holds;
+while it is down, while the grant has not run out. The Personal Hub acknowledges a
+reminder only after it.
+
+### Schedules
+
+With a coordinator, the schedules are the coordinator's (`schedules.json` in its
+state), and each worker's `schedules/state.json` is its cache of every worker's, so
+the schedule tools list them all. Each record carries `target: {worker, epoch}`, the
+one worker that fires it, or none while no worker can:
+
+- `place` (`WORKER` or `WORKER/MACHINE`, by worker name; any schedule but a plugin's
+  or a project file's) names its worker;
+- a plugin's schedule runs on the holder of its plugin's lease, else on the worker
+  whose plugin last kept it;
+- a project file's, on the worker that has the file;
+- any other, on the Master's worker; one for an exact conversation (`session_id`, or
+  `reuse_from`), made with no place, is given its maker's, where that conversation is.
+
+`epoch` rises whenever the target moves. The coordinator sends each linked worker
+`{"schedules": {version, records}}` at welcome and whenever they change; `version`
+only rises. On the link, worker to coordinator:
+
+| Method | Result |
+|---|---|
+| `schedules_commit {changes: [{id, before, after, job?}]}` | Each record as the worker last saw it and as it should be (`null` for none): all applied, or none, refused `schedule_conflict` if any changed meanwhile, `place_unknown` for a place no enrolled worker has. `job`: a plugin's schedule's lease job. `{version, records}`, the changed records with their targets. |
+| `schedules_claim {record}` | The target's claim of a run, or its outcome: only the run's fields (`last_claimed_minute`, `last_claimed_at`, `last_outcome`, `recovery_needed`, `conversation`, and turning `enabled` off) are kept. `{version}`; `lease_stale` unless the caller is the record's target at its `epoch`, or once the schedule is gone. |
+
+A worker changes a schedule there first, and is refused `coordinator_unreachable`
+while the coordinator is down. Only the target fires a run, and tells the claim before
+it dispatches: a stale claim never runs. A claim the coordinator cannot hear runs from
+the cache and is kept (`unsynced`) until the link is back. A scheduler or
+`vendetta schedule` beside the worker reaches the link through the worker's
+`schedule_sync {method, params}`; only the owner and the scheduler touch the Master's
+schedules. `run_schedule` on another worker's schedule runs it there; a trigger's
+outcome there is `elsewhere`. Each worker keeps the history of its own runs. On join,
+the schedules a worker kept alone become the coordinator's; on leave, it keeps those it
+was the target of.
 
 ### Rollouts
 

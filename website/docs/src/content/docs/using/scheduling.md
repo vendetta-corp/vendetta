@@ -107,6 +107,13 @@ vendetta schedule enable --id ID --acknowledge-uncertain
 History keeps the latest 1,000 runs. A successful run means the prompt was
 submitted, not that the task is done.
 
+**With a [coordinator](/running/coordinator/#schedules):** every worker lists every worker's
+schedules, and each runs on one worker. `--place WORKER` (or `WORKER/MACHINE`) picks
+it; with none, the Master's worker runs it, or, for one exact conversation, the
+worker you made it on. Its `--cwd` is a folder on that worker.
+Changes need the coordinator. While it is down, each schedule still runs where it
+runs.
+
 **Worker:**
 
 - `install.sh` runs it at login: through
