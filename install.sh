@@ -19,6 +19,35 @@ install_binary() (
     mv -f -- "$temporary" "$destination"
 )
 
+# Every `bin` line of LIST (integrations/binaries.txt) into BIN in order, but the optional ones, which
+# main builds where its platform allows. A harness's (`install`) runs its install once placed:
+# its hooks and Mod name its binary, so they move before `vendetta` is replaced.
+install_binaries() (
+    set -euo pipefail
+    local list="$1" bin="$2" kind name rest flag source run optional
+    while read -r kind name rest; do
+        [[ "$kind" == bin ]] || continue
+        source="target/release/$name" run="" optional=""
+        for flag in $rest; do
+            case "$flag" in
+                install) run=1 ;;
+                optional) optional=1 ;;
+                from=*) source="${flag#from=}" ;;
+                *) printf '%s: unknown flag %s\n' "$list" "$flag" >&2; return 1 ;;
+            esac
+        done
+        [[ -z "$optional" ]] || continue
+        install_binary "$source" "$bin/$name"
+        if [[ -n "$run" ]]; then
+            "$bin/$name" install \
+                || printf 'Skipped `%s install`; rerun it once its provider is installed.\n' "$name" >&2
+        fi
+        if [[ "$name" == vendetta ]]; then
+            ln -sfn vendetta "$bin/vt"
+        fi
+    done < <(grep -v '^[[:space:]]*#' -- "$list")
+)
+
 # Keep the always-on schedule worker on the newly installed binary. An existing
 # unit (and its PATH) is preserved; a new one captures the installer's PATH.
 install_schedule_service() (
@@ -184,48 +213,7 @@ main() {
     fi
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
-    # Codex's hooks run its harness's binary: point them there before
-    # `vendetta`, which once ran them, is replaced.
-    install_binary target/release/vendetta-harness-codex "$HOME/.local/bin/vendetta-harness-codex"
-    "$HOME/.local/bin/vendetta-harness-codex" install \
-        || printf 'Skipped the Codex hooks; rerun `vendetta install codex` once Codex is installed.\n' >&2
-    # A Claude Mod starts its helper from the binary its host.js names; the
-    # Mod reinstalled names the harness's, before `vendetta` is replaced.
-    install_binary target/release/vendetta-harness-claude "$HOME/.local/bin/vendetta-harness-claude"
-    "$HOME/.local/bin/vendetta-harness-claude" install \
-        || printf 'Skipped the Claude Mod; rerun `vendetta install claude` once Claude Code is installed.\n' >&2
-    install_binary target/release/vendetta "$HOME/.local/bin/vendetta"
-    ln -sfn vendetta "$HOME/.local/bin/vt"
-    install_binary target/release/vendetta-tui "$HOME/.local/bin/vendetta-tui"
-    install_binary target/release/vendetta-app "$HOME/.local/bin/vendetta-app"
-    install_binary target/release/vendetta-telegram "$HOME/.local/bin/vendetta-telegram"
-    install_binary target/release/vendetta-discord "$HOME/.local/bin/vendetta-discord"
-    install_binary target/release/vendetta-hud-kitty "$HOME/.local/bin/vendetta-hud-kitty"
-    install_binary target/release/vendetta-host-tmux "$HOME/.local/bin/vendetta-host-tmux"
-    install_binary target/release/vendetta-host-kitty "$HOME/.local/bin/vendetta-host-kitty"
-    install_binary target/release/vendetta-provision-docker "$HOME/.local/bin/vendetta-provision-docker"
-    install_binary target/release/vendetta-provision-podman "$HOME/.local/bin/vendetta-provision-podman"
-    install_binary target/release/vendetta-provision-ssh "$HOME/.local/bin/vendetta-provision-ssh"
-    install_binary target/release/vendetta-shortcuts "$HOME/.local/bin/vendetta-shortcuts"
-    install_binary target/release/vendetta-dictation "$HOME/.local/bin/vendetta-dictation"
-    install_binary target/release/vendetta-webhooks "$HOME/.local/bin/vendetta-webhooks"
-    install_binary target/release/vendetta-ntfy "$HOME/.local/bin/vendetta-ntfy"
-    install_binary target/release/vendetta-desktop-alerts "$HOME/.local/bin/vendetta-desktop-alerts"
-    install_binary target/release/vendetta-speech "$HOME/.local/bin/vendetta-speech"
-    install_binary target/release/vendetta-personal-hub "$HOME/.local/bin/vendetta-personal-hub"
-    install_binary target/release/vendetta-claude-proxy "$HOME/.local/bin/vendetta-claude-proxy"
-    install_binary target/release/vendetta-git-proxy "$HOME/.local/bin/vendetta-git-proxy"
-    install_binary target/release/vendetta-tailscale "$HOME/.local/bin/vendetta-tailscale"
-    install_binary target/release/vendetta-github "$HOME/.local/bin/vendetta-github"
-    install_binary target/release/vendetta-dashboard "$HOME/.local/bin/vendetta-dashboard"
-    install_binary target/release/vendetta-diff "$HOME/.local/bin/vendetta-diff"
-    install_binary target/release/vendetta-apps "$HOME/.local/bin/vendetta-apps"
-    install_binary target/release/vendetta-proton-pass "$HOME/.local/bin/vendetta-proton-pass"
-    install_binary target/release/vendetta-forges "$HOME/.local/bin/vendetta-forges"
-    install_binary target/release/vendetta-harness-gemini "$HOME/.local/bin/vendetta-harness-gemini"
-    install_binary target/release/vendetta-harness-aider "$HOME/.local/bin/vendetta-harness-aider"
-    install_binary target/release/vendetta-harness-opencode "$HOME/.local/bin/vendetta-harness-opencode"
-    install_binary target/release/vendetta-harness-omp "$HOME/.local/bin/vendetta-harness-omp"
+    install_binaries integrations/binaries.txt "$HOME/.local/bin"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud
@@ -238,7 +226,6 @@ main() {
             install_binary "target/release/vendetta-$desktop" "$HOME/.local/bin/vendetta-$desktop"
         done
     fi
-    install -m 755 integrations/master-autostart "$HOME/.local/bin/vendetta-master-autostart"
     if [[ "$(uname -s)" == Darwin ]]; then
         install_launch_agent notify
         install_launch_agent schedule

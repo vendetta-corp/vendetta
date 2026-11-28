@@ -432,6 +432,11 @@ def main():
     # rootless Podman keeps its containers.
     shutil.copytree(ROOT / 'marketplace', scratch / 'marketplace/vendetta')
     env['VENDETTA_TEST_MARKETPLACE'] = str(scratch / 'marketplace')
+    # The owner's own git reaches the stand-in git host's repositories by their https URLs,
+    # as a clone for a new container place does before the git proxy takes over inside.
+    (scratch / 'global.gitconfig').write_text(
+        f'[url "file://{scratch}/forge/"]\n\tinsteadOf = https://{git_proxy.HOST}/\n'
+        '[protocol "file"]\n\tallow = always\n')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1',
                # The worker's own git config, which a git-host provider includes into.
@@ -476,6 +481,7 @@ registry = ""
 prefix = "{prefix}"
 memory = "1g"
 instructions = "Pull before you start."
+checkouts = "{scratch}/checkouts"
 
 [plugins.diff]
 
@@ -569,8 +575,8 @@ listen = "{relay_socket}"
             clone_path = str(scratch / 'state/vendetta/machines' / name / name)
             agent = wait(lambda: next((a for a in machine_agents(owner) if a.get('project_id')), None),
                          'the machine agent\'s project_id', timeout=30)
-            # Its clone has no remote: an id of the machine's place, never the host's.
-            assert agent['project_id'].startswith(f'local:{name}:'), agent
+            # Its clone is a checkout of the repository it was made from, whose id has no remote.
+            assert agent['project_id'].startswith('local:host:'), agent
             assert agent['checkout'] == {'place': name, 'path': clone_path}, agent
 
             def filed():
@@ -582,6 +588,10 @@ listen = "{relay_socket}"
             assert [c['path'] for c in record['checkouts'] if c['place'] == name] == [clone_path], record
             print('PASS the machine reports its checkout: the host files it on the machine\'s place, and the agent '
                   'shows its record\'s name')
+            placed = owner.call('create_agent', {'provider': 'claude', 'project_id': agent['project_id'],
+                                                 'check_only': True})
+            assert placed['place'] == name and placed['checkout'] == clone_path, placed
+            print('PASS a launch by its record goes to the machine, its default place, in its clone')
             # The host asks for approval by default; a machine's agents still run without prompts.
             argv = run([runtime, 'exec', container, 'cat', f'/proc/{agent["machine"]["pid"]}/cmdline']
                        ).stdout.split('\0')
@@ -1042,6 +1052,51 @@ print(",".join(reached))
                 owned_worker.container_projects(env, {name: repo})
             print('PASS a new machine\'s clone has its repo\'s remote as origin and pushes there through the git proxy, '
                   'carried over its link: concurrent connections, and megabytes each way')
+
+            # Its record outlives its machine: a launch by it makes the project's own container again,
+            # cloned from its origin, and starts there.
+            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
+
+            def record_of(id):
+                return next((p for p in owner.call('list_projects')['projects'] if p['id'] == id), None)
+            gitdemo = wait(lambda: (lambda r: r if r and not r['checkouts'] else None)(record_of(git_id)),
+                           lambda: f'the removed machine\'s record, its checkouts gone: {record_of(git_id)}', timeout=30)
+            assert gitdemo['default_place'] == 'gitdemo', gitdemo
+            choice = next(p for p in gitdemo['places'] if p['place'] == 'gitdemo')
+            assert choice['clonable'] and not choice.get('reason'), gitdemo['places']
+            other = next(p for p in gitdemo['places'] if p['place'] == name)
+            assert other['reason'].startswith('project_no_checkout'), other
+            refused = owner.call('create_agent', {'provider': 'claude', 'project_id': git_id, 'place': name},
+                                 error=True)
+            assert refused.startswith('project_no_checkout'), refused
+            checked = owner.call('create_agent', {'provider': 'claude', 'project_id': git_id, 'check_only': True})
+            assert checked['place'] == 'gitdemo' and \
+                checked['clone']['url'] == f'https://{git_proxy.HOST}/owner/gitdemo', checked
+            try:
+                started = owner.call('create_agent', {'provider': 'claude', 'project_id': git_id}, timeout=60)
+                job = started['job']['id']
+
+                def finished():
+                    found = next((j for j in owner.call('jobs')['jobs'] if j['id'] == job), None)
+                    return found if found and found['state'] != 'running' else None
+                done = wait(finished, 'the container project job', timeout=900)
+                assert done['state'] == 'done', done
+                wait(lambda: (lambda r: r and any(c['place'] == 'gitdemo' for c in r['checkouts']))(record_of(git_id)),
+                     lambda: f'the new machine to report its checkout: {record_of(git_id)}', timeout=120)
+                receipt = owner.call('create_agent', {'provider': 'claude', 'project_id': git_id}, timeout=240)
+                assert receipt['machine']['name'] == 'gitdemo', receipt
+                # Its origin the record's URL, which the git proxy serves inside.
+                made = run([runtime, 'exec', git_container, 'git', '-C', str(git_clone), 'config',
+                            'remote.origin.url']).stdout.strip()
+                assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
+            finally:
+                run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, check=False)
+                run([runtime, 'rm', '--force', git_container], check=False)
+                for volume in (f'{git_container}-claude', f'{git_container}-state', f'{git_container}-tools'):
+                    run([runtime, 'volume', 'rm', volume], check=False)
+                owned_worker.container_projects(env, {name: repo})
+            print('PASS a launch by record on its own container place, with none, makes the container from its origin '
+                  'as a job and starts there; another project\'s machine refuses it')
 
             # The person's own GitHub: connected here, used inside the machine,
             # its token never there.

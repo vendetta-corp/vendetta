@@ -1,12 +1,13 @@
 //! Projects as records (docs/protocol.md, "Projects"): `list_projects` and
-//! `project_set` over `crate::projects::registry`. A launch by record or place
-//! is still refused.
+//! `project_set` over `crate::projects::registry`, each project's places as
+//! `crate::projects::placing` decides them. A launch by record or place is
+//! placed before it is routed (`Control::call_local`); one that comes here
+//! by another way is refused.
 
 use super::*;
 use std::collections::BTreeMap;
 use vendetta_protocol::rpc::projects::{
-    CheckoutState, HOST, ListProjects, ListedProject, PlaceChoice, ProjectRecord, ProjectSet,
-    Projects, refusals,
+    HOST, ListProjects, ListedProject, ProjectSet, Projects, refusals,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -16,6 +17,13 @@ pub(super) const METHODS: &[Method] = &[
 
 fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: ListProjects = serde_json::from_value(arguments)?;
+    // Inside a machine, its clone is always a checkout of its project, agents
+    // in it or not: what the host files as the machine's place.
+    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some()
+        && let Some(clone) = std::env::var_os("VENDETTA_PROJECT_DIR")
+    {
+        crate::projects::registry::locate(&clone.to_string_lossy());
+    }
     let records = crate::projects::registry::records()?;
     // Live agents by project, as `list_agents` files them.
     let listed = control.call("list_agents", json!({}))?;
@@ -40,33 +48,12 @@ fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result
             record.color = color_of(&record.name);
             ListedProject {
                 agents: agents.get(&record.id).copied().unwrap_or(0),
-                places: vec![host_place(&record)],
+                places: crate::projects::placing::places(&record),
                 record,
             }
         })
         .collect();
     Ok(serde_json::to_value(Projects { projects })?)
-}
-
-/// Whether and where a project's agent could start on this worker.
-fn host_place(record: &ProjectRecord) -> PlaceChoice {
-    let checkout = record
-        .checkouts
-        .iter()
-        .filter(|c| c.place == HOST && c.state == CheckoutState::Present)
-        .max_by_key(|c| c.seen_ms)
-        .map(|c| c.path.clone());
-    let remote = record.id.starts_with("git:");
-    let reason = (checkout.is_none() && !remote && !record.chats)
-        .then(|| format!("{}: it has no remote to clone", refusals::NO_CHECKOUT));
-    PlaceChoice {
-        place: HOST.into(),
-        os: std::env::consts::OS.into(),
-        tags: Vec::new(),
-        clonable: checkout.is_none() && remote,
-        checkout,
-        reason,
-    }
 }
 
 fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

@@ -3547,6 +3547,22 @@ impl Control {
                 Ok(None) => {}
                 Err(error) => return Err(error),
             }
+            // A launch by project and place names its checkout before it is routed.
+            if name == "create_agent"
+                && (arguments.get("project_id").is_some() || arguments.get("place").is_some())
+            {
+                let (arguments, extra) = match crate::projects::placing::place_launch(arguments)? {
+                    crate::projects::placing::Placed::Answer(answer) => return Ok(answer),
+                    crate::projects::placing::Placed::Launch { args, extra } => (args, extra),
+                };
+                let mut result = self.call_local(name, arguments)?;
+                if result["checked"] == true
+                    && let (Some(result), Some(extra)) = (result.as_object_mut(), extra.as_object())
+                {
+                    result.extend(extra.clone());
+                }
+                return Ok(result);
+            }
             match crate::people::machines::route::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
