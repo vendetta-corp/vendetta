@@ -461,9 +461,11 @@ impl Dialog {
                 self.projects.iter().find(|listed| {
                     !listed.record.chats
                         && !listed.places.is_empty()
-                        && listed.record.checkouts.iter().any(|checkout| {
-                            checkout.own_host() && inside(folder, &checkout.path)
-                        })
+                        && listed
+                            .record
+                            .checkouts
+                            .iter()
+                            .any(|checkout| checkout.own_host() && inside(folder, &checkout.path))
                 })
             })
     }
