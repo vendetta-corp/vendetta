@@ -243,7 +243,8 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     if let Some(root) = &shared.web
         && let Some(head) = crate::app_web::page_request(&stream)?
     {
-        return crate::app_web::serve(stream, root, head);
+        let policy = crate::app_web::page_policy(&shared.hub.lock().workers);
+        return crate::app_web::serve(stream, root, head, &policy);
     }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))

@@ -20,6 +20,44 @@ async function advanceUntil(page: Page, done: () => Promise<boolean>, what: stri
 
 test.setTimeout(90_000);
 
+/** Pairs the page with the coordinator, which names worker desk on the mock's own origin, another than
+ * the page's, and serves the page with the app plugin's policy naming `workers` (vite.config.ts). */
+async function pairWithFleet(page: Page, workers: string[]) {
+  await page.clock.install();
+  await fetch(`${MOCK}/reset`);
+  await page.goto(`/?policy=${encodeURIComponent(workers.join(","))}`);
+  await fleet("on", `url=${encodeURIComponent(`${MOCK.replace(/^http/, "ws")}/v1?worker=desk`)}`);
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await online(page);
+}
+
+test("the page's policy lets it fall back to a worker on another origin, and only to one it names", async ({ page }) => {
+  const worker = MOCK.replace(/^http/, "ws");
+  const refused: string[] = [];
+  page.on("console", (message) => { if (/Content Security Policy/.test(message.text())) refused.push(message.text()); });
+  await pairWithFleet(page, [worker, MOCK]);
+  await fleet("down");
+  const direct = page.getByRole("status").filter({ hasText: "Direct to desk" });
+  await advanceUntil(page, async () => (await direct.count()) > 0, "the worker on another origin to serve");
+  await online(page);
+  expect(await fleet()).toEqual({ coordinator: 0, worker: 1 });
+  await expect(row(page, "Release notes").first()).toBeVisible();
+  expect(refused).toEqual([]);
+  await fleet("up");
+});
+
+test("a policy without the worker's origin refuses the fallback", async ({ page }) => {
+  const refused: string[] = [];
+  page.on("console", (message) => { if (/Content Security Policy/.test(message.text())) refused.push(message.text()); });
+  await pairWithFleet(page, []);
+  await fleet("down");
+  await advanceUntil(page, async () => refused.some((text) => text.includes("connect-src")), "the browser to refuse the worker", 30);
+  expect((await fleet()).worker).toBe(0);
+  await expect(page.getByRole("status").filter({ hasText: "Direct to" })).toHaveCount(0);
+  await fleet("up");
+});
+
 test("a silent coordinator hands over to its worker, shown as Direct to desk, and the app moves back once it answers", async ({ page }) => {
   await page.clock.install();
   await fetch(`${MOCK}/reset`);
