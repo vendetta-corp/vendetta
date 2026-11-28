@@ -1132,18 +1132,39 @@ fn origin_url(machine: &Machine) -> Option<String> {
         config
             .push_str(&std::fs::read_to_string(entry.path().join("gitconfig")).unwrap_or_default());
     }
-    if config.is_empty() {
-        return None;
-    }
     let mut get = git(&machine.repo);
     get.args(["config", "--get", "remote.origin.url"]);
     let output = get.output().ok()?;
     let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (!url.is_empty()
-        && proxied_prefixes(&config)
-            .iter()
-            .any(|prefix| url.starts_with(prefix)))
-    .then_some(url)
+    if url.is_empty() {
+        return None;
+    }
+    if proxied_prefixes(&config)
+        .iter()
+        .any(|prefix| url.starts_with(prefix))
+    {
+        return Some(url);
+    }
+    // The target's gitconfig may not be written yet: the hosts the admin's
+    // git proxy serves say the same.
+    let host = crate::projects::identity::normalize(&url)?
+        .split_once('/')
+        .map(|(host, _)| host.to_owned())?;
+    let served = vendetta_protocol::socket_path()
+        .and_then(|socket| {
+            vendetta_protocol::Client::connect(&socket, "machines")?
+                .call("git_login", serde_json::json!({}))
+        })
+        .ok()?;
+    served["source"]["hosts"]
+        .as_array()?
+        .iter()
+        .any(|served| {
+            served
+                .as_str()
+                .is_some_and(|served| served.eq_ignore_ascii_case(&host))
+        })
+        .then_some(url)
 }
 
 /// After a machine starts: waits briefly for the worker's link to it, which

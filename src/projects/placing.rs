@@ -40,18 +40,14 @@ pub(crate) enum Decision {
     CreateContainer { url: String, name: String },
 }
 
-/// The machines a project could run on: each configured machine's name, and
-/// whether it is a person's (whose resolver may give it no git).
+/// The machines a project could run on: those configured now, as the
+/// records' sweep reads them, whether or not linked yet.
 fn machines() -> Vec<String> {
-    crate::people::machines::link::links()
-        .map(|links| {
-            links
-                .all()
-                .iter()
-                .map(|link| link.machine.name.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::people::machines::settings(
+        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+    )
+    .map(|settings| settings.projects.keys().cloned().collect())
+    .unwrap_or_default()
 }
 
 /// The place a project's own container would be: its name, folded as a
