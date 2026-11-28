@@ -347,6 +347,22 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
     };
     match decision {
         Decision::Run { place, label, path } => {
+            // Of several checkouts here, one that has the folder asked for.
+            let path = match &sub {
+                Some(sub) if place == HOST => {
+                    let mut here: Vec<_> = record
+                        .checkouts
+                        .iter()
+                        .filter(|c| c.place == HOST && c.state == CheckoutState::Present)
+                        .collect();
+                    here.sort_by_key(|c| std::cmp::Reverse(c.seen_ms));
+                    here.into_iter()
+                        .map(|c| c.path.clone())
+                        .find(|path| Path::new(path).join(sub).is_dir())
+                        .unwrap_or(path)
+                }
+                _ => path,
+            };
             let cwd = match &sub {
                 Some(sub) => Path::new(&path).join(sub).display().to_string(),
                 None => path.clone(),
