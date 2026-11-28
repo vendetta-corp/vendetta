@@ -45,7 +45,7 @@ not edited by hand here. New pages are written in this repo.
 | using/chooser, using/overview, using/apps, using/marketplace, using/messaging, using/hud, using/hud-sections, using/scheduling, using/webhooks, using/tasks, using/changes, using/master, using/agents, using/notifications | synced (chooser.md, overview.md, apps.md, marketplace.md, messaging.md, hud.md, hud-sections.md, scheduling.md, webhooks.md, tasks.md, changes.md, master.md, agents.md, notifications.md) |
 | using/voice | synced voice.md |
 | using/voice-mode, using/marks, using/progress, using/simple-advanced, using/search-keyboard | new |
-| running/people, running/machines, running/project-file, running/configuration, running/terminals, running/hosts, running/plugins | synced (instances.md, machines.md, project-file.md, configuration.md, terminals.md, hosts.md, plugins.md) |
+| running/people, running/machines, running/coordinator, running/project-file, running/configuration, running/terminals, running/hosts, running/plugins | synced (instances.md, machines.md, coordinator.md, project-file.md, configuration.md, terminals.md, hosts.md, plugins.md) |
 | running/requirements, running/publish, running/iphone-app, running/commands, running/upgrade, running/backup, running/run-at-login, running/security, running/troubleshooting | new |
 | building/protocol, building/app-protocol | synced (protocol.md, app-protocol.md) |
 | building/architecture, building/write-a-plugin, building/plugin-ui, building/write-a-client, building/agent-skills, building/contribute, building/design-rules | new |
