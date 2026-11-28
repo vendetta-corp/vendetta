@@ -28,12 +28,12 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 # The fixture agent: what it is sent goes to a file; a command the test
 # leaves runs as its child, as an agent's tool would.
 AGENT = r'''
 import ctypes, json, os, pathlib, select, subprocess, sys
-from fixtures import git_env  # noqa: E402
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
 command, received = map(pathlib.Path, sys.argv[1:])
 print("diff fixture agent ready", flush=True)
