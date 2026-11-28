@@ -560,10 +560,28 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
 fn detached(path: &Path, arguments: &[&str]) {
     let spawned = (|| -> Result<()> {
         let vendetta = crate::update::layout::Layout::new()?.bin.join("vendetta");
-        let log = vendetta_protocol::open_state_file(&directory(), "update.log", true)?;
+        let log = {
+            use std::os::unix::fs::OpenOptionsExt;
+            vendetta_protocol::private_state_directory(&directory())?;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(directory().join("update.log"))?
+        };
         let mut command = if systemd_user() {
             let mut command = std::process::Command::new("systemd-run");
-            command.args(["--user", "--quiet", "--collect"]);
+            // The worker it restarts stays when the update ends.
+            command.args([
+                "--user",
+                "--quiet",
+                "--collect",
+                "--property=KillMode=process",
+            ]);
+            let path = directory().join("update.log");
+            for stream in ["StandardOutput", "StandardError"] {
+                command.arg(format!("--property={stream}=append:{}", path.display()));
+            }
             for (key, value) in std::env::vars_os() {
                 use std::os::unix::ffi::OsStrExt;
                 if key != "TMUX" && key != "TMUX_PANE" && !value.as_bytes().contains(&b'\n') {

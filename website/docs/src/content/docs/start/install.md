@@ -133,7 +133,9 @@ Gemini hooks use the new binary on their next event. Codex's hooks run its harne
 ### Releases
 
 One computer that ran `install.sh` can update the others from its install,
-without a checkout there:
+without a checkout there. With a [coordinator](/running/coordinator/#update-every-computer),
+`vendetta release publish` uploads it and the coordinator updates every worker together;
+without one:
 
 ```sh
 vendetta release publish --to ~/releases   # packs this install, signed: ~/releases/REVISION-PLATFORM
@@ -144,7 +146,7 @@ On each other computer, trust that key once in `config.toml`, then install
 the release:
 
 ```toml
-[coordinator]
+[updates]
 release_keys = ["KEY"]   # releases this computer installs, beside its own
 ```
 
