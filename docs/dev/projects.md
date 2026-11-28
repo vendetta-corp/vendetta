@@ -12,7 +12,7 @@ what joins agents, checkouts, and the project file to a record.
 - `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),
   `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
   `list_history` call), the sweep of gone checkouts, and the `Projects` store:
-  `Local`, or `Coordinated` once joined (`docs/dev/coordinator.md`), where `projects.json`
+  `Local`, or `Coordinated` once joined (`docs/dev/coordinator-state.md`), where `projects.json`
   is the cache `sync` keeps from the coordinator's, the other workers' checkouts carrying
   `worker`, and `project_set` and `runs_declared` (which one worker runs a project's file)
   differ. `reconcile.rs`'s `hand_over` moves bindings: the file's worker sends each

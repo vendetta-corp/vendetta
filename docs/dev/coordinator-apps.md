@@ -3,7 +3,8 @@
 The coordinator's own app and ntfy plugins, relayed through a linked worker, the
 devices and pushes they share with the workers, and how apps fall back to a worker
 when the coordinator is down. The coordinator itself, its link, routing, leases,
-teams, the Master, and updates: `coordinator.md`, read first. The contract is
+and the Master: `coordinator.md`, read first; teams: `coordinator-state.md`; updates:
+`coordinator-updates.md`. The contract is
 docs/protocol.md, "Coordinator", and docs/app-protocol.md, "Workers"; the apps'
 side is `apps.md`.
 

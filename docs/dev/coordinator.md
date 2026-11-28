@@ -4,10 +4,10 @@ Rules for the coordinator (Forgejo #39) and a worker's side of it:
 `crates/protocol/src/rpc/coordinator.rs` (the wire types), `worker_key` in
 `crates/protocol/src/keys.rs`, and `src/control/methods/coordinator.rs` (what a worker
 answers). The contract is docs/protocol.md, "Coordinator". Read with `worker.md`,
-`agents.md`, `projects.md`, and, for machines and people, `people.md`. Two more files
-hold the rest: `coordinator-apps.md` (the coordinator's own app and ntfy, their relay
-through a worker, devices, pushes, and the apps' fallback) and `coordinator-updates.md`
-(releases, updates, and rollouts).
+`agents.md`, `projects.md`, and, for machines and people, `people.md`. Three more files
+hold the rest: `coordinator-state.md` (projects, schedules, teams, mutes),
+`coordinator-apps.md` (its app and ntfy, their relay, devices, pushes, the apps'
+fallback), and `coordinator-updates.md` (releases, updates, rollouts).
 
 ## Behavior to preserve
 
@@ -24,29 +24,16 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key from join; the coordinator keeps public keys and token digests only.
 - When the coordinator is down, agents keep running on their workers, and changes that
-  need it (teams, mutes, project settings) are refused `coordinator_unreachable`. Apps,
-  the relay, and pushes: `coordinator-apps.md`.
+  need it (teams, mutes, project settings, schedules) are refused
+  `coordinator_unreachable` (`coordinator-state.md`). Apps, the relay, and pushes:
+  `coordinator-apps.md`.
 - The Master runs on one chosen worker; the coordinator only routes to it. Which one is
   decided only in `src/coordinator/master.rs`; a joined worker keeps the word, so it
   starts none of its own while the coordinator is down, and a Master left by a move is
   never stopped for the owner.
 - A job that must run once (chat polling, forges, Personal Hub, a synced credential's
   refresh) runs only under its lease; every write a lease guards carries its epoch.
-- Projects (owner, 2026-11-28): the coordinator holds records, trust, and bindings; a
-  worker's `projects.json` caches them, and what it finds while the coordinator is down
-  merges on relink. Only a first sync's trust counts. One worker runs a project file
-  (the Master's if it has a checkout, else the first by name), and bindings move with
-  the project, so a declared agent never starts twice (`docs/dev/projects.md`).
-- A joined worker's schedule runs on its one target only: a project place's worker
-  (`places.rs`), a plugin's lease holder, the
-  worker with the project file, a folder schedule's maker, else (a project schedule
-  with no place) the Master's. A claim is told at the target's epoch before the run; a
-  stale one never runs. Coordinator down: runs from the cache, claims told on relink,
-  changes refused `coordinator_unreachable`.
 - People and shares stay on the admin's worker.
-- Teams and mutes are the coordinator's while a worker is joined: one copy, keys wrapped
-  as their worker's, changes refused while it is down, reads from the worker's copy. A
-  worker's own housekeeping (renames, ended processes) touches only its own keys.
 - Synced credentials (later) are sealed per worker; the coordinator never holds a
   plaintext credential or a key that opens one.
 
@@ -119,31 +106,9 @@ more at once than the sockets hold.
 - `src/coordinator/route.rs`: the coordinator's sessions, `fleet_list` (the others'
   listings, wrapped), `fleet_call` (one worker's agent, its handle that worker's own
   again: `people::remote::inner_handle`), `fleet_create`, and events passed on.
-- `src/coordinator/shared.rs`: teams and mutes (`teams.json`, `mutes.json`, each with
-  its version), `shared_set` against a base version and `shared_merge`; `serve.rs` sends
-  each store whole to a link whenever its version differs from what that link heard.
-- `src/worker/shared.rs`: a joined worker's teams and mutes: the coordinator's copy kept
-  in its own files, keys wrapped on the way up and its own unwrapped on the way down,
-  `teams::update` and `mutes::update` made on the copy and sent with its version (made
-  again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
-  first link's merge (`coordinator/shared-merged`).
-- `src/coordinator/places.rs`: the one reading of a place across workers (`host` and
-  `MACHINE` a worker's own, `WORKER[/MACHINE]` another's; a worker's name wins over a
-  machine's), for projects, `create_agent`, bindings, and schedules.
-- `src/coordinator/schedules.rs`: `schedules.json`, every schedule with its target
-  (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
-  each against the record it was made from), fenced `claim` (run fields only), and
-  `retarget` each pass of `serve.rs`'s main loop; links get `schedules` on each version.
-- `crates/scheduler` with a coordinator: `state.json` caches it; changes go through
-  `store` (`Agents::commit`), runs `fires_here` only and claim through `Agents::claim`;
-  `cache` (an `unsynced` claim keeps its run fields; first time, records this worker's
-  own), `sync_claims` on relink, `left` on leave. `src/scheduling.rs` gives it the link, from a scheduler or CLI through
-  `schedule_sync`; `run_schedule` of another worker's goes `fleet_schedule`.
 - `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.
-- `src/coordinator/projects.rs`: the records, trust, and declared agents' bindings by
-  project id (`projects_*`), answered as each caller names places.
 - `src/worker/fleet.rs`: a worker's fleet route: merged listings with this connection's
   handles, calls forwarded through the coordinator, and the link it holds.
 - `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
@@ -156,10 +121,6 @@ more at once than the sockets hold.
 - `src/worker/identity.rs`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
   `seal.key` (X25519), 0600, made on first use: the one identity that join registers
   and releases are signed with.
-## Follow-ups
-
-- Schedules: run history stays on each worker; every change (a claim too) sends each
-  link the whole list, where deltas would do.
 
 ## Validation
 
@@ -172,13 +133,3 @@ servers and the fixture Master: only the master worker starts one, start_master 
 other reaches it, the other's command feed reaches it as `master_feed` (refused from any
 caller but the coordinator's link), the coordinator down leaves the other with none, and
 `master_worker` moves it.
-`python3 tests/coordinator_schedules.py`: two owned workers with schedulers and a stand-in
-`omp`: a placed schedule fires once on its worker, the coordinator bounced too; a
-non-target's claim is refused; a project schedule with no place runs on the Master's
-worker, one by folder or for an exact conversation where it was made.
-`python3 tests/coordinator_teams.py`: an owned coordinator and two owned workers with fixture
-agents: the first link's merge, a manager on A starting a member on B, its turn reaching the
-manager as a team update, a mute on B showing on A, and changes refused while the
-coordinator is down.
-`python3 tests/coordinator_projects.py`: one record's checkouts on two workers, a launch and
-a declared agent's placement on the other, and the coordinator down.
