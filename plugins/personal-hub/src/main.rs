@@ -140,7 +140,7 @@ struct Plugin {
 }
 
 impl Plugin {
-    fn answer(&self, call: &ServiceCall) -> Result<Value> {
+    fn answer(&self, control: &Client, call: &ServiceCall) -> Result<Value> {
         let args = &call.args;
         let operation = |name| self.adapter.call(name, args);
         if !matches!(
@@ -201,7 +201,7 @@ impl Plugin {
                 let mut state = self.state.lock().unwrap();
                 hub::mark(&mut state, schedule, status)?;
                 hub::save(&self.path, &state)?;
-                let acknowledged = hub::acknowledge(&mut state, &self.adapter);
+                let acknowledged = hub::acknowledge(&mut state, &self.adapter, &|| fence(control));
                 hub::save(&self.path, &state)?;
                 acknowledged?;
                 Ok(json!({}))
@@ -318,7 +318,7 @@ impl Plugin {
         let records = own_records(control)?;
         hub::settle(&mut state, &records);
         hub::save(&self.path, &state)?;
-        if let Err(error) = hub::acknowledge(&mut state, &self.adapter) {
+        if let Err(error) = hub::acknowledge(&mut state, &self.adapter, &|| fence(control)) {
             eprintln!("vendetta-personal-hub: reminder acknowledgement: {error:#}");
         }
         let changes = hub::reconcile(&mut state, &records, wanted, &binding);
@@ -347,6 +347,12 @@ impl Plugin {
         }
         hub::save(&self.path, &state)
     }
+}
+
+/// Whether this worker still holds the plugin's lease, at its epoch, as
+/// the coordinator says (`lease_fence`); a worker alone always does.
+fn fence(control: &Client) -> Result<()> {
+    control.call("lease_fence", json!({})).map(drop)
 }
 
 /// The plugin's schedules as the scheduler records them.
@@ -462,7 +468,7 @@ fn answer(service: &Client, plugin: &Plugin, call: u64) {
     let Ok(taken) = taken else {
         return;
     };
-    let reply = match plugin.answer(&taken) {
+    let reply = match plugin.answer(service, &taken) {
         Ok(result) => json!({"call": call, "result": result}),
         Err(error) => json!({"call": call, "error": format!("{error:#}")}),
     };

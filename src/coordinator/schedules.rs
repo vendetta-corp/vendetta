@@ -1,0 +1,306 @@
+//! Schedules on the coordinator (docs/coordinator.md, "Schedules"): every
+//! enrolled worker's, kept in `schedules.json`, each with the one worker
+//! that fires it. Workers change them here first (`schedules_commit`, each
+//! change checked against the record as the worker last saw it) and cache
+//! them from the `schedules` line. A target tells each claim and outcome
+//! (`schedules_claim`) at its epoch, which rises whenever the target moves,
+//! so a worker that is no longer the target is refused `lease_stale`.
+//!
+//! The target: a place's worker; a plugin's schedule, its plugin's lease
+//! holder, else the worker whose plugin last kept it; a project file's, the
+//! worker that has the file; any other, the Master's worker.
+
+use super::write_private;
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::Mutex,
+};
+use vendetta_protocol::rpc::coordinator::LEASE_STALE;
+use vendetta_scheduler::{Committed, Record, Target};
+
+/// A change worker asked for was made from a record that has changed since.
+pub const SCHEDULE_CONFLICT: &str = "schedule_conflict";
+/// Schedules the coordinator keeps for all its workers at once.
+const MAX_ENTRIES: usize = 8192;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    record: Record,
+    /// The worker that made it, or whose plugin or file keeps it.
+    origin: String,
+    /// A plugin's schedule: its plugin's lease job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    version: u64,
+    /// The last target epoch of each schedule id, kept past its removal.
+    #[serde(default)]
+    epochs: BTreeMap<String, u64>,
+    #[serde(default)]
+    entries: Vec<Entry>,
+}
+
+/// What a schedule's target is found from.
+#[derive(Default)]
+pub struct Fleet {
+    /// Each enrolled worker's id, by name.
+    pub names: HashMap<String, String>,
+    /// The Master's worker.
+    pub master: Option<String>,
+    /// Each held lease's holder, by job.
+    pub holders: HashMap<String, String>,
+}
+
+/// One change as a worker sends it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    id: String,
+    before: Option<Record>,
+    after: Option<Record>,
+    #[serde(default)]
+    job: Option<String>,
+}
+
+pub struct Schedules {
+    path: PathBuf,
+    file: Mutex<File>,
+}
+
+/// `record` without what the coordinator alone sets.
+fn bare(record: &Record) -> Record {
+    Record {
+        target: None,
+        ..record.clone()
+    }
+}
+
+impl Schedules {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        let file = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .with_context(|| format!("Read {}", path.display()))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::default(),
+            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
+        };
+        Ok(Self {
+            path,
+            file: Mutex::new(file),
+        })
+    }
+
+    fn save(&self, file: &mut File) -> Result<()> {
+        file.version += 1;
+        write_private(&self.path, &serde_json::to_vec(&*file)?)
+    }
+
+    /// Rises with every change.
+    pub fn version(&self) -> u64 {
+        self.file.lock().unwrap().version
+    }
+
+    /// Every schedule, at the version they were read at.
+    pub fn records(&self) -> (u64, Vec<Record>) {
+        let file = self.file.lock().unwrap();
+        (
+            file.version,
+            file.entries.iter().map(|e| e.record.clone()).collect(),
+        )
+    }
+
+    /// Worker `caller`'s changes, all or none: each from the record as it is
+    /// here, its target found anew.
+    pub fn commit(
+        &self,
+        caller: &str,
+        params: serde_json::Value,
+        fleet: &Fleet,
+    ) -> Result<Committed> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Commit {
+            changes: Vec<Change>,
+        }
+        let Commit { changes } = serde_json::from_value(params).context("schedules_commit")?;
+        let mut file = self.file.lock().unwrap();
+        let mut entries = file.entries.clone();
+        let mut kept = Vec::new();
+        for change in changes {
+            let at = entries
+                .iter()
+                .position(|e| e.record.schedule.id == change.id);
+            ensure!(
+                at.map(|at| bare(&entries[at].record)) == change.before.as_ref().map(bare),
+                "{SCHEDULE_CONFLICT}: schedule {} changed meanwhile; look again and retry",
+                change.id
+            );
+            let Some(after) = change.after else {
+                if let Some(at) = at {
+                    entries.remove(at);
+                }
+                continue;
+            };
+            ensure!(
+                after.schedule.id == change.id,
+                "A change names its own schedule"
+            );
+            vendetta_scheduler::validate(&after.schedule)?;
+            if let Some(place) = &after.schedule.place {
+                let worker = place.split('/').next().unwrap_or_default();
+                ensure!(
+                    fleet.names.contains_key(worker),
+                    "place_unknown: no worker {worker} is enrolled"
+                );
+            }
+            let plugin = after.schedule.plugin.is_some();
+            let entry = match at {
+                Some(at) => {
+                    let entry = &mut entries[at];
+                    // A plugin's schedule follows the worker whose plugin keeps it.
+                    if plugin {
+                        entry.origin = caller.to_owned();
+                        entry.job = change.job;
+                    }
+                    entry.record = Record {
+                        target: entry.record.target.clone(),
+                        ..after
+                    };
+                    entry
+                }
+                None => {
+                    ensure!(entries.len() < MAX_ENTRIES, "Schedule limit reached");
+                    entries.push(Entry {
+                        record: Record {
+                            target: None,
+                            ..after
+                        },
+                        origin: caller.to_owned(),
+                        job: change.job.filter(|_| plugin),
+                    });
+                    entries.last_mut().expect("pushed")
+                }
+            };
+            kept.push(entry.record.schedule.id.clone());
+        }
+        file.entries = entries;
+        retarget(&mut file, fleet);
+        self.save(&mut file)?;
+        Ok(Committed {
+            version: file.version,
+            records: file
+                .entries
+                .iter()
+                .filter(|entry| kept.contains(&entry.record.schedule.id))
+                .map(|entry| entry.record.clone())
+                .collect(),
+        })
+    }
+
+    /// Worker `caller` claimed `record`'s run, or tells its outcome: kept
+    /// only while it is the target at that epoch. The version after it.
+    pub fn claim(&self, caller: &str, params: serde_json::Value) -> Result<u64> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Claim {
+            record: Record,
+        }
+        let Claim { record } = serde_json::from_value(params).context("schedules_claim")?;
+        let mut file = self.file.lock().unwrap();
+        let id = &record.schedule.id;
+        let Some(entry) = file
+            .entries
+            .iter_mut()
+            .find(|e| e.record.schedule.id == *id)
+        else {
+            bail!("{LEASE_STALE}: schedule {id} is no longer kept");
+        };
+        let claimed = record
+            .target
+            .as_ref()
+            .map(|target| (target.worker.as_str(), target.epoch));
+        match &entry.record.target {
+            Some(target) if claimed == Some((caller, target.epoch)) && target.worker == caller => {}
+            Some(target) => bail!(
+                "{LEASE_STALE}: schedule {id} runs at epoch {} on {}",
+                target.epoch,
+                if target.worker == caller {
+                    "this worker"
+                } else {
+                    "another worker"
+                }
+            ),
+            None => bail!("{LEASE_STALE}: schedule {id} runs on no worker now"),
+        }
+        vendetta_scheduler::ran_as(&mut entry.record, &record);
+        self.save(&mut file)?;
+        Ok(file.version)
+    }
+
+    /// Finds each schedule's target again: the Master or a lease moved, or
+    /// a worker left. Whether any moved.
+    pub fn retarget(&self, fleet: &Fleet) -> Result<bool> {
+        let mut file = self.file.lock().unwrap();
+        if !retarget(&mut file, fleet) {
+            return Ok(false);
+        }
+        self.save(&mut file)?;
+        Ok(true)
+    }
+}
+
+/// The worker `entry` runs on now.
+fn target_of(entry: &Entry, fleet: &Fleet) -> Option<String> {
+    let schedule = &entry.record.schedule;
+    let known = |id: &str| fleet.names.values().any(|known| known == id);
+    if schedule.plugin.is_some() {
+        return entry
+            .job
+            .as_ref()
+            .and_then(|job| fleet.holders.get(job))
+            .cloned()
+            .or_else(|| known(&entry.origin).then(|| entry.origin.clone()));
+    }
+    if schedule.source.is_some() {
+        return known(&entry.origin).then(|| entry.origin.clone());
+    }
+    match &schedule.place {
+        Some(place) => fleet
+            .names
+            .get(place.split('/').next().unwrap_or_default())
+            .cloned(),
+        None => fleet.master.clone(),
+    }
+}
+
+/// Moves each schedule whose target changed, at a higher epoch. Whether any moved.
+fn retarget(file: &mut File, fleet: &Fleet) -> bool {
+    let mut moved = false;
+    let File {
+        epochs, entries, ..
+    } = file;
+    for entry in entries.iter_mut() {
+        let now = target_of(entry, fleet);
+        if entry.record.target.as_ref().map(|t| &t.worker) == now.as_ref() {
+            continue;
+        }
+        moved = true;
+        entry.record.target = now.map(|worker| {
+            let epoch = epochs.entry(entry.record.schedule.id.clone()).or_default();
+            *epoch += 1;
+            Target {
+                worker,
+                epoch: *epoch,
+            }
+        });
+    }
+    moved
+}

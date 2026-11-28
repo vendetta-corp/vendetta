@@ -51,6 +51,29 @@ pub struct Coordinator {
     pub supervision: vendetta_plugins::Supervision,
     pub shared: super::shared::Stores,
     pub projects: super::projects::Projects,
+    pub schedules: super::schedules::Schedules,
+}
+
+impl Coordinator {
+    /// What each schedule's target is found from now.
+    pub fn schedule_fleet(&self) -> super::schedules::Fleet {
+        super::schedules::Fleet {
+            names: self
+                .registry
+                .list()
+                .into_iter()
+                .map(|worker| (worker.name, worker.id))
+                .collect(),
+            master: self.master.resolve(&self.registry).map(|master| master.id),
+            holders: self
+                .leases
+                .all()
+                .into_iter()
+                .filter(|grant| !grant.holder.is_empty())
+                .map(|grant| (grant.job, grant.holder))
+                .collect(),
+        }
+    }
 }
 
 /// Control connections subscribed to events.
@@ -125,6 +148,7 @@ pub fn run() -> Result<()> {
         ),
         supervision: vendetta_plugins::Supervision::default(),
         shared: super::shared::Stores::open(&state)?,
+        schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
     });
     {
         let coordinator = coordinator.clone();
@@ -187,6 +211,13 @@ pub fn run() -> Result<()> {
     loop {
         heartbeat.beat();
         coordinator.master.refresh();
+        // The Master or a lease moved, or a worker left: schedules follow.
+        if let Err(error) = coordinator
+            .schedules
+            .retarget(&coordinator.schedule_fleet())
+        {
+            eprintln!("Coordinator: moving schedules: {error:#}");
+        }
         thread::sleep(super::master::every());
     }
 }
@@ -656,6 +687,18 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         }
         return Ok(answer);
     }
+    match method {
+        "schedules_commit" => {
+            let fleet = coordinator.schedule_fleet();
+            return Ok(serde_json::to_value(
+                coordinator.schedules.commit(id, params, &fleet)?,
+            )?);
+        }
+        "schedules_claim" => {
+            return Ok(json!({"version": coordinator.schedules.claim(id, params)?}));
+        }
+        _ => {}
+    }
     let before = coordinator.leases.version();
     let result = super::leases::serve(coordinator, id, method, params);
     if coordinator.leases.version() != before {
@@ -713,6 +756,7 @@ fn session_loop(
     let mut told = 0;
     // The shared stores' versions this link last heard: none yet.
     let mut shared_told: [Option<u64>; 2] = [None, None];
+    let mut schedules_told = 0;
     coordinator.router.add(id, name, link.clone());
     // Every other worker rereads: this one's agents joined the fleet.
     for event in [Event::Agents, Event::History, Event::Machines] {
@@ -732,6 +776,12 @@ fn session_loop(
                 link.send(&Line::Other(Own::Leases {
                     grants: coordinator.leases.all(),
                 }))?;
+            }
+            // Every schedule, whenever they change: the worker's cache.
+            if coordinator.schedules.version() != schedules_told {
+                let (version, records) = coordinator.schedules.records();
+                schedules_told = version;
+                link.send(&Line::Other(Own::Schedules { version, records }))?;
             }
             for own in coordinator.rollouts.take(id) {
                 link.send(&Line::Other(own))?;

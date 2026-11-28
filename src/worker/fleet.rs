@@ -93,6 +93,8 @@ pub type Handles = crate::people::remote::Handles<Target>;
 
 const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
+/// A schedule change or claim: the coordinator answers from its own state.
+const SCHEDULE_TIME: Duration = Duration::from_secs(15);
 
 /// Calls by handle that may name another worker's agent or entry.
 const BY_ID: &[&str] = &[
@@ -513,6 +515,49 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
         &link,
         "fleet_master",
         json!({"method": method, "params": params}),
+        CALL_TIME,
+    )
+}
+
+/// A call on the coordinator's schedules (`schedules_commit`,
+/// `schedules_claim`): refused `coordinator_unreachable` while it is down.
+pub fn schedules(method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}: the coordinator keeps the schedules, and it cannot be reached",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    ask(&link, method, params, SCHEDULE_TIME)
+}
+
+/// The coordinator's word on whether this worker holds `job` at `epoch`;
+/// `None` while it is down.
+pub fn lease_fence(job: &str, epoch: u64) -> Option<Result<()>> {
+    let link = link()?;
+    Some(
+        ask(
+            &link,
+            "lease_fence",
+            json!({"lease": {"job": job, "epoch": epoch}}),
+            SCHEDULE_TIME,
+        )
+        .map(drop),
+    )
+}
+
+/// A call on another worker's schedule there: `run_schedule`, by its target.
+pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}: this schedule runs on another worker, and the coordinator is down",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    ask(
+        &link,
+        "fleet_schedule",
+        json!({"worker": worker, "method": method, "params": params}),
         CALL_TIME,
     )
 }

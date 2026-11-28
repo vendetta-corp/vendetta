@@ -4,10 +4,11 @@
 pub(crate) mod dispatch;
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use vendetta_harness::Capabilities;
-use vendetta_scheduler::Schedule;
+use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, LEASE_STALE};
+use vendetta_scheduler::{Change, Claimed, Committed, Record, Schedule};
 
 /// The scheduler's view of this Vendetta's agents and harnesses.
 pub(crate) struct Worker;
@@ -75,4 +76,67 @@ impl vendetta_scheduler::Agents for Worker {
         crate::plugins::identify_kept_harnesses(&config);
         Ok(config.schedules.keep_finished)
     }
+
+    fn coordinated(&self) -> Option<String> {
+        crate::worker::coordinator::enrolled_id()
+    }
+
+    /// Through the link: the worker's own, or the worker's `schedule_sync`
+    /// for a scheduler or CLI beside it. A plugin's schedule names the job
+    /// of its plugin's lease, which the coordinator runs it under.
+    fn commit(&self, changes: &[Change]) -> Result<Committed> {
+        let config = crate::config::load_current().ok();
+        let changes = changes
+            .iter()
+            .map(|change| {
+                let mut value = serde_json::to_value(change)?;
+                if let Some(job) = change
+                    .after
+                    .as_ref()
+                    .and_then(|record| record.schedule.plugin.as_deref())
+                    .and_then(|plugin| {
+                        config
+                            .as_ref()?
+                            .plugins
+                            .get(plugin)
+                            .and_then(|settings| settings.lease_job(plugin))
+                    })
+                {
+                    value["job"] = json!(job);
+                }
+                Ok(value)
+            })
+            .collect::<Result<Vec<Value>>>()?;
+        let answer = coordinated("schedules_commit", json!({ "changes": changes }))?;
+        Ok(serde_json::from_value(answer)?)
+    }
+
+    fn claim(&self, record: &Record) -> Claimed {
+        match coordinated("schedules_claim", json!({ "record": record })) {
+            Ok(answer) => Claimed::Recorded {
+                version: answer["version"].as_u64().unwrap_or(0),
+            },
+            Err(error) => {
+                let error = format!("{error:#}");
+                if error.contains(LEASE_STALE) {
+                    Claimed::Stale(error)
+                } else {
+                    Claimed::Offline
+                }
+            }
+        }
+    }
+}
+
+/// A call on the coordinator's schedules: on the link in the worker, else
+/// through the worker's `schedule_sync`.
+fn coordinated(method: &str, params: Value) -> Result<Value> {
+    if crate::worker::in_worker() {
+        return crate::worker::fleet::schedules(method, params);
+    }
+    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")
+        .map_err(|error| {
+            anyhow::anyhow!("{COORDINATOR_UNREACHABLE}: the worker is not running: {error:#}")
+        })?;
+    client.call("schedule_sync", json!({"method": method, "params": params}))
 }
