@@ -13,7 +13,7 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicI32, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -203,13 +203,20 @@ pub fn run() -> Result<()> {
                 }
             })?;
     }
-    println!(
-        "Coordinator running: workers link at ws://{address}/v1/worker, control socket {}",
+    stop_on_signals();
+    eprintln!(
+        "Coordinator running (pid {}): workers link at ws://{address}/v1/worker, control socket {}",
+        std::process::id(),
         socket_path.display()
     );
     let heartbeat = vendetta_protocol::Heartbeat::new("Coordinator", Duration::from_secs(60));
     loop {
         heartbeat.beat();
+        if let Some(signal) = stopping() {
+            // Said, so a coordinator that ended is never a mystery in its log.
+            eprintln!("Coordinator: stopping on {signal}");
+            return Ok(());
+        }
         coordinator.master.refresh();
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
@@ -219,6 +226,34 @@ pub fn run() -> Result<()> {
             eprintln!("Coordinator: moving schedules: {error:#}");
         }
         thread::sleep(super::master::every());
+    }
+}
+
+/// The signal that asked the coordinator to stop, if one did.
+static STOP: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn on_stop(signal: i32) {
+    STOP.store(signal, Ordering::Release);
+}
+
+/// SIGTERM, SIGINT, and SIGHUP stop the coordinator, which says which:
+/// a terminal or session that closes ends it with a line, not in silence.
+fn stop_on_signals() {
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::signal(signal, on_stop as *const () as libc::sighandler_t);
+        }
+    }
+}
+
+fn stopping() -> Option<&'static str> {
+    match STOP.load(Ordering::Acquire) {
+        0 => None,
+        libc::SIGTERM => Some("SIGTERM"),
+        libc::SIGINT => Some("SIGINT"),
+        libc::SIGHUP => Some("SIGHUP"),
+        _ => Some("a signal"),
     }
 }
 
