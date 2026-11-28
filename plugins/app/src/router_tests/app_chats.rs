@@ -527,3 +527,20 @@ fn another_workers_chat_never_shows_its_id_as_its_name_and_is_named_once_known()
     assert_eq!(told[0]["topic"]["worker"]["name"], "vm");
     assert!(!told[0].to_string().contains(&format!("\"name\":\"{vm}\"")));
 }
+
+#[test]
+fn a_chat_no_listing_binds_yet_keeps_its_fleet_key() {
+    let (directory, harness, hub, mut router) = app_fixture("idle");
+    let vm = "90f3161ee73892d5";
+    let inner = vendetta_protocol::serialized_key("conversation", &["omp", "session-a"]);
+    harness.lock().agents[0]["conversation_key"] =
+        json!(vendetta_protocol::worker_key(vm, &inner).unwrap());
+    router.tick().unwrap();
+    let key = |hub: &crate::app::Hub| hub.lock().snapshot_json()["topics"][0]["fleet_key"].clone();
+    let bound = key(&hub);
+    assert!(bound.is_string(), "{bound}");
+    drop(router);
+    // Started again, as a coordinator back up: no listing has bound the chat yet.
+    let restarted = crate::app::Hub::open(directory.path().to_path_buf()).unwrap();
+    assert_eq!(key(&restarted), bound);
+}
