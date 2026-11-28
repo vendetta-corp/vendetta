@@ -377,6 +377,13 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::Project { command } = command {
         return project(config, command);
     }
+    if let Command::UpdateAll { wait, run } = command {
+        if run {
+            let client = super::updates::worker().ok();
+            return super::updates::run(config, client.as_ref());
+        }
+        return super::updates::command(config, wait);
+    }
     // Needs no configuration: a pane must not end for want of one.
     if let Command::AttachPane { name, argv } = &command {
         return super::attach::run(name, argv);
@@ -448,15 +455,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             Ok(())
         }
         Command::AttachPane { .. } => unreachable!(),
-        Command::UpdateAll { wait, run } => {
-            if run {
-                let client = super::updates::worker().ok();
-                super::updates::run(client.as_ref())
-            } else {
-                super::updates::command(wait)
-            }
-        }
-        Command::Project { .. } => unreachable!(),
+        Command::UpdateAll { .. } | Command::Project { .. } => unreachable!(),
     }
 }
 

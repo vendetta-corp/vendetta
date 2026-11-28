@@ -124,7 +124,10 @@ pub fn run(name: &str, argv: &[String]) -> Result<()> {
             let line = sentence(name, now.as_deref());
             if said.as_ref() != Some(&line) {
                 let mut out = std::io::stdout();
-                let _ = write!(out, "\x1b[2J\x1b[H{line}\r\nPress q to close this pane.\r\n");
+                let _ = write!(
+                    out,
+                    "\x1b[2J\x1b[H{line}\r\nPress q to close this pane.\r\n"
+                );
                 let _ = out.flush();
                 said = Some(line);
             }
