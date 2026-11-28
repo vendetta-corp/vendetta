@@ -441,7 +441,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                 rowsOf(section)
                   .slice(0, limit)
                   .map((r) => ({ ...r, key: chat.rowKey(r) }))
-                  .map(({ topic, depth, above, managedBy, elsewhere, key }) => [
+                  // One flat list: a row nested in a pair by its caption would be keyed by its index, remounting as it moves.
+                  .flatMap(({ topic, depth, above, managedBy, elsewhere, key }) => [
                     shownRows.get(section.id)?.captions.has(key) && (
                       <p key={`checkout:${key}`} className="checkout-caption" role="heading" aria-level={3}>
                         <GitBranch size={11} aria-hidden /> {shownRows.get(section.id)!.captions.get(key)}
