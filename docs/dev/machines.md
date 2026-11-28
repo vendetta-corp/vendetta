@@ -1,6 +1,6 @@
 # Machines
 
-File notes for container machines (`src/people/machines/`, `crates/provision`, `plugins/provision-*`, `crates/link`). Their rules and tests are in [people.md](people.md) and [people-tests.md](people-tests.md).
+Read with people.md, which points here. File notes for container machines (`src/people/machines/`, `crates/provision`, `plugins/provision-*`, `crates/link`). Their rules and tests are in [people.md](people.md) and [people-tests.md](people-tests.md).
 
 ## Files
 
