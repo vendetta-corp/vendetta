@@ -165,6 +165,8 @@ struct Teams {
     files: Vec<crate::project_file_ui::File>,
     /// Why the last `project_files` did not read back.
     files_error: Option<String>,
+    /// The project records, as `list_projects` lists them.
+    projects: Vec<vendetta_protocol::rpc::projects::ListedProject>,
 }
 
 impl Teams {
