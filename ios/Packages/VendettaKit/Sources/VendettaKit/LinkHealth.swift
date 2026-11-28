@@ -8,6 +8,8 @@ public enum LinkHealth {
     public static let pingWait: TimeInterval = 3
     /// How long a send waits for a fresh connection before it fails as not sent.
     public static let reconnectWait: TimeInterval = 8
+    /// How long a connection may take to be welcomed before it counts as failed.
+    public static let connectTimeout: TimeInterval = 15
 
     /// Whether a send must check the link: nothing came from the server for `checkAfter`.
     public static func needsCheck(lastFrame: Date, now: Date = Date(), after: TimeInterval = checkAfter) -> Bool {

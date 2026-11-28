@@ -1,0 +1,146 @@
+import Foundation
+import XCTest
+
+@testable import VendettaKit
+
+/// Replays fixtures/kit/connect.json through the shared Rust kit's `KitEndpoints`: which endpoint
+/// the app connects to, its paired server or a worker directly, step by step on a scripted clock.
+final class ConnectFixturesTests: XCTestCase {
+    func testEndpointsFollowTheFixture() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../fixtures/kit/connect.json").standardized
+        let fixture = try JSON.parse(String(contentsOf: url, encoding: .utf8))
+        let fallback = Int64(fixture["timers"]["fallback_ms"].number!)
+        let retry = Int64(fixture["timers"]["retry_ms"].number!)
+        let coordinator = fixture["coordinator"].string!
+        let cases = fixture["cases"].array ?? []
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let name = c["name"].string!
+            let workers = Session.workers(c["workers"].isNull ? fixture["workers"] : c["workers"])
+            var endpoints = KitEndpoints(coordinator: coordinator, fallbackMs: fallback, retryMs: retry)
+            endpoints.workers(workers: workers)
+            for (index, step) in (c["steps"].array ?? []).enumerated() {
+                let at = Int64(step["at"].number!)
+                let expect = step["expect"]
+                let what = "\(name), step \(index)"
+                switch step["do"].string! {
+                case "target":
+                    let target = endpoints.target(nowMs: at)
+                    XCTAssertEqual(target.url, expect["url"].string, what)
+                    XCTAssertEqual(target.worker?.name, expect["worker"].string, what)
+                    XCTAssertEqual(target.fresh, expect["fresh"].bool, what)
+                case "answered": endpoints.answered(nowMs: at)
+                case "failed": endpoints.failed(nowMs: at)
+                case "retry": XCTAssertEqual(endpoints.retryDue(nowMs: at), expect.string, what)
+                case "back": endpoints.coordinatorAnswered()
+                case "direct": XCTAssertEqual(endpoints.direct()?.name, expect.string, what)
+                case "reload":
+                    let saved = endpoints.save()
+                    endpoints = KitEndpoints(coordinator: coordinator, fallbackMs: fallback, retryMs: retry)
+                    XCTAssertTrue(endpoints.load(json: saved), what)
+                    XCTAssertFalse(
+                        KitEndpoints(coordinator: "wss://other/v1", fallbackMs: fallback, retryMs: retry).load(json: saved), what)
+                case let other: XCTFail("\(what): unknown step \(other)")
+                }
+            }
+        }
+    }
+}
+
+/// A coordinator and its worker desk: each connection answers its first frame with a snapshot,
+/// the coordinator's naming desk; while `down`, connections to the coordinator fail.
+final class FleetFactory: SocketFactory, @unchecked Sendable {
+    static let coordinator = URL(string: "wss://coordinator.invalid/v1")!
+    static let desk = "wss://desk.invalid/v1"
+    let lock = NSLock()
+    var down = false
+    var connections: [(url: URL, socket: ScriptedSocket)] = []
+
+    func connect(_ url: URL) async throws -> SocketConnection {
+        try lock.withLock {
+            let worker = url.absoluteString == Self.desk
+            if down && !worker { throw SessionError(message: "unavailable") }
+            let workers = worker ? "" : #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(Self.desk)"}]"#
+            let socket = ScriptedSocket(replies: [
+                #"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":[],"messages":[]\#(workers)}"#
+            ])
+            connections.append((url, socket))
+            return socket
+        }
+    }
+
+    func setDown(_ value: Bool) {
+        let open = lock.withLock {
+            down = value
+            return connections.filter { $0.url == Self.coordinator }.map(\.socket)
+        }
+        if value { open.forEach { $0.drop() } }
+    }
+
+    /// Each connection's URL and first frame.
+    var hellos: [(url: String, hello: JSON)] {
+        lock.withLock { connections }.compactMap { connection in
+            connection.socket.sentSoFar.first.flatMap { try? JSON.parse($0) }.map { (connection.url.absoluteString, $0) }
+        }
+    }
+}
+
+actor DirectRecorder {
+    var direct: [String?] = []
+    func record(_ worker: KitWorker?) { if direct.last != .some(worker?.name) { direct.append(worker?.name) } }
+}
+
+final class SessionFallbackTests: XCTestCase {
+    func testAWorkerServesWhileTheCoordinatorIsDownAndTheAppMovesBack() async throws {
+        let factory = FleetFactory()
+        let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 300, retryMs: 1_000)
+        let recorder = DirectRecorder()
+        let session = Session(
+            factory: factory, url: FleetFactory.coordinator, credentials: .token("secret"), pingInterval: 60,
+            resume: { ("e", 3) }, endpoints: endpoints, onEndpoint: { await recorder.record($0) },
+            onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online }
+        XCTAssertTrue(online)
+        XCTAssertTrue(endpoints.hasWorkers())
+
+        factory.setDown(true)
+        let direct = await eventually { await session.state == .online && endpoints.direct()?.name == "desk" }
+        XCTAssertTrue(direct)
+        let toDesk = try XCTUnwrap(factory.hellos.last)
+        XCTAssertEqual(toDesk.url, FleetFactory.desk)
+        // Another endpoint: a fresh snapshot, no cursor into the coordinator's log.
+        XCTAssertEqual(toDesk.hello["epoch"], "")
+        XCTAssertEqual(toDesk.hello["cursor"], "0")
+        XCTAssertEqual(toDesk.hello["token"], "secret")
+
+        factory.setDown(false)
+        let back = await eventually(10) {
+            await session.state == .online && endpoints.direct() == nil
+                && factory.hellos.last?.url == FleetFactory.coordinator.absoluteString
+        }
+        XCTAssertTrue(back)
+        // The trial, then the connection that moves back, both fresh.
+        let last = factory.hellos.suffix(2)
+        XCTAssertEqual(last.map(\.url), [FleetFactory.coordinator.absoluteString, FleetFactory.coordinator.absoluteString])
+        XCTAssertEqual(last.map { $0.hello["epoch"] }, ["", ""])
+        let shown = await recorder.direct
+        XCTAssertEqual(shown, [nil, "desk", nil])
+        await session.stop()
+    }
+
+    func testAPairingWithoutWorkersStaysOnItsServer() async throws {
+        let factory = ScriptedFactory([[#"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":[],"messages":[]}"#]], failures: 0)
+        let endpoints = KitEndpoints(coordinator: "wss://example.invalid/v1", fallbackMs: 0, retryMs: 0)
+        let session = Session(
+            factory: factory, url: URL(string: "wss://example.invalid/v1")!, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 3) }, endpoints: endpoints, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online }
+        XCTAssertTrue(online)
+        XCTAssertFalse(endpoints.hasWorkers())
+        XCTAssertNil(endpoints.direct())
+        await session.stop()
+    }
+}
