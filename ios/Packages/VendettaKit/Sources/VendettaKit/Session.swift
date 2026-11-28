@@ -321,6 +321,10 @@ public actor Session {
                 endpoints.workers(workers: Self.workers(frame["workers"]))
                 if !authenticated { endpoints.answered(nowMs: Self.now()) }
                 await onEndpoint(endpoints.direct())
+            } else if let endpoints, let listed = Self.workersEvent(frame) {
+                // A worker linked or dropped off: as a snapshot's list, applied before the app hears it.
+                endpoints.workers(workers: Self.workers(listed))
+                await onEndpoint(endpoints.direct())
             }
             if !authenticated, type == "snapshot" || type == "welcome" {
                 authenticated = true
@@ -331,6 +335,12 @@ public actor Session {
             await onFrame(frame, text)
         }
         return false
+    }
+
+    /// The newest `workers` event's list in `frame`, alone or in an `events` batch.
+    public static func workersEvent(_ frame: JSON) -> JSON? {
+        let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
+        return events.last(where: { $0["type"] == "workers" })?["workers"]
     }
 
     static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }

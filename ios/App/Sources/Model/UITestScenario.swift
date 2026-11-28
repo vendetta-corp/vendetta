@@ -58,6 +58,8 @@ struct UITestScenario {
 ///   MUX_FLEET_ID_NAMES=1    desk, served directly, names vm's chats' worker by its id alone
 ///   vendetta://mock-fleet/down   it stops answering: its sockets close, new ones fail
 ///   vendetta://mock-fleet/up     it answers again
+///   vendetta://mock-fleet/vm-down  it no longer hears worker vm: a `workers` event says so
+///   vendetta://mock-fleet/vm-up    it hears vm again
 enum MockFleet {
     static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.mock.invalid/v1", "state": "linked"]
 
@@ -83,6 +85,22 @@ enum MockFleet {
 
     /// The coordinator's other worker, which serves only once desk fails.
     static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "url": "wss://vm.mock.invalid/v1", "state": "linked"]
+    /// Whether the coordinator hears vm.
+    nonisolated(unsafe) static var vmLinked = true
+
+    /// Every worker, as the coordinator lists them.
+    static var workers: JSON {
+        var vm = other
+        if case .object(var object) = vm { object["state"] = .string(vmLinked ? "linked" : "unreachable"); vm = .object(object) }
+        return [worker, vm]
+    }
+
+    /// The coordinator hears vm, or no longer does, and says so on its open sockets.
+    static func setVmLinked(_ value: Bool) {
+        vmLinked = value
+        let open = coordinator.compactMap(\.socket)
+        for socket in open { socket.push(["type": "workers", "workers": workers]) }
+    }
 
     /// The worker a chat's agent runs on, through the coordinator: desk's, but for a few on vm.
     static func worker(of topic: JSON) -> JSON {
@@ -99,7 +117,7 @@ enum MockFleet {
         let direct = socket.worker
         switch frame["type"].string {
         case "welcome", "snapshot":
-            if !direct && ProcessInfo.processInfo.environment["MUX_FLEET_UNLISTED"] != "1" { fields["workers"] = [worker, other] }
+            if !direct && ProcessInfo.processInfo.environment["MUX_FLEET_UNLISTED"] != "1" { fields["workers"] = workers }
             if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map { named($0, direct: direct) }) }
         case "topic":
             if let topic = fields["topic"] { fields["topic"] = named(topic, direct: direct) }

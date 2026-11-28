@@ -7,7 +7,8 @@
 # desk on the rest), a chat its own only where its project spans both, and Master always; direct
 # to desk, which names none, only vm's chats do, dimmed and unreachable: one open there says so in
 # its header and in the composer's place, and its menu has no terminal and no stop; back on the
-# coordinator it takes input again. A new chat in Chats there picks among the workers. Short timers
+# coordinator it takes input again. With the coordinator up, a `workers` event that says it no
+# longer hears vm marks vm's chat unreachable the same way, the note saying vm isn't linked. A new chat in Chats there picks among the workers. Short timers
 # (VENDETTA_TEST_FALLBACK_MS, VENDETTA_TEST_RETRY_MS) keep it quick. A light and a dark case.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
@@ -59,6 +60,14 @@ id_names() {
   until_says Master; until_has worker-mark-vm; to "openurl vendetta://mock-fleet/down"
   until_says "Direct to desk"; until_has worker-mark-vm-unreachable; look idnames; to "shot $out/idnames.png"
 }
+# The coordinator answers but no longer hears vm (a `workers` event): vm's chat is out of reach there too.
+vm_off() {
+  until_says Master; to "openurl vendetta://topic/t-running"; until_has chat-actions
+  to "openurl vendetta://mock-fleet/vm-down"
+  until_has unreachable-composer-note; look vmoff-chat; to "shot $out/vmoff-chat.png"
+  to "openurl vendetta://mock-fleet/vm-up"
+  until_has composer; look vmoff-back; to "shot $out/vmoff-back.png"
+}
 timers=(MUX_FLEET=1 VENDETTA_TEST_FALLBACK_MS=3000 VENDETTA_TEST_RETRY_MS=5000)
 drive light fleet "${timers[@]}"
 ISIM_DARK=1 drive dark fleet "${timers[@]}"
@@ -66,6 +75,7 @@ drive chats chats_place MUX_FLEET=1
 drive unreach unreachable "${timers[@]}"
 drive unlisted unlisted MUX_FLEET=1 MUX_FLEET_UNLISTED=1
 drive idnames id_names "${timers[@]}" MUX_FLEET_ID_NAMES=1
+drive vmoff vm_off "${timers[@]}"
 cases_done
 
 for c in light dark; do
@@ -109,6 +119,14 @@ check grep -q "id=topic-master" "$out/unlisted.txt"
 # A worker named by its id reads by the name the coordinator gave it.
 check has idnames worker-mark-vm-unreachable
 check not grep -q "8899aabbccddeeff" "$out/idnames.txt"
+
+# vm dropped off while the coordinator answers: unreachable, saying why, and back once it links.
+check says vmoff-chat "vm isn't linked to the coordinator"
+check has vmoff-chat worker-mark-vm-unreachable
+check has vmoff-chat chat-unreachable
+check not says vmoff-chat "Direct to"
+check has vmoff-back composer
+check not has vmoff-back unreachable-composer-note
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
 exit $failed
