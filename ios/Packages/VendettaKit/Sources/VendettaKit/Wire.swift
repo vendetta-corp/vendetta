@@ -2336,17 +2336,28 @@ public struct WireHarnesses: Codable, Equatable, Sendable {
 	}
 }
 
+/// Whether the coordinator hears a worker, as its registry says.
+public enum WireWorkerState: String, Codable, Equatable, Sendable {
+	case linked
+	/// Its chats take no input until it links again.
+	case unreachable
+}
+
 /// A worker of the coordinator, and where its app endpoint answers.
 public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	public let id: String
 	public let name: String
-	/// Its `wss://…/v1`.
-	public let url: String
+	/// Its `wss://…/v1`; absent for a worker with no app endpoint, which
+	/// apps never fall back to.
+	public let url: String?
+	/// Whether the coordinator hears it now.
+	public let state: WireWorkerState
 
-	public init(id: String, name: String, url: String) {
+	public init(id: String, name: String, url: String?, state: WireWorkerState) {
 		self.id = id
 		self.name = name
 		self.url = url
+		self.state = state
 	}
 }
 

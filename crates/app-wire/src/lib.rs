@@ -2314,8 +2314,22 @@ pub struct Snapshot {
 pub struct WorkerAddress {
     pub id: String,
     pub name: String,
-    /// Its `wss://…/v1`.
-    pub url: String,
+    /// Its `wss://…/v1`; absent for a worker with no app endpoint, which
+    /// apps never fall back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Whether the coordinator hears it now.
+    pub state: WorkerState,
+}
+
+/// Whether the coordinator hears a worker, as its registry says.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerState {
+    Linked,
+    /// Its chats take no input until it links again.
+    Unreachable,
 }
 
 /// The newest messages of each chat a snapshot carries.

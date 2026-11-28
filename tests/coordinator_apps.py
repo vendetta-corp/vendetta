@@ -195,8 +195,9 @@ def main():
         addresses = {worker['name']: worker for worker in fresh.get('workers', [])}
         assert addresses.get('a', {}).get('url') == f'wss://a.example.invalid:{workers["a"]["port"]}/v1', fresh.get('workers')
         assert addresses.get('b', {}).get('id') == workers['b']['id'], fresh.get('workers')
+        assert [addresses.get(name, {}).get('state') for name in ('a', 'b')] == ['linked', 'linked'], fresh.get('workers')
         again.close()
-        print('PASS the snapshot names every worker\'s app endpoint')
+        print('PASS the snapshot names every worker\'s app endpoint and that it is linked')
 
         # A prompt through the coordinator reaches B's agent: B answers that it has no terminal.
         client.send({'type': 'send', 'client_id': 'c1', 'topic': topics['b']['id'], 'text': 'from the phone'})

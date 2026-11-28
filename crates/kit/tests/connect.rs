@@ -42,6 +42,14 @@ fn endpoints_follow_the_fixture() {
                     "{what}"
                 ),
                 "back" => endpoints.coordinator_answered(),
+                "workers" => {
+                    endpoints.workers(serde_json::from_value(step["workers"].clone()).unwrap())
+                }
+                "unreachable" => assert_eq!(
+                    endpoints.worker_unreachable(step["worker"].as_str()),
+                    expect.as_bool().unwrap(),
+                    "{what}"
+                ),
                 "direct" => assert_eq!(
                     endpoints.direct().map(|worker| worker.name).as_deref(),
                     expect.as_str(),

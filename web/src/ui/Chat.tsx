@@ -148,8 +148,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
-  // Another worker's while the app is direct: nothing reaches it until the coordinator is back.
-  const away = useApp((s) => unreachableWorker(info, s.direct));
+  // Another worker's while the app is direct, or one the coordinator does not hear: nothing reaches it until it is back.
+  const away = useApp((s) => unreachableWorker(info, s.endpoints));
+  const direct = useApp((s) => !!s.direct);
   const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);
   const provider = useApp((s) => (topic ? s.history?.find((e) => e.topic === topic)?.provider : undefined));
@@ -757,7 +758,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             </div>
           )}
           {!messages.length && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {!messages.length && !loading && away && <Empty title={`${away.name} can't be reached`}>Its messages show once the coordinator is back.</Empty>}
+          {!messages.length && !loading && away && <Empty title={`${away.name} can't be reached`}>{direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
           {!messages.length && !loading && !info?.start && !away && (
             <Empty title="No messages yet">
               {topic ? "Send a prompt to start." : "Vendetta commands go here."}
@@ -846,7 +847,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {away ? (
           <div className="shared-line" role="status">
             <Server size={14} aria-hidden />
-            <span>{workerUnreachableNote(away.name)}</span>
+            <span>{workerUnreachableNote(away.name, direct)}</span>
           </div>
         ) : shared && blocked ? (
           <SharedInputLine shared={shared} />

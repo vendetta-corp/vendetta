@@ -321,6 +321,8 @@ export class AppStore {
   link: LinkState = { kind: "idle" };
   /** The worker serving directly while the coordinator does not answer; null on the paired server. */
   direct: WorkerAddress | null = null;
+  /** A coordinator pairing's endpoints: which worker serves, and which workers its chats can reach. */
+  endpoints?: Endpoints;
   /** Whether the paired server is a coordinator: it named workers to fall back to. */
   coordinator = false;
   server?: string;
@@ -869,6 +871,7 @@ export class AppStore {
   private connect(url: string, creds: Credentials) {
     // A coordinator's workers, kept from the last run, for when it does not answer.
     const endpoints = new Endpoints(url);
+    this.endpoints = endpoints;
     const saved = readLocal<string | null>("endpoints", null);
     if (saved) endpoints.load(saved);
     this.direct = null;
@@ -886,6 +889,8 @@ export class AppStore {
         this.coordinator = coordinator;
         this.changed();
       },
+      // A worker linked or dropped off: its chats' rows and screens read it.
+      onWorkers: () => this.changed(),
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
       known: () => chat.knownKeys(this.state),

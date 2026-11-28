@@ -188,3 +188,39 @@ test("an open chat and its draft survive a switch to the worker and back, though
   await expect(head).toContainText("Release notes");
   await expect(composer).toHaveText("half a thought");
 });
+
+test("on the coordinator, a worker that drops off reads unreachable on its chats until it links again", async ({ page }) => {
+  await page.clock.install();
+  await fetch(`${MOCK}/reset`);
+  // Checkout copy runs on worker vm.
+  await fetch(`${MOCK}/on-workers`);
+  await page.goto("/");
+  const host = await page.evaluate(() => location.host);
+  await fleet("on", `url=${encodeURIComponent(`ws://${host}/v1?worker=desk`)}`);
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await online(page);
+  const away = row(page, "Checkout copy").first();
+  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+  await away.click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+
+  // vm drops off; the coordinator still answers.
+  await fleet("vm=unreachable");
+  await expect(away.getByRole("img", { name: "On vm, unreachable" })).toBeVisible();
+  await expect(row(page, "Release notes").first().getByText("unreachable")).toHaveCount(0);
+  const note = page.getByRole("status").filter({ hasText: "vm isn't linked to the coordinator" });
+  await expect(note).toBeVisible();
+  await expect(page.locator(".chat__head .chat__state")).toHaveText("Unreachable");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await expect(page.locator(".inspector__actions").getByRole("button", { name: "Stop" })).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Direct to" })).toHaveCount(0);
+  expect(await fleet()).toEqual({ coordinator: 1, worker: 0 });
+  await page.screenshot({ path: `test-results/worker-dropped-${test.info().project.name}.png` });
+
+  // It links again.
+  await fleet("vm=linked");
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+});

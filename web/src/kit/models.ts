@@ -2,7 +2,7 @@
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind, workerUnreachable } from "./rust";
+import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom } from "./sharing";
 
@@ -682,8 +682,8 @@ export function workerNames(topics: readonly Topic[]): string[] {
   return [...new Set(topics.flatMap((topic) => (topic.worker ? [topic.worker.name] : [])))].sort();
 }
 
-/** The worker a chat's agent runs on while it is out of reach: the app is direct to another worker, which the coordinator would relay to. */
-export function unreachableWorker(topic: { worker?: Wire.TopicWorker } | undefined, direct: { id: string } | null): Wire.TopicWorker | undefined {
+/** The worker a chat's agent runs on while it is out of reach: the app is direct to another worker, or the coordinator does not hear it. */
+export function unreachableWorker(topic: { worker?: Wire.TopicWorker } | undefined, endpoints: { workerUnreachable(worker: string | undefined): boolean } | undefined): Wire.TopicWorker | undefined {
   const worker = topic?.worker;
-  return worker && workerUnreachable(worker.id, direct?.id) ? worker : undefined;
+  return worker && endpoints?.workerUnreachable(worker.id) ? worker : undefined;
 }

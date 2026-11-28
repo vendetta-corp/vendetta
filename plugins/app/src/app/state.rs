@@ -212,6 +212,17 @@ impl State {
         )
     }
 
+    /// The coordinator's workers as its registry reads now; devices hear each
+    /// change, as a worker links or drops off, in a `workers` event.
+    pub(crate) fn set_workers(&mut self, workers: Vec<wire::WorkerAddress>) {
+        if self.workers == workers {
+            return;
+        }
+        self.workers = workers;
+        let event = json!({"type": "workers", "workers": self.workers});
+        self.emit(event);
+    }
+
     pub(crate) fn emit(&mut self, event: Value) {
         self.seq += 1;
         let mut event = event;

@@ -15,13 +15,18 @@
 //! Every call takes the time as `now_ms`, so tests drive its timers.
 
 use serde::{Deserialize, Serialize};
+use vendetta_app_wire::WorkerState;
 
-/// A worker of the coordinator, as `welcome` and `snapshot` name it.
+/// A worker of the coordinator, as `welcome`, `snapshot`, and `workers` name it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worker {
     pub id: String,
     pub name: String,
-    pub url: String,
+    /// Its app endpoint; one without is never fallen back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Whether the coordinator hears it.
+    pub state: WorkerState,
 }
 
 /// How long the coordinator may be silent before a worker serves, and how
@@ -101,7 +106,7 @@ impl Endpoints {
         self.workers.iter().find(|worker| worker.id == id)
     }
 
-    /// The workers a `welcome` or `snapshot` named. An empty list keeps the
+    /// The workers a `welcome`, `snapshot`, or `workers` event named. An empty list keeps the
     /// one known: a worker names none, and a coordinator names none only while
     /// its app cannot read them, as just after it restarts, when it may also
     /// not answer at all and a worker must still serve. A pairing that never
@@ -145,7 +150,8 @@ impl Endpoints {
             .cloned();
         let url = worker
             .as_ref()
-            .map_or_else(|| self.coordinator.clone(), |worker| worker.url.clone());
+            .and_then(|worker| worker.url.clone())
+            .unwrap_or_else(|| self.coordinator.clone());
         let to = self.current.clone();
         let fresh = self.connected_to.as_ref().is_some_and(|last| *last != to);
         self.connected_to = Some(to);
@@ -153,18 +159,17 @@ impl Endpoints {
     }
 
     /// The worker to try next: the one that served last, else the first in
-    /// the list's order not yet failed this round.
+    /// the list's order not yet failed this round; only one with an app endpoint.
     fn next_worker(&self) -> Option<String> {
-        let untried = |id: &String| !self.failed.contains(id);
-        self.last_worker
-            .clone()
-            .filter(|id| untried(id) && self.worker(id).is_some())
-            .or_else(|| {
-                self.workers
-                    .iter()
-                    .map(|worker| worker.id.clone())
-                    .find(|id| untried(id))
-            })
+        let open = |id: &String| {
+            !self.failed.contains(id) && self.worker(id).is_some_and(|worker| worker.url.is_some())
+        };
+        self.last_worker.clone().filter(open).or_else(|| {
+            self.workers
+                .iter()
+                .map(|worker| worker.id.clone())
+                .find(open)
+        })
     }
 
     /// The current endpoint welcomed the app.
@@ -237,6 +242,22 @@ impl Endpoints {
         &self.coordinator
     }
 
+    /// Whether a chat on `worker` (its `worker` id) is out of reach
+    /// (docs/app-protocol.md, "Workers"): while the app is direct to one
+    /// worker, any other's, since only the coordinator relays to it; on the
+    /// coordinator, one whose state reads unreachable.
+    pub fn worker_unreachable(&self, worker: Option<&str>) -> bool {
+        let Some(worker) = worker else {
+            return false;
+        };
+        match &self.current {
+            Some(direct) => worker != direct,
+            None => self
+                .worker(worker)
+                .is_some_and(|known| known.state == WorkerState::Unreachable),
+        }
+    }
+
     /// Whether the paired server is a coordinator with workers to fall back to.
     pub fn has_workers(&self) -> bool {
         !self.workers.is_empty()
@@ -269,22 +290,21 @@ impl Endpoints {
     }
 }
 
-/// Whether a chat's agent is out of reach: while the app is direct to one
-/// worker, the coordinator cannot relay to another (docs/app-protocol.md,
-/// "Workers"). `worker` is the chat's `worker` id, `direct` the worker serving.
-#[cfg_attr(feature = "ffi", uniffi::export(name = "worker_unreachable"))]
-#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerUnreachable))]
-pub fn worker_unreachable(worker: Option<String>, direct: Option<String>) -> bool {
-    matches!((worker, direct), (Some(worker), Some(direct)) if worker != direct)
-}
-
-/// The chat's note in the composer's place while its worker is out of reach.
+/// The chat's note in the composer's place while its worker is out of reach:
+/// `direct`, because the app is direct to another worker; else, because the
+/// coordinator does not hear that worker.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "worker_unreachable_note"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerUnreachableNote))]
-pub fn worker_unreachable_note(name: &str) -> String {
-    format!(
-        "{name} can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
-    )
+pub fn worker_unreachable_note(name: &str, direct: bool) -> String {
+    if direct {
+        format!(
+            "{name} can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
+        )
+    } else {
+        format!(
+            "{name} isn't linked to the coordinator. What shows is the last it sent; send again once it's back."
+        )
+    }
 }
 
 #[cfg(test)]
@@ -292,15 +312,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn another_workers_chat_is_out_of_reach_only_while_direct_to_another() {
-        let id = |s: &str| Some(s.to_owned());
-        assert!(worker_unreachable(id("bb"), id("aa")));
-        assert!(!worker_unreachable(id("aa"), id("aa")));
-        assert!(!worker_unreachable(id("bb"), None));
-        assert!(!worker_unreachable(None, id("aa")));
+    fn the_unreachable_note_names_the_worker_and_why() {
         assert_eq!(
-            worker_unreachable_note("box"),
+            worker_unreachable_note("box", true),
             "box can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
+        );
+        assert_eq!(
+            worker_unreachable_note("box", false),
+            "box isn't linked to the coordinator. What shows is the last it sent; send again once it's back."
         );
     }
 
@@ -310,7 +329,8 @@ mod tests {
             .map(|name| Worker {
                 id: format!("{name}{name}"),
                 name: (*name).into(),
-                url: format!("wss://{name}/v1"),
+                url: Some(format!("wss://{name}/v1")),
+                state: WorkerState::Linked,
             })
             .collect()
     }
@@ -370,7 +390,7 @@ mod web {
             self.0.workers(workers);
         }
 
-        /// `{url, worker: {id, name, url} | null, fresh}`.
+        /// `{url, worker: {id, name, url?, state} | null, fresh}`.
         pub fn target(&mut self, now_ms: f64) -> String {
             serde_json::to_string(&self.0.target(now_ms as i64)).unwrap_or_default()
         }
@@ -393,7 +413,7 @@ mod web {
             self.0.coordinator_answered();
         }
 
-        /// The worker serving directly, `{id, name, url}` or `null`, in JSON.
+        /// The worker serving directly, `{id, name, url?, state}` or `null`, in JSON.
         pub fn direct(&self) -> String {
             serde_json::to_string(&self.0.direct()).unwrap_or_default()
         }
@@ -401,6 +421,12 @@ mod web {
         #[wasm_bindgen(js_name = hasWorkers)]
         pub fn has_workers(&self) -> bool {
             self.0.has_workers()
+        }
+
+        /// Whether a chat on `worker` (its `worker` id) is out of reach.
+        #[wasm_bindgen(js_name = workerUnreachable)]
+        pub fn worker_unreachable(&self, worker: Option<String>) -> bool {
+            self.0.worker_unreachable(worker.as_deref())
         }
 
         pub fn save(&self) -> String {
@@ -416,14 +442,17 @@ mod web {
 /// For the iOS kit, through UniFFI: one `KitEndpoints` the app owns.
 #[cfg(feature = "ffi")]
 mod ffi {
-    use super::{Endpoints, Timers, Worker};
+    use super::{Endpoints, Timers, Worker, WorkerState};
     use std::sync::{Arc, Mutex};
 
     #[derive(uniffi::Record)]
     pub struct KitWorker {
         pub id: String,
         pub name: String,
-        pub url: String,
+        /// Its app endpoint; nil for one never fallen back to.
+        pub url: Option<String>,
+        /// Whether the coordinator hears it.
+        pub linked: bool,
     }
 
     impl From<Worker> for KitWorker {
@@ -432,6 +461,7 @@ mod ffi {
                 id: worker.id,
                 name: worker.name,
                 url: worker.url,
+                linked: worker.state == WorkerState::Linked,
             }
         }
     }
@@ -467,7 +497,7 @@ mod ffi {
             ))))
         }
 
-        /// The workers a `welcome` or `snapshot` named.
+        /// The workers a `welcome`, `snapshot`, or `workers` event named.
         pub fn workers(&self, workers: Vec<KitWorker>) {
             let workers = workers
                 .into_iter()
@@ -475,6 +505,11 @@ mod ffi {
                     id: worker.id,
                     name: worker.name,
                     url: worker.url,
+                    state: if worker.linked {
+                        WorkerState::Linked
+                    } else {
+                        WorkerState::Unreachable
+                    },
                 })
                 .collect();
             self.with(|endpoints| endpoints.workers(workers));
@@ -515,6 +550,11 @@ mod ffi {
         /// Whether the paired server is a coordinator with workers to fall back to.
         pub fn has_workers(&self) -> bool {
             self.with(|endpoints| endpoints.has_workers())
+        }
+
+        /// Whether a chat on `worker` (its `worker` id) is out of reach.
+        pub fn worker_unreachable(&self, worker: Option<String>) -> bool {
+            self.with(|endpoints| endpoints.worker_unreachable(worker.as_deref()))
         }
 
         pub fn save(&self) -> String {

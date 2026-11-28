@@ -35,6 +35,8 @@ final class ConnectFixturesTests: XCTestCase {
                 case "retry": XCTAssertEqual(endpoints.retryDue(nowMs: at), expect.string, what)
                 case "back": endpoints.coordinatorAnswered()
                 case "direct": XCTAssertEqual(endpoints.direct()?.name, expect.string, what)
+                case "workers": endpoints.workers(workers: Session.workers(step["workers"]))
+                case "unreachable": XCTAssertEqual(endpoints.workerUnreachable(worker: step["worker"].string), expect.bool, what)
                 case "reload":
                     let saved = endpoints.save()
                     endpoints = KitEndpoints(coordinator: coordinator, fallbackMs: fallback, retryMs: retry)
@@ -61,7 +63,7 @@ final class FleetFactory: SocketFactory, @unchecked Sendable {
         try lock.withLock {
             let worker = url.absoluteString == Self.desk
             if down && !worker { throw SessionError(message: "unavailable") }
-            let workers = worker ? "" : #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(Self.desk)"}]"#
+            let workers = worker ? "" : #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(Self.desk)","state":"linked"}]"#
             let socket = ScriptedSocket(replies: [
                 #"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":[],"messages":[]\#(workers)}"#
             ])
@@ -188,7 +190,7 @@ final class RestartingCoordinator: SocketFactory, @unchecked Sendable {
             guard url.absoluteString != FleetFactory.desk else { return ScriptedSocket(replies: [snapshot + "}"]) }
             coordinator += 1
             let replies: [String] = switch restarts {
-            case 0: [snapshot + #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(FleetFactory.desk)"}]}"#]
+            case 0: [snapshot + #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(FleetFactory.desk)","state":"linked"}]}"#]
             case 1: [snapshot + "}"]
             default: []
             }
