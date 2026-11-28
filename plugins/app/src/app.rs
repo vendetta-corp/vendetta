@@ -54,6 +54,13 @@ const MAX_CHUNK_UNITS: usize = 32_000;
 const PROGRESS_UNITS: usize = 8000;
 const MAX_BUTTONS: usize = 64;
 const MAX_TOPICS: usize = 4096;
+/// How long a router send waits for the app state, well below the router's
+/// 60 s step bound, and when it tries again after giving up.
+#[cfg(not(test))]
+const SEND_WAIT: Duration = Duration::from_secs(20);
+#[cfg(test)]
+const SEND_WAIT: Duration = Duration::from_millis(50);
+const SEND_RETRY: Duration = Duration::from_secs(5);
 #[cfg(not(test))]
 const POLL_WAIT: Duration = Duration::from_millis(400);
 #[cfg(test)]
@@ -307,6 +314,8 @@ struct PageInfo {
 
 pub(crate) struct Hub {
     state: Mutex<State>,
+    /// Where and when `state` was last taken: named when a send gives up waiting.
+    taken: Mutex<Option<(&'static std::panic::Location<'static>, Instant)>>,
     /// Pinned photos and videos; taken after `state` when both are held.
     media: Mutex<crate::media_store::Store>,
     /// Signalled on any new event, direct output, or input.
@@ -328,6 +337,7 @@ impl Hub {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         Ok(Self {
+            taken: Mutex::new(None),
             state: Mutex::new(State {
                 epoch,
                 seq: 0,
@@ -400,10 +410,64 @@ impl Hub {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    #[track_caller]
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
-        self.state
+        let state = self
+            .state
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+            .unwrap_or_else(|poison| poison.into_inner());
+        self.taken_here();
+        state
+    }
+
+    /// The state for a router send, or a refusal once `limit` passes with it held
+    /// elsewhere: the send started nothing, so the router sends it again later
+    /// instead of hanging past its watch and leaving its reply uncertain.
+    #[track_caller]
+    pub(crate) fn lock_within(&self, limit: Duration) -> Result<MutexGuard<'_, State>> {
+        let deadline = Instant::now() + limit;
+        loop {
+            match self.state.try_lock() {
+                Ok(state) => {
+                    self.taken_here();
+                    return Ok(state);
+                }
+                Err(std::sync::TryLockError::Poisoned(poison)) => {
+                    self.taken_here();
+                    return Ok(poison.into_inner());
+                }
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    let taken = *self
+                        .taken
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    let held = taken.map_or_else(
+                        || "an unknown caller".to_owned(),
+                        |(at, since)| format!("{at}, {}s ago", since.elapsed().as_secs()),
+                    );
+                    eprintln!(
+                        "App send waited {}s for the app state, last taken at {held}; it goes later",
+                        limit.as_secs()
+                    );
+                    return Err(crate::Refused {
+                        retry_after: Some(SEND_RETRY),
+                    }
+                    .into());
+                }
+            }
+        }
+    }
+
+    #[track_caller]
+    fn taken_here(&self) {
+        *self
+            .taken
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) =
+            Some((std::panic::Location::caller(), Instant::now()));
     }
 }
 
