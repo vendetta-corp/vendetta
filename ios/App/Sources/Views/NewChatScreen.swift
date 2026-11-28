@@ -635,14 +635,19 @@ struct PlaceRow: View {
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
+                        // A long name truncates; the badge keeps its word whole.
                         Text(ProjectPlace.title(place.place)).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
+                            .lineLimit(1).truncationMode(.middle)
                         if isDefault {
                             Text("Default")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Quiet.muted)
+                                .lineLimit(1)
+                                .fixedSize()
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Quiet.paper2, in: Capsule())
+                                .layoutPriority(1)
                         }
                     }
                     let detail = ProjectPlace.detail(place)

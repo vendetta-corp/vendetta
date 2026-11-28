@@ -10,6 +10,12 @@ test.use({ viewport: { width: 390, height: 844 } });
 /** A project bar with no colour yet. */
 const GREY = "rgb(58, 58, 60)";
 
+/** A project page's Color: on a phone, in its Project actions menu. */
+async function pageColor(page: Page) {
+  await page.getByRole("button", { name: "Project actions" }).click();
+  await page.getByRole("menuitem", { name: "Color" }).click();
+}
+
 const context = (page: Page) => page.evaluate(() => document.documentElement.dataset.context ?? null);
 const barColor = (page: Page, project: string) =>
   page.locator(".project", { has: page.locator(".project__name", { hasText: new RegExp(`^${project}$`) }) }).locator(".q-pbar").evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -33,11 +39,11 @@ test("a project takes another colour from its menu, and its page's accent follow
   await expect.poll(() => barColor(page, "billing")).not.toBe(grey);
   await page.screenshot({ path: "test-results/project-color-list.png" });
 
-  // Its page wears it, and its Color button shows it checked; picking another changes the accent at once.
+  // Its page wears it, and its Color (in Project actions on a phone) shows it checked; picking another changes the accent at once.
   await page.evaluate(() => (location.hash = "#/project/billing"));
   await expect.poll(() => context(page)).not.toBeNull();
   const teal = await context(page);
-  await page.getByRole("button", { name: "Color" }).click();
+  await pageColor(page);
   await expect(page.getByRole("menuitemradio", { name: "Teal" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("menuitemradio", { name: "Teal" })).toBeInViewport();
   await page.screenshot({ path: "test-results/project-color-page-menu.png" });
@@ -50,7 +56,7 @@ test("a project takes another colour from its menu, and its page's accent follow
   // Kept by the server: after a reload it is still Rose.
   await page.reload();
   await expect.poll(() => context(page)).not.toBeNull();
-  await page.getByRole("button", { name: "Color" }).click();
+  await pageColor(page);
   await expect(page.getByRole("menuitemradio", { name: "Rose" })).toHaveAttribute("aria-checked", "true");
 });
 
