@@ -412,7 +412,15 @@ pub fn reconcile(
 }
 
 /// The hub hears what became of each reminder not yet acknowledged.
-pub fn acknowledge(state: &mut State, adapter: &Adapter) -> Result<()> {
+///
+/// `fence` checks first that this worker still holds the plugin's lease at
+/// its epoch, once, before the first: a worker that lost it acknowledges none.
+pub fn acknowledge(
+    state: &mut State,
+    adapter: &Adapter,
+    fence: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let mut fenced = false;
     for (id, intent) in state.intents.iter_mut() {
         if intent.kind != "reminder" || intent.acknowledged {
             continue;
@@ -420,6 +428,10 @@ pub fn acknowledge(state: &mut State, adapter: &Adapter) -> Result<()> {
         let Some(status) = &intent.delivery else {
             continue;
         };
+        if !fenced {
+            fence().context("This worker no longer runs the Personal Hub")?;
+            fenced = true;
+        }
         let answer = adapter.call(
             "acknowledge-reminder",
             &json!({"key": intent.key, "status": status, "receipt": {"schedule_id": id}}),

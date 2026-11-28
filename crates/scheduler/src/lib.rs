@@ -4,6 +4,13 @@
 //! History retains the latest 1000 occurrences across configuration removal.
 //! What it needs of agents, the worker gives it as [`Agents`]: the harnesses it
 //! knows, conversations on disk, and the dispatch of a due run.
+//!
+//! With a coordinator ([`Agents::coordinated`]) the schedules are the
+//! coordinator's: `state.json` is this worker's cache of them, every change
+//! is recorded there first ([`Agents::commit`], refused while it cannot be
+//! reached), and a run fires only on the record's [`Target`], which tells the
+//! coordinator of each claim at the target's epoch ([`Agents::claim`]). A claim
+//! made while the coordinator is down is kept `unsynced` and told on relink.
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Local, SecondsFormat, Utc};
@@ -61,6 +68,42 @@ pub trait Agents {
     /// The config read now: how many finished schedules it keeps. Reading it
     /// identifies the harness plugins' kept declarations too.
     fn keep_finished(&self) -> Result<usize>;
+    /// With a coordinator, this worker's id there: the schedules are the
+    /// coordinator's, and `state.json` caches them. None alone.
+    fn coordinated(&self) -> Option<String> {
+        None
+    }
+    /// Records `changes` with the coordinator first: the changed records as
+    /// it keeps them, or why not (`coordinator_unreachable`, `schedule_conflict`).
+    fn commit(&self, changes: &[Change]) -> Result<Committed> {
+        let _ = changes;
+        bail!("No coordinator keeps these schedules")
+    }
+    /// Tells the coordinator of `record`'s claim, or its outcome, at its
+    /// target's epoch.
+    fn claim(&self, record: &Record) -> Claimed {
+        let _ = record;
+        Claimed::Recorded { version: 0 }
+    }
+}
+
+/// One schedule as a change found it and left it; `None` for none.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Change {
+    pub id: String,
+    pub before: Option<Record>,
+    pub after: Option<Record>,
+}
+
+/// What the coordinator said of a claim.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Claimed {
+    /// It has it, at its `version`.
+    Recorded { version: u64 },
+    /// It could not be reached: the claim is kept and told on relink.
+    Offline,
+    /// It refused: this worker is not the record's target at that epoch.
+    Stale(String),
 }
 
 /// A dispatch that may have run: kept with a failed occurrence. It is not proof of delivery.
@@ -279,8 +322,8 @@ pub enum Command {
 }
 
 pub use vendetta_schedule::{
-    Conversation, Cron, Outcome, Placement, Record, Run, Schedule, Snapshot, Source, describe_cron,
-    finished, next_run, parse_at, preview, zone,
+    Conversation, Cron, Outcome, Placement, Record, Run, Schedule, Snapshot, Source, Target,
+    describe_cron, finished, next_run, parse_at, preview, zone,
 };
 
 /// The conversation a run's receipt says it started, if any.
@@ -340,6 +383,19 @@ struct State {
     /// Pruned project file schedule IDs the file still has; they must not be recreated.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     retired: Vec<String>,
+    /// With a coordinator: schedules whose claim it has not heard yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unsynced: Vec<String>,
+    /// The worker id whose coordinator's schedules these are, once cached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coordinator: Option<String>,
+    /// The coordinator's version of them this cache holds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    version: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Serialize, Deserialize)]
@@ -877,6 +933,7 @@ fn request_at(
         Command::Stop => stop(paths),
         Command::Run { .. } => bail!("Foreground Run is CLI-only"),
         Command::Tick => Ok(serde_json::to_value(execute(
+            agents,
             &|schedule| agents.dispatch(socket, schedule),
             paths,
             None,
@@ -886,6 +943,7 @@ fn request_at(
             None,
         )?)?),
         Command::RunNow { id } => Ok(serde_json::to_value(execute(
+            agents,
             &|schedule| agents.dispatch(socket, schedule),
             paths,
             Some(&id),
@@ -923,6 +981,7 @@ fn request_at(
         command => {
             let _lock = paths.lock("state.lock")?;
             let mut state = paths.state()?;
+            let before = state.records.clone();
             check_expected(&state, expected)?;
             let update = matches!(&command, Command::Update(_));
             match command {
@@ -1103,6 +1162,7 @@ fn request_at(
                             last_outcome: None,
                             recovery_needed: false,
                             conversation: None,
+                            target: None,
                         });
                     }
                     let index = state
@@ -1130,7 +1190,7 @@ fn request_at(
                     } else if schedule.reuse && state.records[index].conversation.is_none() {
                         state.records[index].conversation = seed(agents, &state.history, &schedule);
                     }
-                    paths.save("state.json", &state)?;
+                    store(agents, paths, &before, &mut state)?;
                     let mut value = serde_json::to_value(&schedule)?;
                     if let Some(conversation) = &state.records[index].conversation {
                         value["conversation"] = serde_json::to_value(conversation)?;
@@ -1153,7 +1213,7 @@ fn request_at(
                 Command::Remove { id } => {
                     let index = find(&state, &id)?;
                     state.records.remove(index);
-                    paths.save("state.json", &state)?;
+                    store(agents, paths, &before, &mut state)?;
                     Ok(serde_json::json!({"removed": id}))
                 }
                 Command::Enable {
@@ -1181,13 +1241,13 @@ fn request_at(
                     // one that was due in this same minute.
                     state.records[index].last_claimed_minute =
                         Some(Utc::now().timestamp().div_euclid(60));
-                    paths.save("state.json", &state)?;
+                    store(agents, paths, &before, &mut state)?;
                     Ok(serde_json::to_value(&state.records[index])?)
                 }
                 Command::Disable { id } => {
                     let index = find(&state, &id)?;
                     state.records[index].schedule.enabled = false;
-                    paths.save("state.json", &state)?;
+                    store(agents, paths, &before, &mut state)?;
                     Ok(serde_json::to_value(&state.records[index])?)
                 }
                 _ => unreachable!(),
@@ -1216,18 +1276,245 @@ fn find(state: &State, id: &str) -> Result<usize> {
         .context("Schedule ID not found")
 }
 
+/// What changed from `before` to `after`, by schedule id.
+fn changes(before: &[Record], after: &[Record]) -> Vec<Change> {
+    let old: std::collections::HashMap<&str, &Record> = before
+        .iter()
+        .map(|record| (record.schedule.id.as_str(), record))
+        .collect();
+    let new: std::collections::HashSet<&str> = after
+        .iter()
+        .map(|record| record.schedule.id.as_str())
+        .collect();
+    let mut changes: Vec<Change> = after
+        .iter()
+        .filter(|record| old.get(record.schedule.id.as_str()) != Some(record))
+        .map(|record| Change {
+            id: record.schedule.id.clone(),
+            before: old.get(record.schedule.id.as_str()).map(|r| (*r).clone()),
+            after: Some(record.clone()),
+        })
+        .collect();
+    changes.extend(
+        before
+            .iter()
+            .filter(|record| !new.contains(record.schedule.id.as_str()))
+            .map(|record| Change {
+                id: record.schedule.id.clone(),
+                before: Some(record.clone()),
+                after: None,
+            }),
+    );
+    changes
+}
+
+/// What the coordinator answers a commit: its version after it, and the
+/// changed records as it keeps them, each with its target.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Committed {
+    pub version: u64,
+    pub records: Vec<Record>,
+}
+
+/// Saves `state`, which held `before`: alone, to `state.json`; with a
+/// coordinator, recorded there first, each record's target as it answered.
+fn store(agents: &dyn Agents, paths: &Paths, before: &[Record], state: &mut State) -> Result<()> {
+    let changes = match agents.coordinated() {
+        Some(_) => changes(before, &state.records),
+        None => Vec::new(),
+    };
+    if !changes.is_empty() {
+        let committed = agents.commit(&changes)?;
+        for kept in committed.records {
+            if let Some(record) = state
+                .records
+                .iter_mut()
+                .find(|record| record.schedule.id == kept.schedule.id)
+            {
+                *record = kept;
+            }
+        }
+        state.version = state.version.max(committed.version);
+    }
+    paths.save("state.json", state)
+}
+
+/// Whether this worker fires `record`: alone, every one; with a
+/// coordinator, only those it is the target of.
+fn fires_here(me: Option<&str>, record: &Record) -> bool {
+    me.is_none_or(|me| {
+        record
+            .target
+            .as_ref()
+            .is_some_and(|target| target.worker == me)
+    })
+}
+
+/// The coordinator's records, `version`, taken into this worker's cache.
+/// A record whose claim the coordinator has not heard keeps this worker's
+/// runs. An older version than the cache holds changes nothing. The first
+/// time, this worker's own schedules are recorded with the coordinator
+/// first. Whether the cache changed.
+pub fn cache(agents: &dyn Agents, version: u64, records: Vec<Record>) -> Result<bool> {
+    cache_at(agents, &Paths::new()?, version, records)
+}
+
+fn cache_at(
+    agents: &dyn Agents,
+    paths: &Paths,
+    version: u64,
+    records: Vec<Record>,
+) -> Result<bool> {
+    let me = agents.coordinated().context("No coordinator")?;
+    let _lock = paths.lock("state.lock")?;
+    let mut state = paths.state()?;
+    if state.coordinator.as_deref() != Some(me.as_str()) {
+        // Joined: what this worker kept alone becomes the coordinator's.
+        let known: std::collections::HashSet<&str> =
+            records.iter().map(|r| r.schedule.id.as_str()).collect();
+        let own: Vec<Change> = state
+            .records
+            .iter()
+            .filter(|record| !known.contains(record.schedule.id.as_str()))
+            .map(|record| Change {
+                id: record.schedule.id.clone(),
+                before: None,
+                after: Some(Record {
+                    target: None,
+                    ..record.clone()
+                }),
+            })
+            .collect();
+        let mut records = records;
+        let mut version = version;
+        if !own.is_empty() {
+            let committed = agents.commit(&own)?;
+            version = version.max(committed.version);
+            records.extend(committed.records);
+        }
+        state.coordinator = Some(me);
+        state.version = version;
+        state.records = records;
+        state.unsynced.clear();
+        paths.save("state.json", &state)?;
+        return Ok(true);
+    }
+    if version <= state.version {
+        return Ok(false);
+    }
+    let mut records = records;
+    for record in &mut records {
+        if !state.unsynced.contains(&record.schedule.id) {
+            continue;
+        }
+        if let Some(local) = state
+            .records
+            .iter()
+            .find(|local| local.schedule.id == record.schedule.id)
+        {
+            ran_as(record, local);
+        }
+    }
+    state
+        .unsynced
+        .retain(|id| records.iter().any(|r| r.schedule.id == *id));
+    state.version = version;
+    let changed = state.records != records;
+    state.records = records;
+    paths.save("state.json", &state)?;
+    Ok(changed)
+}
+
+/// `record` with `runs`' claims and outcome: what a target's claim tells.
+pub fn ran_as(record: &mut Record, runs: &Record) {
+    record.last_claimed_minute = runs.last_claimed_minute;
+    record.last_claimed_at = runs.last_claimed_at.clone();
+    record.last_outcome = runs.last_outcome.clone();
+    record.recovery_needed = runs.recovery_needed;
+    record.conversation = runs.conversation.clone();
+    record.schedule.enabled = record.schedule.enabled && runs.schedule.enabled;
+}
+
+/// Tells the coordinator the claims it has not heard, on relink: each
+/// recorded or refused leaves the list; one it cannot take yet stays.
+pub fn sync_claims(agents: &dyn Agents) -> Result<()> {
+    sync_claims_at(agents, &Paths::new()?)
+}
+
+fn sync_claims_at(agents: &dyn Agents, paths: &Paths) -> Result<()> {
+    if paths.state()?.unsynced.is_empty() {
+        return Ok(());
+    }
+    let _lock = paths.lock("state.lock")?;
+    let mut state = paths.state()?;
+    let pending = std::mem::take(&mut state.unsynced);
+    for id in pending {
+        let Some(record) = state.records.iter().find(|r| r.schedule.id == id) else {
+            continue;
+        };
+        match agents.claim(record) {
+            Claimed::Recorded { version } => state.version = state.version.max(version),
+            Claimed::Stale(error) => eprintln!("Schedule {id}: a claim made offline: {error}"),
+            Claimed::Offline => state.unsynced.push(id),
+        }
+    }
+    paths.save("state.json", &state)
+}
+
+/// This worker left its coordinator: it keeps the schedules it was the
+/// target of, as its own again, and forgets the others.
+pub fn left(me: &str) -> Result<()> {
+    left_at(&Paths::new()?, me)
+}
+
+fn left_at(paths: &Paths, me: &str) -> Result<()> {
+    let _lock = paths.lock("state.lock")?;
+    let mut state = paths.state()?;
+    if state.coordinator.is_none() {
+        return Ok(());
+    }
+    state.records.retain(|record| fires_here(Some(me), record));
+    for record in &mut state.records {
+        record.target = None;
+    }
+    state.coordinator = None;
+    state.version = 0;
+    state.unsynced.clear();
+    paths.save("state.json", &state)
+}
+
 /// Keeps `folder`'s file schedules as `desired` says, its whole set: new ones
 /// added (a one-off already past added as done), changed ones given the new
 /// configuration only, and the rest removed. `None` removes them all. A pause,
 /// claims, recovery, and a reusing schedule's conversation stay. Whether
 /// anything changed.
-pub fn sync_file(folder: &str, desired: Option<Vec<Schedule>>) -> Result<bool> {
+///
+/// With a coordinator, a file's schedules run on the worker that has it:
+/// another worker's of the same folder are left alone, and an id one of
+/// them holds is not added here.
+pub fn sync_file(
+    agents: &dyn Agents,
+    folder: &str,
+    desired: Option<Vec<Schedule>>,
+) -> Result<bool> {
     let paths = Paths::new()?;
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
+    let before = state.records.clone();
+    let me = agents.coordinated();
+    let (others, mine): (Vec<Record>, Vec<Record>) = std::mem::take(&mut state.records)
+        .into_iter()
+        .partition(|record| record.schedule.source.is_some() && !fires_here(me.as_deref(), record));
+    state.records = mine;
     let changed = sync_file_in(&mut state, folder, desired, Utc::now().timestamp())?;
+    state.records.retain(|record| {
+        !others
+            .iter()
+            .any(|other| other.schedule.id == record.schedule.id)
+    });
+    state.records.extend(others);
     if changed {
-        paths.save("state.json", &state)?;
+        store(agents, &paths, &before, &mut state)?;
     }
     Ok(changed)
 }
@@ -1331,6 +1618,7 @@ fn sync_file_in(
             last_outcome: None,
             recovery_needed: false,
             conversation: None,
+            target: None,
         });
         changed = true;
     }
@@ -1347,10 +1635,21 @@ pub fn plugin_upsert(agents: &dyn Agents, plugin: &str, schedule: Value) -> Resu
     let paths = Paths::new()?;
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
-    let (changed, result) =
+    let before = state.records.clone();
+    let (mut changed, result) =
         plugin_upsert_in(agents, &mut state, plugin, schedule, Utc::now().timestamp())?;
+    // With a coordinator, the worker whose plugin keeps it runs it: an
+    // upsert from a new holder moves it here, as a change.
+    if let Some(me) = agents.coordinated()
+        && let Some(id) = result["id"].as_str()
+        && let Some(record) = state.records.iter_mut().find(|r| r.schedule.id == id)
+        && !fires_here(Some(&me), record)
+    {
+        record.target = None;
+        changed = true;
+    }
     if changed {
-        paths.save("state.json", &state)?;
+        store(agents, &paths, &before, &mut state)?;
     }
     Ok(result)
 }
@@ -1434,19 +1733,21 @@ fn plugin_upsert_in(
         last_outcome: None,
         recovery_needed: false,
         conversation: None,
+        target: None,
     });
     Ok((true, view(state.records.last().expect("pushed"))))
 }
 
 /// A supervised plugin removes one of its schedules (`schedule_remove`):
 /// whether it was there.
-pub fn plugin_remove(plugin: &str, id: &str) -> Result<bool> {
+pub fn plugin_remove(agents: &dyn Agents, plugin: &str, id: &str) -> Result<bool> {
     let paths = Paths::new()?;
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
+    let before = state.records.clone();
     let removed = plugin_remove_in(&mut state, plugin, id)?;
     if removed {
-        paths.save("state.json", &state)?;
+        store(agents, &paths, &before, &mut state)?;
     }
     Ok(removed)
 }
@@ -1511,10 +1812,26 @@ fn prune_finished(state: &mut State, keep: usize) -> bool {
 fn prune(agents: &dyn Agents, paths: &Paths, keep: usize) -> Result<()> {
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
+    let before = state.records.clone();
+    // With a coordinator, each worker prunes what it runs.
+    let me = agents.coordinated();
+    let others: Vec<Record> = state
+        .records
+        .iter()
+        .filter(|record| !fires_here(me.as_deref(), record))
+        .cloned()
+        .collect();
+    state
+        .records
+        .retain(|record| fires_here(me.as_deref(), record));
     let mut changed = prune_finished(&mut state, keep);
+    state.records.extend(others);
     // The history keeps a deletion for a week; forgetting a deleted
     // conversation here keeps it forgotten for good.
     for record in &mut state.records {
+        if !fires_here(me.as_deref(), record) {
+            continue;
+        }
         if let Some(conversation) = &record.conversation
             && agents.conversation_deleted(&conversation.provider, &conversation.session_id)?
         {
@@ -1523,7 +1840,10 @@ fn prune(agents: &dyn Agents, paths: &Paths, keep: usize) -> Result<()> {
         }
     }
     if changed {
-        paths.save("state.json", &state)?;
+        // While the coordinator is down this waits for the next pass.
+        if let Err(error) = store(agents, paths, &before, &mut state) {
+            eprintln!("Schedule cleanup waits: {error:#}");
+        }
     }
     Ok(())
 }
@@ -1648,6 +1968,7 @@ pub fn trigger(
         "Schedule ID not found"
     );
     Ok(serde_json::to_value(execute(
+        agents,
         &|schedule| agents.dispatch(&socket, schedule),
         &paths,
         Some(id),
@@ -1658,7 +1979,9 @@ pub fn trigger(
     )?)?)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute(
+    agents: &dyn Agents,
     dispatch: &dyn Fn(&Schedule) -> Result<serde_json::Value>,
     paths: &Paths,
     explicit: Option<&str>,
@@ -1668,6 +1991,7 @@ fn execute(
     trigger: Option<&Trigger>,
 ) -> Result<Vec<serde_json::Value>> {
     let outcomes = execute_with(
+        agents,
         paths,
         explicit,
         trigger,
@@ -1679,7 +2003,9 @@ fn execute(
     Ok(outcomes)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_with(
+    agents: &dyn Agents,
     paths: &Paths,
     explicit: Option<&str>,
     trigger: Option<&Trigger>,
@@ -1701,9 +2027,20 @@ fn execute_with(
     if let Some(id) = explicit {
         find(&state, id)?;
     }
+    let me = agents.coordinated();
     let mut outcomes = Vec::new();
     for index in 0..state.records.len() {
         let record = &state.records[index];
+        // With a coordinator, only its target fires it.
+        if !fires_here(me.as_deref(), record) {
+            if explicit == Some(record.schedule.id.as_str()) {
+                outcomes.push(
+                    serde_json::json!({"id": record.schedule.id, "status": "elsewhere",
+                    "worker": record.target.as_ref().map(|target| &target.worker)}),
+                );
+            }
+            continue;
+        }
         let consumed = record
             .schedule
             .at
@@ -1743,6 +2080,12 @@ fn execute_with(
         }
         // A reusing schedule's run goes to the conversation it remembers.
         let mut schedule = record.schedule.clone();
+        // On its target, a project schedule's place is that worker's own.
+        if me.is_some()
+            && let (Some(placement), Some(target)) = (&mut schedule.placement, &record.target)
+        {
+            placement.place = target.place.clone();
+        }
         if schedule.reuse {
             schedule.session_id = record.target().map(str::to_owned);
             schedule.session_file = record
@@ -1770,6 +2113,7 @@ fn execute_with(
         } else {
             format!("minute:{minute}")
         };
+        let unclaimed = state.records[index].clone();
         let record = &mut state.records[index];
         // One-offs consume the same occurrence for both early manual and due runs.
         // Persist consumption and disable before entering guarded dispatch.
@@ -1804,6 +2148,22 @@ fn execute_with(
             state.history.remove(0);
         }
         paths.save("state.json", &state)?;
+        // The coordinator hears the claim before the run; a refused one
+        // never runs, and one it cannot hear runs and is told on relink.
+        if me.is_some() {
+            match claimed(agents, &mut state, index) {
+                Some(error) => {
+                    state.records[index] = unclaimed;
+                    state.history.pop();
+                    paths.save("state.json", &state)?;
+                    outcomes.push(
+                        serde_json::json!({"id": schedule.id, "status": "stale", "error": error}),
+                    );
+                    continue;
+                }
+                None => paths.save("state.json", &state)?,
+            }
+        }
         let configured = schedule.prompt.clone();
         if let Some(trigger) = trigger
             && let Some(data) = trigger.data.as_ref().filter(|data| !data.is_empty())
@@ -1860,10 +2220,35 @@ fn execute_with(
         event.finished_ms = Some(finished_ms);
         event.receipt = receipt;
         event.error = error;
+        if me.is_some()
+            && let Some(error) = claimed(agents, &mut state, index)
+        {
+            eprintln!("Schedule {}: its outcome: {error}", schedule.id);
+        }
         paths.save("state.json", &state)?;
         outcomes.push(serde_json::json!({"id": schedule.id, "status": status}));
     }
     Ok(outcomes)
+}
+
+/// Tells the coordinator of record `index`'s claim: why it refused, or
+/// `None`; one it cannot hear is kept unsynced.
+fn claimed(agents: &dyn Agents, state: &mut State, index: usize) -> Option<String> {
+    let id = state.records[index].schedule.id.clone();
+    match agents.claim(&state.records[index]) {
+        Claimed::Recorded { version } => {
+            state.version = state.version.max(version);
+            state.unsynced.retain(|unsynced| *unsynced != id);
+            None
+        }
+        Claimed::Offline => {
+            if !state.unsynced.contains(&id) {
+                state.unsynced.push(id);
+            }
+            None
+        }
+        Claimed::Stale(error) => Some(error),
+    }
 }
 
 fn redact(error: &str, prompt: &str) -> String {
@@ -1961,6 +2346,7 @@ fn run(
             // Check additions each second without replaying intervening cron minutes.
             let minute = now.div_euclid(60);
             execute(
+                agents,
                 &|schedule| agents.dispatch(socket, schedule),
                 paths,
                 None,

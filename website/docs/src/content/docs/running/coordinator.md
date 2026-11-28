@@ -198,6 +198,30 @@ holds what.
 
 The coordinator keeps the grants in `leases.json` in its state.
 
+## Schedules
+
+The coordinator keeps the schedules of all your workers (`schedules.json` in its
+state); `vendetta schedule list` and the apps on any worker show them all. Each runs on
+one worker:
+
+- a project schedule's `--place NAME` names a worker, `NAME/MACHINE` one of its
+  machines; `host` or a machine, the worker you made it on; none, the Master's;
+- the Personal Hub's reminders run where the Personal Hub does;
+- a project file's schedules, on the worker that has the file;
+- one by folder (`--cwd`), on the worker where you made it.
+
+```sh
+vendetta schedule add --id review --cron '30 9 * * 1-5' \
+  --project git:git.example.dev/team/api --place studio \
+  --new --provider claude --prompt 'Review this project without changing files.'
+```
+
+`run-now` runs it on its worker. While the coordinator is down, each worker still
+runs its own schedules, and the coordinator hears what ran once it is back; adding,
+changing, or removing one waits for it. Each worker keeps the history of the runs it
+made. Joining, a worker's schedules become the coordinator's; leaving, it keeps
+those it ran.
+
 ## Update every computer
 
 On the computer where you build (`install.sh` from a clean checkout), publish its

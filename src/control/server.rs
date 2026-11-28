@@ -1157,8 +1157,24 @@ fn serve_as(
                         let id = params["id"]
                             .as_str()
                             .context("schedule_remove names an id")?;
-                        Ok(json!({"removed": vendetta_scheduler::plugin_remove(&plugin, id)?}))
+                        Ok(
+                            json!({"removed": vendetta_scheduler::plugin_remove(&crate::scheduling::Worker, &plugin, id)?}),
+                        )
                     }
+                })(),
+                // A leased plugin asks before a write its lease guards.
+                "lease_fence" => (|| -> Result<Value> {
+                    let plugin = supervised("lease_fence")?;
+                    let job = crate::config::load_current().ok().and_then(|config| {
+                        config
+                            .plugins
+                            .get(&plugin)
+                            .and_then(|p| p.lease_job(&plugin))
+                    });
+                    if let Some(job) = job {
+                        crate::worker::leases::fence(&job)?;
+                    }
+                    Ok(json!({}))
                 })(),
                 "provider_targets" => (|| -> Result<Value> {
                     supervised("provider_targets")?;

@@ -309,10 +309,14 @@ pub fn serve(
     use vendetta_protocol::rpc::coordinator::{LeaseAcquire, LeaseRelease, LeaseRenew};
     let now = super::now_ms();
     let leases = &coordinator.leases;
-    if let Some(guard) = params
+    let guard = params
         .as_object_mut()
-        .and_then(|params| params.remove("lease"))
-    {
+        .and_then(|params| params.remove("lease"));
+    ensure!(
+        guard.is_some() || method != "lease_fence",
+        "lease_fence carries lease: {{job, epoch}}"
+    );
+    if let Some(guard) = guard {
         let Guard { job, epoch } = serde_json::from_value(guard).context("lease")?;
         leases.fence(&job, id, epoch)?;
     }
@@ -334,8 +338,11 @@ pub fn serve(
             leases.release(id, &job, epoch)?;
             serde_json::json!({})
         }
+        // A write elsewhere, such as the Personal Hub's acknowledgement,
+        // asks first: the fence above answered.
+        "lease_fence" => serde_json::json!({}),
         _ => bail!(
-            "Unknown method {method}: a coordinator's link serves lease_acquire, lease_renew, and lease_release"
+            "Unknown method {method}: a coordinator's link serves lease_acquire, lease_renew, lease_release, and lease_fence"
         ),
     })
 }

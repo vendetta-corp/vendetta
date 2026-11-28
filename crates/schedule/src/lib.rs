@@ -126,7 +126,7 @@ impl Conversation {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Outcome {
     pub at_ms: i64,
     pub occurrence: String,
@@ -136,7 +136,7 @@ pub struct Outcome {
     pub finished: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Record {
     pub schedule: Schedule,
     pub created_minute: i64,
@@ -149,6 +149,34 @@ pub struct Record {
     /// A reusing schedule's conversation, once a run started one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<Conversation>,
+    /// With a coordinator: the one worker that fires it, as the
+    /// coordinator chose it. None alone: this worker fires it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+}
+
+/// The worker a coordinated schedule runs on. `epoch` rises whenever the
+/// coordinator moves it, and a claim at any other epoch is refused.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub worker: String,
+    pub epoch: u64,
+    /// A project schedule's place as that worker names it (`host` or one
+    /// of its machines): its `place` without the worker. None: its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+}
+
+/// Names the schedule only: a prompt never reaches a log.
+impl std::fmt::Debug for Record {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Record")
+            .field("id", &self.schedule.id)
+            .field("target", &self.target)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Record {

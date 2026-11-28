@@ -10,11 +10,13 @@ pub mod enroll;
 pub mod leases;
 pub mod link;
 pub mod master;
+pub mod places;
 pub mod plugins;
 pub mod projects;
 pub mod registry;
 pub mod rollout;
 pub mod route;
+pub mod schedules;
 pub mod serve;
 pub mod setup;
 pub mod shared;
@@ -320,6 +322,12 @@ pub enum Own {
         store: String,
         version: u64,
         value: serde_json::Value,
+    },
+    /// Every schedule the coordinator keeps, each with its target: at
+    /// welcome and whenever they change.
+    Schedules {
+        version: u64,
+        records: Vec<vendetta_scheduler::Record>,
     },
 }
 
