@@ -4,6 +4,8 @@ Rules for projects as records across places (Forgejo #40): `crates/protocol/src/
 (the wire types), `src/control/methods/projects.rs` (`list_projects`, `project_set`), and
 what joins agents, checkouts, and the project file to a record.
 
+- `src/migrate_project_groups.rs`: the one-shot `vendetta migrate-project-groups`, which
+  re-keys messaging's name-keyed groups to record ids; deleted once it has run.
 - `src/projects/identity.rs`: the checkout a folder is in and its repository's id, read
   from `.git`, `commondir`, and `config`, never by running git. A remote naming another
   repository on this computer takes that one's id.
