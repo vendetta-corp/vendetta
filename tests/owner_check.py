@@ -98,9 +98,8 @@ def main():
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
                 control = owned_worker.control_socket(env)
-                gone = str(temp / 'plain')
-                (temp / 'plain').mkdir()
-                strict = 'trust_project ' + json.dumps({'folder': gone, 'trusted': False})
+                gone = 'local:host:0000000000000000'
+                strict = 'trust_project ' + json.dumps({'project_id': gone, 'trusted': False})
                 read = 'schedule_snapshot {}'
 
                 def probe(name, *, detach=False):
@@ -120,7 +119,7 @@ def main():
                     assert 'owner_only' in error and why in error, answer
 
                 def owner(answer):
-                    assert answer.get('result') == {'folder': gone, 'trusted': False}, answer
+                    assert answer.get('result') == {'id': gone, 'trusted': False}, answer
 
                 def window(name, *, detached):
                     command = shlex.join(probe(name))

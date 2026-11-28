@@ -1485,8 +1485,12 @@ listen = "{relay_socket}"
         # Her own container project's vendetta.toml: hers to trust, the admin never asked.
         her = f'vendetta.{ana}.demo'
         clone = run([runtime, 'exec', her, 'sh', '-c', 'echo $VENDETTA_PROJECT_DIR']).stdout.strip()
-        run([runtime, 'exec', '-u', 'agent', '-i', her, 'sh', '-c', f'cat > {clone}/vendetta.toml'],
-            input='[agents.solo]\nprovider = "claude"\nbrief = "SOLO BRIEF"\n')
+        # Read from her repository's main, never the machine's working tree.
+        listing = owned_worker.Control(envs[ana])
+        her_repo = next(p['repo'] for p in listing.call('container_projects')['projects'] if p['name'] == 'demo')
+        listing.close()
+        her_file = owned_worker.Committed(her_repo)
+        her_file.write_text('[agents.solo]\nprovider = "claude"\nbrief = "SOLO BRIEF"\n')
         folder = str(Path(clone).resolve())
         hers = Owner(ana_relay)
         file_of = lambda control: next((f for f in control.call('project_files')['files']
@@ -1504,7 +1508,7 @@ listen = "{relay_socket}"
         assert not file_of(owner), 'the admin was shown her project file'
         hers.call('trust_project', {'folder': folder, 'trusted': False})
         hers.call('close_agent', {'id': started['id']}, timeout=120)
-        run([runtime, 'exec', '-u', 'agent', her, 'rm', '-f', f'{clone}/vendetta.toml'])
+        her_file.unlink()
         hers.close()
         print('PASS her container project\'s file: untrusted runs nothing, she trusts it, its agent starts in '
               'her machine, and the admin is never asked')
