@@ -151,10 +151,11 @@ listen = "{relay_socket}"
     def select_agent(_title=None):
         """Selects the machine agent's tree row by its jump hint."""
         key('Escape')
+        # Past the tenth row, a hint is letters.
         row = shown(lambda s: next((line for line in s.splitlines()
-                                    if re.match(r'│[› ]\s*\d+\s+└ .*▣', line)), None),
+                                    if re.match(r'│[› ]\s*[0-9a-z]+\s+└ .*▣', line)), None),
                     'the machine agent\'s row')
-        hint = re.match(r'│[› ]\s*(\d+)', row).group(1)
+        hint = re.match(r'│[› ]\s*([0-9a-z]+)', row).group(1)
         if not row.startswith('│›'):
             key(*hint)
         shown(lambda s: f'machine {name}' in s, 'the machine agent to be selected, its preview header shown')
