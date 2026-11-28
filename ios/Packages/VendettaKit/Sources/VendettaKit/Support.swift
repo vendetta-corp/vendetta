@@ -25,15 +25,26 @@ public struct PairingLink: Equatable, Sendable {
         guard self.code.count == 20 else { return nil }
     }
 
-    /// Only private `wss://` endpoints are accepted.
+    /// Whether a plain `ws://` server on this device's loopback is accepted, for a
+    /// simulator against a worker on the same computer. Off unless a DEBUG app
+    /// turns it on at launch; Release never does.
+    nonisolated(unsafe) public static var loopbackPlainText = false
+
+    /// Only private `wss://` endpoints are accepted, and `ws://` to loopback
+    /// when `loopbackPlainText` is on.
     public static func server(_ text: String) -> URL? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.contains("://") { text = "wss://" + text }
-        guard var components = URLComponents(string: text), components.scheme == "wss",
-            let host = components.host, !host.isEmpty
+        guard var components = URLComponents(string: text),
+            let host = components.host, !host.isEmpty,
+            components.scheme == "wss" || (components.scheme == "ws" && loopbackPlainText && isLoopback(host))
         else { return nil }
         if components.path.isEmpty || components.path == "/" { components.path = "/v1" }
         return components.url
+    }
+
+    static func isLoopback(_ host: String) -> Bool {
+        ["127.0.0.1", "::1", "[::1]", "localhost"].contains(host.lowercased())
     }
 
     public static func normalize(_ code: String) -> String {
