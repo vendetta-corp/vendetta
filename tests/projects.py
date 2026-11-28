@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Projects as records against an owned worker (docs/dev/projects.md): agents in
+two worktrees of one repository are one project, each in its own checkout; a
+repository of the same folder name elsewhere is another project, named apart;
+an agent in no repository is in Chats; list_projects lists them, Chats first;
+project_set renames and recolours, announced as `projects`; a launch by record
+is refused until launches use records."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+import owned_worker
+import teams
+import tmux_control
+
+BINARY = tmux_control.BINARY
+QUIET = {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+
+
+def git(cwd, *args):
+    subprocess.run(['git', '-c', 'init.defaultBranch=main', '-c', 'user.name=t', '-c', 'user.email=t@t',
+                    *args], cwd=cwd, env={**os.environ, **QUIET}, check=True, capture_output=True)
+
+
+def main():
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
+    with tempfile.TemporaryDirectory(prefix='vt-projects-') as temporary:
+        temp = Path(temporary).resolve()
+        socket = str(temp / 'tmux.sock')
+        state = temp / 'state'
+        hooks = state / 'vendetta'
+        (hooks / 'history').mkdir(parents=True)
+        hooks.chmod(0o700)
+        bin_dir = temp / 'bin'
+        bin_dir.mkdir()
+        fake = bin_dir / 'omp'
+        fake.write_text(teams.FAKE.format(python=sys.executable, temp=str(temp), hooks=str(hooks)))
+        fake.chmod(0o755)
+        api = temp / 'a/api'
+        (api / 'src').mkdir(parents=True)
+        git(api, 'init', '-q')
+        git(api, 'remote', 'add', 'origin', 'git@git.example.dev:team/api.git')
+        git(api, 'commit', '-q', '--allow-empty', '-m', 'one')
+        git(api, 'worktree', 'add', '-q', '-b', 'side', str(temp / 'a/api-side'))
+        namesake = temp / 'b/api'
+        namesake.mkdir(parents=True)
+        git(namesake, 'init', '-q')
+        git(namesake, 'remote', 'add', 'origin', 'https://github.com/else/api')
+        plain = temp / 'plain'
+        plain.mkdir()
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
+        env.update({'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
+                    'XDG_CONFIG_HOME': str(temp / 'config'), 'XDG_DATA_HOME': str(temp / 'data'),
+                    'CLAUDE_CONFIG_DIR': str(temp / 'claude'), 'PI_CODING_AGENT_DIR': str(temp / 'omp'),
+                    'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']})
+        config = temp / 'config.toml'
+        config.write_text(owned_worker.tmux_table(socket))
+        env['VENDETTA_CONFIG'] = str(config)
+        tmux = ['tmux', '-S', socket]
+        log = temp / 'worker.log'
+        with owned_worker.worker(BINARY, socket, config, env, log):
+            rpc = owned_worker.Control(env, 'projects-test')
+            watcher = owned_worker.Control(env, 'projects-events')
+            watcher.call('subscribe', {'topics': ['projects']})
+            events = teams.Events(watcher)
+
+            def agents():
+                return {agent['pane']: agent for agent in rpc.call('list_agents')['agents']}
+
+            panes = {}
+            for label, cwd, project in [('main', api / 'src', 'api'), ('side', temp / 'a/api-side', 'api'),
+                                        ('namesake', namesake, 'api2'), ('plain', plain, 'plain')]:
+                receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(cwd), 'project': project},
+                                   timeout=90)
+                panes[label] = receipt['pane']
+            listed = teams.wait_for(lambda: (lambda a: a if all(p in a for p in panes.values()) else None)(agents()),
+                                    'The agents were not listed')
+            main_agent, side_agent = listed[panes['main']], listed[panes['side']]
+            api_id = 'git:git.example.dev/team/api'
+            assert main_agent['project_id'] == side_agent['project_id'] == api_id, (main_agent, side_agent)
+            assert main_agent['checkout'] == {'place': 'host', 'path': str(api)}, main_agent['checkout']
+            assert side_agent['checkout'] == {'place': 'host', 'path': str(temp / 'a/api-side')}, side_agent
+            assert listed[panes['namesake']]['project_id'] == 'git:github.com/else/api'
+            assert listed[panes['plain']]['project_id'] == 'chats', listed[panes['plain']]
+            assert 'checkout' not in listed[panes['plain']]
+            print('PASS two worktrees are one project, each agent in its own checkout; a namesake is another; '
+                  'a folder in no repository is in Chats')
+            events.expect('projects')
+
+            projects = rpc.call('list_projects')['projects']
+            assert projects[0]['id'] == 'chats' and projects[0]['chats'] is True, projects[0]
+            by_id = {project['id']: project for project in projects}
+            mine = by_id[api_id]
+            assert mine['name'] == 'api' and mine['agents'] == 2, mine
+            assert sorted(c['path'] for c in mine['checkouts']) == [str(api), str(temp / 'a/api-side')], mine
+            assert mine['places'][0]['place'] == 'host' and mine['places'][0]['checkout'], mine['places']
+            assert by_id['git:github.com/else/api']['name'] == 'else/api', by_id
+            assert by_id['chats']['agents'] == 1, by_id['chats']
+            print('PASS list_projects lists Chats first, each project with its checkouts, agents, and host place')
+
+            history = rpc.call('list_history', {'limit': 50})['entries']
+            assert any(entry.get('project_id') == api_id and entry.get('checkout', {}).get('path') == str(api)
+                       for entry in history), history
+            print('PASS history entries carry their project and checkout')
+
+            events.drain()
+            renamed = rpc.call('project_set', {'id': api_id, 'name': 'service', 'color': 5})
+            assert renamed['name'] == 'service', renamed
+            events.expect('projects')
+            again = {p['id']: p for p in rpc.call('list_projects')['projects']}[api_id]
+            assert again['name'] == 'service' and again['color'] == 5, again
+            assert 'Another project' in rpc.call('project_set', {'id': 'git:github.com/else/api',
+                                                                 'name': 'Service'}, error=True)
+            assert rpc.call('project_set', {'id': 'git:nowhere/x', 'name': 'y'}, error=True) \
+                .startswith('project_unknown')
+            assert rpc.call('project_set', {'id': api_id, 'default_place': 'lab'}, error=True) \
+                .startswith('place_unknown')
+            print('PASS project_set renames and recolours, announced as projects, and refuses clashes and '
+                  'unknown ids and places')
+
+            refused = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id}, error=True)
+            assert 'not served yet' in refused, refused
+            print('PASS a launch by record is refused until launches use records')
+            watcher.close()
+            rpc.close()
+        subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

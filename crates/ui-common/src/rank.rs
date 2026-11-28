@@ -63,6 +63,8 @@ mod tests {
             pid,
             process_key: String::new(),
             project: "project".into(),
+            project_id: String::new(),
+            checkout: None,
             pane: format!("%{pid}"),
             window: format!("@{pid}"),
             updated_ms,

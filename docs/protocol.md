@@ -86,6 +86,7 @@ connections always scan afresh.
 | `alerts` | An agent's alert was set, came due, or was cancelled; read it through `alerts`. |
 | `live` | A Live Activity started, changed, or ended; read them through `live`. |
 | `canvas` | A project's color changed; reread `project_colors`. |
+| `projects` | A [project](#projects)'s record changed: its name, colour, default place, or checkouts; reread `list_projects`. |
 | `teams` | `{teams: [{manager, members: [key], choices}], managers: {key: [key]}}`, members in the order they joined, and each member's managers oldest first. A member with several managers is in each of their `members`; a sub-manager is one team's `manager` and others' member. |
 | `actions` | The actions the worker and plugins offer for keys changed; reread `actions`. |
 | `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
@@ -480,6 +481,38 @@ Subscribe to `activity`, read `activity {after: 0}`, then on each `activity`
 event (or `resync`) read `activity {after: SEQ}` with the last answer's `seq`. On
 `lost`, reset what you show from `events`.
 
+## Projects
+
+A project is a record: one repository, its checkouts on the places this worker can run
+agents, and the agents in it, wherever they run. A **place** is `host`, this worker, or a
+[project machine](#project-machines)'s name. Agents join by their cwd: its repository's
+id names the project, and a repository's worktrees are checkouts of that one project.
+An agent outside any repository is in the built-in Chats project (`id` `chats`).
+
+A project's `id` is `git:` and its origin's URL, normalized (host lower-cased, no
+credentials, no `.git`, `git@HOST:` read as `ssh://git@HOST/`), so the same repository
+matches on every place; with no origin, its default branch's upstream remote's. A
+repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is never cloned.
+
+| Method | Notes |
+|---|---|
+| `list_projects {}` | `{projects: [{id, name, color, default_place, created_ms, checkouts: [{place, path, seen_ms, state}], file?, chats?, agents, places: [{place, os, tags, checkout?, clonable, reason?}]}]}`. `name` is unique among them; `default_place` is where a launch with no place runs, `host` unless set. A checkout's `state` is `present`, or `gone` (its folder is, kept while history points at it). `file`, the [project file](#project-files) as read from the default branch: `{branch, commit, blob, state}`. `agents` counts its live agents. `places` is every place it could start on: its `checkout` there, else whether a launch would clone one (`clonable`), else `reason`, a refusal below. Any client. |
+| `project_set {id, name?, color?, default_place?}` | Sets each field given. Owner only. |
+
+Agent and history entries carry `project_id` and `checkout: {place, path}`, the checkout
+or worktree their cwd is in, by which surfaces group a project's agents (absent in Chats);
+`project` is still the name of their terminal session or folder, and `list_projects` the
+record's.
+
+`create_agent` also takes `project_id`, `place`, and `subdir`. With `project_id`, `cwd` may
+be empty: the agent starts in the project's checkout on `place` (its `default_place` when
+absent), in `subdir` within it. With no checkout there, the worker clones the project's
+origin there first, through the place's git proxy or providers in a machine. It refuses
+before anything starts with `project_unknown` (no such id), `place_unknown`,
+`project_no_checkout` (a `local:` project elsewhere, or a person's machine given no git),
+or `project_unreachable` (its remote does not answer from there, or nothing there serves
+its host). `check_only` says which it would do.
+
 ## Project files
 
 A project's `vendetta.toml` ([Project file](project-file.md)) declares agents the worker
@@ -728,7 +761,7 @@ absent for the host's own:
 
 | Method | Notes |
 |---|---|
-| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
+| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?, os, tags}], host: {os, tags}}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every machine) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
 
 ### Methods
 

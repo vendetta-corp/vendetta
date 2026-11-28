@@ -600,10 +600,14 @@ fn list_machines(links: &Links) -> Result<Value> {
                     None => built.id == known.image,
                 }),
                 "memory": link.machine.memory, "agents": agents, "error": known.error,
+                // Every machine image is Linux, on this box or another.
+                "os": "linux", "tags": Vec::<String>::new(),
             })
         })
         .collect();
-    Ok(json!({"machines": machines}))
+    // This worker itself, the place `host`.
+    let host = json!({"os": std::env::consts::OS, "tags": Vec::<String>::new()});
+    Ok(json!({"machines": machines, "host": host}))
 }
 
 /// The host panes attached to a machine's tmux, each with its attach tag:

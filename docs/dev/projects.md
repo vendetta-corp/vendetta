@@ -1,0 +1,41 @@
+# Projects
+
+Rules for projects as records across places (Forgejo #40): `crates/protocol/src/rpc/projects.rs`
+(the wire types), `src/control/methods/projects.rs` (`list_projects`, `project_set`), and
+what joins agents, checkouts, and the project file to a record.
+
+- `src/projects/identity.rs`: the checkout a folder is in and its repository's id, read
+  from `.git`, `commondir`, and `config`, never by running git. A remote naming another
+  repository on this computer takes that one's id.
+- `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),
+  `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
+  `list_history` call), the sweep of gone checkouts, and `project_set`'s names and places.
+  Colours stay `colors.rs`'s, by name.
+- Tests: unit, and `tests/projects.py` on an owned worker. The contract is
+docs/protocol.md, "Projects". Read with `agents.md` and, for machines, `people.md`.
+
+## Behavior to preserve
+
+These rules are the owner's (2026-11-28): change them only when asked.
+
+- A project is a record: one repository, many checkouts, its agents wherever they run.
+  A place is `host` (this worker) or a project machine's name. The worker keeps the
+  records until a coordinator does.
+- Identity is the origin's normalized URL, else the default branch's upstream remote's.
+  A repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is never
+  cloned elsewhere. Never a folder's name: two repositories of one name are two projects,
+  named apart.
+- An agent joins by its cwd. A repository's worktrees are checkouts of its one project,
+  and surfaces group a project's agents by checkout. A pane's tmux session never names
+  its project. A cwd in no repository is in Chats (`chats.md`).
+- A launch on a place with no checkout clones the origin there, through the place's git
+  proxy or providers in a machine, or is refused before anything starts: `local:`, a
+  remote that does not answer from there, or a person's machine given no git.
+- A launch with no place runs on the project's `default_place`, `host` unless set.
+- The project file is read from the pushed `origin/<default branch>` through git objects,
+  fetched periodically, never the working tree: a branch or uncommitted edit changes no
+  declared agent. Trust is per project id; a new id waits for the owner.
+- A declared agent's `on` selects places by `os`, `tag`, and `machine` (all must match).
+  Every machine reports `os`; owner tags are machine settings. A pick among matches is
+  random and sticks across restarts until its place is gone or the selector changes. A
+  selector no place matches leaves the agent waiting for a machine, with one alert.

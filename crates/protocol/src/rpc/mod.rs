@@ -12,6 +12,7 @@ pub mod desktop;
 pub mod harnesses;
 pub mod launch;
 pub mod overview;
+pub mod projects;
 pub mod schedules;
 pub mod teams;
 
