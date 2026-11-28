@@ -1,16 +1,17 @@
-//! A container project's `vendetta.toml`, as the host worker keeps it: the
-//! file is in the machine's clone, which the host never opens, so the
-//! machine's own worker reads it (`read_project_file`) and the host checks
-//! what comes back as untrusted text. Trust, approval, and every start stay
-//! the host's (`src/projects/`); inside a machine, nothing of project files runs.
+//! A container project's `vendetta.toml` as the host worker runs it: the host
+//! reads the file from the project's repository here (`src/projects/branch.rs`),
+//! never the machine's clone, and keeps trust, approval, and every start its
+//! own (`src/projects/`); this is what it asks of the machine: its agents and
+//! teams, a declared agent's name, and which agents are declared. Inside a
+//! machine, nothing of project files runs.
 
 use super::link::{Link, Links};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 use vendetta_protocol::MachineState;
 
-/// How long the machine has to read its file.
+/// How long the machine has to answer a call.
 const READ: Duration = Duration::from_secs(10);
 
 /// The machine whose clone `folder` (canonical) is, among the linked ones.
@@ -56,34 +57,6 @@ pub(crate) fn roots() -> Vec<(String, String)> {
 /// of its agents current.
 pub(crate) fn running(link: &Link) -> bool {
     link.known().state == Some(MachineState::Running) && link.ready(Duration::ZERO).is_ok()
-}
-
-/// The machine's `vendetta.toml`, as its worker read it: `None` when there is
-/// none. Refused while the machine is not running: a stopped machine's file
-/// is not missing, only unknown.
-pub(crate) fn read(link: &Link) -> Result<Option<String>> {
-    ensure!(
-        running(link),
-        "machine_stopped: {} is not running",
-        link.machine.name
-    );
-    let answer = link.call("read_project_file", json!({}), READ)?;
-    text_of(&answer)
-}
-
-/// The text a machine answered, bounded as a local file is.
-fn text_of(answer: &Value) -> Result<Option<String>> {
-    match &answer["text"] {
-        Value::Null => Ok(None),
-        Value::String(text) => {
-            ensure!(
-                text.len() as u64 <= crate::projects::file::MAX_FILE,
-                "vendetta.toml is over 64 KiB"
-            );
-            Ok(Some(text.clone()))
-        }
-        _ => Err(anyhow::anyhow!("The machine answered no file text")).context("read_project_file"),
-    }
 }
 
 /// Names a declared agent of a machine as its file does, by its wrapped
@@ -202,20 +175,5 @@ mod tests {
         assert_eq!(view.managers_of("a"), ["m1", "m2"]);
         assert_eq!(view.managers_of("b"), ["m1"]);
         assert!(view.managers_of("c").is_empty());
-    }
-
-    #[test]
-    fn a_machines_answer_is_text_or_none_and_bounded() {
-        assert_eq!(text_of(&json!({"text": null})).unwrap(), None);
-        assert_eq!(
-            text_of(&json!({"text": "[agents.a]\n"}))
-                .unwrap()
-                .as_deref(),
-            Some("[agents.a]\n")
-        );
-        assert!(text_of(&json!({"text": 3})).is_err());
-        assert!(text_of(&json!({})).unwrap().is_none());
-        let big = "#".repeat(64 * 1024 + 1);
-        assert!(text_of(&json!({ "text": big })).is_err());
     }
 }
