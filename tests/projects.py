@@ -249,7 +249,9 @@ def main():
             before = set(agents())
             outcomes = rpc.call('run_schedule', {'id': 'nowhere'}, timeout=120)['outcomes']
             assert outcomes and outcomes[0]['status'] == 'failed', outcomes
-            assert 'project_unreachable' in json.dumps(outcomes), outcomes
+            runs = rpc.call('schedule_history', {'id': 'nowhere'})
+            runs = runs.get('history', runs) if isinstance(runs, dict) else runs
+            assert runs and 'project_unreachable' in (runs[-1].get('error') or ''), runs
             assert set(agents()) == before
             print('PASS a schedule by record runs in its checkout\'s subdir on its default place, and one it '
                   'cannot place fails before anything starts')
