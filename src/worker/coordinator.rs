@@ -71,10 +71,18 @@ const MASTER_FILE: &str = "master.json";
 /// Where the Master runs: kept in `coordinator/master.json` from the
 /// coordinator's word at each link, so it holds while the coordinator is down.
 pub fn master_place() -> MasterPlace {
-    static LAST: Mutex<Option<(Instant, MasterPlace)>> = Mutex::new(None);
+    type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
+    // Read again whenever the enrollment or the word changes: a join, a
+    // leave, or the coordinator's next word counts at once.
+    static LAST: Mutex<Option<(Stamp, MasterPlace)>> = Mutex::new(None);
+    let stamp: Stamp = ["enrollment.json", MASTER_FILE].map(|name| {
+        std::fs::metadata(directory().join(name))
+            .ok()
+            .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
+    });
     let mut last = LAST.lock().unwrap();
-    if let Some((at, place)) = last.as_ref()
-        && at.elapsed() < Duration::from_secs(1)
+    if let Some((known, place)) = last.as_ref()
+        && *known == stamp
     {
         return place.clone();
     }
@@ -92,7 +100,7 @@ pub fn master_place() -> MasterPlace {
             }
         }
     };
-    *last = Some((Instant::now(), place.clone()));
+    *last = Some((stamp, place.clone()));
     place
 }
 
