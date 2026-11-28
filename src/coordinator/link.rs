@@ -25,6 +25,9 @@ use vendetta_protocol::{Event, Frame, Uncertain};
 
 /// Lines queued for the peer at most; past it, the link closes.
 const QUEUED: usize = 4096;
+/// A channel's local reader that takes nothing this long loses the channel:
+/// the link's one thread writes to it, and never waits longer on one.
+const LOCAL_WRITE: Duration = Duration::from_secs(5);
 
 enum Reply {
     Done(Value),
@@ -195,6 +198,7 @@ impl Link {
             .allocate()
             .context("coordinator_busy: every channel of the link is in use; try again")?;
         let (near, far) = UnixStream::pair()?;
+        far.set_write_timeout(Some(LOCAL_WRITE))?;
         let reader = far.try_clone()?;
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         self.streams.lock().unwrap().insert(c, (generation, far));
@@ -308,6 +312,8 @@ impl Link {
                 return Err(error);
             }
         };
+        // A local reader that stops reading loses its channel, never the link.
+        stream.set_write_timeout(Some(LOCAL_WRITE))?;
         let reader = stream.try_clone()?;
         served.insert(c, stream);
         let link = self.clone();
@@ -385,10 +391,19 @@ impl Drop for Lease {
     }
 }
 
+/// Whether a socket operation only has to wait: its timeout passed.
+fn waits(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
 /// Runs a link on `socket` until it ends: queued lines out, the peer's in,
 /// pings both ways. `own` takes the link's own lines; `tick` runs between
-/// reads and ends the link when it returns false. The socket's read timeout
-/// must be short: it is how often the queue is drained.
+/// reads and ends the link when it returns false. The socket's read and
+/// write timeouts must be short: they are how often each way is looked at.
+/// A write the peer is not reading yet waits in the socket's buffer while
+/// this end goes on reading, so two ends with much to send never wait on
+/// each other; the link ends only when the peer reads nothing for
+/// [`vendetta_link::WRITE_DEADLINE`].
 pub fn drive<S: Read + Write>(
     socket: &mut WebSocket<S>,
     link: &Arc<Link>,
@@ -398,14 +413,41 @@ pub fn drive<S: Read + Write>(
 ) -> Result<()> {
     let silence = super::silence();
     let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+    // Since when queued bytes have waited for the peer to read them.
+    let mut stalled: Option<Instant> = None;
     let result = (|| -> Result<()> {
         loop {
             ensure!(!link.closed(), "The link was closed");
-            while let Ok(line) = lines.try_recv() {
-                socket.write(Message::text(String::from_utf8(line)?))?;
+            // Queue more only while the socket takes what is queued: a
+            // peer slow to read holds its lines here, where the queue's
+            // bound applies, never blocking this loop's reads.
+            if stalled.is_none() {
+                while let Ok(line) = lines.try_recv() {
+                    match socket.write(Message::text(String::from_utf8(line)?)) {
+                        Ok(()) => {}
+                        Err(tungstenite::Error::Io(error)) if waits(&error) => {
+                            // Kept in the socket's buffer, sent by a later flush.
+                            stalled.get_or_insert_with(Instant::now);
+                            break;
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
             }
-            socket.flush()?;
-            match socket.read() {
+            match socket.flush() {
+                Ok(()) => stalled = None,
+                Err(tungstenite::Error::Io(error)) if waits(&error) => {
+                    stalled.get_or_insert_with(Instant::now);
+                }
+                Err(error) => return Err(error.into()),
+            }
+            ensure!(
+                stalled.is_none_or(|since| since.elapsed() < vendetta_link::WRITE_DEADLINE),
+                "The other side read nothing for {} s",
+                vendetta_link::WRITE_DEADLINE.as_secs()
+            );
+            let result = socket.read();
+            match result {
                 Ok(Message::Text(text)) => {
                     heard = Instant::now();
                     let line = Line::parse(text.as_bytes()).context("Invalid link line")?;
@@ -476,6 +518,98 @@ pub fn serve_frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both ends of a real link over loopback TCP, each with `queued` lines
+    /// of its own already waiting, driven until each has had `expect` of the
+    /// other's or `within` passes. The sockets' timeouts are the ends' own,
+    /// as the worker and the coordinator set them.
+    fn exchange(queued: usize, size: usize, within: Duration) -> (usize, usize, Vec<String>) {
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::atomic::AtomicUsize;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let line = || {
+            Line::Other(Own::Devices {
+                devices: json!("x".repeat(size)),
+            })
+        };
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let got = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+        let deadline = Instant::now() + within;
+        let end = |side: Side, got: Arc<AtomicUsize>, errors: Arc<Mutex<Vec<String>>>| {
+            let (link, lines) = Link::new(
+                side,
+                Box::new(|| Err(anyhow!("no channels"))),
+                Box::new(|_| {}),
+            );
+            for _ in 0..queued {
+                link.send(&line()).unwrap();
+            }
+            (link, lines, got, errors)
+        };
+        let server = {
+            let (link, lines, got, errors) = end(Side::Listener, got[0].clone(), errors.clone());
+            thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                super::super::serve::prepare(&stream).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                let result = drive(
+                    &mut socket,
+                    &link,
+                    &lines,
+                    |_| {
+                        got.fetch_add(1, Ordering::Relaxed);
+                        Ok(())
+                    },
+                    || Ok(Instant::now() < deadline && got.load(Ordering::Relaxed) < queued),
+                );
+                if let Err(error) = result {
+                    errors
+                        .lock()
+                        .unwrap()
+                        .push(format!("coordinator: {error:#}"));
+                }
+            })
+        };
+        let client = {
+            let (link, lines, got, errors) = end(Side::Dialer, got[1].clone(), errors.clone());
+            thread::spawn(move || {
+                let stream = TcpStream::connect(address).unwrap();
+                crate::worker::coordinator::prepare(&stream).unwrap();
+                let (mut socket, _) =
+                    tungstenite::client(format!("ws://{address}/v1/worker"), stream).unwrap();
+                let result = drive(
+                    &mut socket,
+                    &link,
+                    &lines,
+                    |_| {
+                        got.fetch_add(1, Ordering::Relaxed);
+                        Ok(())
+                    },
+                    || Ok(Instant::now() < deadline && got.load(Ordering::Relaxed) < queued),
+                );
+                if let Err(error) = result {
+                    errors.lock().unwrap().push(format!("worker: {error:#}"));
+                }
+            })
+        };
+        let _ = server.join();
+        let _ = client.join();
+        let errors = errors.lock().unwrap().clone();
+        (
+            got[0].load(Ordering::Relaxed),
+            got[1].load(Ordering::Relaxed),
+            errors,
+        )
+    }
+
+    #[test]
+    fn both_ends_sending_more_than_the_socket_holds_keep_the_link() {
+        // 20 MiB each way at once: far past what loopback buffers hold.
+        let (coordinator, worker, errors) = exchange(40, 512 * 1024, Duration::from_secs(60));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((coordinator, worker), (40, 40));
+    }
 
     /// Two ends joined in memory: what one queues, the other receives.
     fn pump(lines: Receiver<Vec<u8>>, to: Arc<Link>) {

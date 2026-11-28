@@ -601,7 +601,18 @@ fn accept_loop(
         if let Ok(thread) = thread::Builder::new()
             .name("control-connection".into())
             .spawn(move || {
-                let _ = serve(stream, &tmux_socket, &hub, pid, &supervision, &stop);
+                // A connection the worker ends on purpose says why in its log;
+                // a client that hung up is no news.
+                if let Err(error) = serve(stream, &tmux_socket, &hub, pid, &supervision, &stop)
+                    && !error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                        matches!(
+                            error.kind(),
+                            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                        )
+                    })
+                {
+                    eprintln!("Control: closed the connection of pid {pid}: {error:#}");
+                }
                 // Close every clone so the peer sees the end of the stream.
                 if let Some(stream) = connections.lock().unwrap().remove(&key) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
