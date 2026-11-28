@@ -312,7 +312,7 @@ impl State {
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
-            workers: Vec::new(),
+            workers: self.workers.clone(),
         }
     }
 

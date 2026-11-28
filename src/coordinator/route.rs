@@ -27,6 +27,9 @@ pub const LISTINGS: &[&str] = &[
     "list_machines",
     "overview",
     "list_projects",
+    "alerts",
+    "live",
+    "notifications",
 ];
 
 /// What another worker asks of the Master's: starting it, and the command

@@ -22,7 +22,7 @@ pub use writer::{Backoff, Writer};
 use std::time::Duration;
 
 /// Channels one end opens, at most, at once.
-pub const MAX_CHANNELS: u32 = 16;
+pub const MAX_CHANNELS: u32 = 64;
 /// The event channel, the dialer's first.
 pub const EVENTS: u32 = 0;
 /// A write to the peer that takes longer closes the link.
