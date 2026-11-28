@@ -137,6 +137,76 @@ test.describe("container projects", () => {
     await expect(page.getByText(/pass --stop|stop it first/)).toHaveCount(0);
   });
 
+  test("a machine being updated reads Updating and offers nothing until it runs again", async ({ page }) => {
+    await open(page, "#/project/garden", ["/sharing/updating?name=garden&state=updating"]);
+    await page.getByRole("button", { name: "Container…" }).click();
+    const state = dialog(page).locator(".facts dd").first();
+    await expect(state).toHaveText("Updating");
+    await expect(dialog(page).getByText("Its container is being made again.")).toBeVisible();
+    await expect(dialog(page).getByText("It moves to the new image; its volumes and clone stay. Its conversations resume once it runs.")).toBeVisible();
+    for (const name of ["Start", "Stop", "Recreate", "Fetch branches", "Update Vendetta inside", "Finish creating", "Remove"]) await expect(dialog(page).getByRole("button", { name, exact: true })).toHaveCount(0);
+    await expect(dialog(page).getByText("Not finished")).toHaveCount(0);
+    await expect(dialog(page).getByText(/recreate the container to run its new image/)).toHaveCount(0);
+    expect((await fetch(`${MOCK}/sharing/updating?name=garden&state=running`)).ok).toBe(true);
+    await expect(state).toHaveText("Running", { timeout: 10_000 });
+    await expect(dialog(page).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+  });
+
+  test("recreating reads Updating while its job runs, never Not finished", async ({ page }) => {
+    await open(page, "#/project/garden");
+    await page.getByRole("button", { name: "Container…" }).click();
+    await dialog(page).getByRole("button", { name: "Recreate" }).click();
+    await page.getByRole("dialog", { name: "Recreate garden?" }).getByRole("button", { name: "Recreate" }).click();
+    const state = page.locator(".machine-panel .facts dd").first();
+    await expect(state).toHaveText("Updating");
+    await expect(page.locator(".machine-panel").getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+    await expect(page.locator(".machine-panel .job.is-done")).toBeVisible({ timeout: 15_000 });
+    await expect(state).toHaveText("Running", { timeout: 10_000 });
+    await expect(page.locator(".machine-panel").getByText("Not finished")).toHaveCount(0);
+  });
+
+  test("the sheet says which box a machine runs on, and this computer for one here once boxes are set up", async ({ page }) => {
+    await open(page, "#/project/garden");
+    await page.getByRole("button", { name: "Container…" }).click();
+    const runsOn = dialog(page).locator(".facts div", { hasText: "Runs on" });
+    await expect(runsOn.locator("dd")).toHaveText("lab");
+    await dialog(page).getByRole("button", { name: "Close" }).click();
+    await open(page, "#/project/groceries");
+    await page.getByRole("button", { name: "Container…" }).click();
+    await expect(dialog(page).getByText("Running")).toBeVisible();
+    await expect(dialog(page).locator(".facts div", { hasText: "Runs on" }).locator("dd")).toHaveText("This computer");
+  });
+
+  test("a new project runs on this computer unless a box is picked, and a person's has no boxes", async ({ page }) => {
+    const creates: Record<string, unknown>[] = [];
+    page.on("websocket", (ws) => ws.on("framesent", (f) => {
+      const frame = JSON.parse(String(f.payload));
+      if (frame.type === "projects" && frame.action === "create") creates.push(frame.args);
+    }));
+    await open(page);
+    await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "New project" }).click();
+    const runsOn = dialog(page).getByLabel("Runs on");
+    await expect(runsOn.locator("option")).toHaveText(["This computer", "lab", "studio"]);
+    await expect(runsOn).toHaveValue("");
+    // Another person's project runs on this computer: no boxes to pick.
+    await dialog(page).getByLabel("Whose project").selectOption("ana");
+    await expect(dialog(page).getByLabel("Runs on")).toHaveCount(0);
+    await dialog(page).getByLabel("Whose project").selectOption("");
+    await runsOn.selectOption("lab");
+    await expect(dialog(page).getByText("Its container runs on lab, over SSH.")).toBeVisible();
+    await dialog(page).getByLabel("Project name").fill("bench");
+    await dialog(page).getByRole("button", { name: "Create" }).click();
+    await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
+    expect(creates).toEqual([{ from: { new: "bench" }, box: "lab" }]);
+    await dialog(page).getByRole("button", { name: "Done" }).click();
+    // Its sheet says so, once its machine runs.
+    await page.evaluate(() => (location.hash = "#/project/bench"));
+    await page.getByRole("button", { name: "Container…" }).click();
+    await expect(dialog(page).locator(".facts div", { hasText: "Runs on" }).locator("dd")).toHaveText("lab");
+  });
+
   test("removing a project Vendetta made takes its folder, and says first what would be lost", async ({ page }) => {
     await open(page, "#/project/garden");
     await page.getByRole("button", { name: "Container…" }).click();

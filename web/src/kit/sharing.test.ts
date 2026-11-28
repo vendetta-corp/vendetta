@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as chat from "./chatState";
 import { originLabel, parseRefusal } from "./models";
+import * as kit from "./rust";
 import {
   allows,
   jobTitle,
@@ -12,7 +13,9 @@ import {
   groupTitle,
   inputBlocked,
   jobSteps,
+  parseContainerBoxes,
   parseContainerProjects,
+  shownContainerState,
   parseJobs,
   parsePeople,
   parsePlan,
@@ -97,7 +100,7 @@ describe("shared chats", () => {
   });
 
   test("sharing's refusals are kept as reasons", () => {
-    for (const reason of ["machine_busy", "share_none", "sharer_only", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
+    for (const reason of ["machine_busy", "machine_updating", "share_none", "sharer_only", "share_revoked", "peer_unreachable", "peer_unsupported", "not_container", "not_git", "admin_only"]) expect(parseRefusal(reason)).toBe(reason);
     expect(parseRefusal("nope")).toBeUndefined();
   });
 });
@@ -181,6 +184,30 @@ describe("parsers", () => {
     const [p] = parseContainerProjects({ projects: [{ name: "groceries", state: "rebooting", repo: "/home/g/projects/groceries", origin: "clone", image_current: false, memory: "4g", agents: 2, unfetched: ["wip"], shares: [{ id: "s1", name: "Ana" }] }] });
     expect(p).toMatchObject({ name: "groceries", state: "unreachable", origin: "clone", image_current: false, agents: 2, unfetched: ["wip"] });
     expect(p.shares).toHaveLength(1);
+    expect(p.box).toBeUndefined();
+    const [onBox] = parseContainerProjects({ projects: [{ name: "garden", state: "updating", box: "lab" }] });
+    expect(onBox).toMatchObject({ name: "garden", state: "updating", box: "lab" });
+  });
+
+  test("the boxes a new project can run on", () => {
+    expect(parseContainerBoxes({ projects: [], boxes: [{ name: "lab", tags: ["gpu", 3] }, { name: "attic", tags: [] }, { tags: ["x"] }] })).toEqual([{ name: "lab", tags: ["gpu"] }, { name: "attic" }]);
+    expect(parseContainerBoxes({ projects: [] })).toEqual([]);
+  });
+
+  test("a machine being recreated reads updating, whatever the list says meanwhile", () => {
+    const job = (fields: Partial<Job>): Job => ({ id: "j", kind: "machine_recreate", target: "garden", steps: ["recreate"], state: "running", started_ms: 1, ...fields }) as Job;
+    expect(shownContainerState({ name: "garden", state: "updating" }, [])).toBe("updating");
+    expect(shownContainerState({ name: "garden", state: "absent" }, [job({})])).toBe("updating");
+    expect(shownContainerState({ name: "garden", state: "unavailable" }, [job({})])).toBe("updating");
+    // Another project's, another person's, or one that ended: as listed.
+    expect(shownContainerState({ name: "garden", state: "absent" }, [job({ target: "soup" })])).toBe("absent");
+    expect(shownContainerState({ name: "garden", state: "stopped" }, [job({ person: "ana" })])).toBe("stopped");
+    expect(shownContainerState({ name: "garden", state: "stopped" }, [job({ person: "ana" })], "ana")).toBe("updating");
+    expect(shownContainerState({ name: "garden", state: "running" }, [job({ state: "done" })])).toBe("running");
+    // An update gives no error beside it, and its words come from the kit.
+    expect(machineError({ state: "updating", error: "podman container: timed out" }, false)).toBeUndefined();
+    expect(kit.machineStateLabel("updating")).toBe("Updating");
+    expect(jobTitle({ kind: "machines_update", target: "all" })).toBe("Updating the machines");
   });
 
   test("a job's steps: done before its step, its step as the job is, waiting after", () => {
