@@ -113,7 +113,7 @@ export function ProjectSettings({ project, onClose }: { project: ProjectSession;
       )}
       <fieldset className="field project-settings__colors">
         <legend className="field__label">Color</legend>
-        <div className="swatches" role="radiogroup" aria-label="Color">
+        <div className="color-grid" role="radiogroup" aria-label="Color">
           {PROJECT_COLOR_NAMES.map((label, index) => (
             <button
               key={label}
