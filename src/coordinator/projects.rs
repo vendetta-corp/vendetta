@@ -97,7 +97,7 @@ impl View<'_> {
             super::places::Place::Own(machine)
                 if self.machines.iter().any(|known| known == machine) =>
             {
-                Some(super::places::join(&self.caller, machine))
+                Some(super::places::join(self.caller, machine))
             }
             super::places::Place::Own(_) => None,
         }
