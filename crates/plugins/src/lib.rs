@@ -286,7 +286,7 @@ const SHIPPED: [(&str, Manifest); 30] = [
 ];
 
 /// The manifest of a plugin Vendetta ships.
-fn shipped_manifest(name: &str) -> Option<Manifest> {
+pub fn shipped_manifest(name: &str) -> Option<Manifest> {
     SHIPPED
         .iter()
         .find(|(shipped, _)| *shipped == name)
@@ -775,6 +775,8 @@ pub struct Supervisor {
     supervision: Supervision,
     control: PathBuf,
     config: Option<PathBuf>,
+    /// Set for every plugin it starts, beside the control socket and config.
+    env: Vec<(String, String)>,
     /// The built-in `vendetta` commands, which no plugin command may take.
     builtins: Vec<String>,
     plugins: Vec<Entry>,
@@ -791,11 +793,34 @@ impl Supervisor {
         supervision: &Supervision,
         builtins: Vec<String>,
     ) -> Result<Self> {
+        Self::start_with(
+            plugins,
+            raw,
+            control,
+            config_path,
+            supervision,
+            builtins,
+            Vec::new(),
+        )
+    }
+
+    /// [`Self::start`], with `env` set for every plugin: a coordinator's
+    /// plugins keep their state apart from a worker's on the same box.
+    pub fn start_with(
+        plugins: &Plugins,
+        raw: &toml::Table,
+        control: &Path,
+        config_path: Option<&Path>,
+        supervision: &Supervision,
+        builtins: Vec<String>,
+        env: Vec<(String, String)>,
+    ) -> Result<Self> {
         let mut supervisor = Self {
             stop: Arc::new(AtomicBool::new(false)),
             supervision: supervision.clone(),
             control: control.to_owned(),
             config: config_path.map(Path::to_owned),
+            env,
             builtins,
             plugins: Vec::new(),
             retiring: Vec::new(),
@@ -815,6 +840,7 @@ impl Supervisor {
             lease: plugin.lease_job(name),
             control: self.control.clone(),
             config: self.config.clone(),
+            env: self.env.clone(),
         })
     }
 
@@ -984,6 +1010,7 @@ struct Launch {
     lease: Option<String>,
     control: PathBuf,
     config: Option<PathBuf>,
+    env: Vec<(String, String)>,
 }
 
 /// What one plugin's supervising thread holds.
@@ -1090,6 +1117,7 @@ fn spawn(launch: &Launch, supervision: &Supervision) -> Result<(Child, ChildStdi
     if let Some(config) = &launch.config {
         command.env(CONFIG_ENV, config);
     }
+    command.envs(launch.env.iter().map(|(key, value)| (key, value)));
     let mut child = command.spawn().context("Start plugin")?;
     let pid = child.id();
     let start = vendetta_protocol::process::process_start(pid);

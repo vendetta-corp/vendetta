@@ -346,7 +346,7 @@ fn linked(
             version: build.version,
             revision: build.revision,
             build: build.build,
-            app_url: None,
+            app_url: app_url(path),
         })),
     )?;
     tick(&socket, Duration::from_millis(500))?;
@@ -395,6 +395,11 @@ fn linked(
                     detached(path, &["update", "rollback", "--report", &revision])
                 }
                 Own::Master(master) => remember_master(master, &deliver),
+                Own::Devices { devices } => {
+                    if let Err(error) = crate::worker::app_devices::copy(&devices) {
+                        eprintln!("Coordinator: the app's devices: {error:#}");
+                    }
+                }
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
@@ -438,6 +443,30 @@ fn linked(
     let _ = socket.close(None);
     let _ = socket.flush();
     result
+}
+
+/// This worker's app endpoint, where apps reach it while the coordinator
+/// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
+fn app_url(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let table: toml::Table = toml::from_str(&raw).ok()?;
+    let app = table.get("plugins")?.get(vendetta_plugins::APP)?;
+    if app.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
+        return None;
+    }
+    endpoint_of(app.get("public_url")?.as_str()?)
+}
+
+/// `https://host:port/` as `wss://host:port/v1`; `http` as `ws`.
+fn endpoint_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim_end_matches('/').split_once("://")?;
+    let scheme = match scheme {
+        "https" | "wss" => "wss",
+        "http" | "ws" => "ws",
+        _ => return None,
+    };
+    let rest = rest.strip_suffix("/v1").unwrap_or(rest);
+    (!rest.is_empty()).then(|| format!("{scheme}://{rest}/v1"))
 }
 
 /// A lease call's answer changed what this worker holds since the last pass.
@@ -869,6 +898,19 @@ mod tests {
         );
         assert_eq!(without_table(&with_table("", "http://x")), "");
         assert_eq!(without_table(raw), raw);
+    }
+
+    #[test]
+    fn the_app_endpoint_is_its_public_url_as_a_websocket() {
+        assert_eq!(
+            endpoint_of("https://arch.example.ts.net:8743/").as_deref(),
+            Some("wss://arch.example.ts.net:8743/v1")
+        );
+        assert_eq!(
+            endpoint_of("http://127.0.0.1:9/v1").as_deref(),
+            Some("ws://127.0.0.1:9/v1")
+        );
+        assert_eq!(endpoint_of("ftp://x"), None);
     }
 
     #[test]

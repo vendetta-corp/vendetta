@@ -47,6 +47,8 @@ pub struct Coordinator {
     pub rollouts: super::rollout::Rollouts,
     pub router: super::route::Router,
     pub master: super::master::Master,
+    /// The coordinator's plugins: their connections are relayed (`plugins.rs`).
+    pub supervision: vendetta_plugins::Supervision,
 }
 
 /// Control connections subscribed to events.
@@ -118,6 +120,7 @@ pub fn run() -> Result<()> {
             super::config_path(),
             config.coordinator.master_worker.clone(),
         ),
+        supervision: vendetta_plugins::Supervision::default(),
     });
     {
         let coordinator = coordinator.clone();
@@ -147,6 +150,8 @@ pub fn run() -> Result<()> {
                 }
             })?;
     }
+    super::plugins::copy_devices(coordinator.clone())?;
+    let _plugins = super::plugins::start(&config, &socket_path, &coordinator.supervision)?;
     println!(
         "Coordinator running: workers link at ws://{address}/v1/worker, control socket {}",
         socket_path.display()
@@ -212,6 +217,12 @@ fn control_connection(
 ) -> Result<()> {
     let (peer, uid) = vendetta_protocol::process::peer(&stream)?;
     ensure!(uid == unsafe { libc::getuid() }, "A client of another user");
+    // The coordinator's own app or ntfy: relayed to a worker.
+    if let Some(plugin) = coordinator.supervision.plugin(peer)
+        && crate::worker::relay::relayed(&plugin).is_some()
+    {
+        return super::plugins::relay(stream, &plugin, coordinator);
+    }
     stream.set_write_timeout(Some(WRITE_DEADLINE))?;
     let connection = Arc::new(Connection {
         writer: Mutex::new(stream.try_clone()?),

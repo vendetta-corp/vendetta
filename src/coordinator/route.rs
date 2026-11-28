@@ -102,13 +102,18 @@ impl Router {
         }
     }
 
-    fn link(&self, id: &str) -> Result<Arc<Link>> {
+    pub fn link(&self, id: &str) -> Result<Arc<Link>> {
         self.sessions
             .lock()
             .unwrap()
             .get(id)
             .map(|session| session.link.clone())
             .with_context(|| format!("worker_unreachable: worker {id} is not linked"))
+    }
+
+    /// Every linked worker: `(id, name, link)`.
+    pub fn all(&self) -> Vec<(String, String, Arc<Link>)> {
+        self.others("")
     }
 
     fn others(&self, except: &str) -> Vec<(String, String, Arc<Link>)> {
