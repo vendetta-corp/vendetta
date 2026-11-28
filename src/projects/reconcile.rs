@@ -699,7 +699,7 @@ impl Reconciler {
             let seen = self.files.entry(folder.clone()).or_default();
             if seen.synced.as_ref() != Some(&schedules) {
                 let desired = (!schedules.is_empty()).then(|| schedules.clone());
-                match vendetta_scheduler::sync_file(&folder, desired) {
+                match vendetta_scheduler::sync_file(&crate::scheduling::Worker, &folder, desired) {
                     Ok(_) => seen.synced = Some(schedules),
                     Err(error) => eprintln!("Project files: {folder}: schedules: {error:#}"),
                 }

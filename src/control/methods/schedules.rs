@@ -20,7 +20,31 @@ pub(super) const METHODS: &[Method] = &[
     ("scheduler_status", schedule_command),
     ("start_scheduler", schedule_command),
     ("stop_scheduler", schedule_command),
+    ("schedule_sync", schedule_sync),
 ];
+
+/// A scheduler or `vendetta schedule` beside this worker records a change
+/// or a claim with the coordinator, through this worker's link. Only the
+/// owner and the scheduler touch the Master's schedules.
+fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let method = arguments["method"].as_str().unwrap_or_default();
+    ensure!(
+        matches!(method, "schedules_commit" | "schedules_claim"),
+        "schedule_sync carries schedules_commit or schedules_claim"
+    );
+    let params = arguments.get("params").cloned().unwrap_or(Value::Null);
+    if !control.is_owner() && !control.scheduler_caller() {
+        let master = |record: &Value| record["schedule"]["master"] == true;
+        let touches = params["record"].is_object() && master(&params["record"])
+            || params["changes"].as_array().is_some_and(|changes| {
+                changes
+                    .iter()
+                    .any(|change| master(&change["before"]) || master(&change["after"]))
+            });
+        ensure!(!touches, "Schedule ID not found");
+    }
+    crate::worker::fleet::schedules(method, params)
+}
 
 fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let text = |key: &str| arguments[key].as_str();
@@ -86,6 +110,23 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
             .is_some_and(|args| args.values().all(|value| !value.is_null())),
         "Schedule arguments must be an object; omit optional fields instead of null"
     );
+    // With a coordinator, a schedule runs now on its target: another
+    // worker's goes there, unless the coordinator sent it here.
+    if name == "run_schedule"
+        && !control.is_coordinator_link()
+        && let Some(me) = crate::worker::coordinator::enrolled_id()
+        && let Some(target) = vendetta_scheduler::records()?
+            .into_iter()
+            .find(|record| Some(record.schedule.id.as_str()) == arguments["id"].as_str())
+            .and_then(|record| record.target)
+        && target.worker != me
+    {
+        let mut forwarded = arguments.clone();
+        if let Some(expected) = &expected {
+            forwarded["expected"] = serde_json::to_value(expected)?;
+        }
+        return crate::worker::fleet::schedule_call(&target.worker, name, forwarded);
+    }
     let command = match name {
         "create_schedule" | "update_schedule" => {
             let args = serde_json::from_value::<ScheduleConfig>(arguments)?.into();
