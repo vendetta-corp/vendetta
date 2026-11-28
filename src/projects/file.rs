@@ -356,8 +356,11 @@ pub(super) fn check(
     };
     // A container project's file is its machine's: what it declares runs
     // there. A person's are theirs, as their agents run only in machines.
-    let machine = crate::people::machines::project_file::machine_of(folder_text)
-        .map(|link| link.machine.name.clone());
+    let link = crate::people::machines::project_file::machine_of(folder_text);
+    let machine = link.as_ref().map(|link| link.machine.name.clone());
+    // An agent naming no harness takes the one a launch there would: in a
+    // machine, its image's.
+    let unnamed = link.as_ref().and_then(|link| link.machine_provider());
     let (project, note) = match &machine {
         Some(machine) => in_machine(raw_project.as_deref(), machine),
         None => {
@@ -392,7 +395,8 @@ pub(super) fn check(
     for (id, agent) in &raw.agents {
         check_id("Agent", id)?;
         let what = format!("agents.{id}");
-        let provider = resumable_provider(&what, agent.provider.as_deref())?;
+        let provider =
+            resumable_provider(&what, agent.provider.as_deref().or(unnamed.as_deref()))?;
         if let Some(name) = &agent.name {
             check_text(&format!("{what}.name"), name, MAX_NAME)?;
             ensure!(!name.contains('\n'), "{what}.name is one line");

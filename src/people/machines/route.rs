@@ -1230,14 +1230,8 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     let link = links.start_machine(&name)?;
     // Unnamed: the image's first harness made for machines, else the default.
     let fallback = || -> Result<String> {
-        match link.providers().iter().find(|id| {
-            crate::agents::harness::registry::get(id.as_str()).is_some_and(|harness| {
-                harness
-                    .declaration
-                    .has(vendetta_protocol::Capability::Machines)
-            })
-        }) {
-            Some(id) => Ok(id.clone()),
+        match link.machine_provider() {
+            Some(id) => Ok(id),
             None => Ok(crate::agents::harnesses::default_provider()?.to_string()),
         }
     };
