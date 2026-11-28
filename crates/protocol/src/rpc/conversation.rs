@@ -148,6 +148,10 @@ pub struct ReadAgentMessages {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
+    /// With no cursor: a cursor from the agent's process start instead of the
+    /// transcript's end, for Claude and OMP; others baseline at the end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub since_start: bool,
 }
 
 request!(ReadAgentMessages = "read_agent_messages");

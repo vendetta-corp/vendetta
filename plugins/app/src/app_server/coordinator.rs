@@ -118,16 +118,18 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                         state.set_worker_id(status.worker_id);
                     }
                     if let Some(fleet) = fleet {
-                        state.worker_names = fleet
-                            .workers
-                            .iter()
-                            .map(|worker| worker.name.clone())
-                            .collect();
-                        state.worker_ids = fleet
-                            .workers
-                            .iter()
-                            .map(|worker| worker.id.clone())
-                            .collect();
+                        state.set_worker_names(
+                            fleet
+                                .workers
+                                .iter()
+                                .map(|worker| worker.id.clone())
+                                .collect(),
+                            fleet
+                                .workers
+                                .iter()
+                                .map(|worker| worker.name.clone())
+                                .collect(),
+                        );
                         state.set_workers(fleet.workers);
                         state.set_own_worker(fleet.relay);
                     }

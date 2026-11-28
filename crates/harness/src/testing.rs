@@ -100,6 +100,7 @@ fn messages_read(
         session: session(session_id, hint),
         conversation: conversation.into(),
         cursor: cursor.map(|cursor| Cursor(cursor.into())),
+        since_ms: None,
     }
 }
 

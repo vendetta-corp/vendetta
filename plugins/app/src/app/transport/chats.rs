@@ -64,6 +64,7 @@ impl App {
             pins: Vec::new(),
             start: None,
             launch: None,
+            fleet_key: None,
         };
         state.persisted.topics.insert(id.clone(), topic.clone());
         state.save()?;

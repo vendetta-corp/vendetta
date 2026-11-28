@@ -189,6 +189,7 @@ impl State {
             pins: Vec::new(),
             start: Some(record),
             launch: Some(launch),
+            fleet_key: None,
         };
         self.persisted.topics.insert(id.clone(), topic.clone());
         self.save()?;
@@ -235,6 +236,12 @@ impl State {
         }
         if hold {
             crate::Opened::Hold
+        } else if let Some(meta) = self.held_for(agent) {
+            crate::Opened::Adopt(Destination {
+                channel: CHANNEL.into(),
+                thread: Some(meta.id.clone()),
+                group: meta.group.clone(),
+            })
         } else {
             crate::Opened::None
         }

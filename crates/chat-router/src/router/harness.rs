@@ -28,6 +28,7 @@ fn fixture_harnesses_json() -> Value {
         &[
             "launch",
             "transcripts",
+            "defers_baseline",
             "native_interaction",
             "mod_bridge",
             "delivers_now",
@@ -57,6 +58,7 @@ fn fixture_harnesses_json() -> Value {
             &[
                 "launch",
                 "transcripts",
+                "defers_baseline",
                 "native_images",
                 "native_interaction",
                 "native_reports",
@@ -1371,6 +1373,13 @@ pub fn open_with(
                     && let Some(path) = &harness.break_store_on_baseline
                 {
                     fs::write(path, b"external repair in progress")?;
+                }
+                // From the process's start, with no cursor: a cursor there and
+                // nothing read yet, as a worker answers.
+                if args["cursor"].is_null() && args["since_start"] == true {
+                    let mut result = batch("since-start", &[], false);
+                    result["id"] = args["id"].clone();
+                    return Ok(result);
                 }
                 let cursor = args["cursor"].as_str().map(str::to_owned);
                 let mut result =

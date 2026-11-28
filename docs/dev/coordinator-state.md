@@ -36,7 +36,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   first link's merge (`coordinator/shared-merged`).
 - `src/coordinator/places.rs`: the one reading of a place across workers (`host` and
   `MACHINE` a worker's own, `WORKER[/MACHINE]` another's; a worker's name wins over a
-  machine's), for projects, `create_agent`, bindings, and schedules.
+  machine's), for projects, `create_agent`, bindings, and schedules. A worker's own name
+  (`NAME[/MACHINE]`, as the apps relayed through it send) is its own place: `create_agent`
+  starts there, and a `fleet_create` naming its caller goes back to it, its keys unwrapped.
 - `src/coordinator/schedules.rs`: `schedules.json`, every schedule with its target
   (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
   each against the record it was made from), fenced `claim` (run fields only), and
