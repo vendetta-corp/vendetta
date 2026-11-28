@@ -707,10 +707,9 @@ with the caller's key wrapped as this machine's, `machine` its name, and `cwd` a
 only inside its clone; a call from no agent is refused. Shipped plugins with commands for
 machines register them inside one though no such plugin runs there.
 
-`read_project_file {}` (only for the host's link) answers `{text}`, the clone's
-`vendetta.toml` as a local file is read (a regular file of at most 64 KiB, no symbolic
-link), or `null` without one. The host checks it as untrusted text; trusting and running
-it are the host's alone, so inside a machine `trust_project`, `approve_project_item`, and
+A container project's `vendetta.toml` is read on the host, from its repository's default
+branch (see [Project files](#project-files)); trusting and running it are the host's
+alone, so inside a machine `trust_project`, `approve_project_item`, and
 `start_declared` are refused and the reconciler never runs. `set_declared {keys}` (only for
 the host's link) tells the machine's worker which of its own process and conversation keys
 the host's project file declares, at most 2048, kept in memory and sent again every 30 s;

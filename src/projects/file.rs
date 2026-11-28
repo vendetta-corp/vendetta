@@ -16,7 +16,6 @@ use std::{
     },
 };
 
-pub(super) const FILE_NAME: &str = "vendetta.toml";
 pub(crate) const MAX_FILE: u64 = 64 * 1024;
 const MAX_AGENTS: usize = 32;
 const MAX_SCHEDULES: usize = 64;
@@ -594,18 +593,6 @@ pub(super) fn project_key(folder: &str) -> Option<String> {
     }
     keys.insert(folder.to_owned(), (key.clone(), std::time::Instant::now()));
     key
-}
-
-/// Inside a machine, its clone's file, for the host's `read_project_file`:
-/// the host never opens a path of the machine's.
-pub(crate) fn read_in_machine() -> Result<Option<String>> {
-    ensure!(
-        crate::people::machines::inside::inside(),
-        "read_project_file is only answered inside a machine"
-    );
-    let clone =
-        std::env::var_os("VENDETTA_PROJECT_DIR").context("This machine names no project folder")?;
-    read(Path::new(&clone))
 }
 
 /// Inside a machine nothing of project files runs: its host reads the file,
