@@ -557,6 +557,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_instant_parse(RustBuffer text, RustCallSt
 RustBuffer uniffi_vendetta_kit_fn_func_instant_stamp(int64_t ms, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_KIT_CARRY
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_KIT_CARRY
+RustBuffer uniffi_vendetta_kit_fn_func_kit_carry(RustBuffer open, RustBuffer drafts, RustBuffer before, RustBuffer after, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_KIT_CONSTANTS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_KIT_CONSTANTS
 RustBuffer uniffi_vendetta_kit_fn_func_kit_constants(RustCallStatus *_Nonnull out_status
@@ -1652,6 +1657,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_instant_parse(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_INSTANT_STAMP
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_INSTANT_STAMP
 uint16_t uniffi_vendetta_kit_checksum_func_instant_stamp(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_KIT_CARRY
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_KIT_CARRY
+uint16_t uniffi_vendetta_kit_checksum_func_kit_carry(void
     
 );
 #endif

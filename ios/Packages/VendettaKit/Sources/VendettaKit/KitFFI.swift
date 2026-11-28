@@ -1748,6 +1748,146 @@ public func FfiConverterTypeKitBlob_lower(_ value: KitBlob) -> RustBuffer {
 }
 
 
+public struct KitCarried {
+    public var `open`: String?
+    public var drafts: [String: String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(`open`: String?, drafts: [String: String]) {
+        self.`open` = `open`
+        self.drafts = drafts
+    }
+}
+
+#if compiler(>=6)
+extension KitCarried: Sendable {}
+#endif
+
+
+extension KitCarried: Equatable, Hashable {
+    public static func ==(lhs: KitCarried, rhs: KitCarried) -> Bool {
+        if lhs.`open` != rhs.`open` {
+            return false
+        }
+        if lhs.drafts != rhs.drafts {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(`open`)
+        hasher.combine(drafts)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitCarried: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitCarried {
+        return
+            try KitCarried(
+                open: FfiConverterOptionString.read(from: &buf), 
+                drafts: FfiConverterDictionaryStringString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitCarried, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.`open`, into: &buf)
+        FfiConverterDictionaryStringString.write(value.drafts, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCarried_lift(_ buf: RustBuffer) throws -> KitCarried {
+    return try FfiConverterTypeKitCarried.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCarried_lower(_ value: KitCarried) -> RustBuffer {
+    return FfiConverterTypeKitCarried.lower(value)
+}
+
+
+public struct KitCarryTopic {
+    public var id: String
+    public var fleetKey: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, fleetKey: String?) {
+        self.id = id
+        self.fleetKey = fleetKey
+    }
+}
+
+#if compiler(>=6)
+extension KitCarryTopic: Sendable {}
+#endif
+
+
+extension KitCarryTopic: Equatable, Hashable {
+    public static func ==(lhs: KitCarryTopic, rhs: KitCarryTopic) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.fleetKey != rhs.fleetKey {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(fleetKey)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitCarryTopic: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitCarryTopic {
+        return
+            try KitCarryTopic(
+                id: FfiConverterString.read(from: &buf), 
+                fleetKey: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitCarryTopic, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.fleetKey, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCarryTopic_lift(_ buf: RustBuffer) throws -> KitCarryTopic {
+    return try FfiConverterTypeKitCarryTopic.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitCarryTopic_lower(_ value: KitCarryTopic) -> RustBuffer {
+    return FfiConverterTypeKitCarryTopic.lower(value)
+}
+
+
 /**
  * One chat's messages as they changed: gone; or in a new `order`, with the
  * messages that are new or changed in `changed`; or else changed in place
@@ -8448,6 +8588,31 @@ fileprivate struct FfiConverterSequenceTypeKitBlob: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitCarryTopic: FfiConverterRustBuffer {
+    typealias SwiftType = [KitCarryTopic]
+
+    public static func write(_ value: [KitCarryTopic], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitCarryTopic.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitCarryTopic] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitCarryTopic]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitCarryTopic.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitChatChange: FfiConverterRustBuffer {
     typealias SwiftType = [KitChatChange]
 
@@ -9244,6 +9409,32 @@ fileprivate struct FfiConverterSequenceSequenceTypeKitChoice: FfiConverterRustBu
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: String] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: String]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
 /**
  * Whether a chat in `state` needs the owner: an approval or a question.
  */
@@ -9464,6 +9655,19 @@ public func instantStamp(ms: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_instant_stamp(
         FfiConverterInt64.lower(ms),$0
+    )
+})
+}
+/**
+ * The open chat and the drafts after a switch of endpoints.
+ */
+public func kitCarry(`open`: String?, drafts: [String: String], before: [KitCarryTopic], after: [KitCarryTopic]) -> KitCarried  {
+    return try!  FfiConverterTypeKitCarried_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_kit_carry(
+        FfiConverterOptionString.lower(`open`),
+        FfiConverterDictionaryStringString.lower(drafts),
+        FfiConverterSequenceTypeKitCarryTopic.lower(before),
+        FfiConverterSequenceTypeKitCarryTopic.lower(after),$0
     )
 })
 }
@@ -10889,6 +11093,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_instant_stamp() != 48715) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_kit_carry() != 50861) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_kit_constants() != 46355) {
