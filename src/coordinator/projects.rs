@@ -310,13 +310,15 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
             // A machine's clone first filed: the project is that machine's
             // container project, and runs there unless the owner picked
             // another place since (`registry::merge_in` alike).
-            let machine = own.iter().map(|checkout| checkout.place.as_str()).find(|place| {
-                *place != HOST
-                    && !known
-                        .checkouts
-                        .iter()
-                        .any(|checkout| checkout.worker == caller && checkout.place == *place)
-            });
+            let machine =
+                own.iter()
+                    .map(|checkout| checkout.place.as_str())
+                    .find(|place| {
+                        *place != HOST
+                            && !known.checkouts.iter().any(|checkout| {
+                                checkout.worker == caller && checkout.place == *place
+                            })
+                    });
             if let Some(machine) = machine.filter(|_| held && known.default_place == caller) {
                 known.default_place = super::places::join(caller, machine);
             }
@@ -449,7 +451,12 @@ mod tests {
             .serve(&workers, "bbbb", "projects_sync", cloned.clone())
             .unwrap();
         let (answer, _) = projects
-            .serve(&workers, "aaaa", "projects_sync", json!({"records": [], "places": []}))
+            .serve(
+                &workers,
+                "aaaa",
+                "projects_sync",
+                json!({"records": [], "places": []}),
+            )
             .unwrap();
         let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
         assert_eq!(reply.records[0].default_place, "beta/lab");
