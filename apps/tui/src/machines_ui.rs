@@ -29,6 +29,9 @@ pub(crate) struct MachineAgent {
     pub sharer_project: String,
     /// Who this person shares it with, by display name.
     pub shares: Vec<String>,
+    /// Another worker of the coordinator runs it, by name: nothing about it
+    /// is this computer's, so it is never attached or focused here.
+    pub worker: Option<String>,
 }
 
 /// The project row a received project is listed as: its name and its sharer's.
@@ -141,15 +144,29 @@ pub(crate) fn handle(process_key: &str) -> u32 {
 pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
     let mut machines = Machines::new();
     values.retain_mut(|value| {
-        let Some(machine) = value.get("machine").filter(|machine| machine.is_object()) else {
+        // Another worker's, through the coordinator: remote as a machine's is.
+        let worker = value
+            .get("worker")
+            .filter(|worker| worker.is_object())
+            .map(|worker| worker["name"].as_str().unwrap_or_default().to_owned());
+        let null = Value::Null;
+        let machine = value
+            .get("machine")
+            .filter(|machine| machine.is_object())
+            .unwrap_or(&null)
+            .clone();
+        if machine.is_null() && worker.is_none() {
             // A host entry never carries a handle, whatever it says.
             return value["pid"]
                 .as_u64()
                 .is_none_or(|pid| u32::try_from(pid).is_ok_and(|pid| !is_handle(pid)));
-        };
+        }
         let Some(key) = value["process_key"]
             .as_str()
-            .filter(|key| machine_like(key))
+            .filter(|key| match &worker {
+                Some(_) => vendetta_protocol::worker_identity(key).is_some(),
+                None => machine_like(key),
+            })
             .map(str::to_owned)
         else {
             return false;
@@ -164,7 +181,11 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
         if shared.as_ref().map(|shared| shared.person.as_str()) != sharer.as_deref() {
             return false;
         }
-        let mut state = serde_json::from_value(machine["state"].clone()).unwrap_or_default();
+        let mut state = if machine.is_null() {
+            MachineState::Running
+        } else {
+            serde_json::from_value(machine["state"].clone()).unwrap_or_default()
+        };
         if shared
             .as_ref()
             .is_some_and(|shared| shared.state == vendetta_protocol::SharedState::Unreachable)
@@ -205,6 +226,7 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
                 shared,
                 sharer_project,
                 shares,
+                worker,
             },
         );
         true
@@ -597,6 +619,44 @@ mod tests {
 
     fn inner(pid: u32) -> String {
         vendetta_protocol::process_key("boot", "claude", pid, "1")
+    }
+
+    #[test]
+    fn another_workers_agents_are_remote_with_handles_never_a_local_pid() {
+        let id = "00112233aabbccdd";
+        let own = vendetta_protocol::worker_key(id, &inner(1339509)).unwrap();
+        let machined = vendetta_protocol::worker_key(
+            id,
+            &vendetta_protocol::machine_key("groceries", &inner(170)).unwrap(),
+        )
+        .unwrap();
+        let worker = json!({"id": id, "name": "vm", "pid": 1339509, "pane": "%0", "window": "@0",
+            "session": "$0"});
+        let mut values = vec![
+            json!({"provider": "claude", "pid": 0, "pane": "", "project": "shop", "process_key": own,
+                "worker": worker}),
+            json!({"provider": "claude", "pid": 0, "pane": "", "project": "groceries", "process_key": machined,
+                "worker": worker, "machine": {"name": "groceries", "state": "running", "pid": 170,
+                "pane": "%3", "window": "@1", "session": "$0", "host_pane": null}}),
+            // Claiming another worker with a key that is not its own: dropped.
+            json!({"provider": "claude", "pid": 0, "process_key": inner(9), "worker": worker}),
+        ];
+        let machines = assign(&mut values);
+        assert_eq!(values.len(), 2);
+        for value in &values {
+            let pid = value["pid"].as_u64().unwrap() as u32;
+            assert!(is_handle(pid), "{value}");
+            let agent = &machines[&pid];
+            assert_eq!(agent.worker.as_deref(), Some("vm"));
+        }
+        assert_eq!(
+            machines[&(values[1]["pid"].as_u64().unwrap() as u32)].name,
+            "groceries"
+        );
+        assert_eq!(
+            machines[&(values[0]["pid"].as_u64().unwrap() as u32)].state,
+            MachineState::Running
+        );
     }
 
     #[test]

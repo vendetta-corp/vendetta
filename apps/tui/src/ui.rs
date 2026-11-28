@@ -1723,6 +1723,13 @@ impl App {
                 .filter(|entry| live_unplaced(entry))
                 .map(|entry| entry.pid),
         };
+        if let Some(worker) = hostless
+            .and_then(|pid| self.machine(pid))
+            .and_then(|machine| machine.worker.clone())
+        {
+            self.error = format!("This agent runs on {}", clean(&worker));
+            return None;
+        }
         if let Some(machine) = hostless.and_then(|pid| self.machine(pid)) {
             // The worker selects it inside its machine; tmux shows the attach pane.
             match crate::machines_ui::focus(hosts.socket(), &self.server, &machine.process_key) {
@@ -1862,6 +1869,13 @@ impl App {
             self.error = format!(
                 "{} stops and deletes their own agents; you can leave the share in the apps.",
                 clean(&shared.by)
+            );
+            return;
+        }
+        if let Some(worker) = self.machine(found.pid).and_then(|m| m.worker.clone()) {
+            self.error = format!(
+                "That conversation runs on {}; delete it there.",
+                clean(&worker)
             );
             return;
         }
