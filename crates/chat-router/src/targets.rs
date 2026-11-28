@@ -20,6 +20,11 @@ impl Router {
             "The worker's harnesses are unavailable"
         );
         let result = self.call("list_agents", json!({}))?;
+        // Which worker this endpoint is in its fleet now: unwrapped keys are its.
+        // A status not read keeps the one known.
+        if let Ok(status) = self.call("coordinator_status", json!({})) {
+            self.fleet_id = status["worker_id"].as_str().map(str::to_owned);
+        }
         let values = result["agents"]
             .as_array()
             .context("Invalid agent discovery response")?;
