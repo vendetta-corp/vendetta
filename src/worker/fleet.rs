@@ -140,6 +140,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
         "deliver_first" => by_key(&link, name, args, "agent"),
+        "process_gone" => by_key(&link, name, args, "process_key"),
         _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
         _ => Ok(None),
     }
