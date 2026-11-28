@@ -723,17 +723,18 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(text.contains("host · linux · /tmp"), "{text}");
-    // Here with no folder yet: its checkout here.
-    dialog.cwd.clear();
+    // Here with no folder, or one outside it: its checkout here.
+    dialog.cwd = "/var/lib/vendetta".into();
     press(&mut dialog, KeyCode::Right);
     press(&mut dialog, KeyCode::Right);
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.cwd, "/tmp");
-    // A folder outside it starts there, as before.
+    // A folder outside it, given once there, starts there, as before.
     let mut outside =
         Dialog::new("repo".into(), "/var".into(), vec![]).with_projects(placed_projects());
     outside.field = place;
     press(&mut outside, KeyCode::Left);
+    outside.cwd = "/var".into();
     assert_eq!(
         outside.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/var"})
