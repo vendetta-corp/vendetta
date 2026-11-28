@@ -1,6 +1,7 @@
 //! Where an install is (`VENDETTA_INSTALL_PREFIX`, else `~/.local`) and what it
 //! holds: `integrations/binaries.txt`, compiled in, as units a release places
 //! whole: an executable in its bin folder, or a folder under its data folder.
+//! Its `unit` lines, services install.sh places, are no release's.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Component, Path, PathBuf};
@@ -79,6 +80,14 @@ fn parse(text: &str) -> Result<Vec<Entry>> {
         let mut words = line.split_whitespace();
         let (kind, name) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
         ensure!(plain(name), "binaries.txt: {line:?} names no plain path");
+        // A service install.sh places outside the install; a release carries none.
+        if kind == "unit" {
+            ensure!(
+                !name.contains('/') && words.next().is_none(),
+                "binaries.txt: {line:?} is `unit FILE`"
+            );
+            continue;
+        }
         let mut entry = match kind {
             "bin" if !name.contains('/') => Entry {
                 unit: format!("bin/{name}"),
@@ -92,7 +101,7 @@ fn parse(text: &str) -> Result<Vec<Entry>> {
                 install: false,
                 optional: false,
             },
-            _ => bail!("binaries.txt: {line:?} is neither `bin NAME` nor `data PATH`"),
+            _ => bail!("binaries.txt: {line:?} is not `bin NAME`, `data PATH`, or `unit FILE`"),
         };
         for flag in words {
             match flag {
@@ -168,6 +177,13 @@ mod tests {
         assert!(parse("bin a/b").is_err());
         assert!(parse("bin x odd").is_err());
         assert!(parse("data ../x").is_err());
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry.unit.contains("coordinator"))
+        );
+        assert!(parse("unit a/b.service").is_err());
+        assert!(parse("unit a.service install").is_err());
     }
 
     #[test]

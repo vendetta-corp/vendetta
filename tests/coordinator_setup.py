@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""`vendetta coordinator setup` on owned config and state, with a stand-in
+`systemctl` first on PATH that logs its calls: never the user's service manager.
+Checked: the config it writes (loopback listen, public_url, master_worker) runs an
+owned coordinator; the unit is placed when missing, then reloaded, enabled, and
+restarted; an existing config is refused without --force and replaced with it;
+with no user manager it says to run the coordinator by hand and starts nothing."""
+import contextlib
+import os
+import socket
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from coordinator import BINARY, Coordinator
+from fixtures import waiting
+
+ROOT = Path(__file__).resolve().parents[1]
+STAND_IN = '''#!/bin/sh
+echo "$*" >> {log}
+case "$*" in *show-environment*) exit {manager} ;; esac
+exit 0
+'''
+
+
+def main():
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
+    with tempfile.TemporaryDirectory(prefix='vendetta-coordinator-setup-') as temporary, \
+            contextlib.ExitStack() as stack:
+        temp = Path(temporary)
+        fake = temp / 'bin'
+        fake.mkdir()
+        log = temp / 'systemctl.log'
+        systemctl = fake / 'systemctl'
+
+        def stand_in(manager):
+            systemctl.write_text(STAND_IN.format(log=log, manager=0 if manager else 1))
+            systemctl.chmod(0o755)
+            log.write_text('')
+        env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
+        env.update(XDG_STATE_HOME=str(temp / 'state'), XDG_CONFIG_HOME=str(temp / 'config'),
+                   PATH=f'{fake}{os.pathsep}{env["PATH"]}')
+        config = temp / 'config/vendetta/coordinator.toml'
+        unit = temp / 'config/systemd/user/vendetta-coordinator.service'
+
+        def setup(*arguments):
+            return subprocess.run([str(BINARY), 'coordinator', 'setup', *arguments], env=env,
+                                  capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+
+        stand_in(manager=True)
+        port = waiting.free_port()
+        done = setup('--listen', f'127.0.0.1:{port}', '--public-url', 'https://fleet.example.ts.net/',
+                     '--master-worker', 'desk')
+        assert done.returncode == 0, done
+        text = config.read_text()
+        assert f'listen = "127.0.0.1:{port}"' in text and 'public_url = "https://fleet.example.ts.net"' in text \
+            and 'master_worker = "desk"' in text, text
+        assert unit.read_text() == (ROOT / 'integrations/vendetta-coordinator.service').read_text()
+        assert log.read_text().splitlines() == [
+            '--user show-environment', '--user daemon-reload',
+            '--user enable vendetta-coordinator.service', '--user restart vendetta-coordinator.service',
+        ], log.read_text()
+        said = done.stdout
+        assert 'vendetta coordinator invite' in said and \
+            'vendetta coordinator join https://fleet.example.ts.net CODE' in said, said
+        print('PASS setup writes listen, public_url, and master_worker, places the unit, and enables and restarts it')
+
+        # The config it wrote runs a coordinator, as the unit would.
+        coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=env,
+                                       stdout=open(temp / 'coordinator.log', 'ab'), stderr=subprocess.STDOUT)
+        stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
+        assert Coordinator(env, 'setup-test').call('list_workers') == {'workers': []}
+        def listening():
+            with contextlib.suppress(OSError), socket.create_connection(('127.0.0.1', port), 1):
+                return True
+        waiting.wait(listening, 'The coordinator does not listen where setup said', 30)
+        print('PASS the written config runs a coordinator on its listen address')
+
+        # An existing config stays without --force.
+        unit.write_text(unit.read_text() + '# kept\n')
+        log.write_text('')
+        refused = setup('--master-worker', 'other')
+        assert refused.returncode != 0 and '--force' in refused.stderr, refused
+        assert config.read_text() == text and log.read_text() == '', 'a refused setup changed something'
+        forced = setup('--force', '--listen', f'127.0.0.1:{port}')
+        assert forced.returncode == 0, forced
+        replaced = config.read_text()
+        assert 'master_worker' not in replaced and 'public_url' not in replaced, replaced
+        assert unit.read_text().endswith('# kept\n'), 'setup replaced a placed unit'
+        assert '--user restart vendetta-coordinator.service' in log.read_text(), log.read_text()
+        print('PASS an existing config is refused without --force and replaced with it; a placed unit stays')
+
+        # No user service manager: nothing started, and how to run it said.
+        stand_in(manager=False)
+        alone = setup('--force')
+        assert alone.returncode == 0, alone
+        assert 'vendetta coordinator run' in alone.stdout, alone.stdout
+        assert log.read_text().splitlines() == ['--user show-environment'], log.read_text()
+        print('PASS with no user service manager, setup starts nothing and says how to run it')
+
+
+if __name__ == '__main__':
+    sys.exit(main())
