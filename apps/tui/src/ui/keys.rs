@@ -14,8 +14,22 @@ pub(super) enum Flow {
 }
 
 /// What one event does in the tree: paste into search or a name, scroll or click,
-/// or a key's action in the current mode.
+/// or a key's action in the current mode; then the launch dialog, when Enter
+/// on a container project asked for it.
 pub(super) fn event(
+    app: &mut App,
+    event: Event,
+    hosts: &Hosts,
+    launch_host: &Option<String>,
+) -> Result<Flow> {
+    let flow = handle(app, event, hosts, launch_host)?;
+    if std::mem::take(&mut app.new_agent_wanted) {
+        new_agent(app, launch_host, None)?;
+    }
+    Ok(flow)
+}
+
+fn handle(
     app: &mut App,
     event: Event,
     hosts: &Hosts,
@@ -784,7 +798,8 @@ pub(super) fn new_agent(
     let mut dialog =
         crate::launch_ui::Dialog::new(project, cwd, app.config.master.sessions.profiles.clone())
             .on_server(app.server.clone())
-            .with_projects(app.teams.projects.clone());
+            .with_projects(app.teams.projects.clone())
+            .with_machines(app.teams.container_projects.clone());
     // Started from a plain terminal, new agents open beside it.
     match &launch_host {
         Some(host) => dialog = dialog.in_host(host.clone()),
