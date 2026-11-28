@@ -800,10 +800,18 @@ pub(super) fn canonical(path: &str) -> Result<String> {
         path.is_absolute(),
         "Give the project folder's absolute path"
     );
-    let resolved = fs::canonicalize(path)
-        .ok()
-        .filter(|path| path.is_dir())
-        .with_context(|| format!("{} is not a folder", path.display()))?;
+    let resolved = fs::canonicalize(path).ok().filter(|path| path.is_dir());
+    // A machine's clone on a box is no folder here; its root is its path.
+    let resolved = match resolved {
+        Some(resolved) => resolved,
+        None if path.to_str().is_some_and(|folder| {
+            crate::people::machines::project_file::machine_of(folder).is_some()
+        }) =>
+        {
+            path.to_path_buf()
+        }
+        None => anyhow::bail!("{} is not a folder", path.display()),
+    };
     resolved
         .to_str()
         .map(str::to_owned)

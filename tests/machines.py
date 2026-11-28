@@ -591,7 +591,23 @@ listen = "{relay_socket}"
             placed = owner.call('create_agent', {'provider': 'claude', 'project_id': agent['project_id'],
                                                  'check_only': True})
             assert placed['place'] == name and placed['checkout'] == clone_path, placed
+            assert placed['machine'] == name, placed
             print('PASS a launch by its record goes to the machine, its default place, in its clone')
+            # The repository it was made from is its checkout here once an agent runs in it (a fake
+            # Claude): a launch there stays on this computer, though the machine shares the project's name.
+            fake = scratch / 'here-bin'
+            fake.mkdir()
+            (fake / 'claude').symlink_to(sys.executable)
+            run(['tmux', '-S', str(tmux_socket), 'new-window', '-d', '-t', name, '-n', 'here', '-c', str(repo),
+                 f'{fake / "claude"} -c "import time; time.sleep(300)"'], env=env)
+            wait(lambda: (lambda r: r and any(c['place'] == 'host' and c['path'] == str(repo)
+                                              for c in r['checkouts']))(filed()),
+                 lambda: f'the repository as its checkout here: {filed()}', timeout=60)
+            here = owner.call('create_agent', {'provider': 'claude', 'project_id': agent['project_id'],
+                                               'place': 'host', 'check_only': True})
+            assert here['place'] == 'host' and here['checkout'] == str(repo) and 'machine' not in here, here
+            run(['tmux', '-S', str(tmux_socket), 'kill-window', '-t', f'{name}:here'], env=env)
+            print('PASS a launch by its record on the host starts in its checkout here, not in the machine')
             # The host asks for approval by default; a machine's agents still run without prompts.
             argv = run([runtime, 'exec', container, 'cat', f'/proc/{agent["machine"]["pid"]}/cmdline']
                        ).stdout.split('\0')

@@ -200,7 +200,7 @@ impl Dialog {
         } else {
             None
         };
-        let width = dialog::width_for(frame.area().width, 64);
+        let width = dialog::width_for(frame.area().width, 76);
         let status_height = status.as_ref().map_or(0, |status| {
             status.line_count(width.saturating_sub(4)) as u16
         });
@@ -208,7 +208,8 @@ impl Dialog {
             frame,
             &format!("Project {}", self.project.record.name),
             width,
-            fields.len() as u16 + 3 + status_height,
+            // Its borders, the fields, a blank line, the status, and the hints.
+            fields.len() as u16 + 4 + status_height,
         );
         let areas = Layout::vertical([
             Constraint::Length(fields.len() as u16),
@@ -337,5 +338,25 @@ mod tests {
         dialog.field = 1;
         press(&mut dialog, KeyCode::Left);
         assert_eq!(dialog.color, 11);
+    }
+
+    #[test]
+    fn the_editor_shows_every_field_and_its_hints() {
+        let dialog = Dialog::new(project());
+        let backend = ratatui::backend::TestBackend::new(120, 40);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| dialog.draw(frame, &Keys::default()))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .chunks(120)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n")
+            .collect();
+        for shown in ["Name", "Colour", "Default place", "choice"] {
+            assert!(text.contains(shown), "{shown}: {text}");
+        }
     }
 }

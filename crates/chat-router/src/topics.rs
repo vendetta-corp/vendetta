@@ -88,7 +88,8 @@ impl Router {
             return Ok(None);
         }
         let project = crate::project_key(agent);
-        let name = if project == agent.project {
+        // Chats is one group, named Chats, whatever session a chat runs in.
+        let name = if project == agent.project || project == vendetta_protocol::CHATS {
             ""
         } else {
             agent.project.as_str()
@@ -149,9 +150,27 @@ impl Router {
         }
         // A record renamed: its group is named again, as its agents now report it.
         let mut renamed = false;
+        // Chats keeps its own name; one a chat's session gave it goes.
+        if let Some(group) = self
+            .state
+            .projects
+            .iter_mut()
+            .find(|group| group.project == vendetta_protocol::CHATS && !group.name.is_empty())
+        {
+            group.name.clear();
+            group.named = false;
+            if let Some(id) = &group.id {
+                self.arranged.remove(id);
+            }
+            renamed = true;
+        }
         for agent in agents {
             let project = crate::project_key(agent);
-            if project == agent.project || agent.project.is_empty() || agent.project.len() > 8192 {
+            if project == agent.project
+                || project == vendetta_protocol::CHATS
+                || agent.project.is_empty()
+                || agent.project.len() > 8192
+            {
                 continue;
             }
             if let Some(group) = self
