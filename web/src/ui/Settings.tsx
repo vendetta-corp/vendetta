@@ -98,7 +98,7 @@ export function Pairing() {
             {error}
           </p>
         )}
-        <p className="muted small">The token is kept in this browser only. Revoke it on the server with <code>vendetta app revoke</code>.</p>
+        <p className="muted small">The token is kept in this browser only.</p>
       </div>
     </main>
   );
@@ -426,7 +426,7 @@ export function Settings({ section }: { section?: "connections" | "shortcuts" })
               <Unlink size={18} aria-hidden />
               <div className="setting__text">
                 <strong>Unpair</strong>
-                <span className="small muted">Removes the token and local history. Revoke it on the server with <code>vendetta app revoke</code>.</span>
+                <span className="small muted">Removes the token and local history. Revoke it on the server with <code>{store.coordinator ? "vendetta coordinator revoke" : "vendetta app revoke"}</code>.</span>
               </div>
               <Button
                 variant="danger"
