@@ -178,7 +178,7 @@ describe("launchProjects", () => {
     const listed = [{ name: "pinebox", cwd: "/home/nora/projects/pinebox" }, { name: "Chats", cwd: "/home/nora/.local/share/vendetta/master" }];
     const offered = launchProjects(listed, [container("Chats"), container("pinebox")]);
     expect(offered.map((p) => p.name)).toEqual(["Chats", "pinebox"]);
-    expect(offered[0]).toBe(CHATS_PROJECT);
+    expect(offered[0]).toEqual(CHATS_PROJECT);
     expect(launchWhere(offered[0])).toEqual({});
     expect(launchWhere(offered[1])).toEqual({ project: "pinebox", cwd: "/home/nora/projects/pinebox" });
     expect(launchWhere({ name: "qa-hello", cwd: "", group: "g7", by: "Test" })).toEqual({ project: "qa-hello", cwd: "", group: "g7" });

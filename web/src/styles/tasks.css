@@ -609,3 +609,7 @@ button.task__body:hover {
     display: none;
   }
 }
+.project-group__branch {
+  align-self: center;
+  color: var(--q-faint);
+}
