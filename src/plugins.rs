@@ -8,12 +8,14 @@ use crate::config::Config;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 
-/// The worker's supervision: a harness plugin's start and end reach the harness registry.
+/// The worker's supervision: a harness plugin's start and end reach the
+/// harness registry, and a leased plugin runs under its coordinator lease.
 pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     vendetta_plugins::Supervision::new(vendetta_plugins::HarnessHooks {
         spawned: Box::new(crate::agents::harness_plugins::spawned),
         exited: Box::new(crate::agents::harness_plugins::exited),
     })
+    .with_leases(std::sync::Arc::new(crate::worker::leases::gate))
 }
 
 /// Runs harness `id`'s `install` in place of this process: its plugin

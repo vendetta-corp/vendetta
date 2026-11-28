@@ -7,6 +7,7 @@
 //! `src/worker/coordinator.rs`.
 
 pub mod enroll;
+pub mod leases;
 pub mod registry;
 pub mod serve;
 
@@ -19,7 +20,7 @@ use std::{
 };
 use vendetta_protocol::{
     BuildInfo,
-    rpc::coordinator::{Join, Joined, LinkHello},
+    rpc::coordinator::{Join, Joined, Lease, LinkHello},
 };
 
 /// The coordinator's commands, and the worker's `join` and `leave`.
@@ -176,7 +177,8 @@ impl Config {
 /// The link's own lines, beside the envelope's channels and pipes. A
 /// worker's first line is `hello`, `join`, or `leave`; the coordinator
 /// answers `welcome`, `joined`, `left`, or `refused`. `ping` and `pong` keep
-/// a link alive both ways.
+/// a link alive both ways. `leases` tells a linked worker every grant, at
+/// welcome and whenever they change.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Own {
@@ -187,6 +189,7 @@ pub enum Own {
     Joined(Joined),
     Left,
     Refused { error: String },
+    Leases { grants: Vec<Lease> },
     Ping,
     Pong,
 }
