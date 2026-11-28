@@ -29,6 +29,7 @@ import "./styles/phone.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { Recover } from "./ui/Recover";
 import { trackVisualViewport } from "./ui/viewport";
 // Subtitles in the marks editor: captions, the cue list, and the cue checks.
 import "./ui/EditorCues";
@@ -37,6 +38,8 @@ trackVisualViewport();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <Recover part="app">
+      <App />
+    </Recover>
   </StrictMode>,
 );
