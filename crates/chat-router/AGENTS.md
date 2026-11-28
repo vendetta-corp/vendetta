@@ -4,10 +4,10 @@ Rules for `crates/chat-router`: routing between agents and one chat platform, it
 
 ## Files
 
-- `src/transport.rs` (re-exported at the root): the `Transport` trait, owner input as the router reads it, rendered messages, `StatusDrawing` for platforms with native status, and the settings and limits every platform shares. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
-- `src/run.rs`: each platform's router on its own thread: connecting, subscribing, the event pump, ticks under the heartbeat, and reconnecting with a fresh router.
+- `src/transport.rs` (re-exported at the root): the `Transport` trait, owner input, rendered messages, `StatusDrawing` for native status, and the settings and limits all platforms share. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
+- `src/run.rs`: each platform's router on its thread: connecting, subscribing, the event pump, ticks under the heartbeat, reconnecting with a fresh router.
 - `src/router.rs`: the router's state and loop; owner input runs `src/input.rs`'s stages in order (callbacks, slash commands, target conversation, exact agent, its guards, guarded submission); areas in `#[path]` files beside it: `targets.rs` (discovery, Master, exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress, replies), `progress.rs` (Progress), `status.rs` (status cards, dashboard), `voice.rs` (voice notes, marked sends), `topics.rs` (adopting, renaming, archiving, history), `reset.rs` (/new, /delete, /stop, deletions).
-- `src/router/harness.rs`: the scripted worker (`Harness`) and fake transport. With the `testing` feature, each plugin's `src/router_tests/` use it over their own transport, reaching internals only via `src/testing.rs`. Tests: `src/router/tests/`.
+- `src/router/harness.rs`: the scripted worker (`Harness`) and fake transport. With `testing`, each plugin's `src/router_tests/` use it over their own transport, reaching internals only via `src/testing.rs`. Tests: `src/router/tests/`.
 
 ## Behavior to preserve
 
@@ -48,7 +48,7 @@ Text, voice, and photo prompts use normal submission while idle, ready, or
 running, never a separate automatic interrupt. Preserve question, approval,
 identity, ambiguity, and uncertain-delivery guards through final submission.
 Refusals for an open question show its card; state changes sync at once.
-A check failing before anything is sent refuses the input, settled, and never stops the router.
+A refusal before sending is settled; it never stops the router.
 
 ### Deletion and stop
 
