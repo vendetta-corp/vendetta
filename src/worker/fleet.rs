@@ -59,6 +59,23 @@ fn link() -> Option<Arc<Link>> {
     LINK.lock().unwrap().clone().filter(|link| !link.closed())
 }
 
+/// Whether the coordinator's link is up.
+pub fn linked() -> bool {
+    link().is_some()
+}
+
+/// A store call to the coordinator (`projects_*`), refused
+/// `coordinator_unreachable` while its link is down.
+pub fn coordinator_call(method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}: the coordinator cannot be reached",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    ask(&link, method, params, Duration::from_secs(20))
+}
+
 /// What a handle for another worker's agent or entry names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
@@ -492,6 +509,10 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
 
 /// The fleet's change, told to this worker's subscribers.
 pub fn delivered(hooks: &Hooks, event: Event) {
+    // Another worker's projects changed, or the coordinator's: synced again.
+    if event == Event::Projects {
+        crate::projects::registry::want_sync();
+    }
     if passed_on(&event) {
         (hooks.deliver)(&event);
     }

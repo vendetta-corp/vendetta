@@ -764,7 +764,7 @@ pub(super) fn approve_versions(
     let Some(key) = project_key(folder) else {
         return Ok(());
     };
-    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+    change_trust(&key.clone(), false, |store: &mut Trust| {
         if let Some(entry) = store.projects.get_mut(&key) {
             for (item, version) in versions.iter().filter(|(item, _)| items(item)) {
                 entry.versions.insert(item.clone(), version.clone());
@@ -791,6 +791,68 @@ pub(super) fn items_in(text: &str) -> BTreeSet<String> {
 
 pub(super) fn trust() -> Result<Trust> {
     load(&directory(), TRUST)
+}
+
+/// The trust as the coordinator keeps it (#39): each project's entry by id.
+pub(super) fn trust_shared() -> Result<serde_json::Map<String, Value>> {
+    Ok(trust()?
+        .projects
+        .into_iter()
+        .filter_map(|(id, trusted)| Some((id, serde_json::to_value(trusted).ok()?)))
+        .collect())
+}
+
+/// Keeps the coordinator's trust in place of this worker's copy; an entry
+/// that does not read is left out. Whether it changed.
+pub(super) fn adopt_trust(shared: serde_json::Map<String, Value>) -> Result<bool> {
+    let projects: BTreeMap<String, Trusted> = shared
+        .into_iter()
+        .filter_map(|(id, trusted)| Some((id, serde_json::from_value(trusted).ok()?)))
+        .take(MAX_TRUSTED)
+        .collect();
+    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+        let changed = store.projects != projects;
+        store.projects = projects;
+        Ok(changed)
+    })
+}
+
+/// Changes project `key`'s trust here, then, while coordinated, at the
+/// coordinator, which tells the other workers. An owner's change is refused
+/// while it cannot be reached; the worker's own (approvals kept with the
+/// file) stays here until the next sync brings the coordinator's back.
+fn change_trust<T>(
+    key: &str,
+    owner: bool,
+    change: impl FnOnce(&mut Trust) -> Result<T>,
+) -> Result<T> {
+    let store = crate::projects::registry::store();
+    if owner {
+        store.writable()?;
+    }
+    let mut before = None;
+    let mut after = None;
+    let result = update_in(&directory(), TRUST, TRUST_LOCK, |trust: &mut Trust| {
+        before = trust.projects.get(key).cloned();
+        let result = change(trust)?;
+        after = trust.projects.get(key).cloned();
+        Ok(result)
+    })?;
+    if before != after && crate::worker::coordinator::enrolled() {
+        let request = vendetta_protocol::rpc::coordinator::ProjectsTrust {
+            id: key.to_owned(),
+            trusted: after.map(serde_json::to_value).transpose()?,
+        };
+        match crate::worker::fleet::coordinator_call(
+            "projects_trust",
+            serde_json::to_value(request)?,
+        ) {
+            Ok(_) => {}
+            Err(error) if owner => return Err(error),
+            Err(error) => eprintln!("Project files: trust of {key} not sent: {error:#}"),
+        }
+    }
+    Ok(result)
 }
 
 /// The canonical folder a path names.
@@ -864,7 +926,7 @@ pub(crate) fn set_trust(
     // Untrusted by its id alone once no checkout of it is left.
     if !trusted && folder.is_empty() {
         let key = project_id.context("trust_project takes a folder or a project_id")?;
-        update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+        change_trust(key, true, |store: &mut Trust| {
             store.projects.remove(key);
             Ok(())
         })?;
@@ -878,7 +940,7 @@ pub(crate) fn set_trust(
         project_id.unwrap_or_default()
     );
     if !trusted {
-        update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+        change_trust(&key, true, |store: &mut Trust| {
             store.projects.remove(&key);
             Ok(())
         })?;
@@ -889,7 +951,7 @@ pub(crate) fn set_trust(
     let text = as_shown(&folder, shown, master)?;
     let approved = text.as_deref().map(items_in).unwrap_or_default();
     let versions = text.as_deref().map(versions_in).unwrap_or_default();
-    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+    change_trust(&key, true, |store: &mut Trust| {
         if store.projects.contains_key(&key) {
             return Ok(());
         }
@@ -938,7 +1000,7 @@ pub(crate) fn approve(
         "{folder}'s vendetta.toml has no {kind} {id}"
     );
     let key = keyed(&folder)?;
-    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+    change_trust(&key, true, |store: &mut Trust| {
         let entry = store
             .projects
             .get_mut(&key)
@@ -965,7 +1027,7 @@ pub(super) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result
     let Some(key) = project_key(folder) else {
         return Ok(());
     };
-    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+    change_trust(&key.clone(), false, |store: &mut Trust| {
         if let Some(entry) = store.projects.get_mut(&key) {
             entry.approved.retain(|item| present.contains(item));
             entry.versions.retain(|item, _| present.contains(item));

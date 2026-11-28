@@ -50,6 +50,7 @@ pub struct Coordinator {
     /// The coordinator's plugins: their connections are relayed (`plugins.rs`).
     pub supervision: vendetta_plugins::Supervision,
     pub shared: super::shared::Stores,
+    pub projects: super::projects::Projects,
 }
 
 /// Control connections subscribed to events.
@@ -117,6 +118,7 @@ pub fn run() -> Result<()> {
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         router: super::route::Router::default(),
+        projects: super::projects::Projects::open(state.join("projects.json"))?,
         master: super::master::Master::new(
             super::config_path(),
             config.coordinator.master_worker.clone(),
@@ -321,6 +323,7 @@ fn control_connection(
                         remove.id
                     );
                     coordinator.leases.drop_worker(&remove.id)?;
+                    coordinator.projects.drop_worker(&remove.id)?;
                     Ok(json!({}))
                 }
                 _ => bail!(
@@ -536,6 +539,7 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>) -> Result<()> {
                 .registry
                 .leave(&worker_id, &token)
                 .and_then(|()| coordinator.leases.drop_worker(&worker_id))
+                .and_then(|()| coordinator.projects.drop_worker(&worker_id))
             {
                 Ok(()) => Own::Left,
                 Err(error) => Own::Refused {
@@ -624,8 +628,8 @@ fn hello_name(coordinator: &Coordinator, id: &str) -> String {
 
 /// A linked worker: welcome, then the link both ways until it ends, goes
 /// silent, or the worker is removed or relinks.
-/// A call from worker `id` on a channel it opened: the fleet's (`route.rs`)
-/// or its leases' (`leases.rs`).
+/// A call from worker `id` on a channel it opened: the fleet's (`route.rs`),
+/// the projects' (`projects.rs`), or its leases' (`leases.rs`).
 fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> Result<Value> {
     if method == "fleet_master" {
         let master = coordinator
@@ -639,6 +643,18 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
     }
     if method.starts_with("shared_") {
         return coordinator.shared.serve(method, &params);
+    }
+    if method.starts_with("projects_") {
+        let (answer, changed) =
+            coordinator
+                .projects
+                .serve(&coordinator.registry.list(), id, method, params)?;
+        if changed {
+            coordinator
+                .router
+                .event(id, vendetta_protocol::Event::Projects);
+        }
+        return Ok(answer);
     }
     let before = coordinator.leases.version();
     let result = super::leases::serve(coordinator, id, method, params);

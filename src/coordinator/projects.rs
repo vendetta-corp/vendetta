@@ -1,0 +1,475 @@
+//! The projects the coordinator holds (#39, docs/dev/coordinator.md): every
+//! worker's records in one `projects.json`, each checkout named by its
+//! worker and that worker's place, each worker's places with their os and
+//! tags, and project-file trust by project id. Workers keep a cache
+//! (`crate::projects::registry`): each sync files the caller's own checkouts
+//! and answers every record as the caller names places, its own `host` and
+//! machines, another's `WORKER` and `WORKER/MACHINE` by name.
+//!
+//! Ids come from content (the origin's URL), so the union of what workers
+//! report is safe: a record new to one is the same record on another.
+
+use super::write_private;
+use crate::projects::registry::{Change, change_in, chats_record, free_name_in};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Mutex,
+};
+use vendetta_protocol::rpc::{
+    coordinator::{
+        ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust, Worker, WorkerPlace,
+    },
+    projects::{CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
+};
+
+const MAX_RECORDS: usize = 2000;
+const MAX_CHECKOUTS: usize = 64;
+const MAX_PLACES: usize = 64;
+const MAX_TRUSTED: usize = 256;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct File {
+    /// Checkouts by worker id and that worker's own place; `default_place`
+    /// as `ID` or `ID/MACHINE`.
+    #[serde(default)]
+    projects: Vec<ProjectRecord>,
+    #[serde(default)]
+    places: BTreeMap<String, Vec<WorkerPlace>>,
+    #[serde(default)]
+    trust: Map<String, Value>,
+    /// Workers that synced once: only a first sync's trust is taken.
+    #[serde(default)]
+    synced: BTreeSet<String>,
+}
+
+pub struct Projects {
+    path: PathBuf,
+    file: Mutex<File>,
+}
+
+/// How one caller names places: the workers by id and name, and its own
+/// machines.
+struct View<'a> {
+    caller: &'a str,
+    workers: &'a [Worker],
+    machines: Vec<String>,
+}
+
+impl View<'_> {
+    fn name(&self, id: &str) -> Option<&str> {
+        self.workers
+            .iter()
+            .find(|worker| worker.id == id)
+            .map(|worker| worker.name.as_str())
+    }
+
+    /// A stored place (`ID` or `ID/MACHINE`) as the caller names it.
+    fn shown(&self, stored: &str) -> Option<String> {
+        let (id, rest) = match stored.split_once('/') {
+            Some((id, rest)) => (id, Some(rest)),
+            None => (stored, None),
+        };
+        if id == self.caller {
+            return Some(rest.unwrap_or(HOST).to_owned());
+        }
+        let name = self.name(id)?;
+        Some(match rest {
+            Some(rest) => format!("{name}/{rest}"),
+            None => name.to_owned(),
+        })
+    }
+
+    /// A place as the caller names it, stored: its own `host` and machines,
+    /// another worker by name. `None` names nothing known.
+    fn stored(&self, place: &str) -> Option<String> {
+        if place == HOST {
+            return Some(self.caller.to_owned());
+        }
+        if self.machines.iter().any(|machine| machine == place) {
+            return Some(format!("{}/{place}", self.caller));
+        }
+        let (name, rest) = match place.split_once('/') {
+            Some((name, rest)) => (name, Some(rest)),
+            None => (place, None),
+        };
+        let worker = self
+            .workers
+            .iter()
+            .find(|worker| worker.name == name && worker.id != self.caller)?;
+        Some(match rest {
+            Some(rest) => format!("{}/{rest}", worker.id),
+            None => worker.id.clone(),
+        })
+    }
+
+    fn checkout(&self, checkout: &Checkout) -> Option<Checkout> {
+        if checkout.worker == self.caller {
+            return Some(Checkout {
+                worker: String::new(),
+                ..checkout.clone()
+            });
+        }
+        let name = self.name(&checkout.worker)?;
+        Some(Checkout {
+            place: if checkout.place == HOST {
+                name.to_owned()
+            } else {
+                format!("{name}/{}", checkout.place)
+            },
+            ..checkout.clone()
+        })
+    }
+
+    fn record(&self, record: &ProjectRecord) -> ProjectRecord {
+        ProjectRecord {
+            checkouts: record
+                .checkouts
+                .iter()
+                .filter_map(|checkout| self.checkout(checkout))
+                .collect(),
+            default_place: self
+                .shown(&record.default_place)
+                .unwrap_or_else(|| HOST.into()),
+            ..record.clone()
+        }
+    }
+}
+
+impl Projects {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        let file = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .with_context(|| format!("Read {}", path.display()))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::default(),
+            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
+        };
+        Ok(Self {
+            path,
+            file: Mutex::new(file),
+        })
+    }
+
+    /// A `projects_*` call from worker `caller`: its answer, and whether the
+    /// records changed, which the other workers are then told.
+    pub fn serve(
+        &self,
+        workers: &[Worker],
+        caller: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<(Value, bool)> {
+        let mut file = self.file.lock().unwrap();
+        let before = file.clone();
+        let view = View {
+            caller,
+            workers,
+            machines: file
+                .places
+                .get(caller)
+                .into_iter()
+                .flatten()
+                .filter(|place| place.place != HOST)
+                .map(|place| place.place.clone())
+                .collect(),
+        };
+        let answer = match method {
+            "projects_sync" => {
+                let sync: ProjectsSync = serde_json::from_value(params)?;
+                let view = View {
+                    machines: sync
+                        .places
+                        .iter()
+                        .filter(|place| place.place != HOST)
+                        .map(|place| place.place.clone())
+                        .collect(),
+                    ..view
+                };
+                file_sync(&mut file, &view, sync);
+                serde_json::to_value(reply(&file, &view))?
+            }
+            "projects_set" => {
+                let set: ProjectsSet = serde_json::from_value(params)?;
+                let place = match &set.default_place {
+                    Some(place) => Some(view.stored(place).with_context(|| {
+                        format!("{}: no place is named {place}", refusals::PLACE_UNKNOWN)
+                    })?),
+                    None => None,
+                };
+                let record = change_in(
+                    &mut file.projects,
+                    &set.id,
+                    &Change {
+                        name: set.name.as_deref(),
+                        default_place: place.as_deref(),
+                    },
+                )?;
+                serde_json::to_value(view.record(&record))?
+            }
+            "projects_trust" => {
+                let trust: ProjectsTrust = serde_json::from_value(params)?;
+                ensure!(!trust.id.is_empty(), "projects_trust names a project id");
+                match trust.trusted {
+                    Some(trusted) => {
+                        ensure!(
+                            file.trust.contains_key(&trust.id) || file.trust.len() < MAX_TRUSTED,
+                            "At most {MAX_TRUSTED} trusted projects"
+                        );
+                        file.trust.insert(trust.id, trusted);
+                    }
+                    None => {
+                        file.trust.remove(&trust.id);
+                    }
+                }
+                Value::Object(Map::new())
+            }
+            _ => bail!("Unknown method {method} on the coordinator's link"),
+        };
+        let changed = *file != before;
+        if changed {
+            write_private(&self.path, &serde_json::to_vec(&*file)?)?;
+        }
+        // A sync that changed only the caller's own places tells no one.
+        let told = changed && (file.projects != before.projects || file.trust != before.trust);
+        Ok((answer, told))
+    }
+
+    /// Drops what a removed worker filed: its checkouts and places.
+    pub fn drop_worker(&self, id: &str) -> Result<()> {
+        let mut file = self.file.lock().unwrap();
+        let before = file.clone();
+        for record in &mut file.projects {
+            record.checkouts.retain(|checkout| checkout.worker != id);
+        }
+        file.places.remove(id);
+        file.synced.remove(id);
+        if *file != before {
+            write_private(&self.path, &serde_json::to_vec(&*file)?)?;
+        }
+        Ok(())
+    }
+}
+
+/// Files a worker's sync: its own checkouts in place of those held, a record
+/// new here made (named apart, by default on the place it reported), its
+/// places, and at its first sync, its trust where none is held.
+fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
+    let caller = view.caller;
+    let mut reported = BTreeSet::new();
+    for record in sync
+        .records
+        .into_iter()
+        .filter(|record| !record.chats && record.id != CHATS_ID && !record.id.is_empty())
+    {
+        let own: Vec<Checkout> = record
+            .checkouts
+            .iter()
+            .filter(|checkout| checkout.worker.is_empty())
+            .take(MAX_CHECKOUTS)
+            .map(|checkout| Checkout {
+                worker: caller.to_owned(),
+                ..checkout.clone()
+            })
+            .collect();
+        if !file.projects.iter().any(|known| known.id == record.id) {
+            if file.projects.len() >= MAX_RECORDS {
+                continue;
+            }
+            let name = free_name_in(&file.projects, &record.id, &record.name);
+            file.projects.push(ProjectRecord {
+                id: record.id.clone(),
+                name,
+                default_place: view
+                    .stored(&record.default_place)
+                    .unwrap_or_else(|| caller.to_owned()),
+                created_ms: record.created_ms,
+                ..ProjectRecord::default()
+            });
+        }
+        reported.insert(record.id.clone());
+        if let Some(known) = file.projects.iter_mut().find(|known| known.id == record.id) {
+            known.checkouts.retain(|checkout| checkout.worker != caller);
+            known.checkouts.extend(own);
+            known.checkouts.truncate(MAX_CHECKOUTS * 4);
+        }
+    }
+    // What it no longer reports, it no longer has.
+    for known in &mut file.projects {
+        if !reported.contains(&known.id) {
+            known.checkouts.retain(|checkout| checkout.worker != caller);
+        }
+    }
+    let places: Vec<WorkerPlace> = sync
+        .places
+        .into_iter()
+        .take(MAX_PLACES)
+        .map(|place| WorkerPlace {
+            worker: String::new(),
+            ..place
+        })
+        .collect();
+    file.places.insert(caller.to_owned(), places);
+    if file.synced.insert(caller.to_owned()) {
+        for (id, trusted) in sync.trust {
+            if file.trust.len() >= MAX_TRUSTED {
+                break;
+            }
+            file.trust.entry(id).or_insert(trusted);
+        }
+    }
+}
+
+fn reply(file: &File, view: &View) -> ProjectsSyncReply {
+    let mut records: Vec<ProjectRecord> = file
+        .projects
+        .iter()
+        .map(|record| view.record(record))
+        .collect();
+    if !records.iter().any(|record| record.id == CHATS_ID) {
+        records.push(chats_record());
+    }
+    let places = file
+        .places
+        .iter()
+        .filter(|(id, _)| id.as_str() != view.caller)
+        .filter_map(|(id, places)| Some((id, view.name(id)?, places)))
+        .flat_map(|(id, name, places)| {
+            places.iter().map(move |place| WorkerPlace {
+                place: if place.place == HOST {
+                    name.to_owned()
+                } else {
+                    format!("{name}/{}", place.place)
+                },
+                worker: id.clone(),
+                ..place.clone()
+            })
+        })
+        .collect();
+    ProjectsSyncReply {
+        me: view.name(view.caller).unwrap_or_default().to_owned(),
+        records,
+        places,
+        trust: file.trust.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use vendetta_protocol::rpc::projects::CheckoutState;
+
+    fn worker(id: &str, name: &str) -> Worker {
+        Worker {
+            id: id.into(),
+            name: name.into(),
+            ..Worker::default()
+        }
+    }
+
+    fn sync(path: &str) -> Value {
+        json!({
+            "records": [{"id": "git:git.example.dev/o/api", "name": "api",
+                         "checkouts": [{"place": "host", "path": path, "seen_ms": 1}]}],
+            "places": [{"place": "host", "os": "linux", "tags": ["gpu"]}],
+            "trust": {"git:git.example.dev/o/api": {"trusted_ms": 1}}
+        })
+    }
+
+    #[test]
+    fn two_workers_file_one_record_each_naming_places_its_own_way() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
+        let (_, told) = projects
+            .serve(&workers, "aaaa", "projects_sync", sync("/a/api"))
+            .unwrap();
+        assert!(told);
+        let (answer, _) = projects
+            .serve(&workers, "bbbb", "projects_sync", sync("/b/api"))
+            .unwrap();
+        let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
+        assert_eq!(reply.me, "beta");
+        let api = reply.records.iter().find(|r| r.name == "api").unwrap();
+        let places: Vec<(&str, &str, &str)> = api
+            .checkouts
+            .iter()
+            .map(|c| (c.worker.as_str(), c.place.as_str(), c.path.as_str()))
+            .collect();
+        assert_eq!(
+            places,
+            [("aaaa", "alpha", "/a/api"), ("", "host", "/b/api")]
+        );
+        // Made by alpha, so on alpha by default; beta names it so.
+        assert_eq!(api.default_place, "alpha");
+        assert_eq!(reply.places.len(), 1);
+        assert_eq!(
+            (reply.places[0].place.as_str(), reply.places[0].tags.clone()),
+            ("alpha", vec!["gpu".to_owned()])
+        );
+        // Only the first sync's trust counts: a removal is not undone.
+        assert!(reply.trust.contains_key("git:git.example.dev/o/api"));
+        projects
+            .serve(
+                &workers,
+                "aaaa",
+                "projects_trust",
+                json!({"id": "git:git.example.dev/o/api"}),
+            )
+            .unwrap();
+        let (answer, _) = projects
+            .serve(&workers, "aaaa", "projects_sync", sync("/a/api"))
+            .unwrap();
+        let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
+        assert!(reply.trust.is_empty());
+        // A place set by beta, read back by alpha as its own.
+        let (answer, told) = projects
+            .serve(
+                &workers,
+                "bbbb",
+                "projects_set",
+                json!({"id": "git:git.example.dev/o/api", "default_place": "host", "name": "web"}),
+            )
+            .unwrap();
+        assert!(told);
+        assert_eq!(answer["default_place"], "host");
+        let (answer, _) = projects
+            .serve(&workers, "aaaa", "projects_sync", sync("/a/api"))
+            .unwrap();
+        let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
+        let web = reply.records.iter().find(|r| r.name == "web").unwrap();
+        assert_eq!(web.default_place, "beta");
+        assert!(
+            projects
+                .serve(
+                    &workers,
+                    "aaaa",
+                    "projects_set",
+                    json!({"id": "git:git.example.dev/o/api", "default_place": "gamma"}),
+                )
+                .unwrap_err()
+                .to_string()
+                .starts_with(refusals::PLACE_UNKNOWN)
+        );
+        // What beta stops reporting it no longer has; a removed worker keeps nothing.
+        projects
+            .serve(
+                &workers,
+                "bbbb",
+                "projects_sync",
+                json!({"records": [], "places": []}),
+            )
+            .unwrap();
+        projects.drop_worker("aaaa").unwrap();
+        let file = projects.file.lock().unwrap();
+        assert!(file.projects.iter().all(|r| r.checkouts.is_empty()));
+        assert!(file.projects.iter().all(|r| {
+            r.checkouts
+                .iter()
+                .all(|c| c.state == CheckoutState::Present)
+        }));
+    }
+}

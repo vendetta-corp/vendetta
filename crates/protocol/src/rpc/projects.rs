@@ -35,6 +35,11 @@ pub enum CheckoutState {
 /// One checkout or worktree of the project's repository on one place.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkout {
+    /// On another worker of the coordinator's (#39), its id, its `place`
+    /// then `WORKER` or `WORKER/MACHINE` by that worker's name; empty for
+    /// this worker's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub worker: String,
     pub place: String,
     /// Its root, as the place sees it.
     pub path: String,

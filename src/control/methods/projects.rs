@@ -1,5 +1,6 @@
 //! Projects as records (docs/protocol.md, "Projects"): `list_projects` and
-//! `project_set` over `crate::projects::registry`, each project's places as
+//! `project_set` over `crate::projects::registry`'s store (this worker's, or
+//! its coordinator's), each project's places as
 //! `crate::projects::placing` decides them. A launch by record or place is
 //! placed before it is routed (`Control::call_local`); one that comes here
 //! by another way is refused.
@@ -59,13 +60,15 @@ fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result
 fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: ProjectSet = serde_json::from_value(arguments)?;
+    let store = crate::projects::registry::store();
+    store.writable()?;
     if let Some(place) = &args.default_place {
-        crate::projects::registry::check_place(place)?;
+        store.check_place(place)?;
     }
     let before = crate::projects::registry::records()?
         .into_iter()
         .find(|record| record.id == args.id);
-    let record = crate::projects::registry::set(
+    let record = store.set(
         &args.id,
         &crate::projects::registry::Change {
             name: args.name.as_deref(),

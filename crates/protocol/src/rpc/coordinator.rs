@@ -282,6 +282,80 @@ pub struct LeaseRelease {
 
 request!(LeaseRelease = "lease_release");
 
+// Projects held by the coordinator.
+
+/// A place a worker can run agents on, as it reports it: `host` or one of
+/// its machines; in a reply, another worker's as `WORKER` or
+/// `WORKER/MACHINE` by that worker's name, with its id.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerPlace {
+    pub place: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub worker: String,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// A worker's projects, filed with the coordinator's: each record with this
+/// worker's own checkouts (the coordinator replaces what it held of them),
+/// its places, and its project-file trust by project id, which counts only
+/// at a worker's first sync. On the link only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsSync {
+    #[serde(default)]
+    pub records: Vec<super::projects::ProjectRecord>,
+    #[serde(default)]
+    pub places: Vec<WorkerPlace>,
+    #[serde(default)]
+    pub trust: serde_json::Map<String, serde_json::Value>,
+}
+
+request!(ProjectsSync = "projects_sync" => ProjectsSyncReply);
+
+/// Every record as the caller sees it: its own checkouts with no `worker`,
+/// the others' named theirs; the other workers' places; and the trust.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectsSyncReply {
+    /// The caller's name.
+    #[serde(default)]
+    pub me: String,
+    #[serde(default)]
+    pub records: Vec<super::projects::ProjectRecord>,
+    #[serde(default)]
+    pub places: Vec<WorkerPlace>,
+    #[serde(default)]
+    pub trust: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `project_set` as the coordinator serves it: `default_place` as the
+/// caller names places. Answers the record as the caller sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsSet {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_place: Option<String>,
+}
+
+request!(ProjectsSet = "projects_set" => super::projects::ProjectRecord);
+
+/// Sets a project's trust (`trusted` as the worker keeps it), or removes it
+/// with none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsTrust {
+    pub id: String,
+    #[serde(default)]
+    pub trusted: Option<serde_json::Value>,
+}
+
+request!(ProjectsTrust = "projects_trust");
+
 // Releases and rollouts.
 
 /// One file of a release, installed at `path` under the install prefix
