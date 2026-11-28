@@ -105,6 +105,8 @@ export interface ProjectGroup {
   sharedBy?: string;
   /** The project's machine, when it is a container project. */
   machine?: AgentMachine;
+  /** The project record it is (`agents projects`' `id`); absent for another person's shared project. */
+  projectId?: string;
 }
 
 export interface Topic {
@@ -144,6 +146,8 @@ export interface Topic {
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */
   machine?: AgentMachine;
+  /** The checkout or worktree its agent works in, by which a project's chats are grouped; absent in Chats and for another person's. */
+  checkout?: Wire.TopicCheckout;
   /** The project file that declares the agent: it always runs, a stop pauses it. */
   declared?: Declared;
   /** A new agent's start, until it is ready (`Wire.Start`). */

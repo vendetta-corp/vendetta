@@ -4,6 +4,7 @@
 import { deflateRawSync } from "node:zlib";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
+import { checkoutOf, withProjectId } from "./projects";
 import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
@@ -46,7 +47,8 @@ export function later(fn: () => void, ms: number) {
 function wireTopic(t: J): J {
   const { managers, peerMachine: _peerMachine, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
-  const project = groups.find((g) => g.id === t.group)?.name ?? "";
+  const group = groups.find((g) => g.id === t.group);
+  const project = group?.name ?? "";
   const state = shownState(t);
   sentState.set(t.id, state);
   return {
@@ -60,6 +62,7 @@ function wireTopic(t: J): J {
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...((managers ?? []).some((m: string) => topics[m]) ? { managers: (managers as string[]).filter((m) => topics[m]) } : {}),
     ...machineOf(t.id),
+    ...checkoutOf(t, group),
     ...sharing.topicFields(t),
     // Bound once the agent has a conversation: a new one still starting has none.
     ...(t.start ? {} : { conversation: conversationHash(key) }),
@@ -144,7 +147,7 @@ export function snapshot(known: Set<string> = new Set()): J {
     type: "snapshot",
     epoch,
     seq,
-    groups,
+    groups: groups.map(withProjectId),
     topics: Object.values(topics).map(wireTopic),
     messages: sent.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(key)))),
     ...(older.length ? { older } : {}),

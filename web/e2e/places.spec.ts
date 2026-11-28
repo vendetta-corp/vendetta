@@ -1,0 +1,110 @@
+// Projects across places, at phone width, as iOS shows them: a new agent offers its project's
+// default place, with a sheet of every place and why one refuses; a project's settings set its
+// name, colour, and default place; and a project in several checkouts lists each one's chats
+// under its folder (mock/projects.ts).
+import { expect } from "@playwright/test";
+import { MOCK, agentsSent, launched, open, recordId, test } from "./helpers";
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+type Page = import("@playwright/test").Page;
+const newChat = (page: Page) => page.getByRole("dialog", { name: "New chat" });
+/** A project's page; a phone shows the connection on home only, where `open` waits for it. */
+async function project(page: Page, name: string) {
+  await open(page, "#/");
+  await page.evaluate((hash) => (location.hash = hash), `#/project/${name}`);
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+}
+
+test("a new agent starts on its project's default place, or another picked from its places", async ({ page }) => {
+  await project(page, "acme-art.shop");
+  await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
+  const screen = newChat(page);
+  // Its default, gpu-box, has no checkout yet: it clones there first.
+  await expect(screen.getByRole("button", { name: "Place: gpu-box" })).toBeVisible();
+  await expect(screen.locator(".place-line__note")).toHaveText("Clones acme-art.shop there first");
+  await page.screenshot({ path: "test-results/places-new-chat.png" });
+  await screen.getByRole("button", { name: "Place: gpu-box" }).click();
+  const sheet = page.getByRole("dialog", { name: "Start acme-art.shop on" });
+  const places = sheet.getByRole("option");
+  await expect(places).toHaveCount(3);
+  await expect(places.nth(0)).toContainText("gpu-box");
+  await expect(places.nth(0)).toContainText("Default");
+  await expect(places.nth(0)).toContainText("Linux · gpu, big");
+  await expect(places.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(places.nth(1)).toContainText("This computer");
+  await expect(places.nth(1)).toContainText("In ~/projects/acme-art.shop");
+  // mac-mini cannot reach its remote: it says why and cannot be picked.
+  await expect(places.nth(2)).toContainText("forge.example does not answer from mac-mini");
+  await expect(places.nth(2)).toBeDisabled();
+  await page.screenshot({ path: "test-results/places-picker.png" });
+  await places.nth(1).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(screen.getByRole("button", { name: "Place: This computer" })).toBeVisible();
+  await expect(screen.locator(".place-line__note")).toHaveText("In ~/projects/acme-art.shop");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Check the cart");
+  await screen.getByRole("button", { name: "Start in acme-art.shop" }).click();
+  await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("acme-art.shop"), place: "host", prompt: "Check the cart" })]);
+});
+
+test("a project whose default place refuses says why and waits for another", async ({ page }) => {
+  await project(page, "kernel-notes");
+  await page.getByRole("button", { name: "New agent" }).first().click();
+  const screen = newChat(page);
+  await expect(screen.getByRole("button", { name: "Place: mac-mini" })).toBeVisible();
+  await expect(screen.getByRole("alert")).toHaveText("Can't start here: forge.example does not answer from mac-mini");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Read the notes");
+  await expect(screen.getByRole("button", { name: "Start in kernel-notes" })).toBeDisabled();
+  await page.screenshot({ path: "test-results/places-refused.png" });
+  await screen.getByRole("button", { name: "Place: mac-mini" }).click();
+  await page.getByRole("dialog", { name: "Start kernel-notes on" }).getByRole("option", { name: /This computer/ }).click();
+  await screen.getByRole("button", { name: "Start in kernel-notes" }).click();
+  await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("kernel-notes"), place: "host" })]);
+});
+
+test("a project's settings set its record's name, colour, and default place", async ({ page }) => {
+  const sets = agentsSent(page, "project_set");
+  await project(page, "peak-coach");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Project settings" });
+  await expect(dialog.getByRole("textbox", { name: "Project name" })).toHaveValue("peak-coach");
+  await expect(dialog.getByRole("radio")).toHaveCount(12);
+  await expect(dialog.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1);
+  await expect(dialog.getByRole("option", { name: /This computer/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await page.screenshot({ path: "test-results/places-settings.png" });
+  await dialog.getByRole("textbox", { name: "Project name" }).fill("coach");
+  // Another colour than the one it has.
+  const other = (await dialog.locator('[role="radio"][aria-checked="true"]').getAttribute("aria-label")) === "Teal" ? "Rose" : "Teal";
+  await dialog.getByRole("radio", { name: other }).click();
+  await dialog.getByRole("option", { name: /gpu-box/ }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sets).toEqual([{ id: recordId("peak-coach"), name: "coach", color: other === "Teal" ? 4 : 10, default_place: "gpu-box" }]);
+  // The group follows its record, and the page its name.
+  await expect(page).toHaveURL(/#\/project\/coach$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("coach");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("dialog", { name: "Project settings" }).getByRole("option", { name: /gpu-box/ })).toContainText("Default");
+});
+
+test("a project in several checkouts lists each one's chats under its folder", async ({ page }) => {
+  await open(page, "#/");
+  // After open, which resets the mock: the reload's snapshot has them.
+  await fetch(`${MOCK}/checkouts`);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  // Home: a caption above each checkout's chats; a project in one checkout has none.
+  const home = page.locator(".sidebar");
+  await expect(home.getByRole("heading", { name: "places" })).toBeInViewport();
+  await expect(home.locator(".checkout-caption")).toHaveCount(2);
+  await expect(home.locator(".checkout-caption", { hasText: "vendetta" })).toBeVisible();
+  await page.screenshot({ path: "test-results/places-home.png" });
+  // Its page: a section per checkout.
+  await page.evaluate(() => (location.hash = "#/project/vendetta"));
+  const places = page.getByRole("region", { name: "places" });
+  await expect(places).toBeVisible();
+  await expect(places.getByRole("heading")).toContainText("places");
+  await expect(page.getByRole("region", { name: "vendetta", exact: true })).toBeVisible();
+  await page.screenshot({ path: "test-results/places-checkouts.png" });
+});

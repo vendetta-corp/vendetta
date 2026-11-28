@@ -826,6 +826,17 @@ describe("a machine changing state", () => {
   });
 });
 
+describe("a project record changing", () => {
+  it("reads the projects again once they were read, and not before", () => {
+    const { store, sent, receive } = connected();
+    receive({ type: "projects", seq: 1 });
+    expect(sent.filter((f) => f.type === "agents" && f.action === "projects")).toHaveLength(0);
+    Object.assign(store, { projects: [] });
+    receive({ type: "projects", seq: 2 });
+    expect(sent.filter((f) => f.type === "agents" && f.action === "projects")).toHaveLength(1);
+  });
+});
+
 describe("routes", () => {
   it("opens iOS's screens by their paths", () => {
     expect(parseRoute("#/people")).toEqual({ kind: "people" });

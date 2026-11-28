@@ -183,3 +183,128 @@
     flex-basis: 100%;
   }
 }
+
+/* MARK: A project's place: the new chat's line under its project, and the rows its picker and settings list. */
+.place-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.place-line__chip {
+  flex: none;
+  gap: 5px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--q-ink);
+}
+.place-line__chip:hover {
+  background: var(--q-paper-3);
+}
+.place-line__note {
+  min-width: 0;
+  font-size: var(--q-meta);
+  color: var(--q-muted);
+  overflow-wrap: anywhere;
+}
+.place-line__note.is-refused {
+  color: var(--color-danger, #d33);
+}
+.place-list {
+  display: grid;
+  gap: 2px;
+}
+.place-list__foot {
+  margin: var(--space-xs) 0 0;
+}
+.place-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--q-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.place-row:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.place-row:disabled {
+  cursor: not-allowed;
+  color: var(--q-muted);
+}
+.place-row:disabled .place-row__icon,
+.place-row:disabled .place-row__name {
+  opacity: 0.6;
+}
+.place-row__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  color: var(--q-ink-2);
+}
+.place-row__text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+.place-row__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-body);
+}
+.place-row__default {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--q-paper-2);
+  color: var(--q-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.place-row__detail,
+.place-row__status {
+  font-size: var(--q-meta);
+  color: var(--q-muted);
+}
+.place-row__status.is-refused {
+  color: var(--color-danger, #d33);
+}
+.place-row__check {
+  flex: none;
+  color: var(--color-accent);
+}
+.project-settings fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 44px);
+  gap: 8px;
+}
+.swatch-button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--swatch);
+  color: white;
+  cursor: pointer;
+}
+.swatch-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}

@@ -123,3 +123,16 @@
     opacity: 0;
   }
 }
+/* A checkout or worktree's folder above its chats, in a project that runs in more than one. */
+.checkout-caption {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: var(--space-2xs) 0 0;
+  padding-left: calc(var(--q-gutter) + 28px);
+  font-size: var(--q-meta);
+  color: var(--q-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

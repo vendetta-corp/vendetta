@@ -4,7 +4,7 @@
 // a dialog of live chats whose pick opens with the draft after its own; and the
 // same three from a row's own menu, without opening the item.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, test } from "./helpers";
+import { MOCK, test, recordId } from "./helpers";
 
 /** Opens the app on fresh fixtures; a phone hides the link's dot, so it is waited for attached. */
 async function open(page: Page, route: string, prefs: Record<string, string> = {}) {
@@ -150,9 +150,9 @@ for (const size of [
       await page.keyboard.type("Find the cause");
       await dialog.getByRole("button", { name: /^Start in / }).click();
       await expect(dialog).toHaveCount(0);
-      const launches = (await (await fetch(`${MOCK}/launches`)).json()) as { project?: string; prompt?: string }[];
+      const launches = (await (await fetch(`${MOCK}/launches`)).json()) as { project_id?: string; prompt?: string }[];
       const last = launches.at(-1)!;
-      expect(last.project).toBe("vendetta");
+      expect(last.project_id).toBe(recordId("vendetta"));
       expect(last.prompt).toContain(DRAFT_HEAD);
       expect(last.prompt).toContain(URL_412);
       expect(last.prompt).toContain("Find the cause");

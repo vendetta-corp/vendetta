@@ -1195,6 +1195,10 @@ export class AppStore {
           // Each list shown is read again: a recreated machine reads running once it does.
           for (const instance of Object.keys(this.containers)) void this.refreshContainers(instance || undefined);
           break;
+        case "projects":
+          // Only once read: a screen that offers projects reads them when it opens.
+          if (this.projects) void this.refreshProjects();
+          break;
         case "peopleOverview":
           // The app plugin pushes it whenever what People shows changed.
           this.takeOverview(effect.value);

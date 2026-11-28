@@ -3,7 +3,8 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
+import { placeFor, projectChoices, projectSet, recordById, withProjectId } from "./projects";
+import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
@@ -391,8 +392,22 @@ export function handleAgents(ws: any, frame: J) {
       }, live ? 1500 : 400);
     }
     case "projects":
-      // Most recently used first, as the chooser ranks them: never alphabetical.
-      return ok({ sessions: empty ? [] : process.env.MOCK_DEMO ? groups.map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })) : PROJECTS });
+      // Every record, Chats first, then most recently used first: never alphabetical.
+      return ok(projectChoices(empty));
+    case "project_set": {
+      const set = projectSet(frame.args ?? {});
+      if (set.error) return fail(set.error);
+      ok({});
+      emit({ type: "projects" });
+      if (set.renamed) {
+        const group = groups.find((g) => g.name === set.renamed!.from && !g.shared_by);
+        if (group) {
+          group.name = set.renamed.to;
+          emit({ type: "group", group: withProjectId(group) });
+        }
+      }
+      return;
+    }
     case "options":
       return ok(LAUNCH_OPTIONS);
     case "history":
@@ -616,11 +631,18 @@ export function handleAgents(ws: any, frame: J) {
       if (!team) return fail("A chosen chat has no agent conversation");
       const refused = teamRefusal(undefined, team);
       if (refused) return fail(refused);
+      // A record by its id, on its default place or the one named; Chats is its own record.
+      const record = args.project_id === undefined ? undefined : recordById(args.project_id);
+      if (args.project_id !== undefined && !record) return fail("project_unknown: no project has that id");
+      if (record && !record.chats) {
+        const where = placeFor(record, args.place);
+        if (where.refusal) return fail(where.refusal);
+      }
       launches.push(structuredClone(args));
       // `group` names a received shared project's group: the agent starts there, at its sharer's.
       const sharedGroup = typeof args.group === "string" ? groups.find((x) => x.id === args.group && x.shared_by) : undefined;
       // As the worker: neither a project nor a folder is a chat, in Chats.
-      const project = sharedGroup?.name ?? (args.project || "Chats");
+      const project = sharedGroup?.name ?? record?.name ?? (args.project || "Chats");
       const g = sharedGroup ?? groups.find((x) => x.name === project && !x.shared_by) ?? { id: "g-" + newId(), name: project };
       if (!groups.includes(g)) {
         groups.push(g);
