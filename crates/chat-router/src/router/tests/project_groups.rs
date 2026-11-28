@@ -452,3 +452,47 @@ fn groups_are_keyed_by_project_record_and_renamed_with_it() {
     );
     assert_eq!(router.state.projects[0].shown(), "service");
 }
+
+/// A chat in a session of another name stays in Chats, named Chats; a name a
+/// chat's session once gave the group goes.
+#[test]
+fn chats_keeps_its_name_whatever_session_a_chat_runs_in() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    harness.lock().agents = vec![record_agent("chats", "misc", "a")];
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let chats = |router: &Router| {
+        router
+            .state
+            .projects
+            .iter()
+            .find(|group| group.project == vendetta_protocol::CHATS)
+            .unwrap()
+            .shown()
+            .to_owned()
+    };
+    assert_eq!(harness.lock().group_creates, [vendetta_protocol::CHATS]);
+    assert_eq!(chats(&router), vendetta_protocol::CHATS);
+    assert!(
+        harness
+            .lock()
+            .arranged_groups
+            .iter()
+            .all(|(_, name, _, _)| name == vendetta_protocol::CHATS)
+    );
+    // As this bug left it: Chats named after a chat's session.
+    let index = router
+        .state
+        .projects
+        .iter()
+        .position(|group| group.project == vendetta_protocol::CHATS)
+        .unwrap();
+    router.state.projects[index].name = "misc".into();
+    harness.lock().arranged_groups.clear();
+    router.tick().unwrap();
+    assert_eq!(chats(&router), vendetta_protocol::CHATS);
+    assert_eq!(
+        harness.lock().arranged_groups.last().unwrap().1,
+        vendetta_protocol::CHATS
+    );
+}
