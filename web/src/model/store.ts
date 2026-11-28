@@ -38,6 +38,7 @@ import { carryOver, type CarryTopic, Endpoints, type WorkerAddress } from "../ki
 import { Speaker, VoiceMode } from "./speech";
 import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { CommandLine } from "./commandLine";
+import { testMs } from "./words";
 import { VadListener } from "./vadListener";
 import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
@@ -796,7 +797,17 @@ export class AppStore {
     return Object.values(this.state.topics).map((topic) => ({ id: topic.id, fleet_key: topic.fleetKey }));
   }
 
-  /** Moves the open chat and the drafts to the new endpoint's chats of the same conversations. */
+  /** When the open chat stops waiting for the new endpoint to name it. */
+  private carryUntil = 0;
+
+  /** Whether chat `topic` is open and waits for the new endpoint to name it. */
+  carrying(topic: string | undefined): boolean {
+    return !!this.carryFrom && this.route.kind === "topic" && this.route.topic === topic;
+  }
+
+  /** Moves the open chat and the drafts to the new endpoint's chats of the same conversations.
+   *  A just-started endpoint may name the open chat only after its snapshot: the chat stays
+   *  open, its draft kept, until a later change names it, and closes after `CARRY_MS`. */
   private carry(before: CarryTopic[]) {
     const open = this.route.kind === "topic" ? this.route.topic : undefined;
     const carried = carryOver(open, this.drafts, before, this.carryTopics());
@@ -804,7 +815,11 @@ export class AppStore {
       this.drafts = carried.drafts;
       writeLocal("drafts", carried.drafts);
     }
+    const waiting = !!open && !carried.open && !this.state.topics[open];
+    if (waiting && Date.now() < this.carryUntil) return;
+    this.carryFrom = undefined;
     if (open && carried.open !== open) this.show(carried.open ? { kind: "topic", topic: carried.open } : { kind: "home" }, true);
+    this.changed();
   }
 
   /** Opens an app page; `inPlace` puts it in the shown page's place in the browser's history, as a picker's choice does. */
@@ -884,7 +899,10 @@ export class AppStore {
         const coordinator = endpoints.hasWorkers();
         if (direct?.id === this.direct?.id && coordinator === this.coordinator) return;
         // Another endpoint: its snapshot names the same chats by other ids.
-        if (direct?.id !== this.direct?.id) this.carryFrom = this.carryTopics();
+        if (direct?.id !== this.direct?.id) {
+          this.carryFrom = this.carryTopics();
+          this.carryUntil = 0;
+        }
         this.direct = direct;
         this.coordinator = coordinator;
         this.changed();
@@ -1111,9 +1129,13 @@ export class AppStore {
     const topicsBefore = this.state.topics;
     const [next, effects] = chat.apply(this.state, frame, text);
     this.state = next;
-    if (frame.type === "snapshot" && this.carryFrom) {
+    if (this.carryFrom && (frame.type === "snapshot" || (this.carryUntil && this.state.topics !== topicsBefore))) {
+      if (frame.type === "snapshot") {
+        this.carryUntil = Date.now() + testMs("CARRY", 30_000);
+        const from = this.carryFrom;
+        setTimeout(() => this.carryFrom === from && this.carry(from), testMs("CARRY", 30_000) + 1);
+      }
       this.carry(this.carryFrom);
-      this.carryFrom = undefined;
     }
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.

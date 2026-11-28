@@ -341,8 +341,10 @@ on the coordinator than on a worker. A topic's `fleet_key` names its conversatio
 on every endpoint of the fleet: the hash of its key, an endpoint's own key wrapped with
 its worker's id. Once a switched-to endpoint's snapshot is in, a client moves its open
 chat and its drafts to the topics with the same `fleet_key` through the kit's
-`carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`): a chat with no
-counterpart there is closed, never swapped for another. The coordinator's app keeps one
+`carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`). A just-started
+endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
+and its draft wait for that up to 30 s, then a chat with no counterpart closes, never
+swapped for another. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
 
 A chat is out of reach while a client is direct to one worker and its `worker` is

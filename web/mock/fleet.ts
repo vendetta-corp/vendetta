@@ -6,36 +6,54 @@
 //   /fleet?renumber    each endpoint numbers its chats itself, as the real ones do: the
 //                      worker's snapshot gives each chat another id, `w` and the
 //                      coordinator's, and both give it the same `fleet_key`
+//   /fleet?late        with renumber, the coordinator's snapshots give no `fleet_key`, as a just-started
+//                      one's before it binds its chats' conversations, until /fleet?named: a `topic` event
+//                      for each then gives it
+//   /fleet?early       with renumber, the worker's snapshot leaves out every message the page holds, as
+//                      the hello's `known` does, and holds one older than each chat's oldest, from its own
+//                      transcript, numbered by the worker below them, which the coordinator never sent
 //   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable`: a `workers` event says so
 //   /fleet             how many sockets each endpoint has open
 import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
 
-const fleet = { on: false, url: "", down: false, renumber: false, vm: "linked" };
+const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked" };
 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
 /** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
 export const VM = { id: "8899aabbccddeeff", name: "vm" };
 
+/** The coordinator's topics a late snapshot left without `fleet_key`. */
+let unnamed: object[] = [];
+
 export function resetFleet() {
+  unnamed = [];
   fleet.on = false;
   fleet.url = "";
   fleet.down = false;
   fleet.renumber = false;
+  fleet.late = false;
+  fleet.early = false;
   fleet.vm = "linked";
 }
 
-type Snapshot = { topics?: { id: string; managers?: string[] }[]; messages?: { topic?: string | null }[]; queues?: { topic: string }[]; progress?: { topic: string }[] };
+type Snapshot = { topics?: { id: string; managers?: string[] }[]; messages?: { id?: string; topic?: string | null; ts?: number }[]; queues?: { topic: string }[]; progress?: { topic: string }[] };
 
 /** A snapshot as endpoint `ws` names its chats, with `/fleet?renumber`. */
 export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
   if (!fleet.renumber) return snapshot;
   const id = (topic: string) => (ws.data.worker ? `w${topic}` : topic);
+  const topics = snapshot.topics?.map((topic) => ({ ...topic, id: id(topic.id), fleet_key: `fleet-${topic.id}`, managers: topic.managers?.map(id) }));
+  const late = fleet.late && !ws.data.worker;
+  if (late) unnamed = topics ?? [];
+  const early = fleet.early && ws.data.worker ? [...(snapshot.messages ?? []).reduce((oldest, m) => (m.topic && (m.ts ?? 0) < (oldest.get(m.topic)?.ts ?? Infinity) ? oldest.set(m.topic, m) : oldest), new Map<string, NonNullable<Snapshot["messages"]>[number]>()).values()].map((first) => {
+    return { ...first, id: "1", ts: (first.ts ?? 0) - 1, from: "agent", kind: "text", format: "plain", text: "From desk's own transcript.", history: true, same: [`early-${first.topic}`] };
+  }) : [];
   return {
     ...snapshot,
-    topics: snapshot.topics?.map((topic) => ({ ...topic, id: id(topic.id), fleet_key: `fleet-${topic.id}`, managers: topic.managers?.map(id) })),
-    messages: snapshot.messages?.map((message) => (message.topic ? { ...message, topic: id(message.topic) } : message)),
+    topics: late ? topics?.map(({ fleet_key: _, ...topic }) => topic) : topics,
+    messages: (fleet.early && ws.data.worker ? early : snapshot.messages ?? []).map((message) => (message.topic ? { ...message, topic: id(message.topic) } : message)),
     queues: snapshot.queues?.map((queue) => ({ ...queue, topic: id(queue.topic) })),
     progress: snapshot.progress?.map((entry) => ({ ...entry, topic: id(entry.topic) })),
   };
@@ -76,6 +94,13 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
   }
   if (has("up")) fleet.down = false;
   if (has("renumber")) fleet.renumber = true;
+  if (has("late")) fleet.late = true;
+  if (has("named")) {
+    fleet.late = false;
+    for (const topic of unnamed) emit({ type: "topic", topic });
+    unnamed = [];
+  }
+  if (has("early")) fleet.early = true;
   const vm = url.searchParams.get("vm");
   if (vm && vm !== fleet.vm) {
     fleet.vm = vm;
