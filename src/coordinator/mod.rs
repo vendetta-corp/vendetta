@@ -6,6 +6,7 @@
 //! which carries `crates/link`'s envelope; the worker's side is
 //! `src/worker/coordinator.rs`.
 
+pub mod credentials;
 pub mod enroll;
 pub mod leases;
 pub mod link;
@@ -292,6 +293,10 @@ pub enum Own {
         devices: Vec<serde_json::Value>,
         #[serde(default)]
         web_push: Option<serde_json::Value>,
+    },
+    /// On a worker's link: every synced credential's version, when any changed.
+    Credentials {
+        versions: Vec<(String, u64)>,
     },
     Ping,
     Pong,

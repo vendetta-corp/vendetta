@@ -135,6 +135,7 @@ pub(crate) struct Drawn {
     pub(crate) titles: BTreeMap<String, String>,
     pub(crate) config: crate::policy::FromConfig,
     pub(crate) items: Vec<(String, vendetta_protocol::secrets::Item)>,
+    pub(crate) synced: Option<Vec<crate::SyncedRow>>,
     pub(crate) now_ms: u64,
 }
 
@@ -156,6 +157,13 @@ impl Drawn {
                 from(json!({"id": "i1", "vault": {"id": "v1", "name": "Agents"},
                     "title": "GitHub PAT", "kind": "login", "fields": ["password"]})),
             )],
+            synced: Some(vec![crate::SyncedRow {
+                name: "claude".into(),
+                version: 3,
+                holders: 2,
+                here: true,
+                pending: vec![("ffeeddccbbaa9988".into(), "lab".into())],
+            }]),
             now_ms: NOW,
         }
     }
@@ -170,6 +178,7 @@ impl Drawn {
             titles: &self.titles,
             config: &self.config,
             items: &self.items,
+            synced: self.synced.as_deref(),
             now_ms: self.now_ms,
         }
     }

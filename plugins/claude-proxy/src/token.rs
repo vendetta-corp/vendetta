@@ -70,8 +70,24 @@ struct State {
     tried_for: Option<Option<u64>>,
 }
 
+/// The login under a synced `claude` credential (#39; docs/coordinator.md,
+/// "Synced credentials"): off unless the owner synced it. Then the worker
+/// holding the strict `refresh:claude` lease refreshes from its own
+/// credentials file and pushes the new token back sealed; every other worker
+/// takes the token from the version synced to it and never refreshes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Synced {
+    #[default]
+    Off,
+    Holder,
+    Follower(Option<Token>),
+}
+
 pub struct Login {
     path: PathBuf,
+    synced: Mutex<Synced>,
+    /// The refresh whose token was pushed last, by when it ended.
+    pushed_for: Mutex<Option<u64>>,
     claude: PathBuf,
     /// `CLAUDE_CONFIG_DIR` for the refresh, when the file is not in `~/.claude`.
     config_dir: Option<PathBuf>,
@@ -118,6 +134,8 @@ impl Login {
             .map(Path::to_path_buf);
         Self {
             path,
+            synced: Mutex::new(Synced::Off),
+            pushed_for: Mutex::new(None),
             claude,
             config_dir,
             state: Mutex::new(State::default()),
@@ -125,10 +143,52 @@ impl Login {
         }
     }
 
-    /// The token, re-read when the file changed since the last read.
+    /// The token, re-read when the file changed since the last read; a
+    /// follower's is the synced one.
     pub fn current(&self) -> Option<Token> {
+        if let Synced::Follower(token) = &*self.synced.lock().unwrap() {
+            return token.clone();
+        }
+        self.file_token()
+    }
+
+    /// What Claude's own credentials file holds here, synced or not.
+    pub fn file_token(&self) -> Option<Token> {
         let mut state = self.state.lock().unwrap();
         Self::reread(&self.path, &mut state.read);
+        state.read.token.clone()
+    }
+
+    /// What the worker said of a synced `claude` credential.
+    pub fn set_synced(&self, synced: Synced) {
+        let refreshed = self.state.lock().unwrap().refreshed_ms;
+        let before = std::mem::replace(&mut *self.synced.lock().unwrap(), synced.clone());
+        // Holding anew: only refreshes from now on are pushed.
+        if synced == Synced::Holder && before != Synced::Holder {
+            *self.pushed_for.lock().unwrap() = refreshed;
+        }
+    }
+
+    pub fn synced(&self) -> Synced {
+        self.synced.lock().unwrap().clone()
+    }
+
+    /// The holder's token from a refresh that succeeded since the last
+    /// push, once: what it pushes back.
+    pub fn to_push(&self) -> Option<Token> {
+        if *self.synced.lock().unwrap() != Synced::Holder {
+            return None;
+        }
+        let state = self.state.lock().unwrap();
+        let ended = state.refreshed_ms?;
+        if state.refresh != Some(Refresh::Ok) {
+            return None;
+        }
+        let mut pushed = self.pushed_for.lock().unwrap();
+        if *pushed == Some(ended) {
+            return None;
+        }
+        *pushed = Some(ended);
         state.read.token.clone()
     }
 
@@ -146,9 +206,9 @@ impl Login {
     }
 
     pub fn status(&self) -> (Option<Token>, Option<Refresh>, Option<u64>) {
-        let mut state = self.state.lock().unwrap();
-        Self::reread(&self.path, &mut state.read);
-        (state.read.token.clone(), state.refresh, state.refreshed_ms)
+        let token = self.current();
+        let state = self.state.lock().unwrap();
+        (token, state.refresh, state.refreshed_ms)
     }
 
     fn due(token: &Token, now: u64) -> bool {
@@ -165,6 +225,11 @@ impl Login {
         let now = now_ms();
         if !Self::due(&token, now) {
             return Some(token);
+        }
+        // A follower never refreshes: the holder's next version brings it.
+        if matches!(self.synced(), Synced::Follower(_)) {
+            let expired = token.expires_ms.is_some_and(|expires| expires <= now);
+            return (!expired).then_some(token);
         }
         self.start_refresh();
         let deadline = Instant::now() + WAIT;
@@ -195,6 +260,9 @@ impl Login {
     /// Runs the admin's `claude auth status` once for the current expiry, on
     /// its own thread. A second call for the same expiry does nothing.
     pub fn start_refresh(self: &Arc<Self>) {
+        if matches!(self.synced(), Synced::Follower(_)) {
+            return;
+        }
         let claude = self.claude.clone();
         let config_dir = self.config_dir.clone();
         {
@@ -360,6 +428,44 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
         assert_eq!(login.status().1, Some(Refresh::Ok));
+    }
+
+    #[test]
+    fn under_sync_a_follower_never_refreshes_and_the_holder_pushes_each_refresh_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        write(&path, "mine", now_ms() + 60_000);
+        let fresh = now_ms() + 8 * 3_600_000;
+        let count = directory.path().join("count");
+        let claude = stand_in(
+            directory.path(),
+            &format!(
+                "echo x >> '{}'; [ \"$1 $2\" = 'auth status' ] || exit 3; \
+                 printf '{{\"claudeAiOauth\":{{\"accessToken\":\"refreshed\",\"expiresAt\":{fresh}}}}}' > \"$CLAUDE_CONFIG_DIR/.credentials.json\"",
+                count.display()
+            ),
+        );
+        let login = Arc::new(Login::new(path.clone(), claude, None));
+        // A follower serves the synced token, expiring or not, and runs no refresh.
+        let synced = Token {
+            access: "synced".into(),
+            expires_ms: Some(now_ms() + 60_000),
+        };
+        login.set_synced(Synced::Follower(Some(synced)));
+        assert_eq!(login.for_request().unwrap().access, "synced");
+        login.refresh_ahead();
+        login.start_refresh();
+        assert!(!count.exists(), "a follower ran claude");
+        assert_eq!(login.to_push(), None);
+        // The holder refreshes from its own file and pushes that refresh once.
+        login.set_synced(Synced::Holder);
+        assert_eq!(login.to_push(), None, "nothing refreshed since it holds");
+        assert_eq!(login.for_request().unwrap().access, "refreshed");
+        assert_eq!(login.to_push().unwrap().access, "refreshed");
+        assert_eq!(login.to_push(), None, "pushed once");
+        // Off again, the file is the login, as without a coordinator.
+        login.set_synced(Synced::Off);
+        assert_eq!(login.current().unwrap().access, "refreshed");
     }
 
     #[test]

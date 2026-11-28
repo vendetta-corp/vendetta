@@ -3932,6 +3932,7 @@ fn empty(value: &Value) -> Result<()> {
 mod agents;
 mod conversation;
 mod coordinator;
+mod credentials;
 mod deletions;
 mod desktop;
 mod launch;
@@ -3948,6 +3949,7 @@ const METHODS: &[&[Method]] = &[
     agents::METHODS,
     conversation::METHODS,
     coordinator::METHODS,
+    credentials::METHODS,
     deletions::METHODS,
     desktop::METHODS,
     launch::METHODS,

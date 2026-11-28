@@ -24,6 +24,15 @@ pub(crate) fn key() -> Result<Ed25519KeyPair> {
     key_in(&folder())
 }
 
+/// The sealing key itself, which opens the credentials synced to this worker.
+pub(crate) fn seal_secret() -> Result<[u8; 32]> {
+    keep(&folder(), SEAL, || {
+        Ok(crate::coordinator::random::<32>()?.to_vec())
+    })?
+    .try_into()
+    .map_err(|_| anyhow!("{} is no X25519 key", folder().join(SEAL).display()))
+}
+
 /// The sealing key's public half, base64; the key is made now when there is none.
 pub(crate) fn seal_public() -> Result<String> {
     let secret: [u8; 32] = keep(&folder(), SEAL, || {

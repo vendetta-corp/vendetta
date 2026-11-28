@@ -1918,6 +1918,21 @@ worker as `master_feed {text, name}`, which only the coordinator's link may call
 Master still running where it ran before is listed with `master_moved: true` instead
 of `master`.
 
+### Synced credentials
+
+On a worker, the owner's only: `credential_sync {name, value, epoch?}` (`value` base64;
+new, sealed to every enrolled worker; changed, to its holders now; under its
+`refresh:NAME` lease with the epoch held), `credential_approve {name, worker}` (a holder
+gives a worker joined later the key), `credential_list {}` (`{credentials: [{name,
+version, holders, pending, here}]}`), and `credential_forget {name}`. On the link, worker
+to coordinator: `credential_put {credential, lease?}`, `credential_get {name}`,
+`credential_list {}`, `credential_recipients {}` (`{workers: [{id, name, seal_pub}]}`),
+and `credential_forget {name}`; a push is refused unless it is the next version of
+holders that are enrolled, and a stale lease epoch `lease_stale`. The coordinator tells
+each link `{"credentials": {versions: [[name, version]]}}` when any changed. A
+`credential` is `{name, version, data, keys: {worker_id: sealed key}}`
+(docs/dev/coordinator.md, "Sealed credentials").
+
 ### Leases
 
 A job that must run once for all the workers runs on the one holding its lease:

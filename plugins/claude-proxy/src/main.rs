@@ -302,6 +302,12 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
             "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
             "refreshed_ms": refreshed,
             "refresh": refresh.map(token::Refresh::name),
+            // The login synced through the coordinator (#39): off, holder, or follower.
+            "synced": match login.synced() {
+                token::Synced::Off => "off",
+                token::Synced::Holder => "holder",
+                token::Synced::Follower(_) => "follower",
+            },
         },
         "targets": targets.values().map(|live| {
             let used = live.stats.last_used_ms.load(Ordering::Relaxed);
@@ -350,6 +356,45 @@ fn write_last_used(targets: &BTreeMap<String, Live>) -> Result<()> {
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
     std::fs::rename(&temporary, &path)?;
     Ok(())
+}
+
+/// How often the proxy asks the worker of a synced `claude` credential:
+/// each ask keeps `refresh:claude` wanted, which a lease not asked about
+/// for 3 s gives up.
+const SYNC: Duration = Duration::from_secs(1);
+
+/// Asks the worker whether the owner synced the `claude` credential: off,
+/// nothing changes; the `refresh:claude` holder refreshes from its own file
+/// and pushes each successful refresh back, sealed by the worker; any other
+/// worker serves the synced token and never refreshes. The token crosses
+/// only this worker's control socket, never a log or a file.
+fn follow_sync(client: &Client, login: &token::Login) {
+    let has_login = login.file_token().is_some();
+    let Ok(answer) = client.call("claude_sync", json!({"has_login": has_login})) else {
+        return;
+    };
+    let synced = if answer["synced"] != true {
+        token::Synced::Off
+    } else if answer["holder"] == true {
+        token::Synced::Holder
+    } else {
+        let token = answer["token"]["access"]
+            .as_str()
+            .map(|access| token::Token {
+                access: access.to_owned(),
+                expires_ms: answer["token"]["expires_ms"].as_u64(),
+            });
+        token::Synced::Follower(token)
+    };
+    login.set_synced(synced);
+    if let Some(token) = login.to_push()
+        && let Err(error) = client.call(
+            "claude_push",
+            json!({"access": token.access, "expires_ms": token.expires_ms}),
+        )
+    {
+        eprintln!("vendetta-claude-proxy: pushing the refreshed login: {error:#}");
+    }
 }
 
 fn main() {
@@ -423,6 +468,8 @@ fn run() -> Result<()> {
     // The first report goes at once, and again whenever the targets change.
     let report_every = vendetta_claude_proxy::timer("PROXY_REPORT", REPORT);
     let mut report_at = Instant::now() - report_every;
+    let sync_every = vendetta_claude_proxy::timer("CLAUDE_SYNC", SYNC);
+    let mut sync_at = Instant::now() - sync_every;
     while !terminating() {
         heartbeat.beat();
         anyhow::ensure!(!client.closed(), "Control connection closed");
@@ -493,6 +540,11 @@ fn run() -> Result<()> {
             }
         }
         reloads.ask(reload);
+        // The login synced through the coordinator, when the owner synced it (#39).
+        if sync_at.elapsed() >= sync_every {
+            sync_at = Instant::now();
+            follow_sync(&client, &login);
+        }
         if checked.elapsed() >= CHECK {
             checked = Instant::now();
             let now = token::now_ms();

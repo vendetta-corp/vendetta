@@ -59,7 +59,7 @@ To undo it, run `vendetta coordinator leave` on each worker, then stop the servi
 
 - **A worker**, any computer you enroll, a VM included, uses your subscription through
   a synced `claude` credential: `vendetta secret sync add claude`, approved on each
-  worker that joins later. It is sealed end
+  worker that joins later ([Synced credentials](#synced-credentials)). It is sealed end
   to end, and one worker at a time holds the lease that refreshes it.
 - **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
   the machine link, as it does today ([Your Claude login](machines.md#your-claude-login));
@@ -186,6 +186,39 @@ A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinat
 `vendetta coordinator status` on that worker (`--json` for the whole
 `coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
+
+## Synced credentials
+
+A credential stays on the computer where you set it up, and the coordinator never sees
+it. To give every worker the same one, sync it, its value on stdin and never shown:
+
+```sh
+vendetta secret sync add claude < token-file
+vendetta secret sync list              # who holds each, and who waits for your approval
+vendetta secret sync approve claude lab   # on a worker that holds it, for one joined later
+vendetta secret sync forget claude
+```
+
+The coordinator stores it sealed end to end: only the workers it was given to can open
+it. A worker that joins later gets it once you approve it on a worker that holds it. A
+removed worker gets no later version, but what it already had is not rotated: change
+the credential at its source if that matters.
+
+Syncing `claude` shares your Claude login with every worker's Claude proxy, so machines
+everywhere use it:
+
+```sh
+vendetta secret sync add claude < ~/.claude/.credentials.json
+```
+
+Only the access token and its expiry are synced, never Claude's refresh token. One
+worker that has your login refreshes it, and every other worker takes the new token from
+it: none of them needs a login of its own. Without this, each worker's Claude proxy uses
+only its own login, as before.
+
+On each worker a synced credential is `synced://synced/NAME`, read like any password
+manager's item: agents and machines take it with `vendetta secret exec`, under the same
+grants and approvals, never as a file.
 
 ## Jobs that run once
 
