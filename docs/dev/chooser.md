@@ -42,11 +42,6 @@ These rules are the owner's: change them only when asked, and add new ones here,
   its name, each count before its state's icon, only the states it has. The projects view previews only a live agent
   (in the agents list or history); otherwise history takes the preview's room. Compact
   mode shows one list at a time: the projects, or the selected project's agents.
-- Every container project the worker's `list_machines` names is a project row, agents
-  or none, in both views and in search, with the machine badge and its state when it is
-  not running. Enter on one with no host pane opens New agent in it, as `n` does: there
-  is no session here to open until an agent starts in its machine. The launch review
-  names the machine and its box, or this computer.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
   Esc in the tree clears the search and filters and shows every project, the way
   to reach one with no agent, whatever the configured view.
