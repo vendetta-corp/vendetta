@@ -16,8 +16,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectSession.search(projects, ""), projects)
         XCTAssertEqual(ProjectSession.search(projects, "  "), projects)
         XCTAssertEqual(
-            ProjectSession.list(["sessions": [["name": "zeta", "cwd": "/z"], ["name": "alpha", "cwd": "/a"]]]).map(\.name),
-            ["zeta", "alpha"])
+            ProjectSession.list(Self.records).map(\.name), [Kit.constants.chats, "shop", "notes"])
     }
 
     /// Names starting with the query lead, then names containing it, then
@@ -226,7 +225,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectSession.launchable([], containers: []), [.chats])
     }
 
-    /// Chats names no folder, even where the server lists its session with
+    /// Chats names no project nor folder, even where the server lists it with
     /// one: the worker makes each new chat its own.
     func testChatsIsOfferedOnceWithNoFolder() {
         let listed = [
@@ -235,7 +234,7 @@ final class NewAgentTests: XCTestCase {
         ]
         let offered = ProjectSession.launchable(listed, containers: [])
         XCTAssertEqual(offered.map(\.name), [Kit.constants.chats, "shop"])
-        XCTAssertEqual(offered.first?.cwd, "")
+        XCTAssertEqual(offered.first?.createArgs(place: nil), [:])
         XCTAssertTrue(offered.first?.isChats ?? false)
         // Another person's shared project of that name is theirs, not one's own Chats.
         XCTAssertFalse(ProjectSession(name: Kit.constants.chats, cwd: "", group: "g1", sharedBy: "Ana").isChats)
@@ -260,9 +259,91 @@ final class NewAgentTests: XCTestCase {
             [Kit.constants.chats, "soup", "g-ana-recipes"])
     }
 
-    /// The worker answers `list_tmux_sessions` with no sessions when no tmux runs.
-    func testNoSessionsIsAnEmptyList() {
-        XCTAssertEqual(ProjectSession.list(["sessions": []]), [])
+    /// An answer that cannot be read lists none.
+    func testAnUnreadableAnswerIsAnEmptyList() {
+        XCTAssertEqual(ProjectSession.list(["projects": [["id": "x"]]]), [])
+        XCTAssertEqual(ProjectSession.list([:]), [])
+    }
+
+    /// `agents projects` as a worker with records answers it: Chats, a project
+    /// on this computer and a machine, and one with no remote.
+    static let records: JSON = [
+        "projects": [
+            ["id": "chats", "name": "Chats", "color": 0, "default_place": "host", "chats": true, "agents": 2,
+             "places": [["place": "host", "os": "linux", "tags": [], "checkout": "/home/me/chats", "clonable": false]],
+             "checkouts": []],
+            ["id": "git:https://forge.test/me/shop", "name": "shop", "color": 4, "default_place": "gpu", "chats": false, "agents": 1,
+             "places": [
+                ["place": "gpu", "os": "linux", "tags": ["gpu", "big"], "clonable": true],
+                ["place": "host", "os": "linux", "tags": [], "checkout": "/home/me/work/shop", "clonable": false],
+                ["place": "mac", "os": "macos", "tags": [], "clonable": false, "refused": "project_unreachable",
+                 "reason": "forge.test does not answer from mac"],
+             ],
+             "checkouts": [
+                ["place": "host", "path": "/home/me/work/shop", "name": "shop", "gone": false],
+                ["place": "host", "path": "/home/me/work/shop-wt/fix", "name": "fix", "gone": false],
+             ]],
+            ["id": "local:host:ab12", "name": "notes", "color": 7, "default_place": "host", "chats": false, "agents": 0,
+             "places": [
+                ["place": "host", "os": "", "tags": [], "checkout": "/home/me/notes", "clonable": false],
+                ["place": "gpu", "os": "linux", "tags": ["gpu"], "clonable": false, "refused": "project_no_checkout"],
+             ],
+             "checkouts": [["place": "host", "path": "/home/me/notes", "name": "notes", "gone": false]]],
+        ]
+    ]
+
+    /// A record reads with its places, the default first, and its checkout
+    /// there or on this computer as its folder.
+    func testARecordReadsWithItsPlaces() {
+        let list = ProjectSession.list(Self.records)
+        XCTAssertTrue(list[0].isChats)
+        XCTAssertEqual(ProjectSession.launchable(list, containers: []).first, list[0])
+        let shop = list[1]
+        XCTAssertEqual(shop.record, "git:https://forge.test/me/shop")
+        XCTAssertEqual(shop.color, 4)
+        XCTAssertEqual(shop.place(nil)?.place, "gpu")
+        XCTAssertEqual(shop.place("mac")?.place, "mac")
+        XCTAssertEqual(shop.place("nowhere")?.place, "gpu")
+        // Its default place has no checkout yet: its folder is its first.
+        XCTAssertEqual(shop.shortPath, "~/work/shop")
+        XCTAssertEqual(ProjectPlace.title("host"), "This computer")
+        XCTAssertEqual(ProjectPlace.detail(shop.places[0]), "Linux · gpu, big")
+        XCTAssertEqual(ProjectPlace.detail(list[2].places[0]), "")
+        XCTAssertEqual(ProjectPlace.status(shop.places[0]), "Clones it there first")
+        XCTAssertEqual(ProjectPlace.status(shop.places[1]), "In ~/work/shop")
+        XCTAssertEqual(ProjectPlace.status(shop.places[2]), "forge.test does not answer from mac")
+        XCTAssertEqual(ProjectPlace.status(list[2].places[1]), "No checkout there, and it cannot be cloned")
+        XCTAssertEqual(shop.places.map(ProjectPlace.starts), [true, true, false])
+    }
+
+    /// Chats names nothing; a record its id, and its place away from the
+    /// default; a container project the records do not list its folder.
+    func testCreateNamesTheRecordAndPlace() {
+        let list = ProjectSession.list(Self.records)
+        XCTAssertEqual(list[0].createArgs(place: "host"), [:])
+        XCTAssertEqual(list[1].createArgs(place: nil), ["project_id": "git:https://forge.test/me/shop"])
+        XCTAssertEqual(list[1].createArgs(place: "gpu"), ["project_id": "git:https://forge.test/me/shop"])
+        XCTAssertEqual(list[1].createArgs(place: "host"), ["project_id": "git:https://forge.test/me/shop", "place": "host"])
+        XCTAssertEqual(list[1].createArgs(place: "nowhere"), ["project_id": "git:https://forge.test/me/shop"])
+        XCTAssertEqual(ProjectSession(name: "soup", cwd: "/p/soup").createArgs(place: nil), ["project": "soup", "cwd": "/p/soup"])
+    }
+
+    /// A project's chats group by checkout, a team with its head; one
+    /// checkout needs no heading.
+    func testChatsGroupByCheckout() {
+        func row(_ id: String, _ path: String?, place: String = "host", team: [TreeRow] = []) -> TreeRow {
+            let checkout = path.map { WireTopicCheckout(place: place, path: $0, name: ($0 as NSString).lastPathComponent) }
+            return TreeRow(topic: Topic(id: id, title: id, checkout: checkout), team: team)
+        }
+        let member = row("m", "/w/shop-wt/fix")
+        let groups = CheckoutGroup.of([
+            row("a", "/w/shop", team: [member]), row("b", "/w/shop-wt/fix"), row("c", "/w/shop"), row("d", "/w/shop", place: "gpu"),
+        ])
+        XCTAssertEqual(groups.map(\.title), ["shop", "fix", "shop · gpu"])
+        XCTAssertEqual(groups.map { $0.rows.map(\.id) }, [["a", "c"], ["b"], ["d"]])
+        let one = CheckoutGroup.of([row("a", "/w/shop"), row("c", "/w/shop")])
+        XCTAssertEqual(one.map(\.title), [nil])
+        XCTAssertEqual(CheckoutGroup.of([]), [])
     }
 
     func testAProjectSharedBeforeAnyAgentRanIsOfferedByItsGroupWhileLinked() {
