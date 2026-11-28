@@ -550,8 +550,12 @@ impl Transport for App {
         None
     }
 
-    fn create_group(&mut self, project: &str) -> Result<String> {
-        self.create_group(project)
+    fn create_group(&mut self, project: &str, name: &str) -> Result<String> {
+        self.create_group(project, name)
+    }
+
+    fn arrange_group(&mut self, group: &str, name: &str, rename: bool, _first: bool) -> Result<()> {
+        self.arrange_group(group, name, rename)
     }
 
     fn opened_for(&mut self, agent: &crate::router::Agent) -> crate::Opened {

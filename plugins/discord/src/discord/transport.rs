@@ -348,18 +348,12 @@ impl Transport for Discord {
         })
     }
 
-    fn create_group(&mut self, project: &str) -> Result<String> {
-        self.create_category(project)
+    fn create_group(&mut self, _project: &str, name: &str) -> Result<String> {
+        self.create_category(name)
     }
 
-    fn arrange_group(
-        &mut self,
-        group: &str,
-        project: &str,
-        rename: bool,
-        first: bool,
-    ) -> Result<()> {
-        self.arrange_category(group, project, rename, first)
+    fn arrange_group(&mut self, group: &str, name: &str, rename: bool, first: bool) -> Result<()> {
+        self.arrange_category(group, name, rename, first)
     }
 
     fn place_first(&mut self, destination: &Destination) -> Result<()> {

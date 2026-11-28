@@ -1093,12 +1093,17 @@ public struct WireGroup: Codable, Equatable, Sendable {
 	public let shared_by: String?
 	/// The project's machine, when it is a container project.
 	public let machine: WireAgentMachine?
+	/// The project record this group is (`agents projects`' `id`), by which
+	/// groups are keyed; absent for another person's shared project, whose
+	/// ids are theirs.
+	public let project_id: String?
 
-	public init(id: String, name: String, shared_by: String?, machine: WireAgentMachine?) {
+	public init(id: String, name: String, shared_by: String?, machine: WireAgentMachine?, project_id: String?) {
 		self.id = id
 		self.name = name
 		self.shared_by = shared_by
 		self.machine = machine
+		self.project_id = project_id
 	}
 }
 
@@ -2038,6 +2043,22 @@ public struct WirePin: Codable, Equatable, Sendable {
 	}
 }
 
+/// The checkout a chat's agent works in: its project's chats are grouped
+/// by it.
+public struct WireTopicCheckout: Codable, Equatable, Sendable {
+	/// `host` or a project machine's name.
+	public let place: String
+	public let path: String
+	/// Its folder's name, as lists show it.
+	public let name: String
+
+	public init(place: String, path: String, name: String) {
+		self.place = place
+		self.path = path
+		self.name = name
+	}
+}
+
 /// Where a new agent's start is.
 public enum WireStartPhase: String, Codable, Equatable, Sendable {
 	/// The worker is starting its process.
@@ -2114,6 +2135,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
 	public let machine: WireAgentMachine?
+	/// The checkout or worktree its agent works in, by which a project's
+	/// chats are grouped; absent in Chats and for another person's.
+	public let checkout: WireTopicCheckout?
 	/// The project file that declares the agent; absent for any other.
 	public let declared: WireDeclared?
 	/// Another person shares this chat; absent for one's own.
@@ -2127,7 +2151,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// and command mode's `looking_at` name it; absent while none is bound.
 	public let conversation: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2147,6 +2171,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stale_ms = stale_ms
 		self.deletes_ms = deletes_ms
 		self.machine = machine
+		self.checkout = checkout
 		self.declared = declared
 		self.shared = shared
 		self.shares = shares
@@ -2408,8 +2433,8 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	}
 }
 
-/// A project a new agent can start in. `projects` lists them most recently
-/// used first, as the chooser ranks them.
+/// What `agents projects` replied before [`ProjectChoices`]: the apps read it
+/// until they move to those, then it goes (#40).
 public struct WireProject: Codable, Equatable, Sendable {
 	public let name: String
 	public let cwd: String
@@ -2417,6 +2442,107 @@ public struct WireProject: Codable, Equatable, Sendable {
 	public init(name: String, cwd: String) {
 		self.name = name
 		self.cwd = cwd
+	}
+}
+
+/// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
+public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
+	/// No project has that id.
+	case projectUnknown = "project_unknown"
+	/// No place has that name.
+	case placeUnknown = "place_unknown"
+	/// No checkout there and none can be cloned: the repository has no
+	/// remote, or the person's machine gets no git.
+	case projectNoCheckout = "project_no_checkout"
+	/// Its remote does not answer from there.
+	case projectUnreachable = "project_unreachable"
+}
+
+/// A place a new agent could start on: `host`, this computer, or a project
+/// machine's name. It starts in its `checkout`, or with none, in a clone
+/// when `clonable`; else it is refused, as `refused` and `reason` say.
+public struct WireProjectPlace: Codable, Equatable, Sendable {
+	public let place: String
+	/// `linux` or `macos`; empty when the place did not say.
+	public let os: String
+	public let tags: [String]
+	/// The project's checkout there.
+	public let checkout: String?
+	/// With no checkout, whether a start there clones one first.
+	public let clonable: Bool
+	public let refused: WireProjectRefusal?
+	/// Why it cannot start there, for people.
+	public let reason: String?
+
+	public init(place: String, os: String, tags: [String], checkout: String?, clonable: Bool, refused: WireProjectRefusal?, reason: String?) {
+		self.place = place
+		self.os = os
+		self.tags = tags
+		self.checkout = checkout
+		self.clonable = clonable
+		self.refused = refused
+		self.reason = reason
+	}
+}
+
+/// One checkout or worktree of a project's repository on one place.
+public struct WireProjectCheckout: Codable, Equatable, Sendable {
+	public let place: String
+	/// Its root, as the place sees it.
+	public let path: String
+	/// Its folder's name, as lists show it.
+	public let name: String
+	/// Its folder is gone; kept while history points at it.
+	public let gone: Bool
+
+	public init(place: String, path: String, name: String, gone: Bool) {
+		self.place = place
+		self.path = path
+		self.name = name
+		self.gone = gone
+	}
+}
+
+/// A project a new agent can start in: a record, one repository wherever
+/// its checkouts are. `create` takes its `id` as `project_id`, one of its
+/// `places` as `place`, and `project_set` its `name`, `color`, and
+/// `default_place`.
+public struct WireProjectChoice: Codable, Equatable, Sendable {
+	public let id: String
+	/// Unique among the projects.
+	public let name: String
+	/// 0 to 11: hue `45 + 30 × color` degrees.
+	public let color: UInt32
+	/// Where a launch with no `place` runs: `host` unless the owner set it.
+	public let default_place: String
+	/// The built-in Chats project: agents outside any repository.
+	public let chats: Bool
+	/// Its live agents.
+	public let agents: UInt32
+	/// Every place it could start on, `default_place` first.
+	public let places: [WireProjectPlace]
+	/// Its checkouts and worktrees, by which a project's chats are grouped.
+	public let checkouts: [WireProjectCheckout]
+
+	public init(id: String, name: String, color: UInt32, default_place: String, chats: Bool, agents: UInt32, places: [WireProjectPlace], checkouts: [WireProjectCheckout]) {
+		self.id = id
+		self.name = name
+		self.color = color
+		self.default_place = default_place
+		self.chats = chats
+		self.agents = agents
+		self.places = places
+		self.checkouts = checkouts
+	}
+}
+
+/// `agents projects`' reply: every project, Chats among it, with the places
+/// a new agent of each can start on.
+public struct WireProjectChoices: Codable, Equatable, Sendable {
+	public let projects: [WireProjectChoice]
+
+	public init(projects: [WireProjectChoice]) {
+		self.projects = projects
 	}
 }
 

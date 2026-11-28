@@ -10,7 +10,7 @@ fn hub() -> (tempfile::TempDir, Arc<Hub>, App) {
 }
 
 fn topic(app: &mut App) -> Destination {
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     app.create("▶ vendetta / tests", Some(&group)).unwrap()
 }
 

@@ -28,7 +28,7 @@ from app_transport import ROOT, free_port, wait_for  # noqa: E402
 from app_machine import StandIn, connect  # noqa: E402
 
 STEPS = ['user', 'home', 'worker', 'endpoint']
-SLOW = {'people', 'people_overview', 'shares', 'jobs', 'container_projects', 'list_tmux_sessions', 'launch_options',
+SLOW = {'people', 'people_overview', 'shares', 'jobs', 'container_projects', 'list_projects', 'launch_options',
         'list_history', 'scheduler_status', 'project_files'}
 # What the web client and the app ask for as they connect, and the admin's devices more.
 BURST = [('agents', 'history'), ('agents', 'projects'), ('agents', 'options'),
@@ -52,8 +52,8 @@ class Jobs(StandIn):
         if method in SLOW:
             # A worker busy enough that a connect burst overlaps.
             time.sleep(0.15)
-        if method == 'list_tmux_sessions':
-            return {'sessions': []}
+        if method == 'list_projects':
+            return {'projects': []}
         if method == 'launch_options':
             return {'default_provider': 'claude', 'ephemeral_after_ms': 1_800_000, 'providers': []}
         if method == 'container_projects':

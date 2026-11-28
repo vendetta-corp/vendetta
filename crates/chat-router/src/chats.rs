@@ -43,6 +43,8 @@ pub(super) struct Flags {
     pub(crate) deletes_ms: Option<i64>,
     /// The project machine it runs in.
     pub(crate) machine: Option<crate::app_wire::AgentMachine>,
+    /// The checkout it works in.
+    pub(crate) checkout: Option<crate::app_wire::TopicCheckout>,
     /// The project file that declares it.
     pub(crate) declared: Option<crate::app_wire::Declared>,
     /// Another person shares it with this one.
@@ -202,6 +204,10 @@ impl Router {
                         .machine
                         .as_ref()
                         .and_then(crate::app_wire::machine_from_info),
+                    checkout: agent
+                        .checkout
+                        .as_ref()
+                        .and_then(crate::app_wire::checkout_from_ref),
                     declared: agent
                         .declared
                         .as_ref()
@@ -230,6 +236,7 @@ impl Router {
                 // A kept conversation is never auto-deleted.
                 deletes_ms: listed.deletes_ms.filter(|_| !kept),
                 machine: listed.machine,
+                checkout: listed.checkout,
                 declared: listed.declared,
                 shared: listed.shared,
                 shared_key: listed.shared_key,

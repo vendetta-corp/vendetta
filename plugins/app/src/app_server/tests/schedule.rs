@@ -158,7 +158,7 @@ fn schedule_runs_link_to_the_chat_they_started() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("dot").unwrap();
+    let group = app.create_group("dot", "dot").unwrap();
     let thread = app
         .create("✓ dot / health", Some(&group))
         .unwrap()

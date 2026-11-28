@@ -590,7 +590,7 @@ impl Transport for FakeTransport {
     fn created_cursor(&self, _destination: &Destination) -> Option<HistoryCursor> {
         None
     }
-    fn create_group(&mut self, project: &str) -> Result<String> {
+    fn create_group(&mut self, project: &str, _name: &str) -> Result<String> {
         let mut harness = self.0.lock();
         let path = harness.group_state_path.as_ref().expect("group state path");
         let state: State = serde_json::from_slice(&fs::read(path)?).unwrap();

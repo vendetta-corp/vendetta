@@ -96,8 +96,13 @@ pub(crate) struct TopicMeta {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Persisted {
+    /// Each group's project: its record's id, or a name.
     #[serde(default)]
     groups: BTreeMap<String, String>,
+    /// The name of each group whose project is a record's id, as the router
+    /// or `list_projects` last gave it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    group_names: BTreeMap<String, String>,
     #[serde(default)]
     topics: BTreeMap<String, TopicMeta>,
     #[serde(default)]
@@ -223,6 +228,10 @@ pub(crate) struct State {
     deletes: HashMap<String, i64>,
     /// The project machine of each chat whose agent runs in one.
     machines: HashMap<String, wire::AgentMachine>,
+    /// Each project record's name by id, as `list_projects` last gave it.
+    project_names: HashMap<String, String>,
+    /// The checkout of each chat whose agent works in one.
+    checkouts: HashMap<String, wire::TopicCheckout>,
     declared: HashMap<String, wire::Declared>,
     /// Each chat another person shares with this one.
     shared: HashMap<String, wire::SharedFrom>,
@@ -262,6 +271,7 @@ pub(crate) struct BoundChat {
     pub ephemeral: bool,
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
+    pub checkout: Option<wire::TopicCheckout>,
     pub declared: Option<wire::Declared>,
     pub shared: Option<wire::SharedFrom>,
     /// The sharer's own conversation key: their reference links name it.
@@ -353,6 +363,8 @@ impl Hub {
                 stale: HashMap::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
+                checkouts: HashMap::new(),
+                project_names: HashMap::new(),
                 shared: HashMap::new(),
                 received: HashMap::new(),
                 shares: HashMap::new(),
