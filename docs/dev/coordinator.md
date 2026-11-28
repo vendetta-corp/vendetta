@@ -52,6 +52,12 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - Each worker checks its caller first as for its machines' agents (`OWNER_ONLY`,
   `origin_for_machine` for prompts), since the other runs the call as its owner's.
 
+## Stopping
+
+SIGTERM, SIGINT, and SIGHUP stop the coordinator at once, with a line naming the signal
+(`serve.rs` `stop_on_signals`): its main loop waits out its poll in short steps, so a
+coordinator started right after, as a service restart does, never finds this one still up.
+
 ## The link's one thread
 
 `link::drive` owns the WebSocket, and nothing it does may wait long: a link that stops
