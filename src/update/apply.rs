@@ -44,17 +44,17 @@ struct Absent {
 pub(super) fn apply(config: Option<PathBuf>, release: &Path) -> Result<()> {
     let layout = layout::Layout::new()?;
     let settings = crate::config::Config::load(config.clone())?;
-    let (release_value, archive) = check(release, &settings.updates.release_keys)?;
+    let (release_value, archive) = check(release, &settings.updates.release_keys, true)?;
     let manifest = &release_value.manifest;
     let revision = manifest.revision.clone().expect("checked");
     std::fs::create_dir_all(&layout.releases)?;
     let unpacked = unpack(&layout, &release_value, &archive, &revision)?;
     let units = units_of(&release_value)?;
     let previous = read_current(&layout);
-    snapshot(&layout, &units, previous.clone())?;
+    snapshot(&layout, ROLLBACK, &unpacked, &units, previous.clone())?;
     let before = restart::before(config.as_deref())?;
     let applied = (|| -> Result<()> {
-        place(&layout, &unpacked, &units, &[])?;
+        place(&layout, &unpacked, &units, &[], true)?;
         restart::check_binary(&layout)?;
         restart::restart(&layout, &before)?;
         restart::healthy(&layout, &before)
@@ -90,6 +90,11 @@ pub(super) fn apply(config: Option<PathBuf>, release: &Path) -> Result<()> {
     }
 }
 
+/// What the last apply or rollback in this install did.
+pub(crate) fn last(layout: &layout::Layout) -> Option<Outcome> {
+    serde_json::from_slice(&std::fs::read(layout.releases.join(LAST)).ok()?).ok()
+}
+
 /// Returns to what the last apply replaced, as after a failed health check:
 /// a rollout rolls every worker back when one fails.
 pub(super) fn rollback(config: Option<PathBuf>) -> Result<()> {
@@ -108,7 +113,7 @@ pub(super) fn rollback(config: Option<PathBuf>) -> Result<()> {
 
 /// The release checked before anything is unpacked: its publisher trusted,
 /// its signature, its platform, its paths, and its archive's digest.
-fn check(folder: &Path, keys: &[String]) -> Result<(Release, PathBuf)> {
+fn check(folder: &Path, keys: &[String], own: bool) -> Result<(Release, PathBuf)> {
     let refuse = |why: String| anyhow::anyhow!("{RELEASE_REFUSED}: {why}");
     let path = folder.join(MANIFEST);
     let file = std::fs::File::open(&path).with_context(|| format!("Open {}", path.display()))?;
@@ -122,8 +127,14 @@ fn check(folder: &Path, keys: &[String]) -> Result<(Release, PathBuf)> {
     let release: Release =
         serde_json::from_slice(&raw).map_err(|error| refuse(format!("its manifest: {error}")))?;
     let manifest = &release.manifest;
-    let own = identity::public(&identity::key()?);
-    if manifest.publisher != own && !keys.iter().any(|key| key == &manifest.publisher) {
+    let own = if own {
+        Some(identity::public(&identity::key()?))
+    } else {
+        None
+    };
+    if own.as_ref() != Some(&manifest.publisher)
+        && !keys.iter().any(|key| key == &manifest.publisher)
+    {
         return Err(refuse(format!(
             "its publisher {} is not among [updates] release_keys",
             manifest.publisher
@@ -290,16 +301,21 @@ fn units_of(release: &Release) -> Result<Vec<layout::Entry>> {
     Ok(units)
 }
 
-/// Keeps what each unit replaces, and which it adds, for a rollback.
+/// Keeps in `releases/NAME` what each unit replaces, and which it adds, for a
+/// rollback. A unit already the same as the release's is left out: on a
+/// computer whose coordinator shares the install, the coordinator placed it
+/// first and keeps what it replaced.
 fn snapshot(
     layout: &layout::Layout,
+    name: &str,
+    source: &Path,
     units: &[layout::Entry],
     previous: Option<String>,
 ) -> Result<()> {
-    let rollback = layout.releases.join(ROLLBACK);
+    let rollback = layout.releases.join(name);
     let staging = layout
         .releases
-        .join(format!(".rollback.{}", std::process::id()));
+        .join(format!("{name}.{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir(&staging)?;
     let mut absent = Absent {
@@ -310,6 +326,9 @@ fn snapshot(
         let target = layout.target(&unit.unit);
         if std::fs::symlink_metadata(&target).is_err() {
             absent.units.push(unit.unit.clone());
+            continue;
+        }
+        if same(&target, &source.join(&unit.unit))? {
             continue;
         }
         copy_unit(&target, &staging.join(&unit.unit), unit.folder)?;
@@ -324,7 +343,14 @@ fn snapshot(
 
 /// Returns to the snapshot, then restarts and checks again.
 fn back(layout: &layout::Layout, before: &restart::Before) -> Result<()> {
-    let rollback = layout.releases.join(ROLLBACK);
+    restore(layout, ROLLBACK, true)?;
+    restart::restart(layout, before)?;
+    restart::healthy(layout, before)
+}
+
+/// Places what the snapshot `releases/NAME` kept back.
+fn restore(layout: &layout::Layout, name: &str, installs: bool) -> Result<()> {
+    let rollback = layout.releases.join(name);
     let absent: Absent = serde_json::from_slice(&std::fs::read(rollback.join(ABSENT))?)?;
     let entries = layout::entries();
     let mut units = Vec::new();
@@ -344,15 +370,14 @@ fn back(layout: &layout::Layout, before: &restart::Before) -> Result<()> {
             }
         }
     }
-    place(layout, &rollback, &units, &absent.units)?;
+    place(layout, &rollback, &units, &absent.units, installs)?;
     match &absent.previous {
         Some(previous) => write_current(layout, previous)?,
         None => {
             let _ = std::fs::remove_file(layout.releases.join(CURRENT));
         }
     }
-    restart::restart(layout, before)?;
-    restart::healthy(layout, before)
+    Ok(())
 }
 
 /// Places each unit from `source` (a tree of units), then removes `remove`.
@@ -361,6 +386,7 @@ fn place(
     source: &Path,
     units: &[layout::Entry],
     remove: &[String],
+    installs: bool,
 ) -> Result<()> {
     std::fs::create_dir_all(&layout.bin)?;
     for unit in units {
@@ -376,7 +402,7 @@ fn place(
                     std::os::unix::fs::symlink("vendetta", &vt)?;
                 }
             }
-            if unit.install {
+            if unit.install && installs {
                 // As install.sh: a provider that is missing never stops the rest.
                 match std::process::Command::new(&target)
                     .arg("install")
@@ -520,4 +546,69 @@ fn prune(layout: &layout::Layout, current: &str, previous: Option<&str>) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// Whether the installed unit at `target` has the same files as `source`.
+fn same(target: &Path, source: &Path) -> Result<bool> {
+    if target.is_dir() != source.is_dir() {
+        return Ok(false);
+    }
+    if !target.is_dir() {
+        return Ok(target.is_file() && super::sha256_file(target)? == super::sha256_file(source)?);
+    }
+    let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+    if files_in(target, "", &mut ours).is_err() {
+        return Ok(false);
+    }
+    files_in(source, "", &mut theirs)?;
+    ours.sort();
+    theirs.sort();
+    if ours != theirs {
+        return Ok(false);
+    }
+    for path in &ours {
+        if super::sha256_file(&target.join(path))? != super::sha256_file(&source.join(path))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Where a coordinator keeps what its own update replaced.
+const COORDINATOR_ROLLBACK: &str = ".rollback-coordinator";
+
+/// A coordinator's own update: the release in `folder` checked against the
+/// keys of its enrolled workers, unpacked, and placed in its install (no
+/// harness installs: a coordinator runs no agents). It restarts itself after.
+pub(crate) fn coordinator_place(folder: &Path, keys: &[String]) -> Result<()> {
+    let layout = layout::Layout::new()?;
+    let (release, archive) = check(folder, keys, false)?;
+    let revision = release.manifest.revision.clone().expect("checked");
+    std::fs::create_dir_all(&layout.releases)?;
+    let unpacked = unpack(&layout, &release, &archive, &revision)?;
+    let units = units_of(&release)?;
+    snapshot(
+        &layout,
+        COORDINATOR_ROLLBACK,
+        &unpacked,
+        &units,
+        read_current(&layout),
+    )?;
+    place(&layout, &unpacked, &units, &[], false)?;
+    restart::check_binary(&layout)?;
+    write_current(&layout, &revision)
+}
+
+/// A coordinator's own rollback: what its update replaced, placed back.
+pub(crate) fn coordinator_restore() -> Result<()> {
+    let layout = layout::Layout::new()?;
+    if layout
+        .releases
+        .join(COORDINATOR_ROLLBACK)
+        .join(ABSENT)
+        .is_file()
+    {
+        restore(&layout, COORDINATOR_ROLLBACK, false)?;
+    }
+    Ok(())
 }

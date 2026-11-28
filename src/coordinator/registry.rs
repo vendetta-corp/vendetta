@@ -209,6 +209,22 @@ impl Registry {
         (records[index].token_sha256 == given).then_some(index)
     }
 
+    /// Worker `id`'s record, once its token checks.
+    pub fn authenticated(&self, id: &str, token: &str) -> Option<Record> {
+        let records = self.records.lock().unwrap();
+        Self::authentic(&records, id, token).map(|index| records[index].clone())
+    }
+
+    /// Every enrolled worker's record.
+    pub fn records(&self) -> Vec<Record> {
+        self.records.lock().unwrap().clone()
+    }
+
+    /// Whether worker `id` is linked now.
+    pub fn linked(&self, id: &str) -> bool {
+        self.live.lock().unwrap().contains_key(id)
+    }
+
     /// A worker's `hello`: its link session, once its token checks.
     pub fn link(&self, hello: &LinkHello) -> Result<u64> {
         ensure!(

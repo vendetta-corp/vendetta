@@ -452,7 +452,7 @@ fn main() -> Result<()> {
         return plugins::install_harness(cli.config.clone(), id);
     }
     if let Some(Action::Release { command }) = cli.command {
-        return update::release(command);
+        return update::release(cli.config, command);
     }
     if let Some(Action::Update { command }) = cli.command {
         return update::update(cli.config, command);

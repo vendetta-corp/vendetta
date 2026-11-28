@@ -9,6 +9,7 @@
 pub mod enroll;
 pub mod leases;
 pub mod registry;
+pub mod rollout;
 pub mod serve;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -20,7 +21,7 @@ use std::{
 };
 use vendetta_protocol::{
     BuildInfo,
-    rpc::coordinator::{Join, Joined, Lease, LinkHello},
+    rpc::coordinator::{Join, Joined, Lease, LinkHello, Release},
 };
 
 /// The coordinator's commands, and the worker's `join` and `leave`.
@@ -53,6 +54,15 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The releases workers uploaded (`vendetta release publish`), newest first.
+    Releases,
+    /// Update the coordinator, then every enrolled worker together, to REVISION,
+    /// all rolled back if any is not healthy; without REVISION, the last rollout.
+    Rollout {
+        revision: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
@@ -61,6 +71,8 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Invite { name } => enroll::invite_command(name),
         Command::Remove { name } => enroll::remove_command(&name),
         Command::Workers { json } => enroll::workers_command(json),
+        Command::Releases => rollout::releases_command(),
+        Command::Rollout { revision, json } => rollout::rollout_command(revision, json),
         Command::Join {
             url,
             code,
@@ -184,14 +196,63 @@ impl Config {
 pub enum Own {
     Hello(LinkHello),
     Join(Join),
-    Leave { worker_id: String, token: String },
-    Welcome { worker_id: String, build: BuildInfo },
+    Leave {
+        worker_id: String,
+        token: String,
+    },
+    Welcome {
+        worker_id: String,
+        build: BuildInfo,
+    },
     Joined(Joined),
     Left,
-    Refused { error: String },
-    Leases { grants: Vec<Lease> },
+    Refused {
+        error: String,
+    },
+    Leases {
+        grants: Vec<Lease>,
+    },
     Ping,
     Pong,
+    /// A release, a worker's own, uploaded: its archive follows as binary
+    /// messages, then `upload_end`. Answered `uploaded` or `refused`.
+    Upload {
+        worker_id: String,
+        token: String,
+        release: Release,
+    },
+    UploadEnd,
+    Uploaded {
+        name: String,
+    },
+    /// A worker asks for `revision` for its platform: `release`, then the
+    /// archive as binary messages, then `fetch_end`; or `refused`.
+    Fetch {
+        worker_id: String,
+        token: String,
+        revision: String,
+    },
+    Release(Release),
+    FetchEnd,
+    /// What a worker's apply or rollback did, for the rollout: `applied`,
+    /// `rolled_back`, or `rollback_failed`. Answered `noted`.
+    UpdateReport {
+        worker_id: String,
+        token: String,
+        revision: String,
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    Noted,
+    /// On a worker's link, from the coordinator: install `revision`.
+    Update {
+        revision: String,
+    },
+    /// On a worker's link: return to what the last update replaced.
+    Rollback {
+        revision: String,
+    },
 }
 
 pub type Line = vendetta_link::Line<Own>;
