@@ -291,6 +291,11 @@ impl Runtime {
             .map(|_| ())
     }
 
+    /// Every image the runtime holds, with its tags and layers.
+    pub fn images(&self) -> Result<Vec<vendetta_provision::ImageEntry>> {
+        self.call(Request::Images)
+    }
+
     /// A throwaway container from `image`, removed after.
     #[allow(clippy::too_many_arguments)]
     pub fn run_once(

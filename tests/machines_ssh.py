@@ -8,7 +8,8 @@ so its containers, volumes, and images are never the owner's. An owned host
 worker (on `--runtime`, docker by default) makes the machine there with the
 `ssh` provisioner: the image copied over, the clone made inside, nothing of
 this computer's mounted. It checks the link, the files copied in and copied
-again when they change, branches moved in and out, the machine's shell over
+again when they change, the worker moving the machine onto a newer image by itself
+(only its new layer copied, volumes kept, the agent resumed, old images removed), branches moved in and out, the machine's shell over
 `ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched. A
 launch by record with `box` makes the project's own container place on the box,
 cloned from its origin, and starts there.
@@ -210,7 +211,10 @@ listen = "{relay_socket}"
             env=env)
         run(['tmux', '-S', str(tmux_socket), 'new-session', '-d', '-s', name, '-x', '160', '-y', '45',
              '-c', str(repo)], env=env)
-        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
+        # The worker looks for machines behind the image every few seconds here.
+        worker_env = dict(env, VENDETTA_TEST_MACHINE_UPDATE_MS='1000', VENDETTA_TEST_MACHINE_UPDATE_AGAIN_MS='2000',
+                          VENDETTA_TEST_MACHINE_BUSY_MS='500')
+        with owned_worker.worker(BINARY, tmux_socket, config, worker_env, scratch / 'worker.log'):
             control = Owner(relay_socket)
 
             def listed():
@@ -380,6 +384,47 @@ listen = "{relay_socket}"
             wait(lambda: f'on-{container}' in pane(), lambda: f'the shell to run inside\n{pane()}', timeout=20)
             run(['tmux', '-S', str(tmux_socket), 'kill-session', '-t', 'shell'], env=env, check=False)
             print('PASS vendetta machine shell reaches the box\'s machine on a terminal')
+
+            # A new install's image: the worker moves the running machine onto it by
+            # itself once its agent is idle, sending the box only the new layer, keeping
+            # its volumes, resuming the agent, and removing the old image on both sides.
+            conversation = agent['conversation_key']
+            run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
+            graph = lambda: int(run(['podman', 'unshare', 'du', '-sk', str(box.root / 'podman/graph')],
+                                    env=boxed).stdout.split()[0])
+            before_kib = graph()
+            newer = f'{tag}-claude0'
+            (scratch / 'Newer').write_text(f'FROM {tag}\nRUN echo newer > /etc/vendetta-newer\n')
+            run([runtime, 'build', '-q', '-t', newer, '-f', str(scratch / 'Newer'), str(scratch)], timeout=300)
+            built_file = scratch / 'state/vendetta/machines/image.json'
+            built = json.loads(built_file.read_text())
+            built.update(tag=newer, id=run([runtime, 'image', 'inspect', '--format', '{{.Id}}', newer]).stdout.strip())
+            built_file.write_text(json.dumps(built))
+            wait(lambda: listed().get('state') == 'updating', lambda: f'the machine to read updating: {listed()}',
+                 timeout=120, every=.1)
+            print('PASS a machine behind the install\'s image reads updating while the worker makes it again')
+            updated = lambda: listed().get('state') == 'running' and listed().get('image_current')
+            wait(updated, lambda: f'the machine on the new image: {listed()}', timeout=600)
+            assert run([*inside, 'cat', '/etc/vendetta-newer'], env=boxed).stdout.strip() == 'newer'
+            assert run([*inside, 'cat', '/home/agent/.claude/kept'], env=boxed).stdout.strip() == 'kept'
+            grown = graph() - before_kib
+            assert grown < 200 * 1024, f'the box got {grown} KiB for one small layer'
+            jobs = control.call('jobs')['jobs']
+            job = next(job for job in jobs if job['kind'] == 'machines_update')
+            wait(lambda: next(j for j in control.call('jobs')['jobs'] if j['id'] == job['id'])['state'] == 'done',
+                 lambda: f'the update job to end: {control.call("jobs")}', timeout=300)
+            resumed = wait(lambda: next((a for a in machine_agents(control)
+                                         if a['conversation_key'] == conversation), None),
+                           'the agent to be resumed on the new image', timeout=120)
+            assert resumed['process_key'] != agent['process_key'], resumed
+            box_tags = box.podman('images', '--format', '{{.Repository}}:{{.Tag}}').stdout.split()
+            assert not [t for t in box_tags if t.endswith(tag.split('/')[-1])], box_tags
+            assert run([runtime, 'image', 'inspect', tag], check=False).returncode != 0, 'the old image stayed here'
+            again = run([*cli, 'update-all', '--wait'], env=env, timeout=120)
+            assert 'job' in again.stdout, again.stdout
+            tag = newer
+            print(f'PASS the worker moves the idle machine onto the new image by itself: {grown // 1024} MiB '
+                  'reached the box, its volumes kept, its agent resumed, the old image removed here and there')
 
             run([*cli, 'stop', name], env=env)
             wait(lambda: listed().get('state') == 'stopped', 'the machine to read stopped', timeout=60)

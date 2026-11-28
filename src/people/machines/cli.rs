@@ -90,6 +90,17 @@ pub enum Command {
     },
     /// A shell in the machine's clone.
     Shell { name: String },
+    /// Move every machine onto this install's image: stopped ones at once,
+    /// running ones one at a time once their agents are idle, then resumed;
+    /// old images removed. Runs as a job in the worker.
+    UpdateAll {
+        /// Wait for the job to end.
+        #[arg(long)]
+        wait: bool,
+        /// Do it in this process: what the worker's job runs.
+        #[arg(long, hide = true)]
+        run: bool,
+    },
     /// Container projects: which of your projects run in a machine.
     Project {
         #[command(subcommand)]
@@ -424,6 +435,14 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             println!("Sent {branch} to {name} as refs/remotes/owner/{branch}");
             Ok(())
         }
+        Command::UpdateAll { wait, run } => {
+            if run {
+                let client = super::updates::worker().ok();
+                super::updates::run(client.as_ref())
+            } else {
+                super::updates::command(wait)
+            }
+        }
         Command::Project { .. } => unreachable!(),
     }
 }
@@ -718,7 +737,7 @@ pub fn image_current(context: &Machines) -> Result<bool> {
 }
 
 /// The Claude version a tag pins (`…-claudeVERSION[-token]`), if any.
-fn pinned_claude(tag: &str) -> Option<&str> {
+pub(super) fn pinned_claude(tag: &str) -> Option<&str> {
     let (_, rest) = tag.rsplit_once(':')?;
     let (_, pinned) = rest.split_once("-claude")?;
     let pinned = pinned.strip_suffix("-token").unwrap_or(pinned);
@@ -770,6 +789,7 @@ fn refresh(context: &Machines) -> Result<()> {
             ),
         }
     }
+    super::updates::prune(context);
     ensure!(failed.is_empty(), "Not recreated: {}", failed.join(", "));
     Ok(())
 }
@@ -1444,10 +1464,52 @@ pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
     Ok(())
 }
 
-fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
+/// The file naming the process that makes a machine's container again: while
+/// that process lives, the machine reads `updating` everywhere.
+fn updating_file(machine: &Machine) -> PathBuf {
+    machine.directory.join(".updating")
+}
+
+/// Whether a process is making `machine`'s container again now.
+pub fn updating(machine: &Machine) -> bool {
+    let Ok(text) = std::fs::read_to_string(updating_file(machine)) else {
+        return false;
+    };
+    let Some((pid, start)) = text.trim().split_once(' ') else {
+        return false;
+    };
+    pid.parse::<u32>().is_ok_and(|pid| {
+        let now = vendetta_protocol::process::process_start(pid);
+        !now.is_empty() && now == start
+    })
+}
+
+/// Holds a machine's `updating` mark until dropped.
+struct Updating(PathBuf);
+
+impl Updating {
+    fn begin(machine: &Machine) -> Result<Self> {
+        let pid = std::process::id();
+        let start = vendetta_protocol::process::process_start(pid);
+        write_private(
+            &updating_file(machine),
+            format!("{pid} {start}\n").as_bytes(),
+        )?;
+        Ok(Self(updating_file(machine)))
+    }
+}
+
+impl Drop for Updating {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub(super) fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
     let container = context.owned(machine)?.context("No such machine")?;
     // Before anything goes: a missing image would leave no container at all.
     context.image()?;
+    let _updating = Updating::begin(machine)?;
     if container.status == Status::Running {
         ensure!(stop, "{} runs: stop it first, or pass --stop", machine.name);
         context.on(machine)?.stop(&machine.container)?;

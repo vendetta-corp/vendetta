@@ -555,6 +555,25 @@ impl Link {
         self.known.lock().unwrap().clone()
     }
 
+    /// While its container is made again (`cli::updating`), it reads
+    /// updating, whatever the runtime says meanwhile, and its link is let go.
+    fn mark_updating(&self, links: &Links) -> bool {
+        if !super::cli::updating(&self.machine) {
+            return false;
+        }
+        self.drop_conn();
+        let image = self.known().image;
+        self.set(
+            links,
+            Known {
+                state: Some(MachineState::Updating),
+                error: None,
+                image,
+            },
+        );
+        true
+    }
+
     /// The live connection, or the reason calls are refused.
     fn conn(&self) -> Result<Arc<Conn>> {
         let known = self.known();
@@ -584,6 +603,10 @@ impl Link {
             Some(MachineState::Running | MachineState::Unreachable) => {
                 bail!("machine_unreachable: {name}'s link is down")
             }
+            Some(MachineState::Updating) => bail!(
+                "machine_updating: {name} is being updated onto Vendetta's new image; \
+                 try again once it runs"
+            ),
         }
     }
 
@@ -1160,6 +1183,12 @@ impl Links {
         if known.paused() {
             bail!("machine_unreachable: {}", known.error.unwrap_or_default());
         }
+        if known.state == Some(MachineState::Updating) || super::cli::updating(&link.machine) {
+            bail!(
+                "machine_updating: {name} is being updated onto Vendetta's new image; \
+                 try again once it runs"
+            );
+        }
         // Nothing starts a machine whose runtime cannot be used.
         if known.state == Some(MachineState::Unavailable) {
             bail!(
@@ -1256,6 +1285,9 @@ impl Links {
             }
         };
         for link in links {
+            if link.mark_updating(self) {
+                continue;
+            }
             let known = match containers.get(&link.machine.container) {
                 None => Known {
                     state: None,
@@ -1329,6 +1361,9 @@ impl Links {
 
     fn mark_unavailable(&self, links: &[Arc<Link>], error: String) {
         for link in links {
+            if link.mark_updating(self) {
+                continue;
+            }
             link.drop_conn();
             link.set(
                 self,

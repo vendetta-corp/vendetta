@@ -764,7 +764,9 @@ absent for the host's own:
 - `state`: `running`; `stopped` (its container is stopped: its conversations are
   exited, and `list_history` shows them from the host's last copy); `unreachable` (the
   container runs but its link is down: the entry shows the last reported state, and
-  writes are refused); `unavailable` (the container runtime cannot be used).
+  writes are refused); `unavailable` (the container runtime cannot be used); `updating`
+  (its container is being made again on a new image, its volumes kept: its
+  conversations are exited, and writes and resumes are refused until it runs).
 - `pid`, `pane`, `window`, `session`: the machine's own process and tmux, meaningless
   on the host. `host_pane`: the host tmux pane attached to the machine's tmux in the
   project's `Agents` window, or `null` when none is open.
@@ -840,6 +842,7 @@ sentence for people. Nothing was sent to the machine, so it is never uncertain:
 | `machine_stopped` | A write to an agent of a stopped machine (resume and create start it instead). |
 | `machine_unreachable` | Any call to a machine whose link is down. Nothing is queued. |
 | `machine_unavailable` | The container runtime cannot be used; nothing starts it. |
+| `machine_updating` | The machine is being made again on a new image; nothing starts it until it runs. |
 | `machine_unsupported` | What machines do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the machine's image lacks; a reusing or
 exact-session schedule; a team across the boundary (a host manager with machine members, or a machine manager with host or other machines' members: a manager runs inside the machine with members there); a key of one machine in a call about another; interactive preview input. |
 
@@ -1121,6 +1124,7 @@ callers).
 | `container_project_create {person?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `vendetta_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin for a person; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
 | `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {person?, name, ref?}` | As `vendetta machine`: `{name, said}`. |
 | `machine_recreate {person?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |
+| `machines_update_all {}` | `{job}`: every machine moved onto this install's image, as `vendetta machine update-all` ([machines](machines.md#updates)), a job (`machines_update`: `image`, `machines`, `cleanup`), or the one already running. The worker starts it itself a minute after it starts and every 15 minutes while a machine runs or would start on an older image, unless one failed since it started. The owner and supervised plugins. |
 | `container_project_remove_plan {person?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the container, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the machine's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
 | `container_project_remove {plan}` | A job, only while the plan is unchanged, its warnings included: confirming the plan is the consent. |
 
@@ -1128,7 +1132,7 @@ callers).
 
 | Method | Notes |
 |---|---|
-| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, or `machine_recreate`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
+| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `machine_recreate`, or `machines_update`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
 
 ### Claude login
 

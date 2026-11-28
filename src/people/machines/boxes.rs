@@ -12,6 +12,7 @@ use super::{Machine, provisioner::Runtime};
 use anyhow::{Context, Result, bail, ensure};
 use sha2::Digest;
 use std::{
+    collections::{HashMap, HashSet},
     fs::File,
     io::Read,
     os::unix::process::CommandExt,
@@ -110,6 +111,56 @@ fn record(state: &Path, on_box: &str, tag: &str, id: &str) -> Result<()> {
     )
 }
 
+/// Each layer file of `tag`'s save and the layer it holds.
+fn scan(local: &Runtime, tag: &str) -> Result<HashMap<String, String>> {
+    let mut save = local
+        .save_command(tag)?
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .context("Saving the image")?;
+    let out = save.stdout.take().context("No image stream")?;
+    let scanned = super::layers::scan(out);
+    let saved = save.wait()?;
+    ensure!(saved.success(), "Saving the image {tag} failed");
+    scanned
+}
+
+/// `tag` saved here into the box's load, the files in `empty` emptied.
+fn copy(local: &Runtime, remote: &Runtime, tag: &str, empty: &HashSet<String>) -> Result<()> {
+    let mut save = local
+        .save_command(tag)?
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .context("Saving the image")?;
+    let out = save.stdout.take().context("No image stream")?;
+    let mut load = remote
+        .load_command()?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .context("Loading the image on the box")?;
+    let into = load.stdin.take().context("No load stream")?;
+    let empty = empty.clone();
+    let filtered = std::thread::spawn(move || super::layers::filter(out, into, &empty));
+    let loaded = load.wait().context("Loading the image on the box");
+    let filtered = filtered.join();
+    let saved = save.wait();
+    ensure!(saved?.success(), "Saving the image {tag} failed");
+    ensure!(
+        loaded?.success(),
+        "Loading the image {tag} on the box failed"
+    );
+    match filtered {
+        Ok(result) => result.map(drop).context("Copying the image's stream"),
+        Err(_) => bail!("Copying the image's stream failed"),
+    }
+}
+
 /// Copies `tag` from this computer's runtime to `machine`'s box, unless it is
 /// there, and records the box's id of it.
 pub fn ensure_image(local: &Runtime, remote: &Runtime, machine: &Machine, tag: &str) -> Result<()> {
@@ -122,26 +173,37 @@ pub fn ensure_image(local: &Runtime, remote: &Runtime, machine: &Machine, tag: &
     if let Some(id) = remote.image_id(tag)? {
         return record(&state, on_box, tag, &id);
     }
-    println!("Copying the image {tag} to the box");
-    let mut save = local
-        .save_command(tag)?
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .context("Saving the image")?;
-    let out = save.stdout.take().context("No image stream")?;
-    let mut load = remote.load_command()?;
-    load.stdin(out)
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit());
-    let loaded = load.status().context("Loading the image on the box");
-    let saved = save.wait();
-    ensure!(saved?.success(), "Saving the image {tag} failed");
-    ensure!(
-        loaded?.success(),
-        "Loading the image {tag} on the box failed"
+    // Layers the box holds under any image cross as empty files: which file
+    // is which layer, the save's own manifest says, read once first.
+    let present: HashSet<String> = remote
+        .images()?
+        .iter()
+        .flat_map(|image| &image.layers)
+        .map(|layer| super::layers::hex(layer).to_owned())
+        .collect();
+    let files = if present.is_empty() {
+        HashMap::new()
+    } else {
+        scan(local, tag).unwrap_or_else(|error| {
+            println!("Copying the whole image: reading its layers failed: {error:#}");
+            HashMap::new()
+        })
+    };
+    let empty: HashSet<String> = files
+        .iter()
+        .filter(|(_, layer)| present.contains(*layer))
+        .map(|(file, _)| file.clone())
+        .collect();
+    println!(
+        "Copying the image {tag} to the box: {} of {} layers, the rest are there",
+        files.len() - empty.len(),
+        files.len()
     );
+    if let Err(error) = copy(local, remote, tag, &empty) {
+        ensure!(!empty.is_empty(), error);
+        println!("Copying the whole image: the box refused it without its layers ({error:#})");
+        copy(local, remote, tag, &HashSet::new())?;
+    }
     let id = remote
         .image_id(tag)?
         .with_context(|| format!("The box has no image {tag} after loading it"))?;

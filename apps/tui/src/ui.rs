@@ -1038,7 +1038,9 @@ const MACHINE: Color = Color::Rgb(137, 220, 235);
 fn machine_state(machine: &crate::machines_ui::MachineAgent) -> Option<Icon> {
     match machine.state {
         vendetta_protocol::MachineState::Running => None,
-        vendetta_protocol::MachineState::Stopped => Some(Icon::Stopped),
+        vendetta_protocol::MachineState::Stopped | vendetta_protocol::MachineState::Updating => {
+            Some(Icon::Stopped)
+        }
         vendetta_protocol::MachineState::Unreachable
         | vendetta_protocol::MachineState::Unavailable => Some(Icon::Unreachable),
     }

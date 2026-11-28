@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 use vendetta_provision::{
-    Argv, Bind, Call, Container, Description, ImageInfo, ImageUser, Provisioner, Ran, Request,
-    Spec, Status, VolumeInfo, arch_name, bounded, find_on_path, strings,
+    Argv, Bind, Call, Container, Description, ImageEntry, ImageInfo, ImageUser, Provisioner, Ran,
+    Request, Spec, Status, VolumeInfo, arch_name, bounded, find_on_path, strings,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +201,31 @@ impl Runtime {
         self.output(arguments, deadline)?.checked(what)
     }
 
+    /// Every image with its tags and layers. One removed between the two
+    /// calls is left out.
+    fn images(&self, deadline: Duration) -> Result<Vec<ImageEntry>> {
+        let ids = self.checked(
+            &strings(&["images", "--quiet", "--no-trunc"]),
+            "Listing the images",
+            deadline,
+        )?;
+        let mut ids: Vec<String> = ids.split_whitespace().map(str::to_owned).collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut arguments = strings(&[
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}\t{{json .RepoTags}}\t{{json .RootFS.Layers}}",
+        ]);
+        arguments.extend(ids);
+        let output = self.output(&arguments, deadline)?;
+        Ok(parse_images(&output.stdout))
+    }
+
     pub fn call(&self, request: Request, deadline: Duration) -> Result<Value> {
         let unit = |result: Result<String>| result.map(|_| null());
         Ok(match request {
@@ -283,6 +308,7 @@ impl Runtime {
                 "Removing the image",
                 deadline,
             ))?,
+            Request::Images => json!(self.images(deadline)?),
             Request::RunOnce {
                 image,
                 entrypoint,
@@ -574,6 +600,31 @@ fn enable_restart(kind: Kind, person: bool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// `image inspect`'s lines of id, tags, and layers.
+fn parse_images(text: &str) -> Vec<ImageEntry> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let id = fields.next()?.trim();
+            let list = |field: Option<&str>| -> Vec<String> {
+                field
+                    .and_then(|field| {
+                        serde_json::from_str::<Option<Vec<String>>>(field.trim()).ok()
+                    })
+                    .flatten()
+                    .unwrap_or_default()
+            };
+            let tags = list(fields.next());
+            let layers = list(fields.next());
+            (!id.is_empty()).then(|| ImageEntry {
+                id: id.to_owned(),
+                tags,
+                layers,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

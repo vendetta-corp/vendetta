@@ -309,3 +309,24 @@ fn runtime_calls_past_their_deadline_are_killed() {
     );
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+#[test]
+fn images_are_read_with_their_tags_and_layers() {
+    let text = "sha256:aa\t[\"m:1\",\"m:2\"]\t[\"sha256:l1\",\"sha256:l2\"]\n\
+        sha256:bb\tnull\t[\"sha256:l1\"]\n\n";
+    assert_eq!(
+        parse_images(text),
+        [
+            ImageEntry {
+                id: "sha256:aa".into(),
+                tags: vec!["m:1".into(), "m:2".into()],
+                layers: vec!["sha256:l1".into(), "sha256:l2".into()],
+            },
+            ImageEntry {
+                id: "sha256:bb".into(),
+                tags: Vec::new(),
+                layers: vec!["sha256:l1".into()],
+            },
+        ]
+    );
+}

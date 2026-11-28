@@ -1600,6 +1600,7 @@ impl App {
                 vendetta_protocol::MachineState::Stopped => " · stopped".into(),
                 vendetta_protocol::MachineState::Unreachable => " · unreachable".into(),
                 vendetta_protocol::MachineState::Unavailable => " · unavailable".into(),
+                vendetta_protocol::MachineState::Updating => " · updating".into(),
             };
             frame.render_widget(
                 Paragraph::new(clean(&format!(

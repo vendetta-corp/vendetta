@@ -43,11 +43,13 @@ const METHODS: &[&str] = &[
     "machine_recreate",
     "machine_fetch",
     "machine_update",
+    "machines_update_all",
 ];
 
 /// Starts the worker's jobs, which tell its subscribers each step.
 pub(crate) fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
     jobs::start(publish);
+    crate::people::machines::updates::watch();
     // A create the last worker's end cut off is finished, not left half made.
     let _ = std::thread::Builder::new()
         .name("resume-creates".into())
@@ -220,6 +222,10 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             })?;
             Ok(json!({ "job": job }))
         }
+        "machines_update_all" => {
+            require_owner(control, name)?;
+            Ok(json!({ "job": update_all()? }))
+        }
         "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
             let machine = machine_name(args)?;
             unfinished(machine)?;
@@ -237,6 +243,33 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         _ => unreachable!(),
     };
     result.map(Some)
+}
+
+/// Moves every machine onto this install's image as one job
+/// (`machine update-all`), or returns the one already doing it.
+pub(crate) fn update_all() -> Result<jobs::Job> {
+    if let Some(job) = jobs::list()
+        .into_iter()
+        .find(|job| job.kind == Kind::MachinesUpdate && job.state == jobs::State::Running)
+    {
+        return Ok(job);
+    }
+    let job = jobs::begin(
+        Kind::MachinesUpdate,
+        None,
+        "all",
+        &crate::people::machines::updates::STEPS,
+    )?;
+    jobs::run(
+        &job.id,
+        jobs::vendetta(&["machine", "update-all", "--run"]),
+        SLOW,
+        |_| {
+            publish(Event::Machines);
+            None
+        },
+    )?;
+    Ok(job)
 }
 
 fn people_add(args: &Value) -> Result<Value> {
