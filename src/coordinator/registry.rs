@@ -111,6 +111,22 @@ impl Registry {
     }
 
     /// Every enrolled worker, as `list_workers` answers.
+    /// Each enrolled worker's id, name, and public sealing key (base64).
+    pub fn seal_keys(&self) -> Vec<(String, String, String)> {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|record| {
+                (
+                    record.id.clone(),
+                    record.name.clone(),
+                    record.seal_pub.clone(),
+                )
+            })
+            .collect()
+    }
+
     pub fn list(&self) -> Vec<Worker> {
         let live = self.live.lock().unwrap().clone();
         let mut workers: Vec<Worker> = self

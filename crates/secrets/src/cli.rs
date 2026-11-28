@@ -77,6 +77,12 @@ pub enum Command {
     /// Save a new item from stdin, or from a command's output with --from, never shown;
     /// waits for the owner unless the vault is a save vault.
     Save(super::exec::SaveArgs),
+    /// Credentials synced through your coordinator, sealed end to end: none is
+    /// synced until you add it here.
+    Sync {
+        #[command(subcommand)]
+        command: SyncCommand,
+    },
     /// Review and confirm the config's [secrets], its { secret } references,
     /// and new providers.
     Confirm {
@@ -86,6 +92,79 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum SyncCommand {
+    /// Sync credential NAME, its value from stdin, never shown: new, it reaches
+    /// every enrolled worker; changed, the workers that hold it.
+    Add { name: String },
+    /// Give worker WORKER (its name or id) credential NAME, held here.
+    Approve { name: String, worker: String },
+    /// Each synced credential, who holds it, and who waits for your approval.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sync NAME no more; each worker keeps what it had.
+    Forget { name: String },
+}
+
+fn sync(client: &Client, command: SyncCommand) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    match command {
+        SyncCommand::Add { name } => {
+            let mut value = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut value)?;
+            while value.last() == Some(&b'\n') {
+                value.pop();
+            }
+            anyhow::ensure!(!value.is_empty(), "Give the value on stdin");
+            let encoded = STANDARD.encode(&value);
+            value.iter_mut().for_each(|byte| *byte = 0);
+            let answer = client.call("credential_sync", json!({"name": name, "value": encoded}))?;
+            println!("Synced {name}, version {}.", answer["version"]);
+        }
+        SyncCommand::Approve { name, worker } => {
+            let answer = client.call(
+                "credential_approve",
+                json!({"name": name, "worker": worker}),
+            )?;
+            println!("{worker} has {name} now, version {}.", answer["version"]);
+        }
+        SyncCommand::List { json } => {
+            let answer = client.call("credential_list", json!({}))?;
+            if json {
+                return print_json(&answer);
+            }
+            let list = answer["credentials"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            if list.is_empty() {
+                println!("No credential is synced: add one with `vendetta secret sync add NAME`.");
+            }
+            for entry in list {
+                let pending = entry["pending"].as_array().map_or(0, Vec::len);
+                println!(
+                    "{}  version {}  {} holding{}",
+                    entry["name"].as_str().unwrap_or_default(),
+                    entry["version"],
+                    entry["holders"].as_array().map_or(0, Vec::len),
+                    if pending > 0 {
+                        format!(", {pending} waiting for approval")
+                    } else {
+                        String::new()
+                    }
+                );
+            }
+        }
+        SyncCommand::Forget { name } => {
+            client.call("credential_forget", json!({"name": name}))?;
+            println!("{name} is synced no more; each worker keeps what it had.");
+        }
+    }
+    Ok(())
 }
 
 fn worker() -> Result<Client> {
@@ -107,6 +186,10 @@ pub fn command(command: Command) -> Result<()> {
         command => command,
     };
     let client = worker()?;
+    let command = match command {
+        Command::Sync { command } => return sync(&client, command),
+        command => command,
+    };
     match command {
         Command::Status { json } => {
             let answer = client.call(wire::SECRET_STATUS, json!({}))?;
@@ -275,7 +358,7 @@ pub fn command(command: Command) -> Result<()> {
             }
         }
         // Run above.
-        Command::Exec(_) | Command::Request(_) | Command::Save(_) => {}
+        Command::Exec(_) | Command::Request(_) | Command::Save(_) | Command::Sync { .. } => {}
         Command::Confirm { hash, json } => confirm(&client, hash, json)?,
     }
     Ok(())

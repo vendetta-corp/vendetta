@@ -1,0 +1,244 @@
+//! A worker's synced credentials (docs/coordinator.md, "Synced credentials";
+//! docs/dev/coordinator.md, "Sealed credentials"). A credential stays on its
+//! worker unless the owner syncs it: then it goes to the coordinator sealed
+//! (`vendetta_secrets::sealed`), and every worker it is sealed to keeps the
+//! latest sealed copy in `coordinator/credentials/`, opened with its own
+//! `seal.key` only when a value is asked for. A worker that joins later gets
+//! a credential's key only once the owner approves it on a worker that holds
+//! it, which re-wraps the key. Under a `refresh:NAME` lease, only its holder
+//! pushes, with its epoch.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{path::PathBuf, sync::Mutex, time::Duration};
+use vendetta_protocol::Event;
+use vendetta_secrets::sealed::{Sealed, public_key, valid_name};
+
+const MAX_RECORD: u64 = 256 * 1024;
+const CALL_TIME: Duration = Duration::from_secs(20);
+
+fn dir() -> PathBuf {
+    vendetta_protocol::state_directory().join("coordinator/credentials")
+}
+
+/// The sealed copy kept here of `name`, if any.
+fn kept(name: &str) -> Option<Sealed> {
+    let bytes = vendetta_protocol::read_state(
+        &dir(),
+        &format!("{name}.json"),
+        MAX_RECORD,
+        "A credential is too large",
+    )
+    .ok()
+    .flatten()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn keep(sealed: &Sealed) -> Result<()> {
+    crate::coordinator::write_private(
+        &dir().join(format!("{}.json", sealed.name)),
+        &serde_json::to_vec_pretty(sealed)?,
+    )
+}
+
+type Publish = Box<dyn Fn(&Event) + Send + Sync>;
+
+static PUBLISH: Mutex<Option<Publish>> = Mutex::new(None);
+
+/// How the worker tells its clients a synced credential changed.
+pub fn install(publish: Publish) {
+    *PUBLISH.lock().unwrap() = Some(publish);
+}
+
+fn changed() {
+    if let Some(publish) = PUBLISH.lock().unwrap().as_ref() {
+        publish(&Event::Secrets {
+            changed: Vec::new(),
+        });
+    }
+}
+
+fn me() -> Result<String> {
+    crate::worker::coordinator::worker_id()
+        .context("coordinator_off: this worker has joined no coordinator")
+}
+
+fn link() -> Result<std::sync::Arc<crate::coordinator::link::Link>> {
+    crate::worker::fleet::link().context("coordinator_unreachable: the coordinator's link is down")
+}
+
+fn ask(method: &str, params: Value) -> Result<Value> {
+    link()?.lease()?.call(method, params, CALL_TIME)
+}
+
+/// The coordinator said each credential's version: fetch those newer than
+/// the copy kept here and sealed to this worker.
+pub fn told(versions: Vec<(String, u64)>) {
+    let stale: Vec<String> = versions
+        .into_iter()
+        .filter(|(name, version)| {
+            valid_name(name) && kept(name).is_none_or(|sealed| sealed.version < *version)
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    // Off the link's thread: the answers come through it.
+    let _ = std::thread::Builder::new()
+        .name("credentials".into())
+        .spawn(move || {
+            let mut any = false;
+            for name in stale {
+                match fetch(&name) {
+                    Ok(took) => any |= took,
+                    Err(error) => eprintln!("Synced credential {name}: {error:#}"),
+                }
+            }
+            if any {
+                changed();
+            }
+        });
+}
+
+/// Takes the coordinator's newest `name` when it opens here; true when kept.
+fn fetch(name: &str) -> Result<bool> {
+    let sealed: Sealed = serde_json::from_value(ask("credential_get", json!({"name": name}))?)?;
+    ensure!(
+        sealed.name == name,
+        "The coordinator answered another credential"
+    );
+    let me = me()?;
+    if !sealed.keys.contains_key(&me) {
+        // Not sealed to this worker (yet, or any more): nothing new to keep.
+        return Ok(false);
+    }
+    if kept(name).is_some_and(|kept| kept.version >= sealed.version) {
+        return Ok(false);
+    }
+    // Kept only once it opens: a record this worker cannot read is no update.
+    sealed.open(&me, &crate::worker::identity::seal_secret()?)?;
+    keep(&sealed)?;
+    Ok(true)
+}
+
+/// The value of synced credential `name`, opened here; `None` when it is not
+/// synced to this worker. For the worker's providers and the Claude proxy only.
+pub fn value(name: &str) -> Result<Option<Vec<u8>>> {
+    let Some(sealed) = kept(name) else {
+        return Ok(None);
+    };
+    Ok(Some(
+        sealed.open(&me()?, &crate::worker::identity::seal_secret()?)?,
+    ))
+}
+
+/// Each enrolled worker's id and public sealing key, as the coordinator lists them.
+fn recipients() -> Result<Vec<(String, String, [u8; 32])>> {
+    let answer = ask("credential_recipients", json!({}))?;
+    answer["workers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|worker| {
+            Ok((
+                worker["id"].as_str().unwrap_or_default().to_owned(),
+                worker["name"].as_str().unwrap_or_default().to_owned(),
+                public_key(worker["seal_pub"].as_str().unwrap_or_default())?,
+            ))
+        })
+        .collect()
+}
+
+/// The coordinator's record of `name`, if any.
+fn current(name: &str) -> Result<Option<Sealed>> {
+    match ask("credential_get", json!({"name": name})) {
+        Ok(value) => Ok(Some(serde_json::from_value(value)?)),
+        Err(error) if format!("{error:#}").contains("No credential") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Pushes `sealed`, with this worker's epoch of `refresh:NAME` when it holds it.
+fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<Value> {
+    let job = format!("refresh:{}", sealed.name);
+    let epoch = epoch.or_else(|| {
+        crate::worker::leases::held()
+            .into_iter()
+            .find(|lease| lease.job == job)
+            .map(|lease| lease.epoch)
+    });
+    let mut params = json!({"credential": sealed});
+    if let Some(epoch) = epoch {
+        params["lease"] = json!({"job": job, "epoch": epoch});
+    }
+    let answer = ask("credential_put", params)?;
+    keep(sealed)?;
+    changed();
+    Ok(answer)
+}
+
+/// `credential_sync`: a value synced, new or changed. A new credential is
+/// sealed to every enrolled worker; a changed one, under a fresh key, to the
+/// workers that hold it now, so a removed worker gets no later version.
+pub fn sync(name: &str, value: &[u8], epoch: Option<u64>) -> Result<Value> {
+    ensure!(valid_name(name), "Not a credential name: {name:?}");
+    let me = me()?;
+    let workers = recipients()?;
+    let current = current(name)?;
+    let chosen: Vec<(String, [u8; 32])> = workers
+        .into_iter()
+        .filter(|(id, _, _)| {
+            *id == me
+                || current
+                    .as_ref()
+                    .is_none_or(|current| current.keys.contains_key(id))
+        })
+        .map(|(id, _, public)| (id, public))
+        .collect();
+    ensure!(
+        chosen.iter().any(|(id, _)| *id == me),
+        "This worker is not enrolled at its coordinator"
+    );
+    let version = current.as_ref().map_or(1, |current| current.version + 1);
+    push(&Sealed::new(name, version, value, &chosen)?, epoch)
+}
+
+/// `credential_approve`: the owner gives worker `worker` (its name or id)
+/// the key of `name`, which this worker holds.
+pub fn approve(name: &str, worker: &str) -> Result<Value> {
+    let me = me()?;
+    let current = current(name)?.with_context(|| format!("No credential {name} is synced"))?;
+    let (id, _, public) = recipients()?
+        .into_iter()
+        .find(|(id, known, _)| id == worker || known == worker)
+        .with_context(|| format!("No worker {worker} is enrolled"))?;
+    if current.keys.contains_key(&id) {
+        bail!("{worker} holds {name} already");
+    }
+    let next = current.rewrapped(
+        &me,
+        &crate::worker::identity::seal_secret()?,
+        (&id, &public),
+    )?;
+    push(&next, None)
+}
+
+/// `credential_list`: each synced credential, who holds it, and who waits for approval.
+pub fn list() -> Result<Value> {
+    let mut answer = ask("credential_list", json!({}))?;
+    let me = me()?;
+    if let Some(list) = answer["credentials"].as_array_mut() {
+        for entry in list {
+            let name = entry["name"].as_str().unwrap_or_default().to_owned();
+            entry["here"] = json!(kept(&name).is_some_and(|sealed| sealed.keys.contains_key(&me)));
+        }
+    }
+    Ok(answer)
+}
+
+/// `credential_forget`: `name` is synced no more; each worker keeps what it had.
+pub fn forget(name: &str) -> Result<Value> {
+    ensure!(valid_name(name), "Not a credential name: {name:?}");
+    ask("credential_forget", json!({"name": name}))
+}

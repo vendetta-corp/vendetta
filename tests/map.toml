@@ -181,6 +181,12 @@ before = ["itest"]
 note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { machine = \"b\" } placed on B and kept there across A's restart, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
+run = "python3 tests/coordinator_credentials.py"
+paths = ["src/coordinator/credentials.rs", "src/coordinator/serve.rs", "src/coordinator/registry.rs", "src/worker/credentials.rs", "src/worker/identity.rs", "src/control/methods/credentials.rs", "crates/secrets/src/sealed.rs", "crates/secrets/src/cli.rs", "tests/coordinator_credentials.py", "tests/coordinator.py"]
+before = ["itest"]
+note = "Sealed credential sync on an owned coordinator and owned workers, fixture values only: it reaches A and B, the coordinator's state holds no plaintext, a later worker gets it once approved, a removed worker is left out of the next version, and a stale refresh epoch is refused."
+
+[[test]]
 run = "python3 tests/coordinator.py"
 paths = ["src/coordinator/**", "src/worker/coordinator.rs", "src/worker/identity.rs", "src/worker/fleet.rs", "src/people/remote.rs", "src/control/server.rs", "src/control/methods/coordinator.rs", "crates/protocol/src/rpc/coordinator.rs", "crates/link/**", "src/worker/notifications.rs", "src/config.rs", "tests/coordinator.py"]
 before = ["itest"]
