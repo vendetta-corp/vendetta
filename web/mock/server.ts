@@ -13,7 +13,7 @@ const CODE = "MOCKMOCKMOCKMOCKMOCK";
 import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
-import { coordinatorDown, fleetFields, fleetRequest, resetFleet, workerOf } from "./fleet";
+import { coordinatorDown, fleetFields, fleetRequest, renumbered, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
@@ -652,7 +652,7 @@ Bun.serve({
           }
           ws.data.authed = true;
           out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
-          out(ws, JSON.stringify({ ...snapshot(), ...fleetFields(ws) }));
+          out(ws, JSON.stringify(renumbered(ws, { ...snapshot(), ...fleetFields(ws) })));
           return sendUi(ws);
         }
         if (frame.type === "hello" && frame.token === TOKEN) {
@@ -666,7 +666,7 @@ Bun.serve({
             else if (missed.length) out(ws, `{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
             return sendUi(ws);
           }
-          out(ws, JSON.stringify({ ...snapshot(new Set(Array.isArray(frame.known) ? frame.known : [])), ...fleetFields(ws) }));
+          out(ws, JSON.stringify(renumbered(ws, { ...snapshot(new Set(Array.isArray(frame.known) ? frame.known : [])), ...fleetFields(ws) })));
           return sendUi(ws);
         }
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));

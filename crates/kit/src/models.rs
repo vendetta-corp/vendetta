@@ -178,6 +178,9 @@ pub struct Topic {
     /// Its conversation's hash, while it has one.
     #[serde(default)]
     pub conversation: Option<String>,
+    /// Its conversation as every endpoint of the fleet names it ([`crate::carry`]).
+    #[serde(default)]
+    pub fleet_key: Option<String>,
 }
 
 impl Topic {
@@ -219,6 +222,7 @@ impl Topic {
             shares: topic.shares,
             start: topic.start,
             conversation: topic.conversation,
+            fleet_key: topic.fleet_key,
         }
     }
 

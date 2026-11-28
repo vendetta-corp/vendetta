@@ -6551,6 +6551,10 @@ public struct KitTopic {
      * Its conversation's hash, while it has one.
      */
     public var conversation: String?
+    /**
+     * Its conversation as every endpoint of the fleet names it, for `kit_carry`.
+     */
+    public var fleetKey: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6560,7 +6564,10 @@ public struct KitTopic {
          */start: String?, 
         /**
          * Its conversation's hash, while it has one.
-         */conversation: String?) {
+         */conversation: String?, 
+        /**
+         * Its conversation as every endpoint of the fleet names it, for `kit_carry`.
+         */fleetKey: String?) {
         self.id = id
         self.title = title
         self.state = state
@@ -6587,6 +6594,7 @@ public struct KitTopic {
         self.shares = shares
         self.start = start
         self.conversation = conversation
+        self.fleetKey = fleetKey
     }
 }
 
@@ -6675,6 +6683,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.conversation != rhs.conversation {
             return false
         }
+        if lhs.fleetKey != rhs.fleetKey {
+            return false
+        }
         return true
     }
 
@@ -6705,6 +6716,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(shares)
         hasher.combine(start)
         hasher.combine(conversation)
+        hasher.combine(fleetKey)
     }
 }
 
@@ -6742,7 +6754,8 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 shared: FfiConverterOptionString.read(from: &buf), 
                 shares: FfiConverterOptionString.read(from: &buf), 
                 start: FfiConverterOptionString.read(from: &buf), 
-                conversation: FfiConverterOptionString.read(from: &buf)
+                conversation: FfiConverterOptionString.read(from: &buf), 
+                fleetKey: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -6773,6 +6786,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.shares, into: &buf)
         FfiConverterOptionString.write(value.start, into: &buf)
         FfiConverterOptionString.write(value.conversation, into: &buf)
+        FfiConverterOptionString.write(value.fleetKey, into: &buf)
     }
 }
 

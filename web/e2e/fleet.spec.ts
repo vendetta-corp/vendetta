@@ -152,3 +152,39 @@ test("while direct to desk, another worker's chat reads unreachable, its row and
   await expect(page.locator(".inspector__actions").getByRole("button", { name: "Stop" })).toBeVisible();
   await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
 });
+
+test("an open chat and its draft survive a switch to the worker and back, though each endpoint numbers its chats itself", async ({ page }) => {
+  await page.clock.install();
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  const host = await page.evaluate(() => location.host);
+  await fleet("on", `url=${encodeURIComponent(`ws://${host}/v1?worker=desk`)}`, "renumber");
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await online(page);
+  await row(page, "Release notes").first().click();
+  const open = await page.evaluate(() => location.hash);
+  expect(open).toMatch(/^#\/topic\//);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill("half a thought");
+  const head = page.locator(".chat__head");
+  await expect(head).toContainText("Release notes");
+
+  // Direct to desk: its snapshot names the chat `w…`; the chat stays open, its draft with it.
+  await fleet("down");
+  const direct = page.getByRole("status").filter({ hasText: "Direct to desk" });
+  await advanceUntil(page, async () => (await direct.count()) > 0, "the worker to serve");
+  await online(page);
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe(open.replace("#/topic/", "#/topic/w"));
+  await expect(head).toContainText("Release notes");
+  await expect(page.getByText("This chat is gone")).toHaveCount(0);
+  await expect(composer).toHaveText("half a thought");
+
+  // Back on the coordinator: the coordinator's id again, the draft still there.
+  await fleet("up");
+  await advanceUntil(page, async () => (await direct.count()) === 0 && (await fleet()).coordinator === 1, "the move back", 45);
+  await online(page);
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe(open);
+  await expect(head).toContainText("Release notes");
+  await expect(composer).toHaveText("half a thought");
+});

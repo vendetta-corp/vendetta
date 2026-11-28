@@ -69,3 +69,21 @@ export class Endpoints {
     return this.inner.load(saved);
   }
 }
+
+/** A chat as a switch of endpoints needs it. */
+export interface CarryTopic {
+  id: string;
+  fleet_key?: string;
+}
+
+/** The open chat and the drafts after a switch of endpoints, moved to the new
+ *  snapshot's chats by `fleet_key` (crates/kit/src/carry.rs): `open` is null when
+ *  the open chat has no counterpart there. */
+export function carryOver(
+  open: string | undefined,
+  drafts: Record<string, string>,
+  before: CarryTopic[],
+  after: CarryTopic[],
+): { open: string | null; drafts: Record<string, string> } {
+  return JSON.parse(kit.carryOver(open, JSON.stringify(drafts), JSON.stringify(before), JSON.stringify(after)));
+}

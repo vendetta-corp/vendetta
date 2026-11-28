@@ -37,6 +37,17 @@ pub fn carry(
     before: &[CarryTopic],
     after: &[CarryTopic],
 ) -> Carried {
+    // Neither endpoint names any: an older server, whose ids are the same at both.
+    if before
+        .iter()
+        .chain(after)
+        .all(|topic| topic.fleet_key.is_none())
+    {
+        return Carried {
+            open: open.map(str::to_owned),
+            drafts: drafts.clone(),
+        };
+    }
     let by_key: HashMap<&str, &str> = after
         .iter()
         .filter_map(|topic| Some((topic.fleet_key.as_deref()?, topic.id.as_str())))
