@@ -147,10 +147,15 @@ fn sync(client: &Client, command: SyncCommand) -> Result<()> {
             for entry in list {
                 let pending = entry["pending"].as_array().map_or(0, Vec::len);
                 println!(
-                    "{}  version {}  {} holding{}",
+                    "{}  version {}  {} holding, {}{}",
                     entry["name"].as_str().unwrap_or_default(),
                     entry["version"],
                     entry["holders"].as_array().map_or(0, Vec::len),
+                    if entry["here"] == true {
+                        "this worker among them"
+                    } else {
+                        "not this worker"
+                    },
                     if pending > 0 {
                         format!(", {pending} waiting for approval")
                     } else {

@@ -217,7 +217,8 @@ vendetta secret sync forget claude
 The coordinator stores it sealed end to end: only the workers it was given to can open
 it. A worker that joins later gets it once you approve it on a worker that holds it. A
 removed worker gets no later version, but what it already had is not rotated: change
-the credential at its source if that matters.
+the credential at its source if that matters. A worker that joins another coordinator
+uses that coordinator's credentials only, never what it kept from the last one.
 
 Syncing `claude` shares your Claude login with every worker's Claude proxy, so machines
 everywhere use it. Claude agents started directly on a worker do not: they use that
