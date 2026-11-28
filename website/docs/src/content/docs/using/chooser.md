@@ -28,7 +28,8 @@ even when it has no agents. The Master is always first, under its own header, th
 **Chats**, which holds every other chat.
 
 A project is a repository: its checkouts and worktrees, here and on your machines, are
-one project, whatever tmux session shows them. When its agents run in more than one
+one project, whatever tmux session shows them. An agent outside every repository is under
+**Chats**, whichever session it runs in. When its agents run in more than one
 checkout, each checkout gets a row of its own beneath the project (its folder's name,
 after the machine's name when it is not this computer), which **Enter** folds.
 
@@ -230,8 +231,8 @@ project's agents. See `[tui.compact]` in [configuration](/running/configuration/
 
 [tmux and Kitty](/running/terminals/) are hosts: Vendetta reads, types into, and launches in
 their panes. It still finds agents running in any other terminal, and lists them under
-their git project (or their directory), in the tree and in the history, next to that
-project's session if it has one.
+their git project (or Chats, outside every repository), in the tree and in the history,
+next to that project's session if it has one.
 
 - **Enter** raises the agent's terminal window on Hyprland.
 - The preview shows its details instead of the screen.
