@@ -456,6 +456,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
         && !control.machine_link
+        && !control.coordinator_link
     {
         claimed_origin(origin)?;
     }

@@ -713,6 +713,8 @@ pub struct Chat {
     pub deletes_ms: Option<i64>,
     /// The project machine its agent runs in.
     pub machine: Option<crate::app_wire::AgentMachine>,
+    /// Another worker of the coordinator runs its agent.
+    pub worker: Option<crate::app_wire::TopicWorker>,
     /// The checkout its agent works in.
     pub checkout: Option<crate::app_wire::TopicCheckout>,
     /// The project file that declares its agent.

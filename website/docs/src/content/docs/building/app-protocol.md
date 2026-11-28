@@ -320,6 +320,9 @@ the client sends).
 
 ### Workers
 
+A topic another worker of the coordinator runs carries `worker: {id, name}`, absent for
+the server's own: what a chat shows as the worker it runs on.
+
 `workers` is `[{id, name, url}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator) and its endpoint's `wss://…/v1`, absent from a
 worker with no coordinator. A device paired with the coordinator is paired with each of
