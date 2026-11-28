@@ -1,4 +1,4 @@
-//! The coordinator's plugins on this worker (docs/dev/coordinator.md,
+//! The coordinator's plugins on this worker (docs/dev/coordinator-apps.md,
 //! "Relay"): the coordinator's `app` and `ntfy` reach a worker through a
 //! channel of the link whose hello names `relay:NAME`. The worker runs a
 //! small helper (`vendetta coordinator relay`) for it, trusts that process

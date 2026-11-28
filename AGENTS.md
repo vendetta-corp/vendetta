@@ -51,7 +51,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 | forges: `crates/forge`, `plugins/forges` | `docs/dev/forges.md`, `docs/dev/forges-pages.md`, and `docs/dev/plugin-ui.md` |
 | `plugins/apps`, `marketplace/` | `plugins/apps/AGENTS.md` |
-| `src/coordinator/` | `docs/dev/coordinator.md` |
+| `src/coordinator/` | `docs/dev/coordinator*.md` |
 | `website/` | `website/AGENTS.md` |
 
 ## Behavior every change preserves

@@ -1,4 +1,4 @@
-//! Releases and updates (docs/coordinator.md, "Updates"): `vendetta release
+//! Releases and updates (docs/dev/coordinator-updates.md): `vendetta release
 //! publish` packs this install as a release its identity key signs; `vendetta
 //! update apply` installs one, restarts the scheduler and the worker on it, and
 //! returns to the previous install when they are not healthy.
