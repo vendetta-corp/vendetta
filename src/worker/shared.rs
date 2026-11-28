@@ -19,9 +19,7 @@ use anyhow::{Result, bail};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
-use vendetta_protocol::{
-    rpc::coordinator::COORDINATOR_UNREACHABLE, worker_identity, worker_key,
-};
+use vendetta_protocol::{rpc::coordinator::COORDINATOR_UNREACHABLE, worker_identity, worker_key};
 
 /// The stores the coordinator holds, by the name the link carries.
 pub const TEAMS: &str = "teams";
@@ -166,10 +164,14 @@ pub fn received(name: &str, version: u64, value: &Value) {
     let saved = match name {
         TEAMS => serde_json::from_value::<Teams>(value.clone())
             .map_err(anyhow::Error::from)
-            .and_then(|teams| received_as(crate::agents::teams::store(), TEAMS, &id, version, &teams)),
+            .and_then(|teams| {
+                received_as(crate::agents::teams::store(), TEAMS, &id, version, &teams)
+            }),
         MUTES => serde_json::from_value::<Mutes>(value.clone())
             .map_err(anyhow::Error::from)
-            .and_then(|mutes| received_as(crate::agents::mutes::store(), MUTES, &id, version, &mutes)),
+            .and_then(|mutes| {
+                received_as(crate::agents::mutes::store(), MUTES, &id, version, &mutes)
+            }),
         _ => return,
     };
     if let Err(error) = saved {
@@ -212,8 +214,14 @@ pub fn first_upload() -> Option<Vec<(&'static str, Value)>> {
     let teams = crate::agents::teams::store().read(&dir).unwrap_or_default();
     let mutes = crate::agents::mutes::store().read(&dir).unwrap_or_default();
     Some(vec![
-        (TEAMS, serde_json::to_value(teams.mapped(&|key| up(&id, key))).ok()?),
-        (MUTES, serde_json::to_value(mutes.mapped(&|key| up(&id, key))).ok()?),
+        (
+            TEAMS,
+            serde_json::to_value(teams.mapped(&|key| up(&id, key))).ok()?,
+        ),
+        (
+            MUTES,
+            serde_json::to_value(mutes.mapped(&|key| up(&id, key))).ok()?,
+        ),
     ])
 }
 

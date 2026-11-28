@@ -15,6 +15,7 @@ pub mod registry;
 pub mod rollout;
 pub mod route;
 pub mod serve;
+pub mod shared;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -276,6 +277,13 @@ pub enum Own {
     },
     /// The worker that runs the Master, told again whenever it changes.
     Master(Option<MasterWorker>),
+    /// A store the coordinator holds for every worker, whole: `teams` or
+    /// `mutes`, at its welcome and whenever it changes.
+    Shared {
+        store: String,
+        version: u64,
+        value: serde_json::Value,
+    },
 }
 
 /// The worker that runs the Master: `[coordinator] master_worker`, else the
