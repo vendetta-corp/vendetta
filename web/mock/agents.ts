@@ -634,7 +634,8 @@ export function handleAgents(ws: any, frame: J) {
       // A record by its id, on its default place or the one named; Chats is its own record.
       const record = args.project_id === undefined ? undefined : recordById(args.project_id);
       if (args.project_id !== undefined && !record) return fail("project_unknown: no project has that id");
-      if (record && !record.chats) {
+      // Chats with no place is this worker's own.
+      if (record && (!record.chats || args.place !== undefined)) {
         const where = placeFor(record, args.place);
         if (where.refusal) return fail(where.refusal);
       }

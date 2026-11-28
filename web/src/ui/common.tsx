@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, FileCog, Folder, Loader2, Palette, RefreshCw, Users } from "lucide-react";
+import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, FileCog, Folder, Loader2, Palette, RefreshCw, Server, Users } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -382,6 +382,19 @@ const MACHINE_TITLE: Record<MachineState, string> = {
   unavailable: "the container runtime cannot be used",
   updating: "its machine is being updated to Vendetta's new version: it takes input again once it runs",
 };
+
+/** The worker an agent, or a project's agents, run on, while chats run on more than one. */
+export function WorkerMark({ names, unreachable, className }: { names: string[]; unreachable?: boolean; className?: string }) {
+  if (!names.length) return null;
+  const list = names.join(", ");
+  return (
+    <span className={cx("worker-mark", unreachable && "is-down", className)} title={unreachable ? `Runs on ${list}, which can't be reached while the coordinator is down` : `Runs on ${list}`} aria-label={`On ${list}${unreachable ? ", unreachable" : ""}`} role="img">
+      <Server size={12} aria-hidden />
+      <span className="worker-mark__name">{list}</span>
+      {unreachable && <span className="machine-mark__state">unreachable</span>}
+    </span>
+  );
+}
 
 /** An agent in a project machine: the machine's name, and its state when it is not running, dimmed. */
 export function MachineMark({ machine, className, named = true }: { machine?: AgentMachine; className?: string; named?: boolean }) {

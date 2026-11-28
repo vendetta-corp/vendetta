@@ -5,7 +5,7 @@ import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
 import { resumeNote } from "../kit/launch";
-import { type Topic, startable } from "../kit/models";
+import { type Topic, startable, unreachableWorker } from "../kit/models";
 import { type HistoryEntry } from "../kit/support";
 import { type DeleteTarget } from "../model/slices/agents";
 import { MEMBER_TAG_LENGTH, clip, count, inTeams, managersOf, memberTags, teamSize } from "../kit/teams";
@@ -231,19 +231,20 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   };
   // Simple offers Stop only while the agent works, as the composer does.
   const working = topic.state === "running" || topic.state === "starting";
+  const away = useApp((s) => !!unreachableWorker(topic, s.direct));
   // A finger's swipe on its row, as the iOS chat list: Read to the right; Delete, Stop, Pin, and Voice Note to the left.
   const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
       ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => !deleting && onConfirm(deleteConfirmation([chatTarget(topic.id)])) }] : []),
-      ...(topic.state !== "exited" && !topic.shared && !topic.start && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" && !topic.shared && !topic.start && !away && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
       ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
       ...(voiceOn && allows(topic.shared, "send") && !topic.start ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
   const pluginItems = useChatMenuItems(topic.id, topic.state !== "exited");
   const leads = useApp((s) => (s.simple ? "" : memberTags(s.state, topic.id, under).map((t) => `${t.id}\t${t.name}`).join("\n")));
-  const actions = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working, starting: !!topic.start }).map((action) => (action === RULE ? separator : item(action)));
+  const actions = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working, starting: !!topic.start, unreachable: away }).map((action) => (action === RULE ? separator : item(action)));
   const items = withPluginItems(withManagerItems(actions, leads), pluginItems);
   return {
     swipes,

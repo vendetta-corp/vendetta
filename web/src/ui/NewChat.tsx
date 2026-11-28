@@ -15,7 +15,7 @@ import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { ContainerDialog } from "./Sharing";
 import { PlaceLine, PlacePicker } from "./Places";
-import { placeOf, placeStarts } from "../kit/places";
+import { shownPlace, startsThere } from "../kit/places";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { highlight } from "./TopicRow";
 import { finePointer } from "./viewport";
@@ -104,9 +104,9 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   // Another project starts on its own default.
   const projectKey = project && launchKey(project);
   useEffect(() => setPlacePick(undefined), [projectKey]);
-  // Where it starts: Chats, a shared project, and one with no record list no places.
-  const place = project && !project.chats && !project.group && project.places?.length ? placeOf(project, placePick) : undefined;
-  const placeRefuses = !!place && !placeStarts(place);
+  // Where it starts: a shared project, one with no record, and Chats with only this computer list no places.
+  const place = shownPlace(project, placePick);
+  const placeRefuses = !!place && !startsThere(place, !!project?.chats);
   const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
   const inMachine = !!project && machineOnly(project);
   // In a machine, the chosen harness when machines run it, else one they do.

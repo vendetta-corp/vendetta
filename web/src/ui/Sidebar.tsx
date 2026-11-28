@@ -5,7 +5,7 @@ import { AudioLines, Headset, MailOpen, CalendarClock, ChevronLeft, Folders, Lis
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { CHATS } from "../kit/constants";
-import { type AgentState, needsAttention, stateLabel } from "../kit/models";
+import { type AgentState, needsAttention, onWorkers, stateLabel, workerNames } from "../kit/models";
 import type { JumpFixed } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry } from "../kit/support";
@@ -16,7 +16,7 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor, WorkerMark } from "./common";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ContainerDialog, useSharedStart } from "./Sharing";
@@ -165,6 +165,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
   const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent, section.group);
   const simple = useApp((s) => s.simple);
   const current = useApp((s) => s.route.kind === "project" && s.route.project === section.title);
+  const fleet = useApp((s) => onWorkers(s.state.topics));
   return (
     <div className={cx("project", simple && "is-simple", current && "is-current")} data-project={section.title} onContextMenu={menu.fromContext}>
       <button
@@ -172,13 +173,14 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         className="icon-button project__fold"
         aria-expanded={!collapsed}
         aria-label={collapsed ? `Show ${section.title}'s agents` : `Hide ${section.title}'s agents`}
-        onClick={() => store.toggleProject(section.title)}
+        onClick={() => store.toggleProject(section.id)}
       >
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
       </button>
       <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents" aria-current={current ? "page" : undefined}>
         <ProjectBar project={section.title} />
         <span className="project__name">{section.title}</span>
+        {fleet && <WorkerMark names={workerNames(section.topics)} className="project__machine" />}
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && !simple && <FileNeedTag need={summary.fileNeed} />}
         {/* Simple marks a container project always, naming its machine's state only when it is not running. */}
@@ -234,6 +236,8 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
   const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent, summary.section?.group);
   const group = summary.section?.group;
   const machine = group?.machine ?? summary.section?.topics.find((t) => t.machine)?.machine;
+  const fleet = useApp((s) => onWorkers(s.state.topics));
+  const workers = fleet ? workerNames(summary.section?.topics ?? []) : [];
   return (
     <div className={cx("row", "project-row", summary.attention > 0 && "needs-you", summary.unread > 0 && "is-unread")} onContextMenu={menu.fromContext} onPointerDown={menu.fromHold}>
       <button type="button" className="row__link" onClick={() => onEnter(summary.name)} aria-label={`${summary.name}: ${countsLabel(summary, stateLabel)}${summary.unread ? `, ${summary.unread} unread` : ""}${summary.fileNeed ? `. ${fileNeedSpoken(summary.fileNeed)}` : ""}`}>
@@ -243,6 +247,7 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
             {summary.unread > 0 && <UnreadDot />}
             <span className="row__title">{summary.name}</span>
             {summary.section?.status ? <ProjectStatusTag status={summary.section.status} /> : machine && <MachineMark machine={machine} named={false} className="row__machine" />}
+            <WorkerMark names={workers} className="row__machine" />
             {summary.fileNeed && <FileNeedTag need={summary.fileNeed} />}
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           </span>
@@ -297,7 +302,7 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
     <div className="list" aria-label="Chats">
       {tree.master && !query && <TopicRow topic={tree.master} title="Master" pinned={false} selected={selected === tree.master.id} onConfirm={onConfirm} query="" />}
       {tree.sections.map((section) => {
-        const hidden = !query && s.collapsedProjects.includes(section.title);
+        const hidden = !query && s.collapsedProjects.includes(section.id);
         const { shown, hidden: more_ } = chat.simpleChats(state, section);
         // The chat on screen is always listed.
         const all = more.has(section.id) || query || (!!selected && more_.some((t) => t.id === selected));
@@ -339,7 +344,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const s = useVersion();
   const state = s.view;
   const { summaries } = useSummaries();
-  const summaryOf = useMemo(() => new Map(summaries.map((p) => [p.name, p])), [summaries]);
+  // By its section: two projects may share a name, as on two workers.
+  const summaryOf = useMemo(() => new Map(summaries.map((p) => [p.section?.id ?? p.name, p])), [summaries]);
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = searchable(query);
@@ -368,7 +374,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
     if (searching && !s.history && s.isOnline) store.refreshHistory();
   }, [searching, s]);
   const empty = chat.noAgents(tree) && !query;
-  const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.title);
+  const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.id);
   // Folded teams show only their managers, but a search shows every match.
   const filtering = !!query.trim();
   // A project in several checkouts or worktrees lists each one's chats together, under its folder.
@@ -430,7 +436,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           const limit = limitOf(section);
           return (
             <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
-              <ProjectHeader section={section} summary={summaryOf.get(section.title)} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
+              <ProjectHeader section={section} summary={summaryOf.get(section.id)} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
               {!hidden &&
                 rowsOf(section)
                   .slice(0, limit)
@@ -529,7 +535,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
       <div className="list" aria-label="Projects">
         {master && !query.trim() && <TopicRow topic={master} title="Master" pinned={false} selected={selected === master.id} onConfirm={onConfirm} query="" />}
         {shown.map((p) => (
-          <ProjectRow key={p.name} summary={p} pinned={s.pins.projects.includes(p.name)} onEnter={onEnter} onNewAgent={onNewAgent} />
+          <ProjectRow key={p.section?.id ?? p.name} summary={p} pinned={s.pins.projects.includes(p.name)} onEnter={onEnter} onNewAgent={onNewAgent} />
         ))}
         {(query.trim() ? !shown.length : !master && shown.every((p) => !p.section?.topics.length && !p.exited && p.name === CHATS)) &&
           (query.trim() ? (
