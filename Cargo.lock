@@ -4048,6 +4048,7 @@ dependencies = [
  "vendetta-tmux",
  "vendetta-ui-common",
  "vt100",
+ "zeroize",
 ]
 
 [[package]]

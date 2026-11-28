@@ -55,7 +55,7 @@ pub fn set_link(link: Option<Arc<Link>>) {
     *LINK.lock().unwrap() = link;
 }
 
-fn link() -> Option<Arc<Link>> {
+pub(crate) fn link() -> Option<Arc<Link>> {
     LINK.lock().unwrap().clone().filter(|link| !link.closed())
 }
 
