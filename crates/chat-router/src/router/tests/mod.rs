@@ -18,6 +18,7 @@ use super::harness::{
 
 mod albums;
 mod chats_project;
+mod cursors;
 mod deleting;
 mod delivery;
 mod delivery_timeouts;
