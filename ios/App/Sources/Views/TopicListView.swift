@@ -407,8 +407,11 @@ struct TopicListView: View {
             .accessibilityIdentifier("new-container-project")
         }
         if searching {
-            // Exited conversations are found here too, ready to resume.
-            let exited = model.history.filter { $0.exited && $0.matches(query) }.prefix(20)
+            // Exited conversations without a chat are found here too, ready to
+            // resume; one whose chat is listed is found as its chat.
+            let exited = model.history.filter { entry in
+                entry.exited && entry.matches(query) && !(entry.topic.map { model.listing.topics[$0] != nil } ?? false)
+            }.prefix(20)
             if !exited.isEmpty {
                 Section("Exited") {
                     ForEach(Array(exited)) { entry in

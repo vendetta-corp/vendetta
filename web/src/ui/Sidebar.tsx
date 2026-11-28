@@ -352,7 +352,13 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   useEffect(() => searchMessages(() => store.view, query, scope, setFound), [query, scope]);
   const scanning = searching && findsMessages(scope);
   const hits = scanning ? found.hits : [];
-  const exited = searching ? (s.history ?? []).filter((e) => e.exited && historyMatches(e, query)).slice(0, 20).map((e) => shownEntry(e, s.resuming, s.state.topics)) : [];
+  // Exited conversations without a chat, ready to resume; one whose chat is listed is found as its chat.
+  const exited = searching
+    ? (s.history ?? [])
+        .filter((e) => e.exited && historyMatches(e, query) && !(e.topic && s.state.topics[e.topic]))
+        .slice(0, 20)
+        .map((e) => shownEntry(e, s.resuming, s.state.topics))
+    : [];
   // Exited conversations come from history; until it has loaded, the search is not done.
   const searchingHistory = searching && !s.history && !s.historyError && s.isOnline;
   useEffect(() => {
