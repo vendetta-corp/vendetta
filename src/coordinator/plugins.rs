@@ -396,6 +396,10 @@ pub fn adopt(
     Ok(())
 }
 
+/// What a worker is told of the devices: the coordinator's, the revoked
+/// digests, and its app's public web push key.
+type Told = (Value, Vec<String>, Option<String>);
+
 /// Copies the devices to each linked worker: at its link, and again on
 /// every change. Runs for the coordinator's life.
 pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
@@ -406,10 +410,9 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Coordinator devices", Duration::from_secs(120));
             let mut stamp = None;
-            let mut current: Option<(Value, Vec<String>, Option<String>)> = None;
+            let mut current: Option<Told> = None;
             // What each link was sent last, by the link it was sent on.
-            let mut sent: HashMap<String, (usize, (Value, Vec<String>, Option<String>))> =
-                HashMap::new();
+            let mut sent: HashMap<String, (usize, Told)> = HashMap::new();
             loop {
                 heartbeat.beat();
                 let file = |path: PathBuf| {
