@@ -349,3 +349,20 @@ fn a_records_chats_are_titled_by_its_name() {
     );
     assert_eq!(state.group_label(&group).as_deref(), Some("delete-project"));
 }
+
+/// A group named again as its own project drops a name given before: Chats
+/// once named after a chat's tmux session reads Chats again.
+#[test]
+fn a_group_named_its_own_name_again_drops_the_one_given_before() {
+    let (_directory, hub, mut app) = hub();
+    let group = app.create_group(vendetta_protocol::CHATS, "misc").unwrap();
+    assert_eq!(hub.lock().group_label(&group).as_deref(), Some("misc"));
+    app.arrange_group(&group, vendetta_protocol::CHATS, true, true)
+        .unwrap();
+    let state = hub.lock();
+    assert_eq!(
+        state.group_label(&group).as_deref(),
+        Some(vendetta_protocol::CHATS)
+    );
+    assert!(!state.persisted.group_names.contains_key(&group));
+}
