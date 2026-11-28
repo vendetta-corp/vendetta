@@ -1082,14 +1082,13 @@ print(",".join(reached))
                 done = wait(finished, 'the container project job', timeout=900)
                 assert done['state'] == 'done', done
                 wait(lambda: (lambda r: r and any(c['place'] == 'gitdemo' for c in r['checkouts']))(record_of(git_id)),
-                     lambda: (f'the new machine to report its checkout: {record_of(git_id)}\n'
-                              f'{[(p["id"], p["checkouts"]) for p in owner.call("list_projects")["projects"]]}\n'
-                              f'{run([runtime, "exec", git_container, "cat", str(git_clone) + "/.git/config"], check=False).stdout}\n'
-                              f'{(scratch / "worker.log").read_text()[-3000:]}'), timeout=120)
+                     lambda: f'the new machine to report its checkout: {record_of(git_id)}', timeout=120)
                 receipt = owner.call('create_agent', {'provider': 'claude', 'project_id': git_id}, timeout=240)
                 assert receipt['machine']['name'] == 'gitdemo', receipt
-                assert run([runtime, 'exec', git_container, 'git', '-C', str(git_clone), 'config',
-                            'remote.origin.url']).stdout.strip() == origin
+                # Its origin the record's URL, which the git proxy serves inside.
+                made = run([runtime, 'exec', git_container, 'git', '-C', str(git_clone), 'config',
+                            'remote.origin.url']).stdout.strip()
+                assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
             finally:
                 run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, check=False)
                 run([runtime, 'rm', '--force', git_container], check=False)
