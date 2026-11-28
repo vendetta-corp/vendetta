@@ -144,8 +144,12 @@ impl State {
     /// router names apart from its key. A name-keyed group keeps none.
     pub(crate) fn set_group_name(&mut self, id: &str, project: &str, name: &str) -> bool {
         let shown = crate::project_label(project);
-        if name.is_empty() || name == shown || crate::split_shared_project(project).is_some() {
+        if crate::split_shared_project(project).is_some() {
             return false;
+        }
+        // Its own name again: a name given before goes.
+        if name.is_empty() || name == shown {
+            return self.persisted.group_names.remove(id).is_some();
         }
         self.persisted
             .group_names
