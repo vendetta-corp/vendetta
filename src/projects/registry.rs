@@ -1276,6 +1276,7 @@ mod tests {
             path: path.into(),
             seen_ms: 5,
             state: CheckoutState::Present,
+            worker: String::new(),
         };
         let reported = |id: &str, checkouts: Vec<Checkout>| ProjectRecord {
             id: id.into(),
