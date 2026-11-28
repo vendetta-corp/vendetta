@@ -28,7 +28,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - When the coordinator is down, agents keep running on their workers, apps reach the
   workers directly with the same token, and changes that need it (teams, mutes,
   project settings) are refused `coordinator_unreachable`.
-- The Master runs on one chosen worker; the coordinator only routes to it.
+- The Master runs on one chosen worker; the coordinator only routes to it. Which one is
+  decided only in `src/coordinator/master.rs`; a joined worker keeps the word, so it
+  starts none of its own while the coordinator is down, and a Master left by a move is
+  never stopped for the owner.
 - A job that must run once (chat polling, forges, Personal Hub, a synced credential's
   refresh) runs only under its lease; every write a lease guards carries its epoch.
 - People and shares stay on the admin's worker.
@@ -94,6 +97,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/coordinator/route.rs`: the coordinator's sessions, `fleet_list` (the others'
   listings, wrapped), `fleet_call` (one worker's agent, its handle that worker's own
   again: `people::remote::inner_handle`), `fleet_create`, and events passed on.
+- `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
+  enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
+  and on change, and answers `fleet_master` by sending the call to it.
 - `src/worker/fleet.rs`: a worker's fleet route: merged listings with this connection's
   handles, calls forwarded through the coordinator, and the link it holds.
 - `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
@@ -102,6 +108,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   It uploads and fetches releases and reports updates, each on a connection of its own,
   and runs what the coordinator's `update` and `rollback` ask apart from the worker
   (`coordinator/update.log`), in a transient unit when a user service manager runs.
+  It keeps the coordinator's word on the Master's worker in `master.json`;
+  `master_place` reads it (again whenever it or the enrollment changes), and
+  `master_start::project` holds no Master on a worker that does not run it.
 - `src/worker/identity.rs`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
   `seal.key` (X25519), 0600, made on first use: the one identity that join registers
   and releases are signed with.
@@ -119,3 +128,6 @@ scheduler: publish, refusals, apply with restarts, and a release that never beco
 rolled back. `install.sh` or `binaries.txt` changes also run `python3 tests/install_binary.py`.
 `python3 tests/rollout.py`: an owned coordinator and two owned workers on their own
 installs: a rollout to a good release, and one a worker fails, which rolls all back.
+`python3 tests/coordinator_master.py`: an owned coordinator and two owned workers with tmux
+servers and the fixture Master: only the master worker starts one, start_master from the
+other reaches it, the coordinator down leaves the other with none, and `master_worker` moves it.

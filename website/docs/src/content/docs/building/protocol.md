@@ -1809,11 +1809,26 @@ owner's only. The calls routed: `send_message`, `interrupt_agent`, `close_agent`
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`),
-`fleet_call {key, history, method, params}`, `fleet_create {worker, params}`, and its
-[lease](#leases) calls. Each
+`fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
+`fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
+the worker that runs the Master, below), and its [lease](#leases) calls. Each
 worker sends its `agents`, `history`, `machines`, `projects`, and `transcript` events
 on channel 0; the coordinator tells every other worker, whose subscribers then reread.
 Routing reads only the method and the keys and handles a call names, never a payload.
+
+### The Master
+
+One worker runs the Master: the coordinator's `master_worker`, else the first worker
+enrolled. Its `welcome` carries `master: {id, name}` (or `null`, when no enrolled worker
+has that name), and a `{"master": …}` line follows whenever it changes. A joined worker
+keeps it, and starts a Master only when it is the one, the coordinator down or not;
+before it has heard, it starts none. On another worker, `start_master` starts the
+Master on its worker through the coordinator and answers as that worker did, or is
+refused `master_unreachable` while the coordinator is down; `master_location` and
+`vendetta master-start` say `master_elsewhere`. Its command feed goes to the Master's
+worker as `master_feed {text, name}`, which only the coordinator's link may call. A
+Master still running where it ran before is listed with `master_moved: true` instead
+of `master`.
 
 ### Leases
 
