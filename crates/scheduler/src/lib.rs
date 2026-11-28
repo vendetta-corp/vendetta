@@ -188,6 +188,10 @@ pub struct ScheduleArgs {
     /// A folder inside the checkout.
     #[arg(long, requires = "project_id")]
     pub subdir: Option<String>,
+    /// The box of [machines.boxes] a run makes the project's own container
+    /// place on, when it has none yet.
+    #[arg(long = "box", value_name = "BOX", requires = "project_id")]
+    pub on_box: Option<String>,
 }
 
 impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
@@ -210,6 +214,7 @@ impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
             project_id: config.project_id,
             place: config.place,
             subdir: config.subdir,
+            on_box: config.on_box,
         }
     }
 }
@@ -743,6 +748,10 @@ pub fn validate(schedule: &Schedule) -> Result<()> {
                     .place
                     .as_deref()
                     .is_none_or(|place| word(place, 128))
+                && placement
+                    .on_box
+                    .as_deref()
+                    .is_none_or(|on_box| word(on_box, 128))
                 && placement.subdir.as_deref().is_none_or(|subdir| {
                     word(subdir, 512)
                         && Path::new(subdir)
@@ -936,6 +945,7 @@ fn request_at(
                         project_id,
                         place,
                         subdir,
+                        on_box,
                     } = args;
                     // A conversation to reuse from implies reusing.
                     let from = reuse_from
@@ -996,6 +1006,7 @@ fn request_at(
                         project_id,
                         place,
                         subdir,
+                        on_box,
                     });
                     ensure!(
                         placement.is_none() || (cwd.is_none() && tmux_session.is_none()),

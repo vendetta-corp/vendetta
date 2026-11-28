@@ -439,6 +439,9 @@ fn dispatch_placed(
     if let Some(subdir) = &placement.subdir {
         ask["subdir"] = json!(subdir);
     }
+    if let Some(on_box) = &placement.on_box {
+        ask["box"] = json!(on_box);
+    }
     let check = || {
         let mut ask = ask.clone();
         ask["check_only"] = json!(true);

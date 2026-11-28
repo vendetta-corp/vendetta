@@ -247,7 +247,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/projects.py"
-paths = ["src/projects/registry.rs", "src/projects/identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "tests/projects.py"]
+paths = ["src/projects/registry.rs", "src/projects/identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py"]
 before = ["itest"]
 
 [[test]]
@@ -851,7 +851,7 @@ needs = "Docker or Podman"
 
 [[test]]
 run = "python3 tests/machines_ssh.py"
-paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "tests/machines_ssh.py"]
+paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/projects/placing.rs", "src/people/admin/mod.rs", "tests/machines_ssh.py"]
 before = ["itest", "machine"]
 needs = "Docker or Podman, and Podman and sshd for the owned box"
 exclusive = "container-runtime"  # the box's own Podman storage beside the runtime's

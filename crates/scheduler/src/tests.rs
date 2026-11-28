@@ -411,6 +411,7 @@ fn plugin_schedules_are_their_plugins_alone() {
         project_id: None,
         place: None,
         subdir: None,
+        on_box: None,
     });
     let error = request_at(&Fake, &paths, &socket, update, None).err();
     assert!(
@@ -491,6 +492,7 @@ fn file_schedules_are_read_only_but_pause_and_run() {
         project_id: None,
         place: None,
         subdir: None,
+        on_box: None,
     });
     let error = request_at(&Fake, &paths, &socket, add, None).err().unwrap();
     assert!(
@@ -568,6 +570,7 @@ fn omitted_provider_uses_the_default_only_for_new_conversations() {
             project_id: None,
             place: None,
             subdir: None,
+            on_box: None,
         })
     };
     request_at(&Fake, &paths, &socket, add("fresh", None), None).unwrap();
@@ -615,6 +618,7 @@ fn a_schedule_names_a_project_and_place_or_a_folder_never_both() {
             project_id: Some("git:git.example.dev/team/api".into()),
             place: Some("lab".into()),
             subdir: subdir.map(str::to_owned),
+            on_box: None,
         })
     };
     request_at(
@@ -638,6 +642,7 @@ fn a_schedule_names_a_project_and_place_or_a_folder_never_both() {
             project_id: "git:git.example.dev/team/api".into(),
             place: Some("lab".into()),
             subdir: Some("src".into()),
+            on_box: None,
         })
     );
     assert!(placed.cwd.is_empty() && placed.tmux_session.is_empty());
@@ -674,6 +679,7 @@ fn reusing(id: &str, provider: &str, cwd: &Path) -> Command {
         project_id: None,
         place: None,
         subdir: None,
+        on_box: None,
     })
 }
 
@@ -1243,6 +1249,7 @@ fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
             project_id: None,
             place: None,
             subdir: None,
+            on_box: None,
         })
     };
     let saved = fs::read(paths.dir.join("state.json")).unwrap();
@@ -2081,6 +2088,7 @@ fn update_command(schedule: &Schedule) -> Command {
         project_id: None,
         place: None,
         subdir: None,
+        on_box: None,
     })
 }
 
