@@ -12,7 +12,62 @@ and projects beside its own, and can prompt, answer, stop, or rename another wor
 agent. A worker that can't be reached drops out of the others' lists, and keeps serving
 its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it)).
 
-## Run one
+## Set up a coordinator
+
+Pick an always-on computer; it can also run a worker. `install.sh` places the
+coordinator's service there (a systemd user unit, or the launchd agent
+`dev.vendetta.coordinator` on macOS) but leaves it off.
+
+- **Install** Vendetta there ([Install](install.md)).
+- **Set it up**: write its config and start it:
+
+  ```sh
+  vendetta coordinator setup --public-url https://vendetta-coordinator.TAILNET.ts.net
+  ```
+
+  `setup` writes `~/.config/vendetta/coordinator.toml` with `listen` (`--listen`,
+  default `127.0.0.1:8760`), `public_url`, and `master_worker` (`--master-worker NAME`)
+  when given, then enables and starts the service. It refuses to replace an existing
+  `coordinator.toml` without `--force`. Without a user service manager it starts
+  nothing; run `vendetta coordinator run` yourself.
+- **Expose it** over the tailnet. On the same computer's worker, with the
+  [Tailscale plugin](plugins.md#tailscale):
+
+  ```toml
+  [plugins.tailscale]
+  coordinator = "vendetta-coordinator"   # its Service name; "" serves it by port only
+  ```
+
+  The plugin serves the coordinator's `listen` port at `https://NODE.TAILNET.ts.net:8760`
+  at once, and at `https://vendetta-coordinator.TAILNET.ts.net` once you approve the
+  name. Its app, once [turned on](#pair-the-apps-with-it), is served the same way, at
+  `vendetta-coordinator-app`. Or put your own TLS proxy in front of `listen`.
+- **Add workers**: `vendetta coordinator invite` here, then
+  `vendetta coordinator join URL CODE` on the worker ([Add a worker](#add-a-worker)).
+- **Pair apps** with the coordinator: `vendetta coordinator pair` here
+  ([Pair the apps with it](#pair-the-apps-with-it)); they see every worker.
+- **Check**: `vendetta coordinator workers` lists each worker `linked`, and
+  `vendetta coordinator status` on a worker says `linked`; apps and clients
+  read the same from `list_workers`.
+
+To undo it, run `vendetta coordinator leave` on each worker, then stop the service:
+`systemctl --user disable --now vendetta-coordinator.service`, or on macOS
+`launchctl bootout gui/$(id -u)/dev.vendetta.coordinator` and
+`launchctl disable gui/$(id -u)/dev.vendetta.coordinator`.
+
+### Claude on another worker
+
+- **A worker**, any computer you enroll, a VM included, uses your subscription through
+  a synced `claude` credential: `vendetta secret sync add claude`, approved on each
+  worker that joins later. It is sealed end
+  to end, and one worker at a time holds the lease that refreshes it.
+- **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
+  the machine link, as it does today ([Your Claude login](machines.md#your-claude-login));
+  it needs no sync.
+
+A VM you enroll as a worker uses sync; a VM you add as a box uses the proxy.
+
+## Run one by hand
 
 The coordinator is the same `vendetta` binary, with its own config and state, so it can
 share a computer with a worker:
@@ -28,19 +83,13 @@ listen = "127.0.0.1:8760"     # loopback only
 vendetta coordinator run
 ```
 
-To keep it running, use the systemd user unit:
-
-```sh
-install -m 644 integrations/vendetta-coordinator.service ~/.config/systemd/user/
-systemctl --user enable --now vendetta-coordinator.service
-```
-
 `listen` takes loopback addresses only. To reach the coordinator from other
-computers, put TLS in front of it, with `tailscale serve --https=443 http://127.0.0.1:8760`
-or your own reverse proxy. Workers then join with the `https://` URL.
+computers, put TLS in front of it, with the Tailscale plugin's `coordinator` target
+(above), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
+Workers then join with the `https://` URL.
 
-`coordinator.toml` takes `[coordinator]` and `[plugins.app]`, `[plugins.ntfy]`, and
-`[plugins.tailscale]`; any other section is refused.
+`coordinator.toml` takes `[coordinator]` and `[plugins.app]` and `[plugins.ntfy]`; any
+other section is refused.
 
 | Key | Default | |
 |---|---|---|
@@ -121,7 +170,8 @@ config. When the coordinator can't be reached, the worker still leaves, and `lea
 tells you to run `remove` on the coordinator.
 
 A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinator) in
-`coordinator_status`. A worker that stops answering for 30 seconds reads `unreachable`
+`vendetta coordinator status` on that worker (`--json` for the whole
+`coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
 
 ## Jobs that run once

@@ -16,7 +16,9 @@ pub mod registry;
 pub mod rollout;
 pub mod route;
 pub mod serve;
+pub mod setup;
 pub mod shared;
+pub mod status;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,22 @@ use vendetta_protocol::{
 pub enum Command {
     /// Run the coordinator: its control socket, and the workers' link on `listen`.
     Run,
+    /// Write a minimal coordinator.toml, then enable and start the coordinator's
+    /// service (systemd user unit, or launchd agent).
+    Setup {
+        /// Where workers dial: a loopback address.
+        #[arg(long, default_value = "127.0.0.1:8760")]
+        listen: SocketAddr,
+        /// The URL workers join with, as they reach it.
+        #[arg(long)]
+        public_url: Option<String>,
+        /// The worker that runs the Master; the first enrolled when absent.
+        #[arg(long)]
+        master_worker: Option<String>,
+        /// Replace an existing coordinator.toml.
+        #[arg(long)]
+        force: bool,
+    },
     /// Make a single-use code a worker joins with: 10 minutes, 5 tries.
     Invite {
         /// The joining worker's name; else the name it gives.
@@ -61,6 +79,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// This worker's link: off, linking, linked, or unreachable, with its url,
+    /// id, the Master's worker, and the leases it holds.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
     /// Unenroll a worker, by name or id: its token is refused from now on.
     Remove { name: String },
     /// The enrolled workers, linked or not.
@@ -82,6 +106,17 @@ pub enum Command {
 pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     match command {
         Command::Run => serve::run(),
+        Command::Setup {
+            listen,
+            public_url,
+            master_worker,
+            force,
+        } => setup::command(setup::Setup {
+            listen,
+            public_url,
+            master_worker,
+            force,
+        }),
         Command::Invite { name } => enroll::invite_command(name),
         Command::Remove { name } => enroll::remove_command(&name),
         Command::Workers { json } => enroll::workers_command(json),
@@ -96,6 +131,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Leave => crate::worker::coordinator::leave(config),
         Command::Relay => crate::worker::relay::helper(),
         Command::Pair { json } => plugins::pair(json),
+        Command::Status { json } => status::command(json),
     }
 }
 
@@ -120,7 +156,7 @@ pub fn config_path() -> PathBuf {
 }
 
 /// The plugins a coordinator may run.
-const PLUGINS: &[&str] = &["app", "ntfy", "tailscale"];
+const PLUGINS: &[&str] = &["app", "ntfy"];
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -287,14 +323,7 @@ pub enum Own {
     },
 }
 
-/// The worker that runs the Master: `[coordinator] master_worker`, else the
-/// first worker enrolled.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MasterWorker {
-    pub id: String,
-    pub name: String,
-}
+pub use vendetta_protocol::rpc::coordinator::MasterWorker;
 
 pub type Line = vendetta_link::Line<Own>;
 
@@ -393,6 +422,7 @@ mod tests {
         for bad in [
             "[master]\nenabled = true\n",
             "[plugins.telegram]\nenabled = true\n",
+            "[plugins.tailscale]\nenabled = true\n",
             "[coordinator]\nlisten = \"0.0.0.0:8760\"\n",
             "[coordinator]\nupdates = \"never\"\n",
             "[coordinator]\nother = 1\n",

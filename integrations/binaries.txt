@@ -3,6 +3,10 @@
 #
 # `bin NAME`: an executable in the install's bin folder, built as target/release/NAME.
 # `data PATH`: a folder under the install's data folder (share/vendetta), replaced whole.
+# `unit FILE`: a service from integrations/, placed but neither enabled nor started:
+#              a `.service` in the systemd user folder on Linux, a `.plist` in
+#              ~/Library/LaunchAgents on macOS, disabled; an existing one stays. A
+#              release carries none; the command that turns one on places it when missing.
 # Flags after the name:
 #   `install`        runs `NAME install` once it is placed, before `vendetta` is replaced
 #                    (a harness's hooks and Mod name its binary).
@@ -46,3 +50,6 @@ bin vendetta-dictation-hyprland optional
 bin vendetta-master-autostart from=integrations/master-autostart
 data web
 data marketplace/vendetta
+unit vendetta-notify.service
+unit vendetta-coordinator.service
+unit dev.vendetta.coordinator.plist

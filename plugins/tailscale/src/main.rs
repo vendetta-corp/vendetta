@@ -1,4 +1,5 @@
-//! The admin's and each instance's app endpoint on the tailnet. The worker
+//! The admin's and each instance's app endpoint, and this computer's
+//! coordinator, on the tailnet. The worker
 //! names the targets (`expose_targets`: an id and a loopback port); this
 //! plugin serves each on its port (`tailscale serve --https=PORT`) and, on a
 //! tagged node, at its own name (`--service=svc:NAME`, a Tailscale Service),
@@ -56,6 +57,9 @@ pub(crate) struct Settings {
     /// Each instance's name is this and theirs; empty serves instances by port
     /// only. By default `vendetta-HOST-` (`svc:vendetta-arch-ana`).
     pub(crate) prefix: Option<String>,
+    /// The Service name of this computer's coordinator; the worker names it a
+    /// target (`coordinator`) only while this is set. "" serves it by port only.
+    pub(crate) coordinator: Option<String>,
     /// What runs `tailscale`: the admin is its operator
     /// (`sudo tailscale set --operator=$USER`, once), so no sudo.
     pub(crate) tailscale: Vec<String>,
@@ -70,6 +74,7 @@ impl Default for Settings {
             _command: None,
             admin: None,
             prefix: None,
+            coordinator: None,
             tailscale: vec!["tailscale".into()],
             curl: "curl".into(),
         }

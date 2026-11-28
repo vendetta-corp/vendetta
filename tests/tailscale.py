@@ -204,6 +204,41 @@ def scenario(fixture, control, admin_port):
     said = failed.stdout + failed.stderr
     check(f'served to http://127.0.0.1:9' in said or f'Port {blocked} is in use' in said, said)
 
+    # This computer's coordinator: served by port and name once its coordinator.toml
+    # exists, at its listen port; its entries go with the file, the others stay.
+    check(target(control, 'coordinator') is None, 'a coordinator served before coordinator.toml')
+    coordinator_port = free_port()
+    coordinator_config = Path(fixture.env['XDG_CONFIG_HOME']) / 'vendetta/coordinator.toml'
+    coordinator_config.parent.mkdir(parents=True, exist_ok=True)
+    coordinator_app = free_port()
+    coordinator_config.write_text(f'[coordinator]\nlisten = "127.0.0.1:{coordinator_port}"\n'
+                                  f'[plugins.app]\nlisten = "127.0.0.1:{coordinator_app}"\n')
+    fixture.commands()
+    sync()
+    served = wait('the coordinator served', lambda: (t := target(control, 'coordinator'))
+                  and t.get('state') == 'waiting' and t)
+    check(served['port'] == coordinator_port and served['port_state'] == 'served'
+          and served['service'] == 'svc:vendetta-coordinator', served)
+    check(served['host'] == 'vendetta-coordinator.test.ts.net', served)
+    logged = fixture.commands()
+    check(f'tailscale serve --bg --https={coordinator_port} http://127.0.0.1:{coordinator_port}' in logged, logged)
+    check(serve()['Services']['svc:vendetta-coordinator']['Web']['vendetta-coordinator.test.ts.net:443']
+          ['Handlers']['/']['Proxy'] == f'http://127.0.0.1:{coordinator_port}', serve())
+    app = wait('the coordinator\'s app served', lambda: (t := target(control, 'coordinator-app'))
+               and t.get('state') == 'waiting' and t)
+    check(app['port'] == coordinator_app and app['port_state'] == 'served'
+          and app['service'] == 'svc:vendetta-coordinator-app', app)
+    others_kept()
+    coordinator_config.unlink()
+    sync()
+    wait('the coordinator gone', lambda: target(control, 'coordinator') is None
+         and 'svc:vendetta-coordinator' not in serve().get('Services', {}))
+    check(f'arch.test.ts.net:{coordinator_port}' not in serve()['Web']
+          and f'arch.test.ts.net:{coordinator_app}' not in serve()['Web']
+          and 'svc:vendetta-coordinator-app' not in serve().get('Services', {}), serve())
+    check('svc:vendetta' in serve()['Services'], 'the admin name went with the coordinator')
+    others_kept()
+
     # Removal clears only the instance's entries.
     fixture.commands()
     fixture.run('remove', 'ana', '--confirm', 'ana')
@@ -252,6 +287,7 @@ def main():
                 f'command = ["{plugin}"]\n'
                 'admin = "vendetta"\n'
                 'prefix = "vendetta-"\n'
+                'coordinator = "vendetta-coordinator"\n'
                 f'tailscale = ["{base}/bin/tailscale"]\n'
                 f'curl = "{base}/bin/curl"\n\n'
                 '[people]\nmaster = false\n')

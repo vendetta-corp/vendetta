@@ -5,6 +5,7 @@ integration command install.sh runs is one the built vendetta has.
 Run: python3 tests/install_binary.py [--binary target/itest/vendetta]
 """
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -97,6 +98,55 @@ def listed_binaries():
     print("PASS: install_binaries places a list in order, runs harness installs first, skips optional ones")
 
 
+def listed_units():
+    """install_units places each `unit` line for its platform, enabling and starting none:
+    a stand-in systemctl logs every call, and `uname` is stood in for macOS."""
+    with tempfile.TemporaryDirectory(prefix="vendetta-install-units-") as temporary:
+        root = Path(temporary)
+        fake = root / "fake-bin"
+        fake.mkdir()
+        log = root / "systemctl.log"
+        (fake / "systemctl").write_text(f'#!/bin/sh\necho "$*" >> {log}\n')
+        (fake / "systemctl").chmod(0o755)
+        home, config = root / "home", root / "config"
+        home.mkdir()
+        env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config),
+               "PATH": f"{fake}{os.pathsep}/usr/bin{os.pathsep}/bin"}
+
+        def run(system):
+            script = 'source "$1"; ' + (f'uname() {{ echo {system}; }}; ' if system else '') \
+                + 'install_units integrations/binaries.txt "$2"'
+            result = subprocess.run(["bash", "-c", script, "install-units", str(ROOT / "install.sh"),
+                                     "/Users/a&b|c/.local/bin/vendetta"],
+                                    cwd=ROOT, env=env, capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
+
+        units = config / "systemd/user"
+        units.mkdir(parents=True)
+        (units / "vendetta-notify.service").write_text("# the owner's own\n")
+        run(None)
+        assert (units / "vendetta-notify.service").read_text() == "# the owner's own\n", "an existing unit was replaced"
+        (units / "vendetta-notify.service").unlink()
+        log.write_text("")
+        run(None)
+        unit = units / "vendetta-coordinator.service"
+        assert unit.read_text() == (ROOT / "integrations/vendetta-coordinator.service").read_text()
+        assert unit.stat().st_mode & 0o777 == 0o644
+        notify = (units / "vendetta-notify.service").read_text()
+        assert f'Environment="PATH={env["PATH"]}"' in notify and "# Provider executables" not in notify, notify
+        assert "ExecStart=%h/.local/bin/vendetta notify run" in notify, notify
+        assert log.read_text().split("\n")[:-1] == ["--user show-environment", "--user daemon-reload"], log.read_text()
+        assert not (home / "Library").exists()
+        assert not list((config / "systemd/user").glob("*.tmp.*"))
+        run("Darwin")
+        plist = (home / "Library/LaunchAgents/dev.vendetta.coordinator.plist").read_text()
+        assert "<string>/Users/a&amp;b|c/.local/bin/vendetta</string>" in plist, plist
+        assert "<key>Disabled</key><true/>" in plist and "@" not in plist, plist
+        assert not any(path.suffix == ".service" for path in (home / "Library/LaunchAgents").iterdir())
+        assert "enable" not in log.read_text() and "start" not in log.read_text(), log.read_text()
+    print("PASS: install_units places the notify and coordinator units (PATH captured) or the disabled launchd agent, keeps existing ones, starts none")
+
+
 def integration_commands(binary):
     listed = subprocess.run(
         ["bash", "-c", 'source "$1"; integrations', "install-integrations", str(ROOT / "install.sh")],
@@ -115,4 +165,5 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=ROOT / "target/itest/vendetta")
     shell_checks()
     listed_binaries()
+    listed_units()
     integration_commands(parser.parse_args().binary)

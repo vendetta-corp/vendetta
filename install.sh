@@ -48,6 +48,46 @@ install_binaries() (
     done < <(grep -v '^[[:space:]]*#' -- "$list")
 )
 
+# Every `unit` line of LIST, a service from integrations/, placed but neither enabled
+# nor started (its own command turns it on): on Linux each `.service` into the systemd
+# user folder, with the installer's PATH for provider executables, on macOS each
+# `.plist` into LaunchAgents, rendered with BINARY and PATH and disabled until enabled.
+# An existing one (and its PATH) stays.
+install_units() (
+    set -euo pipefail
+    local list="$1" binary="$2" kind name rest system destination temporary placed=""
+    local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" agents="$HOME/Library/LaunchAgents"
+    system="$(uname -s)"
+    xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/[|\\&]/\\&/g' <<<"$1"; }
+    while read -r kind name rest; do
+        [[ "$kind" == unit ]] || continue
+        case "$system:$name" in
+            Darwin:*.plist) destination="$agents/$name" ;;
+            Darwin:*) continue ;;
+            *:*.service) destination="$units/$name" ;;
+            *) continue ;;
+        esac
+        [[ -e "$destination" ]] && continue
+        mkdir -p -- "$(dirname -- "$destination")"
+        temporary="$(mktemp -- "${destination}.tmp.XXXXXXXX")"
+        if [[ "$name" == *.plist ]]; then
+            sed -e "s|@VENDETTA@|$(xml "$binary")|g" -e "s|@PATH@|$(xml "$PATH")|g" \
+                "integrations/$name" >"$temporary"
+        else
+            awk -v line="Environment=\"PATH=${PATH//%/%%}\"" \
+                '/^# Provider executables/ { print line; skip = 1; next } skip && /^#/ { next } { skip = 0; print }' \
+                "integrations/$name" >"$temporary"
+        fi
+        chmod 644 -- "$temporary"
+        mv -f -- "$temporary" "$destination"
+        placed=1
+    done < <(grep -v '^[[:space:]]*#' -- "$list")
+    if [[ -n "$placed" && "$system" != Darwin ]] && command -v systemctl >/dev/null 2>&1 \
+        && systemctl --user show-environment >/dev/null 2>&1; then
+        systemctl --user daemon-reload
+    fi
+)
+
 # Keep the always-on schedule worker on the newly installed binary. An existing
 # unit (and its PATH) is preserved; a new one captures the installer's PATH.
 install_schedule_service() (
@@ -214,6 +254,7 @@ main() {
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
     install_binaries integrations/binaries.txt "$HOME/.local/bin"
+    install_units integrations/binaries.txt "$HOME/.local/bin/vendetta"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud

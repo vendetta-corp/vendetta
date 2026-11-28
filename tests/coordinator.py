@@ -266,6 +266,23 @@ def main():
             assert worker['os'] in ('linux', 'macos') and worker['tags'] == ['test'], worker
         print('PASS invite and join twice: list_workers shows A and B linked with version and build')
 
+        # `coordinator status` on each worker: its own link, and the Master's worker (A, enrolled first).
+        def status_of(name, *flags):
+            done = cli(workers[name]['env'], workers[name]['config'], 'coordinator', 'status', *flags)
+            assert done.returncode == 0, done
+            return done.stdout
+        told = waiting.wait(lambda: (lambda s: s if s.get('master') else None)(json.loads(status_of('b', '--json'))),
+                            'B was never told the Master\'s worker', 30)
+        assert told['state'] == 'linked' and told['url'] == url and told['worker_id'] == workers['b']['id'], told
+        assert told['master'] == {'id': workers['a']['id'], 'name': 'a'}, told
+        plain = status_of('a')
+        assert plain.startswith(f'linked to {url} for ') and f'worker id  {workers["a"]["id"]}' in plain \
+            and 'master     a (this worker)' in plain and 'leases     ' in plain, plain
+        off = status_of('n')
+        assert off.startswith('off: '), off
+        assert json.loads(status_of('n', '--json')) == {'state': 'off', 'leases': []}
+        print('PASS coordinator status shows each worker its link and the Master\'s worker, and off alone')
+
         # What each side keeps: keys and enrollment private, and only a digest of a token.
         keys = temp / 'a/state/vendetta/coordinator'
         assert all(private(keys / file) for file in ('identity.pk8', 'seal.key', 'enrollment.json'))

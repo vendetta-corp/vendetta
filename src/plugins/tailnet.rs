@@ -1,6 +1,7 @@
 //! The worker's half of the plugin that exposes (its manifest's `exposes`;
 //! Vendetta ships `tailscale`): the addresses it serves (this worker's app
-//! endpoint and each instance's, by port), the status it reports, and each
+//! endpoint, each instance's, and this computer's coordinator when its table
+//! names one, by port), the status it reports, and each
 //! address's switch to its own name once that name answers. The plugin alone
 //! runs `tailscale` or its like; without it, nothing here acts.
 //!
@@ -27,7 +28,7 @@ const ENDPOINT_DEADLINE: Duration = Duration::from_secs(2);
 /// One app endpoint the plugin serves: on its port, and at its own name.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Target {
-    /// `admin`, or `instance:NAME`.
+    /// `admin`, `instance:NAME`, `coordinator`, or `coordinator-app`.
     pub(super) id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) instance: Option<String>,
@@ -192,7 +193,63 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
             port: instance.port,
         });
     }
+    targets.extend(coordinator_targets());
     Ok(targets)
+}
+
+/// This computer's coordinator, at its `listen` port, and its app
+/// (`coordinator-app`, at its `[plugins.app] listen`, default 8743) when it
+/// runs one, while the plugin that exposes has a `coordinator` key (its
+/// Service name) and `coordinator.toml` exists.
+fn coordinator_targets() -> Vec<Target> {
+    let Ok(config) = crate::config::load_current() else {
+        return Vec::new();
+    };
+    let named = vendetta_plugins::enabled_plugins(&config.plugins).any(|(name, plugin)| {
+        plugin.manifest(name).exposes
+            && plugin
+                .settings::<toml::Table>()
+                .is_ok_and(|table| table.contains_key("coordinator"))
+    });
+    let path = crate::coordinator::config_path();
+    if !named || !path.exists() {
+        return Vec::new();
+    }
+    let coordinator = match crate::coordinator::Config::load(&path) {
+        Ok(coordinator) => coordinator,
+        Err(error) => {
+            eprintln!("Tailnet: the coordinator is not served: {error:#}");
+            return Vec::new();
+        }
+    };
+    let mut targets = vec![Target {
+        id: "coordinator".into(),
+        instance: None,
+        port: coordinator.coordinator.listen.port(),
+    }];
+    if let Some(port) = coordinator_app_port(&coordinator.plugins) {
+        targets.push(Target {
+            id: "coordinator-app".into(),
+            instance: None,
+            port,
+        });
+    }
+    targets
+}
+
+/// The port of the coordinator's app: its enabled `[plugins.app]`'s `listen`.
+fn coordinator_app_port(plugins: &toml::Table) -> Option<u16> {
+    let app = plugins.get("app")?.as_table()?;
+    if app.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
+        return None;
+    }
+    match app.get("listen").and_then(toml::Value::as_str) {
+        Some(listen) => listen
+            .parse::<std::net::SocketAddr>()
+            .ok()
+            .map(|at| at.port()),
+        None => Some(8743),
+    }
 }
 
 pub(crate) fn targets_value() -> Result<Value> {
@@ -517,6 +574,21 @@ mod tests {
     fn target(state: &str) -> Value {
         json!({"id": "instance:ana", "port": 8744, "port_state": "served",
             "service": "svc:vendetta-ana", "host": "vendetta-ana.t.ts.net", "state": state})
+    }
+
+    #[test]
+    fn the_coordinators_app_is_served_while_enabled() {
+        let plugins = |raw: &str| -> toml::Table { toml::from_str(raw).unwrap() };
+        assert_eq!(coordinator_app_port(&plugins("")), None);
+        assert_eq!(coordinator_app_port(&plugins("[app]\n")), Some(8743));
+        assert_eq!(
+            coordinator_app_port(&plugins("[app]\nlisten = \"127.0.0.1:9100\"\n")),
+            Some(9100)
+        );
+        assert_eq!(
+            coordinator_app_port(&plugins("[app]\nenabled = false\n")),
+            None
+        );
     }
 
     #[test]
