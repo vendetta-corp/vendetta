@@ -16,7 +16,7 @@ use std::{
     io::Write,
     process::{Command, Stdio},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
@@ -149,11 +149,88 @@ impl Notice {
 /// changes more often than every 20 minutes.
 pub(crate) type SharedSigner = Arc<std::sync::Mutex<Signer>>;
 
-pub(crate) fn signer() -> SharedSigner {
-    Arc::new(std::sync::Mutex::new(Signer {
-        key: None,
+/// How the provider key loads: each try's bound, and the waits after a
+/// failure, doubling up to `max`.
+pub(crate) struct KeyRetry {
+    pub bound: Duration,
+    pub first: Duration,
+    pub max: Duration,
+}
+
+/// A password manager under load can take half a minute to answer.
+const KEY_RETRY: KeyRetry = KeyRetry {
+    bound: Duration::from_secs(60),
+    first: Duration::from_secs(5),
+    max: Duration::from_secs(5 * 60),
+};
+
+/// The signer both push threads share, its key loading in the background
+/// from now until it loads or `stop`: a push never waits for it.
+pub(crate) fn signer(settings: &ApnsSettings, stop: Arc<AtomicBool>) -> Result<SharedSigner> {
+    validate(settings)?;
+    signer_with(settings.key.clone(), stop, KEY_RETRY)
+}
+
+fn signer_with(
+    source: TokenSource,
+    stop: Arc<AtomicBool>,
+    retry: KeyRetry,
+) -> Result<SharedSigner> {
+    let key = Arc::new(OnceLock::new());
+    let loaded = key.clone();
+    thread::Builder::new()
+        .name("apns-key".into())
+        .spawn(move || load_key(&source, &stop, &retry, &loaded))?;
+    Ok(Arc::new(std::sync::Mutex::new(Signer {
+        key,
         cached: None,
-    }))
+    })))
+}
+
+/// Loads the key once, each try within `retry.bound`, waiting longer after
+/// each failure; kept for the plugin's life once loaded.
+fn load_key(
+    source: &TokenSource,
+    stop: &AtomicBool,
+    retry: &KeyRetry,
+    key: &OnceLock<EcdsaKeyPair>,
+) {
+    let mut failures = 0u32;
+    while !stop.load(Ordering::Acquire) {
+        let loaded = source
+            .load_with_limits(stop, Instant::now() + retry.bound, 4096)
+            .and_then(|pem| parse_key(&pem));
+        match loaded {
+            Ok(pair) => {
+                let _ = key.set(pair);
+                if failures > 0 {
+                    eprintln!("App push: the APNs provider key loaded");
+                }
+                return;
+            }
+            Err(error) => {
+                failures += 1;
+                let wait = retry
+                    .first
+                    .saturating_mul(1 << (failures - 1).min(16))
+                    .min(retry.max);
+                if failures == 1 {
+                    eprintln!(
+                        "App push unavailable: the APNs provider key could not be loaded \
+                         ({error:#}); trying again in {} s, waiting longer after each failure",
+                        wait.as_secs()
+                    );
+                }
+                let until = Instant::now() + wait;
+                while !stop.load(Ordering::Acquire) && Instant::now() < until {
+                    thread::sleep(
+                        Duration::from_millis(100)
+                            .min(until.saturating_duration_since(Instant::now())),
+                    );
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn start(
@@ -171,7 +248,7 @@ pub(crate) fn start(
 }
 
 pub(crate) struct Signer {
-    key: Option<EcdsaKeyPair>,
+    key: Arc<OnceLock<EcdsaKeyPair>>,
     cached: Option<(Instant, String)>,
 }
 
@@ -202,8 +279,8 @@ fn worker(
         if targets.is_empty() {
             continue;
         }
-        let Ok(jwt) = signer.lock().unwrap().token(&settings, &stop) else {
-            eprintln!("App push unavailable: the APNs provider key could not be loaded");
+        // Until the key loads (its loader says why not), notices are not sent.
+        let Ok(jwt) = signer.lock().unwrap().token(&settings) else {
             continue;
         };
         let payload = payload(&settings, &notice);
@@ -253,25 +330,17 @@ impl Signer {
         self.cached = None;
     }
 
-    pub(crate) fn token(&mut self, settings: &ApnsSettings, stop: &AtomicBool) -> Result<String> {
+    /// The provider token, at once: Err while the key is still loading.
+    pub(crate) fn token(&mut self, settings: &ApnsSettings) -> Result<String> {
         if let Some((at, token)) = &self.cached
             && at.elapsed() < TOKEN_LIFETIME
         {
             return Ok(token.clone());
         }
-        if self.key.is_none() {
-            let pem = settings.key.load_with_limits(
-                stop,
-                Instant::now() + Duration::from_secs(8),
-                4096,
-            )?;
-            self.key = Some(parse_key(&pem)?);
-        }
-        let token = jwt(
-            self.key.as_ref().expect("loaded"),
-            &settings.team_id,
-            &settings.key_id,
-        )?;
+        let Some(key) = self.key.get() else {
+            bail!("The APNs provider key is not loaded yet");
+        };
+        let token = jwt(key, &settings.team_id, &settings.key_id)?;
         self.cached = Some((Instant::now(), token.clone()));
         Ok(token)
     }
@@ -522,6 +591,64 @@ mod tests {
         );
         let public = parse_key(&pem).unwrap().public_key().as_ref().to_vec();
         (pem, public)
+    }
+
+    #[test]
+    fn the_key_loads_in_the_background_retries_and_is_kept() {
+        let (pem, public) = key();
+        let directory = tempfile::tempdir().unwrap();
+        let key_file = directory.path().join("key.pem");
+        let runs = directory.path().join("runs");
+        std::fs::write(&key_file, &pem).unwrap();
+        // Fails on its first run, then answers slowly, as a password manager
+        // under load does.
+        let script = format!(
+            "echo run >> '{runs}'; [ \"$(wc -l < '{runs}')\" -gt 1 ] || exit 1; sleep 0.5; cat '{key}'",
+            runs = runs.display(),
+            key = key_file.display()
+        );
+        let source = TokenSource::Command {
+            command: vec!["/bin/sh".into(), "-c".into(), script],
+        };
+        let settings = ApnsSettings {
+            team_id: "TEAM123456".into(),
+            key_id: "KEY1234567".into(),
+            topics: vec!["dev.example.app".into()],
+            key: source.clone(),
+            preview: true,
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let retry = KeyRetry {
+            bound: Duration::from_secs(10),
+            first: Duration::from_millis(100),
+            max: Duration::from_secs(1),
+        };
+        let signer = signer_with(source, stop.clone(), retry).unwrap();
+        // A push asking meanwhile is told at once, never held up.
+        let asked = Instant::now();
+        assert!(signer.lock().unwrap().token(&settings).is_err());
+        assert!(asked.elapsed() < Duration::from_millis(100));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let token = loop {
+            if let Ok(token) = signer.lock().unwrap().token(&settings) {
+                break token;
+            }
+            assert!(Instant::now() < deadline, "the key never loaded");
+            thread::sleep(Duration::from_millis(20));
+        };
+        let (signed, signature) = token.rsplit_once('.').unwrap();
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &public)
+            .verify(
+                signed.as_bytes(),
+                &URL_SAFE_NO_PAD.decode(signature).unwrap(),
+            )
+            .unwrap();
+        // Kept: a new token later signs without loading again.
+        signer.lock().unwrap().forget();
+        assert!(signer.lock().unwrap().token(&settings).is_ok());
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
+        stop.store(true, Ordering::Release);
     }
 
     #[test]

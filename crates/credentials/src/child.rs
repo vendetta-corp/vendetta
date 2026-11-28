@@ -1,6 +1,7 @@
-//! A helper program run within bounds: killed and reaped when dropped, ended
-//! if its owner dies, and its output read without blocking, so a stalled or
-//! flooding program never outlives its deadline or its limit.
+//! A helper program run within bounds: killed with everything it started and
+//! reaped when dropped, ended if its owner dies, and its output read without
+//! blocking, so a stalled or flooding program never outlives its deadline or
+//! its limit, nor leaves a child of its own running.
 use anyhow::{Result, anyhow, bail, ensure};
 use std::{
     io::{ErrorKind, Read},
@@ -11,21 +12,33 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A child that is killed and reaped when dropped.
+/// A child that is killed and reaped when dropped. Unless it already ended
+/// successfully, its process group goes with it: a helper's own children,
+/// such as a password manager it called, end with it instead of living on
+/// orphaned.
 pub struct OwnedChild(pub Child);
 
 impl Drop for OwnedChild {
     fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(status)) if status.success()) {
+            // SAFETY: a negative pid names the group the child leads
+            // (`exit_with_parent`); a child that leads none matches no group.
+            unsafe {
+                libc::kill(-(self.0.id() as i32), libc::SIGKILL);
+            }
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }
 
-/// End the program if this process dies, where the system supports it.
+/// End the program if this process dies, where the system supports it, and
+/// start it in a process group of its own, which [`OwnedChild`] ends with it.
 pub fn exit_with_parent(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::process::CommandExt;
         let parent = std::process::id() as i32;
         unsafe {
             command.pre_exec(move || {
