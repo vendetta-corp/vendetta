@@ -444,11 +444,18 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             if let Some((origin, pane)) =
                                 initial_project.as_mut().and_then(Option::take)
                             {
-                                let project = app
-                                    .panes
-                                    .iter()
-                                    .find(|pane| pane.session_name == origin)
-                                    .map_or(origin.as_str(), Pane::project)
+                                // Its record's, by the pane opened from, else its session's first.
+                                let project = pane
+                                    .as_ref()
+                                    .and_then(|(session, id)| {
+                                        app.panes
+                                            .iter()
+                                            .find(|p| p.session == *session && p.id == *id)
+                                    })
+                                    .or_else(|| {
+                                        app.panes.iter().find(|pane| pane.session_name == origin)
+                                    })
+                                    .map_or(origin.as_str(), |pane| app.pane_project(pane))
                                     .to_owned();
                                 app.origin_project = Some(project.clone());
                                 app.rebuild();
@@ -839,13 +846,16 @@ impl WorkerRead {
         machines.extend(crate::machines_ui::assign(&mut recorded));
         let mut teams = Teams::listed(&listed, &recorded);
         teams.machines = machines;
+        teams.read_projects(&listed, &recorded);
         match files.clone().map(crate::project_file_ui::parse) {
             Some(Ok(listed)) => teams.files = listed,
             Some(Err(error)) => teams.files_error = Some(error),
             None => {}
         }
         if let Some(listing) = &projects {
-            teams.projects = serde_json::from_value(listing["projects"].clone()).unwrap_or_default();
+            teams.set_projects(
+                serde_json::from_value(listing["projects"].clone()).unwrap_or_default(),
+            );
         }
         let history = machine_entries_exited(&recorded, &listed)
             .filter_map(|(value, exited)| {

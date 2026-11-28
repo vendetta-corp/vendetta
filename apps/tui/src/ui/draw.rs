@@ -503,7 +503,7 @@ impl App {
         let total_sessions = self
             .panes
             .iter()
-            .map(|p| p.project())
+            .map(|p| self.pane_project(p))
             .collect::<HashSet<_>>()
             .len();
         let waiting = agents

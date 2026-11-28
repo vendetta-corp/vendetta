@@ -78,7 +78,10 @@ impl App {
                 .panes
                 .iter()
                 .find(|pane| entry.matches_pane(pane))
-                .map_or_else(|| entry.project.clone(), |pane| pane.project().to_owned());
+                .map_or_else(
+                    || self.entry_project(entry).to_owned(),
+                    |pane| self.pane_project(pane).to_owned(),
+                );
             let project = if project.is_empty() {
                 place.trim().to_owned()
             } else {
@@ -113,7 +116,7 @@ impl App {
             project_seen(&row.label, 0);
         }
         for pane in &self.panes {
-            project_seen(pane.project(), 0);
+            project_seen(self.pane_project(pane), 0);
         }
         entries.extend(projects.into_iter().map(|(name, activity)| Entry {
             title: name.clone(),
@@ -233,7 +236,7 @@ impl App {
             .filter_map(|agent| self.teams.key(agent).map(str::to_owned))
             .collect();
         if agents.is_empty() {
-            vec![project_visit(pane.project())]
+            vec![project_visit(self.pane_project(pane))]
         } else {
             agents
         }
