@@ -61,6 +61,10 @@ pub struct CreateAgent {
     /// A folder inside the checkout, relative, for a launch by `project_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subdir: Option<String>,
+    /// The box of `[machines.boxes]` the project's own container place is
+    /// made on, when this launch makes it; this computer when absent.
+    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
+    pub on_box: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_profile: Option<Profile>,
     #[serde(default)]

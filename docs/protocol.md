@@ -500,7 +500,7 @@ repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is 
 
 | Method | Notes |
 |---|---|
-| `list_projects {}` | `{projects: [{id, name, color, default_place, created_ms, checkouts: [{place, path, seen_ms, state}], file?, chats?, agents, places: [{place, os, tags, checkout?, clonable, reason?}]}]}`. `name` is unique among them; `default_place` is where a launch with no place runs, `host` unless set. A checkout's `state` is `present`, or `gone` (its folder is, kept while history points at it). `file`, the [project file](#project-files) as read from the default branch: `{branch, commit, blob, state}`. `agents` counts its live agents. `places` is every place it could start on: its `checkout` there, else whether a launch would clone one (`clonable`), else `reason`, a refusal below. Any client. |
+| `list_projects {}` | `{projects: [{id, name, color, default_place, created_ms, checkouts: [{place, path, seen_ms, state}], file?, chats?, agents, places: [{place, os, tags, checkout?, clonable, boxes?, reason?}]}]}`. `name` is unique among them; `default_place` is where a launch with no place runs, `host` unless set. A checkout's `state` is `present`, or `gone` (its folder is, kept while history points at it). `file`, the [project file](#project-files) as read from the default branch: `{branch, commit, blob, state}`. `agents` counts its live agents. `places` is every place it could start on: its `checkout` there, else whether a launch would clone one (`clonable`), else `reason`, a refusal below. On the project's own container place not made yet, `boxes` names the boxes of `[machines.boxes]` a launch may make it on. Any client. |
 | `project_set {id, name?, color?, default_place?}` | Sets each field given. Owner only. |
 
 Agent and history entries carry `project_id` and `checkout: {place, path}`, the checkout
@@ -508,7 +508,7 @@ or worktree their cwd is in, by which surfaces group a project's agents (absent 
 `project` is still the name of their terminal session or folder, and `list_projects` the
 record's.
 
-`create_agent` also takes `project_id`, `place`, and `subdir`. With `project_id`, `cwd` may
+`create_agent` also takes `project_id`, `place`, `subdir`, and `box`. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when
 absent), in `subdir` within it (of several checkouts there, one that has `subdir`). A
 machine holds its own project's clone only: a project's container place is a machine
@@ -516,7 +516,9 @@ named after it. With no checkout there, the worker starts a clone as a [job](#jo
 and answers `{job, place, clone: {url, into?}}` with nothing launched: on `host`, `git
 clone` of its origin into `[machines] checkouts`/NAME with your own git; on its container
 place, a new container project from its origin (as `container_project_create --clone`),
-its git inside through the git proxy or providers. Once the job is `done`, the same
+on `box` when given (one of `[machines.boxes]`, else `place_unknown`), else this computer,
+its git inside through the git proxy or providers; `clone` then has `box` too. A `box`
+for any other place is refused (`place_unknown`) unless it is that machine's box. Once the job is `done`, the same
 launch starts in the new checkout. It refuses before anything starts with
 `project_unknown` (no such id), `place_unknown`, `project_no_checkout` (a `local:` project
 elsewhere, another project's machine, or a folder already where the clone would go), or
@@ -609,11 +611,11 @@ Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 only while it is still current.
 
 `create_schedule` and `update_schedule` take `cwd` and `tmux_session`, or instead
-`project_id` with `place?` and `subdir?`: each run is then placed as `create_agent`
+`project_id` with `place?`, `subdir?`, and `box?`: each run is then placed as `create_agent`
 places a launch by record, in the checkout there, under the project's name, cloning one
 first as a job (waiting up to 240 s; a clone still going fails the run, and a later
 run starts there) and failing with the launch's refusal before anything starts. The
-record keeps `project_id`, `place`, and `subdir` and leaves `cwd` and `tmux_session` empty.
+record keeps `project_id`, `place`, `subdir`, and `box` and leaves `cwd` and `tmux_session` empty.
 They also take one of `cron`, `at`, or
 `on_demand: true` (no time of its own: it runs only through `run_schedule` or
 `trigger_schedule`), and one of `new: true` (a new agent each run), `reuse: true`

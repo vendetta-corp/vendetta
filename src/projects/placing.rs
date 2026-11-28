@@ -50,6 +50,25 @@ fn machines() -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// The boxes of `[machines.boxes]`, and the box each container project is on.
+fn boxes() -> (
+    Vec<String>,
+    std::collections::BTreeMap<String, Option<String>>,
+) {
+    crate::people::machines::settings(
+        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+    )
+    .map(|settings| {
+        let on = settings
+            .projects
+            .iter()
+            .map(|(name, project)| (name.clone(), project.on_box.clone()))
+            .collect();
+        (crate::people::machines::box_names(&settings), on)
+    })
+    .unwrap_or_default()
+}
+
 /// The place a project's own container would be: its name, folded as a
 /// container project's is.
 fn own_container(record: &ProjectRecord) -> Option<String> {
@@ -224,8 +243,10 @@ pub(crate) fn places(record: &ProjectRecord) -> Vec<PlaceChoice> {
             }
             match decide(record, &place, &machines) {
                 Ok(Decision::Run { path, .. }) => choice.checkout = Some(path),
-                Ok(Decision::CloneHost { .. } | Decision::CreateContainer { .. }) => {
+                Ok(Decision::CloneHost { .. }) => choice.clonable = true,
+                Ok(Decision::CreateContainer { .. }) => {
                     choice.clonable = true;
+                    choice.boxes = boxes().0;
                 }
                 Err(error) => choice.reason = Some(format!("{error:#}")),
             }
@@ -294,14 +315,18 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
     let id = args["project_id"].as_str().unwrap_or_default().to_owned();
     let place = args["place"].as_str().map(str::to_owned);
     let sub = subdir(args["subdir"].as_str())?.map(str::to_owned);
+    let on_box = args["box"].as_str().map(str::to_owned);
     let check = args["check_only"] == true;
     if let Some(map) = args.as_object_mut() {
-        for field in ["project_id", "place", "subdir"] {
+        for field in ["project_id", "place", "subdir", "box"] {
             map.remove(field);
         }
     }
     if id.is_empty() {
-        ensure!(sub.is_none(), "subdir is for a launch by project_id");
+        ensure!(
+            sub.is_none() && on_box.is_none(),
+            "subdir and box are for a launch by project_id"
+        );
         match place.as_deref() {
             None | Some(HOST) => {
                 return Ok(Placed::Launch {
@@ -325,14 +350,38 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
             "{}: Chats runs on this worker",
             refusals::PLACE_UNKNOWN
         );
-        ensure!(sub.is_none(), "A chat has no checkout for subdir");
+        ensure!(
+            sub.is_none() && on_box.is_none(),
+            "A chat has no checkout for subdir or box"
+        );
         return Ok(Placed::Launch {
             args,
             extra: json!({"place": HOST}),
         });
     }
     let place = place.unwrap_or_else(|| record.default_place.clone());
-    let decision = match decide(&record, &place, &machines()) {
+    let decision = decide(&record, &place, &machines()).and_then(|decision| {
+        let Some(on_box) = &on_box else {
+            return Ok(decision);
+        };
+        let (named, on) = boxes();
+        ensure!(
+            named.contains(on_box),
+            "{}: no box {on_box} in [machines.boxes]",
+            refusals::PLACE_UNKNOWN
+        );
+        match &decision {
+            Decision::CreateContainer { .. } => {}
+            Decision::Run { place, .. }
+                if on.get(place).is_some_and(|on| on.as_ref() == Some(on_box)) => {}
+            _ => bail!(
+                "{}: {place} is not the project's own container on {on_box}",
+                refusals::PLACE_UNKNOWN
+            ),
+        }
+        Ok(decision)
+    });
+    let decision = match decision {
         Ok(decision) => decision,
         Err(error) if check => {
             return Ok(Placed::Answer(
@@ -389,15 +438,19 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
             ))
         }
         Decision::CreateContainer { url, name } => {
+            let clone = match &on_box {
+                Some(on_box) => json!({"url": url, "box": on_box}),
+                None => json!({"url": url}),
+            };
             if check {
                 return Ok(Placed::Answer(
-                    json!({"checked": true, "place": place, "clone": {"url": url}}),
+                    json!({"checked": true, "place": place, "clone": clone}),
                 ));
             }
             reachable(&url)?;
-            let job = crate::people::admin::clone_container(&url, &name, CONTAINER)?;
+            let job = crate::people::admin::clone_container(&url, &name, on_box, CONTAINER)?;
             Ok(Placed::Answer(
-                json!({"job": job, "place": place, "clone": {"url": url}}),
+                json!({"job": job, "place": place, "clone": clone}),
             ))
         }
     }

@@ -2,7 +2,7 @@
 title: "Scheduling"
 description: "Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when you run it or a webhook does, without crontab or systemd timers."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/scheduling.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-28
 lead: false
 ---
 
@@ -76,7 +76,8 @@ vendetta schedule disable --id review   # also: enable, remove
   the Agents tab of `--tmux-session`.
 - `--project ID` instead of `--cwd` and `--tmux-session` runs in that project's checkout
   on `--place` (`host` or a machine; its default place when you give none), in
-  `--subdir`, under the project's name. Each run finds the checkout as it starts. With
+  `--subdir`, under the project's name; `--box` names the box its own container place is
+  made on when a run makes it. Each run finds the checkout as it starts. With
   none there yet, the run clones one first, as a job, and waits up to four minutes; a
   clone still going leaves the run to the next one. A project it cannot place fails
   the run before anything starts, with the same reasons a launch gives.

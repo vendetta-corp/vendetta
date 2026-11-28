@@ -63,6 +63,10 @@ pub struct Placement {
     pub place: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subdir: Option<String>,
+    /// The box the project's own container place is made on, when a run
+    /// makes it.
+    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
+    pub on_box: Option<String>,
 }
 
 /// The service method a plugin's schedule asks before each submission.

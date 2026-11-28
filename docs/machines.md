@@ -255,6 +255,10 @@ runtime = "podman"            # or "docker", on the box
 vendetta machine project add --existing ~/projects/groceries --box lab
 ```
 
+A launch or schedule by project can make it there too: with `box`, a project with no
+container yet gets one on that box, cloned from its origin, as it starts
+(`vendetta schedule add --project ID --place NAME --box lab`).
+
 Everything else works as for a local machine: agents, the chooser (Enter opens an
 `ssh -t` pane on the machine's tmux), `start`, `stop`, `recreate`, `fetch`, `update`,
 `shell`, `login`, and `remove`. What differs:

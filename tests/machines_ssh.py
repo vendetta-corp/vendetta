@@ -9,7 +9,9 @@ worker (on `--runtime`, docker by default) makes the machine there with the
 `ssh` provisioner: the image copied over, the clone made inside, nothing of
 this computer's mounted. It checks the link, the files copied in and copied
 again when they change, branches moved in and out, the machine's shell over
-`ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched.
+`ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched. A
+launch by record with `box` makes the project's own container place on the box,
+cloned from its origin, and starts there.
 
 Usage: tests/machines_ssh.py [--runtime docker|podman] [--keep]
 """
@@ -129,8 +131,13 @@ def main():
     env = dict(os.environ)
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
+    # The owner's own git reaches the stand-in git host's repositories by their https URLs,
+    # as a clone for a new container place does before the git proxy takes over inside.
+    (scratch / 'global.gitconfig').write_text(
+        f'[url "file://{scratch}/forge/"]\n\tinsteadOf = https://{git_proxy.HOST}/\n'
+        '[protocol "file"]\n\tallow = always\n')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_RUNTIME_DIR=str(runtime_dir))
+               XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     tmux_socket = runtime_dir / 'tmux.sock'
     relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
@@ -149,6 +156,7 @@ registry = ""
 prefix = "{prefix}"
 memory = "1g"
 instructions = "{instructions}"
+checkouts = "{scratch / 'checkouts'}"
 
 [machines.boxes.lab]
 ssh = "box"
@@ -269,8 +277,49 @@ listen = "{relay_socket}"
                        env=quiet).stdout.strip() == 'from the box'
             assert GIT_TOKEN not in run([*git_inside, 'env'], env=boxed).stdout + pushed.stderr
             run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
-            forge.shutdown()
             print('PASS git in the box\'s machine pushes through the git proxy over the link; its token never there')
+
+            # Its record outlives its machine: a launch by it makes the project's own container again, on
+            # the box it names, cloned from its origin, and starts there.
+            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
+
+            def record_of(id):
+                return next((p for p in control.call('list_projects')['projects'] if p['id'] == id), None)
+            gitdemo = wait(lambda: (lambda r: r if r and not any(c['place'] == 'gitdemo' for c in r['checkouts'])
+                                    else None)(record_of(git_id)),
+                           lambda: f'the removed machine\'s record, its checkout gone: {record_of(git_id)}',
+                           timeout=30)
+            choice = next(p for p in gitdemo['places'] if p['place'] == 'gitdemo')
+            assert choice['clonable'] and choice.get('boxes') == ['lab'], gitdemo['places']
+            launch = {'provider': 'claude', 'project_id': git_id, 'place': 'gitdemo'}
+            refused = control.call('create_agent', {**launch, 'box': 'nowhere'}, error=True)
+            assert refused.startswith('place_unknown'), refused
+            checked = control.call('create_agent', {**launch, 'box': 'lab', 'check_only': True})
+            assert checked['clone'] == {'url': f'https://{git_proxy.HOST}/owner/gitdemo', 'box': 'lab'}, checked
+            try:
+                job = control.call('create_agent', {**launch, 'box': 'lab'}, timeout=60)['job']['id']
+
+                def finished():
+                    found = next((j for j in control.call('jobs')['jobs'] if j['id'] == job), None)
+                    return found if found and found['state'] != 'running' else None
+                done = wait(finished, 'the container project job', timeout=900)
+                assert done['state'] == 'done', done
+                projects = json.loads((scratch / 'state/vendetta/machines/projects.json').read_text())
+                assert projects['gitdemo'].get('box') == 'lab', projects
+                assert run([runtime, 'container', 'inspect', git_container], check=False).returncode != 0, \
+                    'the new container place was made on this computer'
+                made = run([*git_inside, 'git', '-C', str(git_clone), 'config', 'remote.origin.url'],
+                           env=boxed).stdout.strip()
+                assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
+                wait(lambda: (lambda r: r and any(c['place'] == 'gitdemo' for c in r['checkouts']))(record_of(git_id)),
+                     lambda: f'the new machine to report its checkout: {record_of(git_id)}', timeout=120)
+                receipt = control.call('create_agent', {'provider': 'claude', 'project_id': git_id}, timeout=240)
+                assert receipt['machine']['name'] == 'gitdemo', receipt
+            finally:
+                run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300, check=False)
+            forge.shutdown()
+            print('PASS a launch by record on its own container place, with box, makes the container on that box '
+                  'from its origin as a job and starts there; a box not configured is refused')
 
             write_config('Second instructions.')
             wait(lambda: 'Second instructions.' in run([*inside, 'cat', '/etc/claude-code/CLAUDE.md'],

@@ -547,13 +547,14 @@ impl Manager {
             Some(_) => (PathBuf::new(), String::new()),
             None => (cwd, tmux_session),
         };
-        let (project_id, place, subdir) = match placement {
+        let (project_id, place, subdir, on_box) = match placement {
             Some(placement) => (
                 Some(placement.project_id),
                 placement.place,
                 placement.subdir,
+                placement.on_box,
             ),
-            None => (None, None, None),
+            None => (None, None, None, None),
         };
         let command = if self.id.is_some() {
             Command::Update(rpc::ScheduleConfig {
@@ -574,6 +575,7 @@ impl Manager {
                 project_id: project_id.clone(),
                 place: place.clone(),
                 subdir: subdir.clone(),
+                on_box: on_box.clone(),
             })
         } else {
             Command::Add(rpc::ScheduleConfig {
@@ -594,6 +596,7 @@ impl Manager {
                 project_id,
                 place,
                 subdir,
+                on_box,
             })
         };
         self.saving = true;
@@ -1085,6 +1088,9 @@ impl Manager {
                         .clone()
                         .unwrap_or_else(|| "its default".into()),
                 ));
+                if let Some(on_box) = &placement.on_box {
+                    lines.push(fact("Box", on_box.clone()));
+                }
                 if let Some(subdir) = &placement.subdir {
                     lines.push(fact("Folder", subdir.clone()));
                 }
