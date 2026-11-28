@@ -663,6 +663,18 @@ impl Link {
         self.conn()?.op(op)
     }
 
+    /// The harness a launch naming none takes here: the image's first made
+    /// for machines.
+    pub fn machine_provider(&self) -> Option<String> {
+        self.providers().into_iter().find(|id| {
+            crate::agents::harness::registry::get(id.as_str()).is_some_and(|harness| {
+                harness
+                    .declaration
+                    .has(vendetta_protocol::Capability::Machines)
+            })
+        })
+    }
+
     pub fn providers(&self) -> Vec<String> {
         self.conn()
             .ok()

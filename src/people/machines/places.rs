@@ -49,8 +49,15 @@ pub struct Own {
 
 impl Own {
     pub fn of(machine: &super::Machine) -> Self {
-        let repo_id = crate::projects::identity::root(&machine.repo)
-            .map(|root| crate::projects::identity::id(&root, HOST));
+        // Its repository's here; with that folder no repository any more,
+        // the id it had as one, never one named after the machine.
+        let repo_id = Some(match crate::projects::identity::root(&machine.repo) {
+            Some(root) => crate::projects::identity::id(&root, HOST),
+            None => {
+                let repo = machine.repo.canonicalize().unwrap_or(machine.repo.clone());
+                crate::projects::identity::local(&repo.join(".git"), HOST)
+            }
+        });
         Self {
             name: machine.name.clone(),
             clone: machine.clone.clone(),
