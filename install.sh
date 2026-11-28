@@ -50,8 +50,9 @@ install_binaries() (
 
 # Every `unit` line of LIST, a service from integrations/, placed but neither enabled
 # nor started (its own command turns it on): on Linux each `.service` into the systemd
-# user folder, on macOS each `.plist` into LaunchAgents, rendered with BINARY and PATH
-# and disabled until enabled.
+# user folder, with the installer's PATH for provider executables, on macOS each
+# `.plist` into LaunchAgents, rendered with BINARY and PATH and disabled until enabled.
+# An existing one (and its PATH) stays.
 install_units() (
     set -euo pipefail
     local list="$1" binary="$2" kind name rest system destination temporary placed=""
@@ -66,13 +67,16 @@ install_units() (
             *:*.service) destination="$units/$name" ;;
             *) continue ;;
         esac
+        [[ -e "$destination" ]] && continue
         mkdir -p -- "$(dirname -- "$destination")"
         temporary="$(mktemp -- "${destination}.tmp.XXXXXXXX")"
         if [[ "$name" == *.plist ]]; then
             sed -e "s|@VENDETTA@|$(xml "$binary")|g" -e "s|@PATH@|$(xml "$PATH")|g" \
                 "integrations/$name" >"$temporary"
         else
-            cat -- "integrations/$name" >"$temporary"
+            awk -v line="Environment=\"PATH=${PATH//%/%%}\"" \
+                '/^# Provider executables/ { print line; skip = 1; next } skip && /^#/ { next } { skip = 0; print }' \
+                "integrations/$name" >"$temporary"
         fi
         chmod 644 -- "$temporary"
         mv -f -- "$temporary" "$destination"
