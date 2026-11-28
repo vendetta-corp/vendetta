@@ -19,7 +19,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Files
 
-- `src/coordinator/plugins.rs`: the coordinator's `[plugins.app|ntfy|tailscale]`, their
+- `src/coordinator/plugins.rs`: the coordinator's `[plugins.app|ntfy]`, their
   state under `plugins/vendetta`, started once a first worker links; `pair`; the relay
   of the app's and ntfy's control connections; and the copies of the app's devices.
 - `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` hands a coordinator

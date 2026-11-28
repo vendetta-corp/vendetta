@@ -171,7 +171,7 @@ The plugin serves your app endpoint (the port of whichever plugin serves
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator` set and a
 `coordinator.toml` on this computer, it serves the [coordinator](coordinator.md#set-up-a-coordinator)'s
-`listen` port the same way. Every 30 seconds it checks
+`listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). Every 30 seconds it checks
 that each name answers with an HTTPS request from this machine. A Service name belongs to
 the whole tailnet, so the default names carry this machine's tailnet name (HOST in
 `HOST.tailnet.ts.net`): `vendetta-arch` and `vendetta-arch-ana` on `arch`.

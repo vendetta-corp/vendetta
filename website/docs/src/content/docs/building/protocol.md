@@ -1719,7 +1719,7 @@ config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and `coordinator.toml`'s `listen` port while that file exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only). |
+| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator"\|"coordinator-app", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`). |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
 | `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. A report over the limits below is refused. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
