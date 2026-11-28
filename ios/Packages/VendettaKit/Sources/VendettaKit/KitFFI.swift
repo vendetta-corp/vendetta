@@ -1009,6 +1009,236 @@ public func FfiConverterTypeChatEngine_lower(_ value: ChatEngine) -> UnsafeMutab
 
 
 
+
+
+public protocol KitEndpointsProtocol: AnyObject, Sendable {
+    
+    func answered(nowMs: Int64) 
+    
+    func coordinatorAnswered() 
+    
+    /**
+     * The worker serving directly, for "direct to NAME".
+     */
+    func direct()  -> KitWorker?
+    
+    func failed(nowMs: Int64) 
+    
+    func load(json: String)  -> Bool
+    
+    /**
+     * While direct, the coordinator's URL once it is due to be tried again.
+     */
+    func retryDue(nowMs: Int64)  -> String?
+    
+    func save()  -> String
+    
+    /**
+     * Where to connect now.
+     */
+    func target(nowMs: Int64)  -> KitTarget
+    
+    /**
+     * The workers a `welcome` or `snapshot` named.
+     */
+    func workers(workers: [KitWorker]) 
+    
+}
+open class KitEndpoints: KitEndpointsProtocol, @unchecked Sendable {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_vendetta_kit_fn_clone_kitendpoints(self.pointer, $0) }
+    }
+public convenience init(coordinator: String, fallbackMs: Int64, retryMs: Int64) {
+    let pointer =
+        try! rustCall() {
+    uniffi_vendetta_kit_fn_constructor_kitendpoints_new(
+        FfiConverterString.lower(coordinator),
+        FfiConverterInt64.lower(fallbackMs),
+        FfiConverterInt64.lower(retryMs),$0
+    )
+}
+    self.init(unsafeFromRawPointer: pointer)
+}
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_vendetta_kit_fn_free_kitendpoints(pointer, $0) }
+    }
+
+    
+
+    
+open func answered(nowMs: Int64)  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_answered(self.uniffiClonePointer(),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+}
+}
+    
+open func coordinatorAnswered()  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_coordinator_answered(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+    /**
+     * The worker serving directly, for "direct to NAME".
+     */
+open func direct() -> KitWorker?  {
+    return try!  FfiConverterOptionTypeKitWorker.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_direct(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+open func failed(nowMs: Int64)  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_failed(self.uniffiClonePointer(),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+}
+}
+    
+open func load(json: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_load(self.uniffiClonePointer(),
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+    
+    /**
+     * While direct, the coordinator's URL once it is due to be tried again.
+     */
+open func retryDue(nowMs: Int64) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_retry_due(self.uniffiClonePointer(),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+    
+open func save() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_save(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
+     * Where to connect now.
+     */
+open func target(nowMs: Int64) -> KitTarget  {
+    return try!  FfiConverterTypeKitTarget_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_target(self.uniffiClonePointer(),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * The workers a `welcome` or `snapshot` named.
+     */
+open func workers(workers: [KitWorker])  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_workers(self.uniffiClonePointer(),
+        FfiConverterSequenceTypeKitWorker.lower(workers),$0
+    )
+}
+}
+    
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitEndpoints: FfiConverter {
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = KitEndpoints
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> KitEndpoints {
+        return KitEndpoints(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: KitEndpoints) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitEndpoints {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: KitEndpoints, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitEndpoints_lift(_ pointer: UnsafeMutableRawPointer) throws -> KitEndpoints {
+    return try FfiConverterTypeKitEndpoints.lift(pointer)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitEndpoints_lower(_ value: KitEndpoints) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeKitEndpoints.lower(value)
+}
+
+
+
+
 public struct ApprovalCard {
     /**
      * For the tool's icon.
@@ -5794,6 +6024,96 @@ public func FfiConverterTypeKitStartView_lower(_ value: KitStartView) -> RustBuf
 }
 
 
+public struct KitTarget {
+    public var url: String
+    /**
+     * The worker connected directly; nil for the paired server.
+     */
+    public var worker: KitWorker?
+    /**
+     * Another endpoint than the last connection's: take a fresh snapshot.
+     */
+    public var fresh: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(url: String, 
+        /**
+         * The worker connected directly; nil for the paired server.
+         */worker: KitWorker?, 
+        /**
+         * Another endpoint than the last connection's: take a fresh snapshot.
+         */fresh: Bool) {
+        self.url = url
+        self.worker = worker
+        self.fresh = fresh
+    }
+}
+
+#if compiler(>=6)
+extension KitTarget: Sendable {}
+#endif
+
+
+extension KitTarget: Equatable, Hashable {
+    public static func ==(lhs: KitTarget, rhs: KitTarget) -> Bool {
+        if lhs.url != rhs.url {
+            return false
+        }
+        if lhs.worker != rhs.worker {
+            return false
+        }
+        if lhs.fresh != rhs.fresh {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(url)
+        hasher.combine(worker)
+        hasher.combine(fresh)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitTarget: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitTarget {
+        return
+            try KitTarget(
+                url: FfiConverterString.read(from: &buf), 
+                worker: FfiConverterOptionTypeKitWorker.read(from: &buf), 
+                fresh: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitTarget, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterOptionTypeKitWorker.write(value.worker, into: &buf)
+        FfiConverterBool.write(value.fresh, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitTarget_lift(_ buf: RustBuffer) throws -> KitTarget {
+    return try FfiConverterTypeKitTarget.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitTarget_lower(_ value: KitTarget) -> RustBuffer {
+    return FfiConverterTypeKitTarget.lower(value)
+}
+
+
 /**
  * What ordering reads of a task.
  */
@@ -6803,6 +7123,84 @@ public func FfiConverterTypeKitTreeTopic_lower(_ value: KitTreeTopic) -> RustBuf
 }
 
 
+public struct KitWorker {
+    public var id: String
+    public var name: String
+    public var url: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, url: String) {
+        self.id = id
+        self.name = name
+        self.url = url
+    }
+}
+
+#if compiler(>=6)
+extension KitWorker: Sendable {}
+#endif
+
+
+extension KitWorker: Equatable, Hashable {
+    public static func ==(lhs: KitWorker, rhs: KitWorker) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.url != rhs.url {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+        hasher.combine(url)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitWorker: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitWorker {
+        return
+            try KitWorker(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                url: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitWorker, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.url, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitWorker_lift(_ buf: RustBuffer) throws -> KitWorker {
+    return try FfiConverterTypeKitWorker.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitWorker_lower(_ value: KitWorker) -> RustBuffer {
+    return FfiConverterTypeKitWorker.lower(value)
+}
+
+
 /**
  * One tool-call line's tool and what it was given.
  */
@@ -7627,6 +8025,30 @@ fileprivate struct FfiConverterOptionTypeKitTimer: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitTimer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitWorker: FfiConverterRustBuffer {
+    typealias SwiftType = KitWorker?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitWorker.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitWorker.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -8645,6 +9067,31 @@ fileprivate struct FfiConverterSequenceTypeKitTreeTopic: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKitTreeTopic.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitWorker: FfiConverterRustBuffer {
+    typealias SwiftType = [KitWorker]
+
+    public static func write(_ value: [KitWorker], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitWorker.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitWorker] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitWorker]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitWorker.read(from: &buf))
         }
         return seq
     }
@@ -10869,7 +11316,37 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_upsert() != 55923) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_answered() != 59) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_coordinator_answered() != 47900) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_direct() != 47155) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_failed() != 53181) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_load() != 63196) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_retry_due() != 54812) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_save() != 6358) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_target() != 59976) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_workers() != 29920) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_constructor_chatengine_new() != 48079) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_constructor_kitendpoints_new() != 35884) {
         return InitializationResult.apiChecksumMismatch
     }
 
