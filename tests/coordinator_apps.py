@@ -302,9 +302,11 @@ def main():
             shown = snapshot_now()
             if not shown:
                 return None
-            # Every chat of a live agent bound, as the router names it.
+            # Every chat of a live agent bound, as the router names it, and its worker
+            # named, which for the relaying worker's own waits on the app's first poll.
             live = [t for t in shown.get('topics', []) if t.get('title') in titles]
-            return shown if len(live) >= len(titles) and all(t.get('fleet_key') for t in live) else None
+            return shown if len(live) >= len(titles) and all(
+                t.get('fleet_key') and t.get('worker') for t in live) else None
         one_each(waiting.wait(lambda: bound_snapshot(('a-project', 'b-project')), 'The coordinator\'s app never bound its chats', 60),
                  {'a-project': 'a', 'b-project': 'b'})
         print('PASS one chat per conversation, each naming its worker')
@@ -451,7 +453,7 @@ def main():
                          and f['message'].get('text') == f'Answered: Hello {name}',
                          lambda: f'No first reply in {name}\'s new chat: {log(name)} {log("coordinator")}', timeout=90)
             shown = waiting.wait(lambda: (lambda shown: shown if any(
-                t['id'] == chat and t.get('fleet_key') for t in shown['topics']) else None)(snapshot_now() or {'topics': []}),
+                t['id'] == chat and t.get('fleet_key') and t.get('worker') for t in shown['topics']) else None)(snapshot_now() or {'topics': []}),
                 lambda: f'{name}\'s new chat never bound: {log("coordinator")}', 60)
             replies = [m for m in shown['messages'] if m.get('topic') == chat and m.get('from') != 'owner']
             assert [m['text'] for m in replies] == [f'Answered: Hello {name}'], replies
