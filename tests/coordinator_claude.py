@@ -140,7 +140,8 @@ prefix = "vendetta-test-claude-sync-{name}-"
                      4 * TTL_MS / 1000 + 30)
         waiting.wait(lambda: a['control'].call('claude_login')['source'].get('synced') == 'holder',
                      lambda: f'A\'s proxy is not the holder: {a["control"].call("claude_login")["source"]}', 30)
-        assert b['control'].call('claude_login')['source']['synced'] == 'follower'
+        waiting.wait(lambda: b['control'].call('claude_login')['source'].get('synced') == 'follower',
+                     lambda: f'B\'s proxy is not a follower: {b["control"].call("claude_login")["source"]}', 30)
         proxy.credentials(a_login, TOKENS[0], int(time.time() * 1000) + 60_000)
         code, _ = count_tokens(a['socket'])
         assert code == 200 and bearer() == f'Bearer {TOKENS[1]}', proxy.seen[-1:]
