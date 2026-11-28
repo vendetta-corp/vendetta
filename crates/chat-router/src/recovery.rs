@@ -48,16 +48,6 @@ pub(super) fn revision(raw: &[u8]) -> String {
     format!("{:x}", Sha256::digest(raw))
 }
 
-/// A checkpoint's revision: its state with its cursors applied, whichever write
-/// of the state file holds it.
-pub(super) fn state_revision(state: &State) -> Result<String> {
-    let mut value = serde_json::to_value(state)?;
-    if let Some(fields) = value.as_object_mut() {
-        fields.remove("generation");
-    }
-    Ok(revision(&serde_json::to_vec(&value)?))
-}
-
 fn create_shape(topic: &Topic) -> bool {
     topic.destination.is_none()
         && !topic.closed
@@ -346,9 +336,15 @@ pub fn retire(
         })
         .context("Recovery operation is missing")?;
     retire_fence(&mut state, index, Disposition::WithoutReplay)?;
+    // The save writes the state file whole, as its next generation.
+    state.generation += 1;
     state.validate_scope("telegram", &state.account, &state.owner, false, false, None)?;
     // Complete fallible presentation before the only persistent mutation.
-    let result = inspection(checkpoint, state_revision(&state)?, &state)?;
+    let result = inspection(
+        checkpoint,
+        self::revision(&serde_json::to_vec(&state)?),
+        &state,
+    )?;
     store.save(&mut state)?;
     Ok(result)
 }

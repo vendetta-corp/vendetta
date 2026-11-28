@@ -77,7 +77,10 @@ def preserved(old, new):
 def assert_preserved(before, after, retired):
     """Compare original metadata, not newly emitted serde default fields."""
     for key, value in before.items():
-        if key != 'topics':
+        # Each write of the state file is its next generation.
+        if key == 'generation':
+            assert after[key] > value, (key, after[key], value)
+        elif key != 'topics':
             assert after[key] == value, (key, after[key], value)
     assert len(after['topics']) == len(before['topics'])
     for old, new in zip(before['topics'], after['topics']):

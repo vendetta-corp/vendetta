@@ -869,9 +869,12 @@ impl StateFile {
         })?;
         store.stamp = Some(Stamp::from(&meta));
         store.written = cursors::Written::loaded(&raw, &state);
-        store.apply_cursors(&mut state)?;
+        let cursors = store.apply_cursors(&mut state)?;
         if let Some(revision) = revision {
-            *revision = recovery::state_revision(&state)?;
+            *revision = match cursors {
+                Some(cursors) => recovery::revision(&[raw.as_slice(), &cursors].concat()),
+                None => recovery::revision(&raw),
+            };
         }
         Ok((store, Some(state)))
     }
