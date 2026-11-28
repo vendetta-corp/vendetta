@@ -225,6 +225,10 @@ pub struct Harness {
     pub refuse_history_plan: bool,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
+    /// Linked to a coordinator, as `coordinator_status` answers.
+    pub linked: bool,
+    /// `list_workers`' answer, where the coordinator answers it; refused if none.
+    pub workers: Option<Value>,
     pub documents: HashMap<String, Vec<u8>>,
     pub document_downloads: usize,
     pub after_document: Option<Vec<Value>>,
@@ -1272,6 +1276,13 @@ pub fn open_with(
                 "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
             })),
             "list_history" => Ok(json!({"entries":harness.history})),
+            "list_workers" => harness
+                .workers
+                .clone()
+                .context("Unknown method list_workers: this is a worker"),
+            "coordinator_status" => Ok(json!({
+                "state": if harness.linked { "linked" } else { "unreachable" }
+            })),
             "process_gone" => {
                 Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))
             }

@@ -410,6 +410,57 @@ fn a_prompt_to_an_orphan_chat_says_plainly_it_cannot_continue() {
 }
 
 #[test]
+fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it() {
+    let (_directory, harness, mut router) = fixture("idle");
+    orphan(&harness, &mut router);
+    router.state.topics[0].conversation_key =
+        vendetta_protocol::worker_key("00112233aabbccdd", "vendetta:conversation:v1/3:omp/3:abc")
+            .unwrap();
+    router.save().unwrap();
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    let texts = sent_texts(&harness);
+    assert_eq!(
+        texts,
+        [
+            "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back"
+        ]
+    );
+    // Linked, unable to tell whether that worker is: it may be down, never "delete it".
+    harness.lock().linked = true;
+    update(&mut router, &harness, 2, "again", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .last()
+            .unwrap()
+            .contains("it may be down")
+    );
+    // Where the coordinator answers: that worker, by name, is not linked.
+    harness.lock().workers = Some(json!({"workers": [
+        {"id": "00112233aabbccdd", "name": "b", "state": "unreachable"}]}));
+    update(&mut router, &harness, 3, "once more", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .last()
+            .unwrap()
+            .contains("runs on worker b, which can't be reached now")
+    );
+    // That worker linked, its listings lack it: gone.
+    harness.lock().workers = Some(json!({"workers": [
+        {"id": "00112233aabbccdd", "name": "b", "state": "linked"}]}));
+    update(&mut router, &harness, 4, "and again", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .last()
+            .unwrap()
+            .contains("its saved conversation is gone")
+    );
+}
+
+#[test]
 fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_history() {
     let (_directory, harness, mut router) = fixture("running");
     router.tick().unwrap();

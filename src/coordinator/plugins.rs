@@ -123,15 +123,21 @@ pub fn revoke(id: &str) -> Result<()> {
                 .and_then(|device| device["token_sha256"].as_str().map(str::to_owned))
         })
         .with_context(|| format!("No device {id} is paired with the coordinator's app"))?;
-    app(&["revoke", id])?;
-    let mut list = revoked();
+    // Revoked first: a worker telling its devices meanwhile never hands it back.
+    let before = revoked();
+    let mut list = before.clone();
     if !list.contains(&token) {
         list.push(token);
     }
     // The oldest go first, once there are more than a fleet's devices can be.
     let excess = list.len().saturating_sub(MAX_REVOKED);
     list.drain(..excess);
-    super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)
+    super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)?;
+    if let Err(error) = app(&["revoke", id]) {
+        super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&before)?)?;
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Revoked token digests kept at most.
@@ -346,7 +352,7 @@ pub fn adopt(
     let added = merge_into(
         &directory,
         &devices,
-        &revoked(),
+        revoked,
         Merge {
             add: true,
             ties: true,
