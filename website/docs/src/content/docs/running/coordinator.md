@@ -131,7 +131,8 @@ It prints a code that works once, for 10 minutes; five wrong tries end it. On th
 vendetta coordinator join https://coordinator.example.ts.net CODE
 ```
 
-`join` takes `--name` (the host name by default) and `--tag` (the `[worker] tags` by
+`join` takes `--name` (the host name by default; not `host`, which is each worker's own
+place, and no `/`) and `--tag` (the `[worker] tags` by
 default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
 its id and token in `enrollment.json` there, and adds this to its config:
 

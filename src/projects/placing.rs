@@ -79,7 +79,13 @@ fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
     record
         .checkouts
         .iter()
-        .filter(|checkout| checkout.place == place && checkout.state == CheckoutState::Present)
+        // This worker's own: another's checkout names its worker, though a
+        // worker may be named like a place here.
+        .filter(|checkout| {
+            checkout.worker.is_empty()
+                && checkout.place == place
+                && checkout.state == CheckoutState::Present
+        })
         .max_by_key(|checkout| checkout.seen_ms)
         .map(|checkout| checkout.path.as_str())
 }
@@ -91,7 +97,7 @@ pub(crate) fn clone_url(record: &ProjectRecord) -> Option<String> {
     let written = record
         .checkouts
         .iter()
-        .filter(|checkout| checkout.place == HOST && checkout.state == CheckoutState::Present)
+        .filter(|checkout| checkout.own_host() && checkout.state == CheckoutState::Present)
         .find_map(|checkout| {
             let root = identity::root(Path::new(&checkout.path))?;
             let url = identity::remote_url(&root.common)?;
@@ -398,7 +404,7 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
                     let mut here: Vec<_> = record
                         .checkouts
                         .iter()
-                        .filter(|c| c.place == HOST && c.state == CheckoutState::Present)
+                        .filter(|c| c.own_host() && c.state == CheckoutState::Present)
                         .collect();
                     here.sort_by_key(|c| std::cmp::Reverse(c.seen_ms));
                     here.into_iter()
@@ -533,6 +539,14 @@ mod tests {
                 path: "/s/lab/lab".into()
             }
         );
+    }
+
+    #[test]
+    fn another_workers_checkout_is_never_one_here_though_it_is_named_host() {
+        let mut api = record("git:h.dev/o/api", &[("host", "/h/api")]);
+        api.checkouts[0].worker = "aaaa".into();
+        assert_eq!(present(&api, HOST), None);
+        assert_eq!(clone_url(&api).as_deref(), Some("https://h.dev/o/api"));
     }
 
     #[test]
