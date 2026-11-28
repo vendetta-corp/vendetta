@@ -377,7 +377,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.machine-mark.is-down {
+.worker-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-body);
+  white-space: nowrap;
+}
+.worker-mark svg {
+  flex: none;
+}
+.worker-mark__name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.machine-mark.is-down,
+.worker-mark.is-down {
   opacity: 0.6;
 }
 .machine-mark__state::before {

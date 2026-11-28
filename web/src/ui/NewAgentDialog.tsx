@@ -12,7 +12,7 @@ import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { ContainerDialog } from "./Sharing";
 import { highlight } from "./TopicRow";
 import { PlaceLine, PlacePicker } from "./Places";
-import { offersPlaces, placeOf, placeStarts } from "../kit/places";
+import { offersPlaces, shownPlace, startsThere } from "../kit/places";
 
 type AgentKind = "agent" | "manager";
 
@@ -125,8 +125,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   // Another project starts on its own default.
   useEffect(() => setPlacePick(undefined), [place]);
   // Where it starts: Chats, a shared project, and one with no record list no places.
-  const startsOn = chosenProject && !chosenProject.chats && !chosenProject.group && chosenProject.places?.length ? placeOf(chosenProject, placePick) : undefined;
-  const placeRefuses = !!startsOn && !placeStarts(startsOn);
+  const startsOn = shownPlace(chosenProject, placePick);
+  const placeRefuses = !!startsOn && !startsThere(startsOn, !!chosenProject?.chats);
   const simpleChosen = simple ? chosenProject : undefined;
   const lone = !others && !searching && found.length === 1 && found[0].name === project;
   const projectLabel = managing

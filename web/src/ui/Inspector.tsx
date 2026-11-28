@@ -3,7 +3,7 @@
 import { AudioLines, Eye, ListOrdered, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
-import { machineDown, stateLabel } from "../kit/models";
+import { machineDown, stateLabel, unreachableWorker } from "../kit/models";
 import { StartStatus } from "./Start";
 import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
@@ -93,6 +93,8 @@ export function Inspector({ topic }: { topic?: string }) {
   const inspection = useApp((s) => s.inspection);
   const queue = useApp((s) => (topic ? s.state.queues[topic] : undefined));
   const stopping = useApp((s) => !!topic && s.stopping.has(topic));
+  // Another worker's while the app is direct: its last state is no longer known.
+  const away = useApp((s) => !!unreachableWorker(info, s.direct));
   const [queueOpen, setQueueOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const gallery = useMemo(() => chatMedia(list ?? [], topic), [list, topic]);
@@ -140,7 +142,9 @@ export function Inspector({ topic }: { topic?: string }) {
       <RuledTable className="inspector__facts">
         <RuledRow label="State">
           <span className="state-text">
-            {info.start ? (
+            {away ? (
+              "Unreachable"
+            ) : info.start ? (
               <StartStatus start={info.start} />
             ) : (
               <>
@@ -162,9 +166,11 @@ export function Inspector({ topic }: { topic?: string }) {
         )}
       </RuledTable>
       <div className="inspector__actions">
-        <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.showInspectorView("terminal", topic)} pressed={view === "terminal"}>
-          Terminal
-        </Button>
+        {!away && (
+          <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.showInspectorView("terminal", topic)} pressed={view === "terminal"}>
+            Terminal
+          </Button>
+        )}
         {!info.master && (
           <Button size="sm" icon={<Users size={15} />} onClick={() => store.showInspectorView(view === "team" ? undefined : "team", topic)} pressed={view === "team"}>
             Team
@@ -175,7 +181,7 @@ export function Inspector({ topic }: { topic?: string }) {
             Voice
           </Button>
         )}
-        {info.state !== "exited" && !info.start && (
+        {info.state !== "exited" && !info.start && !away && (
           <Button
             size="sm"
             icon={<StopCircle size={15} />}

@@ -30,7 +30,7 @@ test("nothing typed lists the chat visited before first and the one shown now se
 });
 
 test("a project is listed, opens its page, and unfolds in the chat list", async ({ page }) => {
-  await open(page, "#/topic/t1", { collapsedProjects: JSON.stringify(["acme-art.shop"]) });
+  await open(page, "#/topic/t1", { collapsedProjects: JSON.stringify(["g-shop"]) });
   await expect(row(page, "Checkout copy")).toHaveCount(0);
   await page.keyboard.press("Control+k");
   await page.keyboard.type("acme-art");
@@ -49,7 +49,7 @@ test("a project is listed, opens its page, and unfolds in the chat list", async 
 });
 
 test("a chat opened inside a folded project and team is shown selected in the list, and back lands on the one before", async ({ page }) => {
-  await open(page, "#/topic/t4", { collapsedProjects: JSON.stringify(["vendetta"]), foldedTeams: JSON.stringify(["t2"]), projectLimit: "1" });
+  await open(page, "#/topic/t4", { collapsedProjects: JSON.stringify(["g-mux"]), foldedTeams: JSON.stringify(["t2"]), projectLimit: "1" });
   await expect(row(page, "Web client parity")).toHaveCount(0);
   await page.keyboard.press("Control+k");
   await page.keyboard.type("web client");

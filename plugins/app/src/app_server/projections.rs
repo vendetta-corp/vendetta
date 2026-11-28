@@ -388,6 +388,26 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
     wire::ProjectChoices { projects }
 }
 
+/// On the coordinator's own app, every place by its worker: the relayed
+/// worker's `host` is its name and its machines `WORKER/MACHINE`, as another
+/// worker's are already named. A create names a place so, and every worker
+/// takes its own name for its own places, so names hold when the relay moves.
+pub(super) fn name_places(projects: &mut wire::ProjectChoices, own: &str, workers: &[String]) {
+    let name = |place: &mut String| {
+        if place == "host" {
+            *place = own.to_owned();
+        } else if !place.contains('/') && !workers.iter().any(|worker| worker == place) {
+            *place = format!("{own}/{place}");
+        }
+    };
+    for project in &mut projects.projects {
+        name(&mut project.default_place);
+        for place in &mut project.places {
+            name(&mut place.place);
+        }
+    }
+}
+
 fn project_place(place: vendetta_protocol::rpc::projects::PlaceChoice) -> wire::ProjectPlace {
     let (refused, reason) = match place.reason.as_deref() {
         Some(reason) => {

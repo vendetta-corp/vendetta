@@ -2,12 +2,12 @@
 import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
-import { type AgentState, type Topic, machineDown, needsAttention, simpleMachine, simpleState, stateLabel, toolText } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, onWorkers, simpleMachine, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
 import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, StaleFor, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
@@ -145,6 +145,9 @@ export const TopicRow = memo(function TopicRow({
   const simpleMode = useApp((s) => s.simple);
   const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), machine: simpleMachine(given.machine) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
+  const fleet = useApp((s) => onWorkers(s.state.topics));
+  // Another worker's while the app is direct: its last state is no longer known.
+  const away = useApp((s) => !!unreachableWorker(topic, s.direct));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   // Each row its own key: a chat listed twice, beneath a manager and at the top of its own
   // project or beneath two managers, has a letter on each row.
@@ -162,9 +165,9 @@ export const TopicRow = memo(function TopicRow({
   const simple = useApp((s) => s.simple);
   const preview = useApp((s) => chat.rowPreview(s.state, topic.id, topic.state));
   // A manager whose team works says so over its last words: it has not finished.
-  const subtitle = needsAttention(topic.state) || draft ? undefined : topic.state === "team_working" ? stateLabel.team_working : (preview ?? stateLabel[topic.state]);
+  const subtitle = (!away && needsAttention(topic.state)) || draft ? undefined : away ? preview : topic.state === "team_working" ? stateLabel.team_working : (preview ?? stateLabel[topic.state]);
   // The second line is the state itself, not the agent's words: it takes the state's tone.
-  const stateWords = (topic.state === "running" || topic.state === "idle" || topic.state === "team_working") && subtitle === stateLabel[topic.state];
+  const stateWords = !away && (topic.state === "running" || topic.state === "idle" || topic.state === "team_working") && subtitle === stateLabel[topic.state];
   const asking = useAsking(topic);
   const body = (
     <>
@@ -174,9 +177,9 @@ export const TopicRow = memo(function TopicRow({
         </span>
       )}
       {isManager(topic) && !topic.avatar && !simple ? (
-        <ManagerMark topic={topic.id} state={topic.state} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+        <ManagerMark topic={topic.id} state={topic.state} dim={away || machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
       ) : (
-        <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+        <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={away || machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
       )}
       <span className="row__body">
         <span className="row__top">
@@ -184,6 +187,7 @@ export const TopicRow = memo(function TopicRow({
           <span className="row__title">{highlight(title, query)}</span>
           {/* On its project's own page, its container shows only while down, unnamed. */}
           {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
+          {(fleet || away) && topic.worker && <WorkerMark names={[topic.worker.name]} unreachable={away} className="row__machine" />}
           <SharedMark shared={topic.shared} className="row__shared" />
           <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}
@@ -210,7 +214,7 @@ export const TopicRow = memo(function TopicRow({
           {topic.start ? (
             // A new agent's start, as its chat says it; the first message waits under it.
             <StartStatus start={topic.start} className="row__status" />
-          ) : needsAttention(topic.state) ? (
+          ) : !away && needsAttention(topic.state) ? (
             // The mark's corner carries the glyph; the words take the colour.
             <TintedStatus state={topic.state} glyph={false} className="row__status">
               {stateLabel[topic.state]}

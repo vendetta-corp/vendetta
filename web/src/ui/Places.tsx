@@ -4,7 +4,7 @@ import { Check, ChevronDown, Monitor, Server } from "lucide-react";
 import { useState } from "react";
 import { PROJECT_COLOR_NAMES, projectColor } from "../kit/colors";
 import { store } from "../model/store";
-import { HOST, placeDetail, placeStarts, placeStatus, placeTitle } from "../kit/places";
+import { HOST, placeDetail, placeTitle, placesOf, startsThere, statusThere } from "../kit/places";
 import type { ProjectSession } from "../kit/support";
 import type * as Wire from "../kit/wire";
 import { Button, Dialog, cx, useDark, useProjectColor } from "./common";
@@ -16,8 +16,9 @@ const PlaceIcon = ({ place, size }: { place: string; size: number }) => (place =
  * project's places, and beside it what starting there does, or why it cannot.
  */
 export function PlaceLine({ project, place, onOpen }: { project: ProjectSession; place: Wire.ProjectPlace; onOpen: () => void }) {
-  const refused = !placeStarts(place);
-  const note = refused ? `Can't start here: ${placeStatus(place)}` : !place.checkout ? `Clones ${project.name} there first` : placeStatus(place);
+  const chats = !!project.chats;
+  const refused = !startsThere(place, chats);
+  const note = refused ? `Can't start here: ${statusThere(place, chats)}` : !place.checkout && !chats ? `Clones ${project.name} there first` : statusThere(place, chats);
   return (
     <div className="place-line">
       <button type="button" className="q-chip place-line__chip" onClick={onOpen} aria-haspopup="dialog" aria-label={`Place: ${placeTitle(place.place)}`}>
@@ -33,8 +34,8 @@ export function PlaceLine({ project, place, onOpen }: { project: ProjectSession;
 }
 
 /** A place as the pickers list it: its name, Default, its system and tags, and its checkout, a clone, or why it refuses, when it cannot be picked. */
-export function PlaceRow({ place, isDefault, chosen, onPick }: { place: Wire.ProjectPlace; isDefault: boolean; chosen: boolean; onPick: () => void }) {
-  const starts = placeStarts(place);
+export function PlaceRow({ place, isDefault, chosen, onPick, chats = false }: { place: Wire.ProjectPlace; isDefault: boolean; chosen: boolean; onPick: () => void; chats?: boolean }) {
+  const starts = startsThere(place, chats);
   const detail = placeDetail(place);
   return (
     <button type="button" role="option" aria-selected={chosen} className={cx("place-row", chosen && "is-chosen")} disabled={!starts && !chosen} onClick={onPick}>
@@ -47,7 +48,7 @@ export function PlaceRow({ place, isDefault, chosen, onPick }: { place: Wire.Pro
           {isDefault && <span className="place-row__default">Default</span>}
         </span>
         {detail && <span className="place-row__detail">{detail}</span>}
-        <span className={cx("place-row__status", !starts && "is-refused")}>{placeStatus(place)}</span>
+        <span className={cx("place-row__status", !starts && "is-refused")}>{statusThere(place, chats)}</span>
       </span>
       {chosen && <Check size={18} className="place-row__check" aria-hidden />}
     </button>
@@ -59,10 +60,11 @@ export function PlacePicker({ project, chosen, onPick, onClose }: { project: Pro
   return (
     <Dialog title={`Start ${project.name} on`} onClose={onClose} closeLabel="Cancel" className="place-picker">
       <div className="place-list" role="listbox" aria-label="Places">
-        {(project.places ?? []).map((place) => (
+        {placesOf(project).map((place) => (
           <PlaceRow
             key={place.place}
             place={place}
+            chats={!!project.chats}
             isDefault={place.place === project.defaultPlace}
             chosen={place.place === chosen}
             onPick={() => {
@@ -130,12 +132,12 @@ export function ProjectSettings({ project, onClose }: { project: ProjectSession;
           ))}
         </div>
       </fieldset>
-      {(project.places?.length ?? 0) > 0 && (
+      {placesOf(project).length > 0 && (
         <fieldset className="field">
           <legend className="field__label">Default place</legend>
           <div className="place-list" role="listbox" aria-label="Default place">
-            {project.places!.map((option) => (
-              <PlaceRow key={option.place} place={option} isDefault={option.place === project.defaultPlace} chosen={option.place === place} onPick={() => setPlace(option.place)} />
+            {placesOf(project).map((option) => (
+              <PlaceRow key={option.place} place={option} chats={chats} isDefault={option.place === project.defaultPlace} chosen={option.place === place} onPick={() => setPlace(option.place)} />
             ))}
           </div>
           <p className="muted small place-list__foot">New agents start here unless you pick another place.</p>

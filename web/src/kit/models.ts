@@ -2,7 +2,7 @@
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind } from "./rust";
+import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind, workerUnreachable } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom } from "./sharing";
 
@@ -146,6 +146,8 @@ export interface Topic {
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */
   machine?: AgentMachine;
+  /** Another worker of the coordinator runs it; absent for the server's own. */
+  worker?: Wire.TopicWorker;
   /** The checkout or worktree its agent works in, by which a project's chats are grouped; absent in Chats and for another person's. */
   checkout?: Wire.TopicCheckout;
   /** The project file that declares the agent: it always runs, a stop pauses it. */
@@ -661,4 +663,25 @@ export function turnStart(messages: readonly Message[], seen: number): number {
 /** A running turn's elapsed time: "12s", "1m 20s", "1h 3m". */
 export function elapsedText(ms: number): string {
   return kitElapsedText(Math.max(0, ms) / 1000);
+}
+
+/** Whether the chats run on more than one worker, the server's own counting as one: only then is each named by its worker. */
+export function onWorkers(topics: Record<string, Topic>): boolean {
+  const workers = new Set<string>();
+  for (const topic of Object.values(topics)) {
+    workers.add(topic.worker?.id ?? "");
+    if (workers.size > 1) return true;
+  }
+  return false;
+}
+
+/** The names of the other workers these chats run on, in order, for a project's row. */
+export function workerNames(topics: readonly Topic[]): string[] {
+  return [...new Set(topics.flatMap((topic) => (topic.worker ? [topic.worker.name] : [])))].sort();
+}
+
+/** The worker a chat's agent runs on while it is out of reach: the app is direct to another worker, which the coordinator would relay to. */
+export function unreachableWorker(topic: { worker?: Wire.TopicWorker } | undefined, direct: { id: string } | null): Wire.TopicWorker | undefined {
+  const worker = topic?.worker;
+  return worker && workerUnreachable(worker.id, direct?.id) ? worker : undefined;
 }
