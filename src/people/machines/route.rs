@@ -804,7 +804,7 @@ fn agent_entry(
     entry["sessions"] = json!([]);
     entry["project"] = json!(name);
     entry["machine"] = machine;
-    super::places::place_entry(&name, &mut entry);
+    super::places::place_entry(link.own(), &mut entry);
     chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }
@@ -982,7 +982,7 @@ fn history_entry(
     entry["tmux_session"] = json!("");
     entry["project"] = json!(name);
     entry["machine"] = machine;
-    super::places::place_entry(&name, &mut entry);
+    super::places::place_entry(link.own(), &mut entry);
     chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }
