@@ -6,8 +6,6 @@
 //! another place, or an id the machine could not have made, is dropped.
 
 use serde_json::Value;
-#[cfg(test)]
-use vendetta_protocol::rpc::projects::Checkout;
 use vendetta_protocol::rpc::projects::{CHATS_ID, HOST, ProjectRecord};
 
 /// The most records one machine reports.
