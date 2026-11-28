@@ -269,11 +269,12 @@ pub fn resolve(
         }
     };
     match projects::read(&state)?.get(&name) {
-        // The same request again finishes one that never got its machine;
-        // once it has one, the name is taken.
+        // The same request again finishes one that never got its machine, or
+        // whose machine has no clone yet; once it has both, the name is taken.
         Some(entry) if entry.repo == repo && entry.origin == origin => {
             let context = Machines::load(config)?;
-            let made = context.owned(&context.machine(&name)?)?.is_some();
+            let machine = context.machine(&name)?;
+            let made = context.owned(&machine)?.is_some() && cli::finished(&context, &machine);
             ensure!(!made, taken());
         }
         Some(_) => bail!(taken()),

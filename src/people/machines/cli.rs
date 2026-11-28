@@ -992,6 +992,19 @@ fn create_volume(context: &Machines, machine: &Machine, volume: &str) -> Result<
 
 /// What a box's machine needs once it runs: its clone, made inside the
 /// first time, and the folders a local one mounts, copied in.
+/// Whether the machine's clone was made: a create cut off after the
+/// container leaves none, and the same `project add` again finishes it.
+pub fn finished(context: &Machines, machine: &Machine) -> bool {
+    if !machine.remote() {
+        return machine.clone.join(".git").exists();
+    }
+    let git = format!("{}/.git", machine.clone.display());
+    context
+        .on(machine)
+        .and_then(|runtime| runtime.exec(&machine.container, None, &["test", "-e", &git]))
+        .is_ok_and(|output| output.success())
+}
+
 fn finish_box(context: &Machines, machine: &Machine) -> Result<()> {
     let runtime = context.on(machine)?;
     super::boxes::make_clone(&runtime, machine, origin_url(machine).as_deref())?;
