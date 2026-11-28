@@ -350,19 +350,37 @@ fn a_records_chats_are_titled_by_its_name() {
     assert_eq!(state.group_label(&group).as_deref(), Some("delete-project"));
 }
 
-/// A group named again as its own project drops a name given before: Chats
-/// once named after a chat's tmux session reads Chats again.
+/// Chats is keyed by its name and keeps no other: a chat's tmux session never
+/// names it, and a name kept from before reads Chats. A record's group named
+/// its own key again drops the name it had.
 #[test]
-fn a_group_named_its_own_name_again_drops_the_one_given_before() {
+fn chats_keeps_no_other_name_and_a_group_named_its_own_again_drops_one() {
     let (_directory, hub, mut app) = hub();
-    let group = app.create_group(vendetta_protocol::CHATS, "misc").unwrap();
-    assert_eq!(hub.lock().group_label(&group).as_deref(), Some("misc"));
-    app.arrange_group(&group, vendetta_protocol::CHATS, true, true)
-        .unwrap();
-    let state = hub.lock();
+    let chats = app.create_group(vendetta_protocol::CHATS, "misc").unwrap();
     assert_eq!(
-        state.group_label(&group).as_deref(),
+        hub.lock().group_label(&chats).as_deref(),
         Some(vendetta_protocol::CHATS)
     );
-    assert!(!state.persisted.group_names.contains_key(&group));
+    // One kept from before reads Chats, and the router's arranging drops it.
+    hub.lock()
+        .persisted
+        .group_names
+        .insert(chats.clone(), "misc".into());
+    assert_eq!(
+        hub.lock().group_label(&chats).as_deref(),
+        Some(vendetta_protocol::CHATS)
+    );
+    assert_eq!(
+        hub.lock().wire_group(&chats, vendetta_protocol::CHATS).name,
+        vendetta_protocol::CHATS
+    );
+    app.arrange_group(&chats, vendetta_protocol::CHATS, true, true)
+        .unwrap();
+    assert!(!hub.lock().persisted.group_names.contains_key(&chats));
+    // A record's group, named after it, then its own key again.
+    let record = app.create_group("local:host:abcd", "repo").unwrap();
+    assert_eq!(hub.lock().group_label(&record).as_deref(), Some("repo"));
+    app.arrange_group(&record, "local:host:abcd", true, false)
+        .unwrap();
+    assert!(!hub.lock().persisted.group_names.contains_key(&record));
 }
