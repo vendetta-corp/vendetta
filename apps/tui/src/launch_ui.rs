@@ -259,6 +259,8 @@ pub struct Dialog {
     provisional: bool,
     /// The place picked; `None` is the project's `default_place`.
     place: Option<String>,
+    /// The owner typed in the Folder: it stays theirs on any place.
+    folder_edited: bool,
 }
 
 /// What a place offers a launch, in words: its os and tags, then its
@@ -336,6 +338,7 @@ impl Dialog {
             shared: None,
             projects: Vec::new(),
             place: None,
+            folder_edited: false,
             provisional: true,
         }
     }
@@ -420,14 +423,17 @@ impl Dialog {
         let next = cycled(index, places.len(), backwards);
         let default = record.record.default_place.clone();
         self.place = places.get(next).filter(|place| **place != default).cloned();
-        // Here, with a folder outside it (a machine's pane's, say): the
-        // checkout here.
-        if !self.in_checkout_here()
-            && let Some((_, choice)) = self.place().filter(|(_, c)| c.place == HOST)
-            && let Some(checkout) = choice.checkout.clone()
-        {
-            self.cwd = checkout;
+    }
+
+    /// Here, with a folder the owner did not type outside its checkout here
+    /// (a machine's pane's, say): that checkout.
+    fn here_instead(&self) -> Option<String> {
+        if self.folder_edited || self.in_checkout_here() {
+            return None;
         }
+        self.place()
+            .filter(|(_, choice)| choice.place == HOST)
+            .and_then(|(_, choice)| choice.checkout.clone())
     }
 
     /// Whether the folder is in the project's checkout here.
@@ -638,7 +644,7 @@ impl Dialog {
             }
             // Here too in its checkout: a folder launch by a name its machine
             // shares would start in that machine.
-            if choice.place != HOST || self.in_checkout_here() {
+            if choice.place != HOST || self.in_checkout_here() || self.here_instead().is_some() {
                 let mut value = serde_json::json!({"provider": self.provider,
                     "project_id": record.record.id, "place": choice.place});
                 if let Some(subdir) = self.subdir() {
@@ -786,7 +792,10 @@ impl Dialog {
         self.provisional = false;
         match self.input() {
             Input::Project if !self.terminal => self.project.push_str(&dialog::pasted_line(text)),
-            Input::Folder => self.cwd.push_str(&dialog::pasted_line(text)),
+            Input::Folder => {
+                self.folder_edited = true;
+                self.cwd.push_str(&dialog::pasted_line(text));
+            }
             Input::Model => self.model.push_str(dialog::pasted_line(text).trim()),
             Input::TeamModel => self.team_model.push_str(dialog::pasted_line(text).trim()),
             // A request may span lines; other control characters never reach it.
@@ -880,6 +889,7 @@ impl Dialog {
             Some(Action::PreviousProject) => self.field = (self.field + count - 1) % count,
             Some(Action::Backspace) if editing => match input {
                 Input::Folder => {
+                    self.folder_edited = true;
                     self.cwd.pop();
                 }
                 Input::Model => {
@@ -897,7 +907,10 @@ impl Dialog {
                 _ => {}
             },
             Some(Action::ClearInput) if editing => match input {
-                Input::Folder => self.cwd.clear(),
+                Input::Folder => {
+                    self.folder_edited = true;
+                    self.cwd.clear();
+                }
                 Input::Model => self.model.clear(),
                 Input::TeamModel => self.team_model.clear(),
                 Input::Request => self.task.clear(),
@@ -968,6 +981,7 @@ impl Dialog {
                 words
             }
         });
+        let here = self.here_instead();
         let elsewhere = self.elsewhere().map(|(_, choice)| {
             if choice.reason.is_some() {
                 return format!("none on {}", choice.place);
@@ -1034,7 +1048,10 @@ impl Dialog {
                 Input::Folder if self.chat() && focused != Some(index) => {
                     dialog::Field::fixed("Folder", "a new folder in Chats")
                 }
-                Input::Folder => dialog::Field::text("Folder", &self.cwd).path(),
+                Input::Folder => match &here {
+                    Some(here) => dialog::Field::text("Folder", here).path(),
+                    None => dialog::Field::text("Folder", &self.cwd).path(),
+                },
                 Input::Profile => dialog::Field::choice("Profile", profile),
                 Input::Model if self.model.is_empty() && focused != Some(index) => {
                     dialog::Field::choice("Model", "Default")

@@ -47,8 +47,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
   or refusal. A place launches by `project_id`, `place`, and the folder's `subdir` within its
   checkout here; `host` with a folder outside every checkout here launches by folder as
   before. A folder launch by a container project's name would start in its machine.
-  Picking `host` with a folder outside its checkout here (as a machine's pane's is) fills
-  in that checkout. A
+  On `host`, a folder the owner did not type that is outside its checkout here (a machine's
+  pane's) gives way to that checkout. A
   refused place never reaches the confirmation.
 - **Y** (`EditProject`, `apps/tui/src/project_ui.rs`) on a record's header edits its name,
   colour, and default place through `project_set`, sending only what changed (owner,
