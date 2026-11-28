@@ -3,21 +3,41 @@
 use super::*;
 
 impl App {
-    pub(super) fn create_group(&mut self, project: &str) -> Result<String> {
+    pub(super) fn create_group(&mut self, project: &str, name: &str) -> Result<String> {
         let mut state = self.hub.lock();
         // A project has one group: the app may have made it already, as for a
         // project shared with this person before any of its agents ran.
         if let Some(id) = state.group_of(project) {
+            state.name_group(&id, name)?;
+            drop(state);
+            self.hub.changed.notify_all();
             return Ok(id);
         }
         let id = format!("g{}", state.next_id());
         state.persisted.groups.insert(id.clone(), project.into());
+        state.set_group_name(&id, project, name);
         state.save()?;
         let group = state.wire_group(&id, project);
         state.emit(json!({"type": "group", "group": group}));
         drop(state);
         self.hub.changed.notify_all();
         Ok(id)
+    }
+
+    /// A group renamed for its project's record.
+    pub(super) fn arrange_group(&mut self, group: &str, name: &str, rename: bool) -> Result<()> {
+        if !rename {
+            return Ok(());
+        }
+        let mut state = self.hub.lock();
+        ensure!(
+            state.persisted.groups.contains_key(group),
+            "Unknown app project group"
+        );
+        state.name_group(group, name)?;
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
     }
 
     pub(super) fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
@@ -148,6 +168,7 @@ impl App {
                     ephemeral: chat.ephemeral,
                     deletes_ms: chat.deletes_ms,
                     machine: chat.machine.clone(),
+                    checkout: chat.checkout.clone(),
                     declared: chat.declared.clone(),
                     shared: chat.shared.clone(),
                     shared_key: chat.shared_key.clone(),

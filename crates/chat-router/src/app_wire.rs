@@ -43,6 +43,34 @@ pub fn declared_from_entry(entry: &serde_json::Value) -> Option<Declared> {
     })
 }
 
+/// The checkout an agent works in, as the apps group a project's chats.
+pub(crate) fn checkout_from_ref(
+    checkout: &vendetta_protocol::rpc::projects::CheckoutRef,
+) -> Option<TopicCheckout> {
+    (!checkout.place.is_empty() && !checkout.path.is_empty() && checkout.path.len() <= 4096).then(
+        || TopicCheckout {
+            place: checkout.place.clone(),
+            path: checkout.path.clone(),
+            name: folder_name(&checkout.path),
+        },
+    )
+}
+
+/// A worker entry's `checkout`.
+pub fn checkout_from_entry(entry: &serde_json::Value) -> Option<TopicCheckout> {
+    checkout_from_ref(&serde_json::from_value(entry["checkout"].clone()).ok()?)
+}
+
+/// A checkout's folder name, as lists show it.
+pub fn folder_name(path: &str) -> String {
+    let path = path.trim_end_matches('/');
+    path.rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(path)
+        .to_owned()
+}
+
 /// A listing's `machine`, when it names a valid machine.
 pub(crate) fn machine_from_info(machine: &vendetta_protocol::Machine) -> Option<AgentMachine> {
     vendetta_protocol::valid_machine_name(&machine.name).then(|| AgentMachine {

@@ -689,7 +689,7 @@ impl Transport for Telegram {
         None
     }
 
-    fn create_group(&mut self, _project: &str) -> Result<String> {
+    fn create_group(&mut self, _project: &str, _name: &str) -> Result<String> {
         bail!("Telegram does not use project categories")
     }
 

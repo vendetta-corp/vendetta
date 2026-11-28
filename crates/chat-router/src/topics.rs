@@ -80,18 +80,30 @@ impl Router {
             .collect()
     }
 
-    pub(super) fn project_group(&mut self, project: &str) -> Result<Option<String>> {
+    /// The group of `agent`'s project, keyed by its record
+    /// ([`crate::project_key`]), made when it has none; `arrange_places`
+    /// renames it after its record.
+    pub(super) fn project_group(&mut self, agent: &Agent) -> Result<Option<String>> {
         if !self.transport.capabilities().groups_projects {
             return Ok(None);
         }
-        ensure!(bounded(project, 8192), "Invalid agent project identity");
-        if let Some(group) = self
+        let project = crate::project_key(agent);
+        let name = if project == agent.project {
+            ""
+        } else {
+            agent.project.as_str()
+        };
+        ensure!(
+            bounded(project, 8192) && name.len() <= 8192,
+            "Invalid agent project identity"
+        );
+        if let Some(index) = self
             .state
             .projects
             .iter()
-            .find(|group| group.project == project)
+            .position(|group| group.project == project)
         {
-            return group.id.clone().map(Some).context(
+            return self.state.projects[index].id.clone().map(Some).context(
                 "Project category creation outcome is uncertain; it will not be replayed",
             );
         }
@@ -99,14 +111,17 @@ impl Router {
             self.state.projects.len() < MAX_PROJECTS,
             "Messaging project limit reached"
         );
-        self.state.projects.push(ProjectGroup {
+        let group = ProjectGroup {
             project: project.into(),
+            name: name.into(),
             id: None,
             named: true,
-        });
+        };
+        let shown = crate::project_label(group.shown()).into_owned();
+        self.state.projects.push(group);
         self.save()?;
         self.active()?;
-        let id = self.transport.create_group(project).map_err(|_| {
+        let id = self.transport.create_group(project, &shown).map_err(|_| {
             anyhow::anyhow!(
                 "Project category creation outcome is uncertain; it will not be replayed"
             )
@@ -132,6 +147,30 @@ impl Router {
         if !self.transport.capabilities().groups_projects {
             return Ok(());
         }
+        // A record renamed: its group is named again, as its agents now report it.
+        let mut renamed = false;
+        for agent in agents {
+            let project = crate::project_key(agent);
+            if project == agent.project || agent.project.is_empty() || agent.project.len() > 8192 {
+                continue;
+            }
+            if let Some(group) = self
+                .state
+                .projects
+                .iter_mut()
+                .find(|group| group.project == project && group.name != agent.project)
+            {
+                group.name = agent.project.clone();
+                group.named = false;
+                if let Some(id) = &group.id {
+                    self.arranged.remove(id);
+                }
+                renamed = true;
+            }
+        }
+        if renamed {
+            self.save()?;
+        }
         let mut budget = TOPICS_PER_TICK;
         for index in 0..self.state.projects.len() {
             let group = &self.state.projects[index];
@@ -145,12 +184,12 @@ impl Router {
                 continue;
             }
             budget -= 1;
-            let (project, rename) = (group.project.clone(), !group.named);
+            let name = crate::project_label(group.shown()).into_owned();
+            let (first, rename) = (group.project == vendetta_protocol::CHATS, !group.named);
             self.active()?;
-            let first = project == vendetta_protocol::CHATS;
             if self
                 .transport
-                .arrange_group(&id, &project, rename, first)
+                .arrange_group(&id, &name, rename, first)
                 .is_ok()
                 && rename
             {
@@ -401,7 +440,7 @@ impl Router {
                 .any(|topic| topic.destination.as_ref() == Some(destination))),
             "Original topic is already bound"
         );
-        let group = self.project_group(&agent.project)?;
+        let group = self.project_group(agent)?;
         self.active()?;
         let mut topic = Topic {
             provider: agent.provider.to_string(),

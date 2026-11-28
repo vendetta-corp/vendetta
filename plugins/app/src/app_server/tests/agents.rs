@@ -13,7 +13,7 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("coach").unwrap();
+    let group = app.create_group("coach", "coach").unwrap();
     let thread = app
         .create("■ coach / Personal coach", Some(&group))
         .unwrap()
@@ -75,7 +75,7 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         methods,
         [
             "list_history",
-            "list_tmux_sessions",
+            "list_projects",
             "resume_agent",
             "rename_agent",
             "agent_info"
@@ -396,7 +396,7 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let mut chats = std::collections::HashMap::new();
     let mut bound = Vec::new();
     for name in [
@@ -549,7 +549,7 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let mut chats = std::collections::HashMap::new();
     let mut bound = Vec::new();
     for name in [
@@ -761,36 +761,94 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
     assert!(calls.iter().all(|(method, _)| method == "delete_agent"));
 }
 
-/// New Agent offers the open sessions first, then the projects whose folder
-/// the worker knows without one, such as a project whose last agent was
-/// deleted and whose session closed: once each by name.
+/// New Agent offers every project record with its places, the default
+/// first, a refusal as its code and words; a record renamed renames its group.
 #[test]
-fn projects_offer_known_folders_after_the_open_sessions() {
+fn projects_offer_records_with_their_places_and_name_their_groups() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
-    fake_control(socket_path.clone(), |method, _| match method {
-        "list_tmux_sessions" => Some(Ok(json!({
-            "sessions": [{"tmux_session_name": "vendetta", "cwd": "/p/vendetta"}],
-            "projects": [
-                {"name": "shkolo-calendar", "cwd": "/p/shkolo-calendar"},
-                {"name": "vendetta", "cwd": "/p/vendetta/old"}
-            ]
-        }))),
+    let calls = fake_control(socket_path.clone(), |method, _| match method {
+        "list_projects" => Some(Ok(json!({"projects": [
+            {"id": "git:https://git.example.dev/o/api", "name": "api", "color": 4,
+             "default_place": "lab", "created_ms": 1,
+             "checkouts": [
+                {"place": "host", "path": "/p/api", "seen_ms": 2, "state": "present"},
+                {"place": "host", "path": "/p/wt/api-fix/", "seen_ms": 2, "state": "gone"}],
+             "agents": 2,
+             "places": [
+                {"place": "host", "os": "linux", "tags": ["desk"], "checkout": "/p/api"},
+                {"place": "mac", "os": "macos", "reason": "project_unreachable: git.example.dev does not answer from mac"},
+                {"place": "lab", "os": "linux", "tags": ["gpu"], "clonable": true}]},
+            {"id": "chats", "name": "Chats", "chats": true, "agents": 1,
+             "places": [{"place": "host", "os": "linux"}]}
+        ]}))),
+        "project_set" => Some(Ok(json!({}))),
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app
+        .create_group("git:https://git.example.dev/o/api", "old-api")
+        .unwrap();
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
         json!({"type":"agents","request":"p","action":"projects"}),
     );
     let reply = next_of(&mut socket, "agents_result");
+    let listed: wire::ProjectChoices = serde_json::from_value(reply["value"].clone()).unwrap();
+    let api = &listed.projects[0];
+    assert_eq!((api.name.as_str(), api.color, api.agents), ("api", 4, 2));
+    let places: Vec<&str> = api
+        .places
+        .iter()
+        .map(|place| place.place.as_str())
+        .collect();
+    assert_eq!(places, ["lab", "host", "mac"]);
+    assert!(api.places[0].clonable && api.places[0].tags == ["gpu"]);
+    assert_eq!(api.places[1].checkout.as_deref(), Some("/p/api"));
     assert_eq!(
-        reply["value"]["sessions"],
-        json!([
-            {"name": "vendetta", "cwd": "/p/vendetta"},
-            {"name": "shkolo-calendar", "cwd": "/p/shkolo-calendar"}
-        ]),
-        "{reply}"
+        api.places[2].refused,
+        Some(wire::ProjectRefusal::ProjectUnreachable)
+    );
+    assert_eq!(
+        api.places[2].reason.as_deref(),
+        Some("git.example.dev does not answer from mac")
+    );
+    assert_eq!(api.checkouts[1].name, "api-fix");
+    assert!(api.checkouts[1].gone && !api.checkouts[0].gone);
+    assert!(listed.projects[1].chats);
+    let named = fixture
+        .hub
+        .lock()
+        .wire_group(&group, "git:https://git.example.dev/o/api");
+    assert_eq!(named.name, "api");
+    assert_eq!(
+        named.project_id.as_deref(),
+        Some("git:https://git.example.dev/o/api")
+    );
+    // The owner sets a record's fields; a colour past the 12 is refused.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"s","action":"project_set","args":{
+            "id": "git:https://git.example.dev/o/api", "name": "service",
+            "default_place": "host", "color": 3, "folder": "/x"}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"b","action":"project_set","args":{
+            "id": "chats", "color": 12}}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "b");
+    let calls = calls.lock().unwrap();
+    let set = calls
+        .iter()
+        .find(|(method, _)| method == "project_set")
+        .unwrap();
+    assert_eq!(
+        set.1,
+        json!({"id": "git:https://git.example.dev/o/api", "name": "service",
+               "default_place": "host", "color": 3})
     );
 }

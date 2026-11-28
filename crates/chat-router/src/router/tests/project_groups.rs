@@ -129,6 +129,7 @@ fn uncertain_category_never_replays_and_other_projects_keep_routing() {
 fn interrupted_category_intent_blocks_its_project_after_restart() {
     let (directory, harness, mut router) = grouped_fixture();
     router.state.projects.push(ProjectGroup {
+        name: String::new(),
         project: "project".into(),
         id: None,
         named: true,
@@ -391,4 +392,63 @@ fn a_renamed_project_record_renames_its_group_once() {
         harness.lock().arranged_groups[1],
         ("group-1".into(), "renamed".into(), false, false)
     );
+}
+
+fn record_agent(id: &str, name: &str, identity: &str) -> Value {
+    let mut value = project_agent(name, identity);
+    value["project_id"] = json!(id);
+    value
+}
+
+/// A project is its record: worktrees of one repository share its group, two
+/// repositories of one name keep their own, and Chats is one group by id or
+/// name. A record renamed renames its group once.
+#[test]
+fn groups_are_keyed_by_project_record_and_renamed_with_it() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    harness.lock().agents = vec![
+        record_agent("git:https://git.example.dev/a/api", "api", "a"),
+        record_agent("git:https://git.example.dev/a/api", "api", "b"),
+        record_agent("git:https://git.example.dev/b/api", "b/api", "c"),
+        record_agent("chats", vendetta_protocol::CHATS, "d"),
+        project_agent(vendetta_protocol::CHATS, "e"),
+    ];
+    router.tick().unwrap();
+    let groups: Vec<Option<String>> = router
+        .state
+        .topics
+        .iter()
+        .map(|topic| topic.destination.as_ref().unwrap().group.clone())
+        .collect();
+    assert_eq!(groups[0], groups[1]);
+    assert_ne!(groups[0], groups[2]);
+    assert_eq!(groups[3], groups[4]);
+    assert_eq!(
+        harness.lock().group_creates,
+        [
+            "git:https://git.example.dev/a/api",
+            "git:https://git.example.dev/b/api",
+            vendetta_protocol::CHATS
+        ]
+    );
+    assert_eq!(router.state.projects[0].shown(), "api");
+    assert_eq!(router.state.projects[1].shown(), "b/api");
+    harness.lock().arranged_groups.clear();
+    for agent in &mut harness.lock().agents[..2] {
+        agent["project"] = json!("service");
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let renamed: Vec<_> = harness
+        .lock()
+        .arranged_groups
+        .iter()
+        .filter(|(_, _, rename, _)| *rename)
+        .cloned()
+        .collect();
+    assert_eq!(
+        renamed,
+        [(groups[0].clone().unwrap(), "service".into(), true, false)]
+    );
+    assert_eq!(router.state.projects[0].shown(), "service");
 }

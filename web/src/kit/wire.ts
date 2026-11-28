@@ -659,6 +659,12 @@ export interface Group {
 	shared_by?: string;
 	/** The project's machine, when it is a container project. */
 	machine?: AgentMachine;
+	/**
+	 * The project record this group is (`agents projects`' `id`), by which
+	 * groups are keyed; absent for another person's shared project, whose
+	 * ids are theirs.
+	 */
+	project_id?: string;
 }
 
 /** Whether another person's worker answers. */
@@ -1204,6 +1210,18 @@ export interface Pin {
 	blob: string;
 }
 
+/**
+ * The checkout a chat's agent works in: its project's chats are grouped
+ * by it.
+ */
+export interface TopicCheckout {
+	/** `host` or a project machine's name. */
+	place: string;
+	path: string;
+	/** Its folder's name, as lists show it. */
+	name: string;
+}
+
 /** Where a new agent's start is. */
 export type StartPhase = "launching" | "waiting" | "needs_you" | "failed";
 
@@ -1272,6 +1290,11 @@ export interface Topic {
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */
 	machine?: AgentMachine;
+	/**
+	 * The checkout or worktree its agent works in, by which a project's
+	 * chats are grouped; absent in Chats and for another person's.
+	 */
+	checkout?: TopicCheckout;
 	/** The project file that declares the agent; absent for any other. */
 	declared?: Declared;
 	/** Another person shares this chat; absent for one's own. */
@@ -1467,12 +1490,77 @@ export interface HistoryEntry {
 }
 
 /**
- * A project a new agent can start in. `projects` lists them most recently
- * used first, as the chooser ranks them.
+ * What `agents projects` replied before [`ProjectChoices`]: the apps read it
+ * until they move to those, then it goes (#40).
  */
 export interface Project {
 	name: string;
 	cwd: string;
+}
+
+/** Why a project's agent cannot start on a place (docs/protocol.md, "Projects"). */
+export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable";
+
+/**
+ * A place a new agent could start on: `host`, this computer, or a project
+ * machine's name. It starts in its `checkout`, or with none, in a clone
+ * when `clonable`; else it is refused, as `refused` and `reason` say.
+ */
+export interface ProjectPlace {
+	place: string;
+	/** `linux` or `macos`; empty when the place did not say. */
+	os: string;
+	tags: string[];
+	/** The project's checkout there. */
+	checkout?: string;
+	/** With no checkout, whether a start there clones one first. */
+	clonable: boolean;
+	refused?: ProjectRefusal;
+	/** Why it cannot start there, for people. */
+	reason?: string;
+}
+
+/** One checkout or worktree of a project's repository on one place. */
+export interface ProjectCheckout {
+	place: string;
+	/** Its root, as the place sees it. */
+	path: string;
+	/** Its folder's name, as lists show it. */
+	name: string;
+	/** Its folder is gone; kept while history points at it. */
+	gone: boolean;
+}
+
+/**
+ * A project a new agent can start in: a record, one repository wherever
+ * its checkouts are. `create` takes its `id` as `project_id`, one of its
+ * `places` as `place`, and `project_set` its `name`, `color`, and
+ * `default_place`.
+ */
+export interface ProjectChoice {
+	id: string;
+	/** Unique among the projects. */
+	name: string;
+	/** 0 to 11: hue `45 + 30 × color` degrees. */
+	color: number;
+	/** Where a launch with no `place` runs: `host` unless the owner set it. */
+	default_place: string;
+	/** The built-in Chats project: agents outside any repository. */
+	chats: boolean;
+	/** Its live agents. */
+	agents: number;
+	/** Every place it could start on, `default_place` first. */
+	places: ProjectPlace[];
+	/** Its checkouts and worktrees, by which a project's chats are grouped. */
+	checkouts: ProjectCheckout[];
+}
+
+/**
+ * `agents projects`' reply: every project, Chats among it, with the places
+ * a new agent of each can start on.
+ */
+export interface ProjectChoices {
+	projects: ProjectChoice[];
 }
 
 /** A model and effort; `None` leaves the provider's own default. */

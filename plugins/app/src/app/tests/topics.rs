@@ -171,6 +171,40 @@ fn a_chat_is_muted_as_its_router_reports_and_devices_hear_each_change() {
     );
 }
 
+/// A chat carries the checkout its agent works in, by which apps group a
+/// project's chats; devices hear when it moves to another.
+#[test]
+fn a_chat_carries_its_checkout_and_devices_hear_it_change() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let report = |path: &str| {
+        vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "conv".to_owned(),
+            checkout: Some(wire::TopicCheckout {
+                place: "host".into(),
+                path: path.into(),
+                name: crate::app_wire::folder_name(path),
+            }),
+            ..Default::default()
+        }]
+    };
+    let start = state.seq;
+    state.set_chats(report("/p/wt/fix"));
+    state.set_chats(report("/p/wt/fix"));
+    state.set_chats(report("/p/api"));
+    let checkouts: Vec<Value> = state
+        .events_after(&state.epoch, start)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .filter(|event| event["type"] == "topic")
+        .map(|event| event["topic"]["checkout"]["name"].clone())
+        .collect();
+    assert_eq!(checkouts, [json!("fix"), json!("api")]);
+}
+
 #[test]
 fn a_machine_agents_chat_shows_its_machine_and_devices_hear_its_state_change() {
     let (_directory, hub, mut app) = hub();
@@ -217,8 +251,8 @@ fn a_machine_agents_chat_shows_its_machine_and_devices_hear_its_state_change() {
 fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_shares_them() {
     let (_directory, hub, mut app) = hub();
     let project = crate::shared_project("georgi", "groceries");
-    let group = app.create_group(&project).unwrap();
-    let own = app.create_group("groceries").unwrap();
+    let group = app.create_group(&project, &project).unwrap();
+    let own = app.create_group("groceries", "groceries").unwrap();
     let chat = app
         .create(
             &format!("✓ {} / Pantry", crate::project_label(&project)),
@@ -293,4 +327,25 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
     // A reference link to the sharer's key opens the shared chat.
     let hash = vendetta_protocol::reference::conversation_hash("sharer-key");
     assert_eq!(state.chats.get(&hash), Some(&chat));
+}
+
+/// A record's group titles its chats and notices by the record's name, never
+/// its id.
+#[test]
+fn a_records_chats_are_titled_by_its_name() {
+    let (_directory, hub, mut app) = hub();
+    let group = app
+        .create_group("local:host:abcd", "delete-project")
+        .unwrap();
+    let chat = app
+        .create("✓ delete-project / Smoke name", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let state = hub.lock();
+    assert_eq!(
+        state.wire_topic(state.topic(&chat).unwrap()).title,
+        "Smoke name"
+    );
+    assert_eq!(state.group_label(&group).as_deref(), Some("delete-project"));
 }
