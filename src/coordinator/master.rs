@@ -21,8 +21,16 @@ impl Master {
         }
     }
 
-    /// Rereads `master_worker`; a config that does not read changes nothing.
+    /// Rereads `master_worker`; a config that does not read changes nothing,
+    /// nor one that reads empty, as one rewritten in place can between its
+    /// truncation and its write: the Master would move to the first worker and
+    /// back.
     pub fn refresh(&self) {
+        let written =
+            std::fs::read_to_string(&self.config).is_ok_and(|text| !text.trim().is_empty());
+        if !written {
+            return;
+        }
         if let Ok(config) = super::Config::load(&self.config) {
             *self.configured.lock().unwrap() = config.coordinator.master_worker;
         }
@@ -51,4 +59,25 @@ impl Master {
 /// How often the coordinator rereads `master_worker`.
 pub fn every() -> Duration {
     vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_read_between_its_truncation_and_its_write_changes_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("coordinator.toml");
+        std::fs::write(&path, "[coordinator]\nmaster_worker = \"b\"\n").unwrap();
+        let master = Master::new(path.clone(), None);
+        master.refresh();
+        assert_eq!(master.configured().as_deref(), Some("b"));
+        std::fs::write(&path, "").unwrap();
+        master.refresh();
+        assert_eq!(master.configured().as_deref(), Some("b"));
+        std::fs::write(&path, "[coordinator]\n").unwrap();
+        master.refresh();
+        assert_eq!(master.configured(), None);
+    }
 }
