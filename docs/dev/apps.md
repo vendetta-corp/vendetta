@@ -10,6 +10,7 @@ The app transport (`plugins/app/src/app*.rs`), app media, the web client, and th
 with the official gym log (`MockAppPages.swift`, generated from `marketplace/gym-log`), its
 watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
 - Command mode: [Apps: command mode](apps-command.md).
+- Worker fallback: kit `connect.rs`, web `session.ts`.
 - Voice mode: iOS `App/Sources/Model/VoiceMode.swift` (`VoiceTurn`, which replies to read) and `VoiceListener.swift` (on-device `SFSpeechRecognizer` turn-taking); web `web/src/model/speech.ts` (`VoiceTurn`, `VoiceMode`) and `vadListener.ts` with `vad.ts` (Silero VAD, `web/src/model/vad/`, on onnxruntime-web's wasm, loaded when voice mode starts). Both read the chat after every frame, never the order frames come in. Web tests: `voiceMode.test.ts`, `vad.test.ts` (the model on `web/src/test/audio`), `e2e/voice-mode.spec.ts` (those recordings as the microphone).
 - `ios/`: the SwiftUI iOS app (`App/`), its share extension (`Share/`), and `Packages/VendettaKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
 - `ios/Share` and VendettaKit's `ShareQueue` library: the share extension never connects to
