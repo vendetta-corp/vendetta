@@ -130,4 +130,6 @@ rolled back. `install.sh` or `binaries.txt` changes also run `python3 tests/inst
 installs: a rollout to a good release, and one a worker fails, which rolls all back.
 `python3 tests/coordinator_master.py`: an owned coordinator and two owned workers with tmux
 servers and the fixture Master: only the master worker starts one, start_master from the
-other reaches it, the coordinator down leaves the other with none, and `master_worker` moves it.
+other reaches it, the other's command feed reaches it as `master_feed` (refused from any
+caller but the coordinator's link), the coordinator down leaves the other with none, and
+`master_worker` moves it.
