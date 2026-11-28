@@ -124,33 +124,97 @@ public struct AgentDeletion: Equatable, Sendable, Identifiable {
     }
 }
 
-/// A project a new agent can start in: a real tmux session and its folder.
+/// A project a new agent can start in: a project record, one repository
+/// wherever its checkouts are, with the places an agent of it can start on;
+/// another person's shared project, by its group; or a container project the
+/// records do not list yet, by its folder.
 public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var name: String
+    /// Its checkout on its default place, as lists and search show it; a
+    /// container project the records do not list yet starts in it.
     public var cwd: String
     /// A project another person shares: its group here, which starts an
     /// agent at their Vendetta, and who shares it.
     public var group: String?
     public var sharedBy: String?
+    /// Its record's id, which `create` takes as `project_id` and
+    /// `project_set` as `id`; nil for one another person shares and an
+    /// unlisted container project.
+    public var record: String?
+    /// The record's colour, 0 to 11.
+    public var color: UInt32?
+    /// Where an agent of it starts unless another place is chosen.
+    public var defaultPlace: String
+    /// Every place an agent of it could start on, the default first.
+    public var places: [WireProjectPlace]
+    /// Its checkouts and worktrees, by which its chats are grouped.
+    public var checkouts: [WireProjectCheckout]
+    /// The built-in Chats project.
+    public var builtIn: Bool
     /// A shared project may have an own one's name.
     public var id: String { group ?? name }
 
-    public init(name: String, cwd: String, group: String? = nil, sharedBy: String? = nil) {
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+    }
+
+    public init(
+        name: String, cwd: String, group: String? = nil, sharedBy: String? = nil, record: String? = nil,
+        color: UInt32? = nil, defaultPlace: String = ProjectPlace.host, places: [WireProjectPlace] = [],
+        checkouts: [WireProjectCheckout] = [], builtIn: Bool = false
+    ) {
         self.name = name
         self.cwd = cwd
         self.group = group
         self.sharedBy = sharedBy
+        self.record = record
+        self.color = color
+        self.defaultPlace = defaultPlace
+        self.places = places
+        self.checkouts = checkouts
+        self.builtIn = builtIn
     }
 
-    /// Chats, Vendetta's own project: a new agent there gets a folder of its own.
-    public static let chats = ProjectSession(name: Kit.constants.chats, cwd: "")
+    public init(choice: WireProjectChoice) {
+        let home = choice.places.first { $0.place == choice.default_place }?.checkout
+            ?? choice.checkouts.first { $0.place == choice.default_place && !$0.gone }?.path
+            ?? choice.checkouts.first { !$0.gone }?.path ?? ""
+        self.init(
+            name: choice.name, cwd: home, record: choice.id, color: choice.color, defaultPlace: choice.default_place,
+            places: choice.places, checkouts: choice.checkouts, builtIn: choice.chats)
+    }
+
+    /// Chats, Vendetta's own project: a new agent there gets a folder of its
+    /// own. Until the records are read, the app knows it by this.
+    public static let chats = ProjectSession(name: Kit.constants.chats, cwd: "", record: "chats", builtIn: true)
 
     /// Whether this is one's own Chats, which an agent starts in by naming no project.
-    public var isChats: Bool { group == nil && name == Kit.constants.chats }
+    public var isChats: Bool { builtIn || (group == nil && record == nil && name == Kit.constants.chats) }
 
-    /// Projects as the server lists them: once each, most recently used first.
+    /// The projects as `agents projects` lists them: every record, Chats among them.
     public static func list(_ value: JSON) -> [ProjectSession] {
-        ((try? value["sessions"].decode([WireProject].self)) ?? []).map { ProjectSession(name: $0.name, cwd: $0.cwd) }
+        ((try? value.decode(WireProjectChoices.self))?.projects ?? []).map(ProjectSession.init(choice:))
+    }
+
+    /// The place a launch on `chosen` runs on: that one when listed, else the
+    /// default; nil when the record lists no place.
+    public func place(_ chosen: String?) -> WireProjectPlace? {
+        chosen.flatMap { name in places.first { $0.place == name } }
+            ?? places.first { $0.place == defaultPlace } ?? places.first
+    }
+
+    /// What `create` names for an agent on `place`: its record and, away from
+    /// the default, the place; Chats names nothing, and a project with no
+    /// record its folder.
+    public func createArgs(place chosen: String?) -> [String: JSON] {
+        if isChats { return [:] }
+        guard let record else { return ["project": .string(name), "cwd": .string(cwd)] }
+        var args: [String: JSON] = ["project_id": .string(record)]
+        if let chosen, chosen != defaultPlace, places.contains(where: { $0.place == chosen }) {
+            args["place"] = .string(chosen)
+        }
+        return args
     }
 
     /// The projects a new agent can start in: Chats first, then the server's,
@@ -163,7 +227,7 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         _ projects: [ProjectSession], containers: [WireContainerProject], received: [WireReceivedShare] = [],
         jobs: Jobs = Jobs()
     ) -> [ProjectSession] {
-        let projects = [chats] + projects.filter { !$0.isChats }
+        let projects = [projects.first(where: \.isChats) ?? chats] + projects.filter { !$0.isChats }
         let listed = Set(projects.map(\.name))
         let ready = containers.filter {
             ($0.state != .absent || ProjectStatus(project: $0, jobs: jobs) == .running)

@@ -1,5 +1,6 @@
 // What a new agent starts with: its provider's model and effort, and the project it starts in.
 import type { Topic } from "./models";
+import { createArgs } from "./places";
 import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
 import { CHATS } from "./constants";
@@ -221,8 +222,9 @@ export function launchProjects(
   received: readonly Wire.ReceivedShare[] = [],
   jobs: readonly Wire.Job[] = [],
 ): LaunchProject[] {
-  // Chats is offered once, as itself: each chat there gets a new folder the worker makes.
-  const projects = all.filter((p) => p.name !== CHATS);
+  // Chats is offered once, as its record: each chat there gets a new folder the worker makes.
+  const chats: LaunchProject = { ...(all.find((p) => p.chats) ?? CHATS_PROJECT), chats: true };
+  const projects = all.filter((p) => !p.chats && p.name !== CHATS);
   const listed = new Set(projects.map((p) => p.name));
   // A create job that is done made it, though the list a moment behind still says absent.
   const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.person && j.target === name)?.state === "done";
@@ -230,7 +232,7 @@ export function launchProjects(
   // Projects others share with this person, agents or not, while their Vendetta is linked:
   // an agent there starts at the sharer's, named by the project's group here.
   const shared = received.filter((r): r is Wire.ReceivedShare & { group: string } => !!r.group && r.state === "linked");
-  return [CHATS_PROJECT, ...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo })), ...shared.map((r) => ({ name: r.project, cwd: "", group: r.group, by: r.by }))];
+  return [chats, ...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo })), ...shared.map((r) => ({ name: r.project, cwd: "", group: r.group, by: r.by }))];
 }
 
 /** Chats as a new agent's project: no folder of its own to name. */
@@ -241,12 +243,12 @@ export const CHATS_NOTE = "A new folder for each chat";
 
 /**
  * Where `agents create` starts an agent in a project: Chats sends no project
- * and no folder, so the worker starts it in a new folder there; a shared one
- * also names its group.
+ * and no folder, so the worker starts it in a new folder there; a record its
+ * id, and `place` when not its default; a shared one its name and its group.
  */
-export function launchWhere(p: LaunchProject): { project?: string; cwd?: string; group?: string } {
-  if (p.chats) return {};
-  return { project: p.name, cwd: p.cwd, ...(p.group ? { group: p.group } : {}) };
+export function launchWhere(p: LaunchProject, place?: string): { project?: string; cwd?: string; group?: string; project_id?: string; place?: string } {
+  if (p.group) return { project: p.name, cwd: p.cwd, group: p.group };
+  return createArgs(p, place);
 }
 
 /** A project a new agent can start in; one another person shares names its `group` here and who shares it; `chats` is Chats. */

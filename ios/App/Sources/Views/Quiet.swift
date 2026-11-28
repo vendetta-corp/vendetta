@@ -263,11 +263,19 @@ struct GlyphCounts: View {
 struct SectionLabel<Trailing: View>: View {
     var title: String
     var counts: [StateCount] = []
+    /// A checkout or worktree's section: a branch mark leads its folder.
+    var branch = false
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         VStack(alignment: .leading, spacing: Quiet.Metrics.sectionBelow) {
             HStack(alignment: .center, spacing: 8) {
+                if branch {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Quiet.faint)
+                        .accessibilityHidden(true)
+                }
                 Text(title)
                     .font(Quiet.Fonts.section)
                     .foregroundStyle(Quiet.muted)

@@ -75,12 +75,40 @@ export class Backoff {
   }
 }
 
-/** A real tmux project session an agent can start in. */
-export type ProjectSession = Wire.Project;
+/**
+ * A project an agent can start in: a record (`id`), one repository wherever its
+ * checkouts are, with the places an agent of it can start on, the default first;
+ * `cwd` is its checkout on its default place, as lists show and search it. A
+ * container project the records do not list yet has only its name and folder.
+ */
+export interface ProjectSession {
+  name: string;
+  cwd: string;
+  /** Its record's id, which `create` takes as `project_id` and `project_set` as `id`. */
+  id?: string;
+  /** The record's colour, 0 to 11. */
+  color?: number;
+  /** Where an agent of it starts unless another place is picked. */
+  defaultPlace?: string;
+  places?: Wire.ProjectPlace[];
+  /** Its checkouts and worktrees, by which its chats are grouped. */
+  checkouts?: Wire.ProjectCheckout[];
+  /** The built-in Chats project. */
+  chats?: true;
+}
 
-/** Projects a new agent can start in, one per name, most recently used first, as the server lists them. */
+/** The project records `agents projects` lists: Chats among them, then most recently used first. */
 export function parseProjects(value: unknown): ProjectSession[] {
-  return (value as { sessions?: Wire.Project[] }).sessions ?? [];
+  const list = (value as Partial<Wire.ProjectChoices> | undefined)?.projects;
+  if (!Array.isArray(list)) return [];
+  return list.map((p) => {
+    const home =
+      p.places.find((x) => x.place === p.default_place)?.checkout ??
+      p.checkouts.find((c) => c.place === p.default_place && !c.gone)?.path ??
+      p.checkouts.find((c) => !c.gone)?.path ??
+      "";
+    return { name: p.name, cwd: home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(p.chats ? { chats: true as const } : {}) };
+  });
 }
 
 /** One live or exited conversation from the TUI's activity history. */
