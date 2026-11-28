@@ -724,13 +724,7 @@ final class AppModel {
                 return state?.knownKeys() ?? []
             },
             endpoints: endpoints,
-            onEndpoint: { [weak self] worker in
-                await MainActor.run {
-                    UserDefaults.standard.set(endpoints.save(), forKey: Self.endpointsKey)
-                    guard let self, self.direct != worker else { return }
-                    self.direct = worker
-                }
-            },
+            onEndpoint: { [weak self] worker in await self?.endpointChanged(worker, endpoints) },
             onFrame: { [weak self] frame, text in await self?.handle(frame, text: text) },
             onState: { [weak self] state in await self?.linkChanged(state) })
         self.session = session
@@ -819,6 +813,11 @@ final class AppModel {
         selection = nil
         UNUserNotificationCenter.current().setBadgeCount(0)
         sendsOut.keys.forEach(letSleep)
+    }
+
+    private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
+        UserDefaults.standard.set(endpoints.save(), forKey: Self.endpointsKey)
+        if direct != worker { direct = worker }
     }
 
     private func linkChanged(_ state: LinkState) {
