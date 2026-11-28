@@ -163,6 +163,12 @@ paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/agents/hooks
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/coordinator_teams.py"
+paths = ["src/worker/shared.rs", "src/coordinator/shared.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/agents/teams.rs", "src/agents/mutes.rs", "src/agents/kept.rs", "src/agents/relay.rs", "src/control/methods/teams.rs", "tests/coordinator_teams.py"]
+before = ["itest"]
+note = "An owned coordinator and two owned workers with fixture agents: a manager on A starts a member on B, its turn reaches the manager as a team update, a mute on B shows on A, and with the coordinator down reads work and changes are refused."
+
+[[test]]
 run = "python3 tests/coordinator_master.py"
 paths = ["src/coordinator/master.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/agents/master_start.rs", "src/agents/command_feed.rs", "src/control/methods/launch.rs", "src/control/methods/desktop.rs", "src/control/methods/agents.rs", "tests/coordinator_master.py"]
 before = ["itest"]
