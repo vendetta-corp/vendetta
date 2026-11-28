@@ -146,6 +146,12 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   restart loses.
 - One push: a linked worker's own app and ntfy push nothing; the coordinator's push for
   all, from the merged `alerts`, `live`, and `notifications`.
+- The helper starts on its own, with no shell barrier: it connects only after the
+  worker trusted its pid and wrote `go` on its stdin. Every copy along the relay is a
+  read-and-write loop (`relay.rs` `pump`), never `io::copy`, whose splice between a pipe
+  and a socket held a frame back until more came, stalling the plugin's hello.
+- A worker's newer link closes its older one at once (`Router::add`), and a channel
+  number used again belongs to the newest stream alone (`Link::open_stream`).
 
 ## Validation
 

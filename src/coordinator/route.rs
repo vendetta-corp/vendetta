@@ -84,14 +84,22 @@ pub struct Router {
 }
 
 impl Router {
+    /// Worker `id`'s newest link. One it replaces ends at once, with every
+    /// channel on it, so nothing waits on a link its worker left.
     pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
-        self.sessions.lock().unwrap().insert(
+        let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
                 name: name.to_owned(),
-                link,
+                link: link.clone(),
             },
         );
+        if let Some(older) = older
+            && !Arc::ptr_eq(&older.link, &link)
+        {
+            eprintln!("Coordinator: worker {name} linked again; its older link ends");
+            older.link.close();
+        }
     }
 
     /// Drops `link` as worker `id`'s, unless a newer one replaced it.
