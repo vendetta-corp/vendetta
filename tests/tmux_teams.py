@@ -55,6 +55,7 @@ with open(received, "ab", buffering=0) as log:
 # brief, which it logs with whatever else it is typed.
 FAKE_OMP = '''#!{python}
 import ctypes, json, os, pathlib, time, tty
+from fixtures import git_env  # noqa: E402
 ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -170,7 +171,7 @@ def main():
             for session in ('alpha', 'beta'):
                 repos[session] = temp / session
                 repos[session].mkdir()
-                subprocess.run(['git', 'init', '-q', str(repos[session])], check=True)
+                subprocess.run(['git', 'init', '-q', str(repos[session])], check=True, env=git_env.clean())
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(repos['alpha']), '-n', 'lead',
                  '-x', '160', '-y', '44', sys.executable, str(fixture), str(temp / 'lead.log'))
             panes = {'lead': tmux('display-message', '-p', '-t', 'alpha:lead', '#{pane_id}')}

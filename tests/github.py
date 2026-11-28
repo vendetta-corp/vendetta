@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
@@ -128,7 +129,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
             environment['GIT_PROTOCOL'] = self.headers['git-protocol']
         if body:
             environment['CONTENT_LENGTH'] = str(len(body))
-        result = subprocess.run(['git', 'http-backend'], input=body, env=environment, capture_output=True)
+        result = subprocess.run(['git', 'http-backend'], input=body, env=git_env.clean(environment), capture_output=True)
         head, _, payload = result.stdout.partition(b'\r\n\r\n')
         status, headers = 200, []
         for line in head.decode().split('\r\n'):
@@ -156,12 +157,12 @@ def main():
         quiet = {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'PATH': os.environ['PATH'],
                  'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0'}
         bare = state['root'] / LOGIN / 'app.git'
-        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], check=True, env=quiet)
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], check=True, env=git_env.clean(quiet))
         seed = root / 'seed'
-        subprocess.run(['git', 'init', '-q', '-b', 'main', str(seed)], check=True, env=quiet)
+        subprocess.run(['git', 'init', '-q', '-b', 'main', str(seed)], check=True, env=git_env.clean(quiet))
         subprocess.run(['git', '-C', str(seed), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
-                        '--allow-empty', '-m', 'first'], check=True, env=quiet)
-        subprocess.run(['git', '-C', str(seed), 'push', '-q', str(bare), 'main'], check=True, env=quiet)
+                        '--allow-empty', '-m', 'first'], check=True, env=git_env.clean(quiet))
+        subprocess.run(['git', '-C', str(seed), 'push', '-q', str(bare), 'main'], check=True, env=git_env.clean(quiet))
         stateroot = root / 'state'
         stateroot.mkdir(mode=0o700)
         runtime = root / 'run'
@@ -239,10 +240,10 @@ git = "http://127.0.0.1:{port}"
             assert str(stateroot / 'vendetta/providers/github/gitconfig') in root_include, root_include
             assert str(stateroot / 'vendetta/providers/gitconfig') in global_config.read_text(), global_config.read_text()
             assert stat.S_IMODE(socket.stat().st_mode) == 0o600
-            git_env = {**quiet, 'GIT_CONFIG_GLOBAL': str(global_config)}
+            client_env = {**quiet, 'GIT_CONFIG_GLOBAL': str(global_config)}
 
             def git(*args, ok=True):
-                done = subprocess.run(['git', *args], env=git_env, capture_output=True, text=True, timeout=120)
+                done = subprocess.run(['git', *args], env=git_env.clean(client_env), capture_output=True, text=True, timeout=120)
                 outputs.extend([done.stdout, done.stderr])
                 if ok:
                     assert done.returncode == 0, (args, done.stdout, done.stderr)
@@ -252,7 +253,7 @@ git = "http://127.0.0.1:{port}"
             assert git('-C', str(clone), 'log', '--format=%s').stdout.strip() == 'first'
             git('-C', str(clone), 'commit', '-q', '--allow-empty', '-m', 'from vendetta')
             git('-C', str(clone), 'push', '-q', 'origin', 'HEAD:main')
-            pushed = subprocess.run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'main'], env=quiet,
+            pushed = subprocess.run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'main'], env=git_env.clean(quiet),
                                     capture_output=True, text=True).stdout.strip()
             assert pushed == 'from vendetta', pushed
             assert state['seen'] and all(s['ok'] and s['cookie'] is None for s in state['seen']), state['seen']

@@ -21,6 +21,7 @@ import time
 import tomllib
 
 from fixtures import reaper  # noqa: F401  (stops this test's processes when it ends)
+from fixtures import git_env
 
 # An agent Vendetta launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
@@ -212,7 +213,7 @@ def git(folder, *args):
     """git in `folder`, with no system or user config but a name to commit as."""
     return subprocess.run(['git', '-c', 'init.defaultBranch=main', '-c', 'user.name=Test', '-c',
                            'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', *args],
-                          cwd=folder, env={**os.environ, **GIT_QUIET}, check=True,
+                          cwd=folder, env={**git_env.clean(), **GIT_QUIET}, check=True,
                           capture_output=True, text=True)
 
 

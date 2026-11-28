@@ -23,6 +23,7 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -163,7 +164,7 @@ def main():
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(python3:*)']}}))
         project = root / 'project'
-        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text(owned_worker.tmux_table(socket))
         state = root / 'state'
         state.mkdir(mode=0o700)

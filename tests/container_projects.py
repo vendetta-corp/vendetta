@@ -29,6 +29,7 @@ from fixtures import machine_build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = machine_build.MACHINE_BIN / 'vendetta'
@@ -36,6 +37,8 @@ BINARY = machine_build.MACHINE_BIN / 'vendetta'
 
 def run(command, check=True, **options):
     options.setdefault('timeout', 120)
+    # Never git's repository variables: a test's git acts on its own repositories.
+    options['env'] = git_env.clean(options.get('env'))
     result = subprocess.run(command, capture_output=True, text=True, **options)
     if check and result.returncode != 0:
         raise AssertionError(f'{command} failed:\n{result.stdout}\n{result.stderr}')

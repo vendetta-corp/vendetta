@@ -29,6 +29,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_transport import wait_for  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/vendetta'
@@ -38,7 +39,7 @@ GIT_ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM'
 def git(repo, *args, **kw):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Bench', '-c', 'user.email=b@example.invalid',
                            '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True,
-                          env=GIT_ENV, **kw).stdout.decode().strip()
+                          env=git_env.clean(GIT_ENV), **kw).stdout.decode().strip()
 
 
 def synthetic(path):
@@ -84,7 +85,7 @@ def synthetic(path):
     # The last commits: a new lockfile, binaries, and 1,000 files rewritten.
     tip = commit('feature', 'New lockfile', [('Cargo.lock', blob(text(60_000, 'lock2')))], tip)
     tip = commit('feature', 'Binaries', [(f'assets/image{i}.png', blob(rand.randbytes(512 * 1024))) for i in range(4)], tip)
-    subprocess.run(['git', '-C', str(path), 'fast-import', '--quiet'], input=b''.join(out), check=True, env=GIT_ENV)
+    subprocess.run(['git', '-C', str(path), 'fast-import', '--quiet'], input=b''.join(out), check=True, env=git_env.clean(GIT_ENV))
     git(path, 'checkout', '-q', 'feature')
     return 'main'
 

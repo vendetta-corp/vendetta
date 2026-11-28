@@ -47,6 +47,7 @@ AGENT_CALL = '''
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 import owned_worker
+from fixtures import git_env  # noqa: E402
 control = owned_worker.Control(dict(os.environ), 'agent-call')
 print(json.dumps(control.receive(control.send('ui_call', json.loads(sys.argv[2])))))
 '''
@@ -100,7 +101,7 @@ def main():
         shutil.copytree(ROOT / 'marketplace', Path(env['XDG_DATA_HOME']) / 'vendetta/marketplace/vendetta')
         for name in ('agent', 'project', 'sessions', 'out'):
             (temp / name).mkdir()
-        subprocess.run(['git', 'init', '-q', str(temp / 'project')], check=True)
+        subprocess.run(['git', 'init', '-q', str(temp / 'project')], check=True, env=git_env.clean())
         model = openai_model.serve(reply)
         (temp / 'agent/config.yml').write_text('startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         (temp / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
