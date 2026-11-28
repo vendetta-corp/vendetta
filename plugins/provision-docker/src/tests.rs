@@ -330,3 +330,27 @@ fn images_are_read_with_their_tags_and_layers() {
         ]
     );
 }
+
+#[test]
+fn a_boxs_podman_runs_machines_in_its_own_user_mapping() {
+    let boxed = Runtime {
+        kind: Kind::Podman,
+        program: "podman".into(),
+        ssh: Some(ssh::Ssh {
+            destination: "box".into(),
+            config: None,
+            control: None,
+        }),
+    };
+    let mut spec = spec();
+    spec.binds.clear();
+    let arguments = boxed.run_arguments(&spec);
+    assert!(
+        !arguments
+            .iter()
+            .any(|argument| argument.starts_with("--userns")),
+        "{arguments:?}"
+    );
+    let local = runtime(Kind::Podman).run_arguments(&spec);
+    assert!(local.contains(&"--userns=keep-id:uid=1000,gid=1000".to_owned()));
+}

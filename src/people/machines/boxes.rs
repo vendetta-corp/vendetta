@@ -210,6 +210,29 @@ pub fn ensure_image(local: &Runtime, remote: &Runtime, machine: &Machine, tag: &
     record(&state, on_box, tag, &id)
 }
 
+/// The image's user owns its volumes: a box's machine runs in its runtime's
+/// own user mapping, so a volume an earlier container wrote in another
+/// (Podman's keep-id) is given back to it, once.
+pub fn own_volumes(runtime: &Runtime, machine: &Machine) -> Result<()> {
+    let paths: Vec<String> = super::provisioner::spec(machine, "", "")
+        .volumes
+        .iter()
+        .map(|volume| volume.path.clone())
+        .collect();
+    let script = "for d in \"$@\"; do [ \"$(stat -c %U \"$d\")\" = agent ] \
+        || chown -R agent:agent \"$d\" || exit 1; done";
+    let mut arguments = vec!["/bin/sh", "-c", script, "sh"];
+    arguments.extend(paths.iter().map(String::as_str));
+    let command = runtime.pipe_command(&machine.container, true, &arguments)?;
+    run(
+        command,
+        Stdio::null(),
+        Stdio::null(),
+        BUNDLE_TIME,
+        "Giving the machine's volumes to the image's user",
+    )
+}
+
 /// The box's clone, made inside from a bundle of the owner's branches, its
 /// origin `origin` (else the owner's repository's path, as a local clone's).
 /// Done once: a clone already there is left as it is.
