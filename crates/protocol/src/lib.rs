@@ -62,6 +62,7 @@ pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
     conversation_key, key_provider, machine_identity, machine_key, machine_name, peer_identity,
     peer_key, process_identity, process_key, serialized_key, valid_machine_name, valid_person_name,
+    worker_identity, worker_key,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{
@@ -90,8 +91,8 @@ pub use state::{
 pub use supervised::{control_socket, idle, run_main, supervise, terminating, watch_termination};
 pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
-    Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
-    read_frame_within, socket_path, socket_path_in, write_frame,
+    BuildInfo, Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome,
+    read_frame, read_frame_within, socket_path, socket_path_in, write_frame,
 };
 
 /// A product timer, shortened for an owned test worker by `VENDETTA_TEST_<NAME>_MS`, which

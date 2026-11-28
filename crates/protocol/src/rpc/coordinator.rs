@@ -1,0 +1,637 @@
+//! The coordinator's contract (docs/protocol.md, "Coordinator"): enrolled
+//! workers and their registry, a worker's link status, leases for jobs that
+//! run once per user, and releases with the rollout that installs one on
+//! every worker together. A worker with no `[coordinator]` table answers
+//! `coordinator_status` with `off` and refuses the rest.
+
+use super::request;
+use crate::BuildInfo;
+use serde::{Deserialize, Serialize};
+
+/// The worker ↔ coordinator link's protocol. Every link of a coordinator
+/// speaks this one: a rollout updates the coordinator and all its workers
+/// together, so there is never a second.
+pub const LINK_PROTOCOL: u32 = 1;
+
+/// A worker method that needs a coordinator, called on a worker with none.
+pub const COORDINATOR_OFF: &str = "coordinator_off";
+/// A change that needs the coordinator while the link is down.
+pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
+/// A coordinator's method called on a worker.
+pub const NOT_COORDINATOR: &str = "not_coordinator";
+/// A write under a lease whose epoch is no longer the job's.
+pub const LEASE_STALE: &str = "lease_stale";
+/// A release whose signature or digest does not check, or whose publisher
+/// the worker does not trust.
+pub const RELEASE_REFUSED: &str = "release_refused";
+
+/// A worker id: 16 lowercase hex digits, given by the coordinator at join.
+pub fn valid_worker_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+// The registry.
+
+/// Whether the coordinator hears from an enrolled worker now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerState {
+    Linked,
+    #[default]
+    Unreachable,
+}
+
+/// A machine one worker hosts, as `list_workers` shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerMachine {
+    pub name: String,
+    #[serde(default)]
+    pub state: String,
+    /// What the machine's link said it runs; absent until it linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// It runs another build than its worker: recreate it to update.
+    #[serde(default)]
+    pub outdated: bool,
+}
+
+/// One enrolled worker.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worker {
+    pub id: String,
+    pub name: String,
+    /// `linux` or `macos`.
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub arch: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub state: WorkerState,
+    #[serde(default)]
+    pub last_seen_ms: i64,
+    /// What it ran when it last linked.
+    #[serde(default, flatten)]
+    pub build: BuildInfo,
+    /// Its build differs from the coordinator's.
+    #[serde(default)]
+    pub outdated: bool,
+    /// Its app endpoint, where apps go when the coordinator is down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_url: Option<String>,
+    #[serde(default)]
+    pub machines: Vec<WorkerMachine>,
+    #[serde(default)]
+    pub leases: Vec<Lease>,
+}
+
+/// Every enrolled worker. Any client, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListWorkers {}
+
+request!(ListWorkers = "list_workers" => ListWorkersReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListWorkersReply {
+    #[serde(default)]
+    pub workers: Vec<Worker>,
+}
+
+/// A single-use code a worker joins with: 10 minutes, 5 tries. Owner only,
+/// on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorInvite {
+    /// The joining worker's name; else the name it gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+request!(CoordinatorInvite = "coordinator_invite" => Invitation);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invitation {
+    pub code: String,
+    pub expires_ms: i64,
+}
+
+/// Unenrolls a worker: its token is refused, its leases dropped, and later
+/// credential syncs leave it out. Owner only, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorRemove {
+    pub id: String,
+}
+
+request!(CoordinatorRemove = "coordinator_remove");
+
+// A worker's side.
+
+/// A worker's link to its coordinator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkState {
+    /// No `[coordinator]` table: the worker works alone, as without one.
+    #[default]
+    Off,
+    Linking,
+    Linked,
+    Unreachable,
+}
+
+/// This worker's coordinator and its link. Any client, on a worker.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorStatus {}
+
+request!(CoordinatorStatus = "coordinator_status" => CoordinatorStatusReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoordinatorStatusReply {
+    #[serde(default)]
+    pub state: LinkState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
+    /// When `state` last changed; absent while `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<i64>,
+    /// The leases this worker holds.
+    #[serde(default)]
+    pub leases: Vec<Lease>,
+}
+
+// Enrollment and the link, worker to coordinator.
+
+/// What `vendetta coordinator join URL CODE` sends.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Join {
+    pub code: String,
+    pub name: String,
+    pub os: String,
+    pub arch: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    pub build: String,
+    /// The worker's Ed25519 identity key, base64: it signs the releases this
+    /// worker publishes.
+    pub identity_pub: String,
+    /// The worker's X25519 key, base64: synced credentials are sealed to it.
+    pub seal_pub: String,
+}
+
+/// The coordinator's answer to a [`Join`]; it keeps only the token's
+/// SHA-256.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Joined {
+    pub worker_id: String,
+    pub token: String,
+}
+
+/// A link's first frame, worker to coordinator, over TLS.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkHello {
+    pub worker_id: String,
+    pub token: String,
+    /// [`LINK_PROTOCOL`]; another is refused.
+    pub protocol: u32,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    pub build: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_url: Option<String>,
+}
+
+// Leases.
+
+/// How a lease's job behaves while the coordinator cannot be reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Expiry {
+    /// Stops at expiry: a credential's refresh, the Personal Hub.
+    Strict,
+    /// Runs on while the coordinator is unreachable: chat polling, forges.
+    Held,
+}
+
+/// A job one worker runs for the whole fleet: `chat:PLATFORM:ACCOUNT`,
+/// `personal-hub`, `forges`, or `refresh:CREDENTIAL`. `None` for any other.
+pub fn lease_expiry(job: &str) -> Option<Expiry> {
+    let part = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 128
+            && !value.contains(':')
+            && !value.chars().any(char::is_control)
+    };
+    match job.split(':').collect::<Vec<_>>().as_slice() {
+        ["personal-hub"] => Some(Expiry::Strict),
+        ["forges"] => Some(Expiry::Held),
+        ["chat", platform, account] if part(platform) && part(account) => Some(Expiry::Held),
+        ["refresh", credential] if part(credential) => Some(Expiry::Strict),
+        _ => None,
+    }
+}
+
+/// A grant: `holder` runs `job` until `expires_ms` unless renewed. `epoch`
+/// rises with each grant of the job; every write the lease guards carries
+/// it, and a stale one is refused ([`LEASE_STALE`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    pub job: String,
+    pub holder: String,
+    pub epoch: u64,
+    pub expires_ms: i64,
+}
+
+/// Asks for a job's lease; the answer is the grant, this worker's or the
+/// current holder's. On the link only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeaseAcquire {
+    pub job: String,
+}
+
+request!(LeaseAcquire = "lease_acquire" => Lease);
+
+/// Renews this worker's grant of the epoch it holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeaseRenew {
+    pub job: String,
+    pub epoch: u64,
+}
+
+request!(LeaseRenew = "lease_renew" => Lease);
+
+/// Gives a grant up before it expires.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeaseRelease {
+    pub job: String,
+    pub epoch: u64,
+}
+
+request!(LeaseRelease = "lease_release");
+
+// Releases and rollouts.
+
+/// One file of a release, installed at `path` under the install prefix
+/// (`bin/vendetta`, `share/vendetta/web/index.html`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseFile {
+    pub path: String,
+    /// Lowercase hex.
+    pub sha256: String,
+    /// Unix permission bits.
+    pub mode: u32,
+    pub size: u64,
+}
+
+/// What a release is, as its publisher signed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseManifest {
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    pub build: String,
+    /// The target it runs on, as `x86_64-unknown-linux-gnu`.
+    pub triple: String,
+    pub files: Vec<ReleaseFile>,
+    /// The SHA-256 of the archive that carries `files`.
+    pub archive_sha256: String,
+    pub published_ms: i64,
+    /// The publishing worker's identity key, base64.
+    pub publisher: String,
+}
+
+impl ReleaseManifest {
+    /// The bytes a signature covers: the manifest's JSON in field order.
+    pub fn signed_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("a manifest serializes")
+    }
+}
+
+/// A manifest and its publisher's Ed25519 signature over
+/// [`ReleaseManifest::signed_bytes`], base64. A worker installs it only when
+/// `publisher` is among its `release_keys` and every digest matches.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    pub manifest: ReleaseManifest,
+    pub signature: String,
+}
+
+/// The releases the coordinator keeps: the newest two per triple. Owner
+/// only, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListReleases {}
+
+request!(ListReleases = "list_releases" => ListReleasesReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListReleasesReply {
+    #[serde(default)]
+    pub releases: Vec<ReleaseManifest>,
+}
+
+/// Installs `revision` on the coordinator, then on every enrolled worker at
+/// once, each with its triple's release. If any fails its health check,
+/// every one rolls back. Owner only, on the coordinator; refused while a
+/// rollout runs or a linked worker's triple has no release.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RolloutStart {
+    pub revision: String,
+}
+
+request!(RolloutStart = "rollout_start" => Rollout);
+
+/// The current or last rollout. Any client, on the coordinator.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RolloutStatus {}
+
+request!(RolloutStatus = "rollout_status" => RolloutStatusReply);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolloutStatusReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollout: Option<Rollout>,
+}
+
+/// Where a rollout is. The coordinator goes first; then all workers apply
+/// together, and are healthy together or all roll back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RolloutPhase {
+    #[default]
+    Coordinator,
+    Workers,
+    RollingBack,
+    Done,
+    RolledBack,
+}
+
+/// One participant's part in a rollout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateState {
+    #[default]
+    Waiting,
+    Applying,
+    /// Relinked with the new build, answering, its plugins up.
+    Healthy,
+    Failed,
+    RolledBack,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolloutWorker {
+    pub id: String,
+    pub state: UpdateState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rollout {
+    pub revision: String,
+    /// The revision every participant returns to on a rollback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    pub phase: RolloutPhase,
+    pub started_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_ms: Option<i64>,
+    pub coordinator: UpdateState,
+    #[serde(default)]
+    pub workers: Vec<RolloutWorker>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rpc::Request;
+    use serde::de::DeserializeOwned;
+    use serde_json::json;
+
+    fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: T) {
+        let text = serde_json::to_string(&value).unwrap();
+        assert_eq!(serde_json::from_str::<T>(&text).unwrap(), value, "{text}");
+    }
+
+    fn build() -> BuildInfo {
+        BuildInfo {
+            version: "0.9.0".into(),
+            revision: Some("4e932e4d".into()),
+            build: "0123456789abcdef".into(),
+        }
+    }
+
+    fn lease() -> Lease {
+        Lease {
+            job: "chat:telegram:me".into(),
+            holder: "00112233aabbccdd".into(),
+            epoch: 3,
+            expires_ms: 60_000,
+        }
+    }
+
+    #[test]
+    fn registry_and_status_round_trip() {
+        round_trip(ListWorkersReply {
+            workers: vec![Worker {
+                id: "00112233aabbccdd".into(),
+                name: "arch".into(),
+                os: "linux".into(),
+                arch: "x86_64".into(),
+                tags: vec!["gpu".into()],
+                state: WorkerState::Linked,
+                last_seen_ms: 5,
+                build: build(),
+                outdated: false,
+                app_url: Some("wss://arch.example.ts.net/v1".into()),
+                machines: vec![WorkerMachine {
+                    name: "groceries".into(),
+                    state: "running".into(),
+                    version: Some("0.8.0".into()),
+                    outdated: true,
+                }],
+                leases: vec![lease()],
+            }],
+        });
+        round_trip(Invitation {
+            code: "abc".into(),
+            expires_ms: 1,
+        });
+        round_trip(CoordinatorStatusReply {
+            state: LinkState::Linked,
+            url: Some("wss://coordinator/v1/worker".into()),
+            worker_id: Some("00112233aabbccdd".into()),
+            since_ms: Some(2),
+            leases: vec![lease()],
+        });
+    }
+
+    #[test]
+    fn a_worker_alone_reads_off_and_its_build_is_flat() {
+        let off: CoordinatorStatusReply = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(off.state, LinkState::Off);
+        assert_eq!(
+            serde_json::to_value(&off).unwrap(),
+            json!({"state": "off", "leases": []})
+        );
+        let hello = LinkHello {
+            worker_id: "00112233aabbccdd".into(),
+            token: "t".into(),
+            protocol: LINK_PROTOCOL,
+            version: "0.9.0".into(),
+            revision: None,
+            build: "0123456789abcdef".into(),
+            app_url: None,
+        };
+        let value = serde_json::to_value(&hello).unwrap();
+        assert_eq!(value["version"], "0.9.0");
+        assert_eq!(value["build"], "0123456789abcdef");
+        round_trip(hello);
+    }
+
+    #[test]
+    fn enrollment_round_trips_and_refuses_unknown_fields() {
+        let join = Join {
+            code: "abc".into(),
+            name: "arch".into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            tags: vec![],
+            version: "0.9.0".into(),
+            revision: Some("4e932e4d".into()),
+            build: "0123456789abcdef".into(),
+            identity_pub: "aWQ=".into(),
+            seal_pub: "c2VhbA==".into(),
+        };
+        let mut value = serde_json::to_value(&join).unwrap();
+        round_trip(join);
+        round_trip(Joined {
+            worker_id: "00112233aabbccdd".into(),
+            token: "t".into(),
+        });
+        value["extra"] = json!(1);
+        assert!(serde_json::from_value::<Join>(value).is_err());
+        assert!(serde_json::from_value::<CoordinatorRemove>(json!({"id": "x", "y": 1})).is_err());
+        assert_eq!(ListWorkers {}.params().unwrap(), json!({}));
+        assert_eq!(
+            CoordinatorInvite { name: None }.params().unwrap(),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn lease_jobs_and_how_each_expires() {
+        assert_eq!(lease_expiry("chat:telegram:me"), Some(Expiry::Held));
+        assert_eq!(lease_expiry("chat:discord:bot"), Some(Expiry::Held));
+        assert_eq!(lease_expiry("forges"), Some(Expiry::Held));
+        assert_eq!(lease_expiry("personal-hub"), Some(Expiry::Strict));
+        assert_eq!(lease_expiry("refresh:claude"), Some(Expiry::Strict));
+        for job in [
+            "",
+            "chat",
+            "chat:telegram",
+            "chat::me",
+            "refresh:",
+            "schedules",
+            "x:y:z:w",
+        ] {
+            assert_eq!(lease_expiry(job), None, "{job:?}");
+        }
+        round_trip(lease());
+        round_trip(LeaseRenew {
+            job: "forges".into(),
+            epoch: 4,
+        });
+    }
+
+    #[test]
+    fn releases_and_rollouts_round_trip() {
+        let manifest = ReleaseManifest {
+            version: "0.9.0".into(),
+            revision: Some("4e932e4d".into()),
+            build: "0123456789abcdef".into(),
+            triple: "x86_64-unknown-linux-gnu".into(),
+            files: vec![ReleaseFile {
+                path: "bin/vendetta".into(),
+                sha256: "ab".repeat(32),
+                mode: 0o755,
+                size: 10,
+            }],
+            archive_sha256: "cd".repeat(32),
+            published_ms: 7,
+            publisher: "aWQ=".into(),
+        };
+        let signed = manifest.signed_bytes();
+        assert_eq!(signed, manifest.signed_bytes());
+        assert!(
+            String::from_utf8(signed)
+                .unwrap()
+                .contains("\"revision\":\"4e932e4d\"")
+        );
+        round_trip(Release {
+            manifest: manifest.clone(),
+            signature: "c2ln".into(),
+        });
+        round_trip(ListReleasesReply {
+            releases: vec![manifest],
+        });
+        round_trip(RolloutStatusReply {
+            rollout: Some(Rollout {
+                revision: "4e932e4d".into(),
+                previous: Some("cd19291f".into()),
+                phase: RolloutPhase::RollingBack,
+                started_ms: 1,
+                ended_ms: None,
+                coordinator: UpdateState::Healthy,
+                workers: vec![
+                    RolloutWorker {
+                        id: "00112233aabbccdd".into(),
+                        state: UpdateState::Healthy,
+                        error: None,
+                    },
+                    RolloutWorker {
+                        id: "ffeeddccbbaa9988".into(),
+                        state: UpdateState::Failed,
+                        error: Some("no relink in 60 s".into()),
+                    },
+                ],
+            }),
+        });
+        assert_eq!(
+            serde_json::to_value(RolloutPhase::RolledBack).unwrap(),
+            json!("rolled_back")
+        );
+    }
+
+    #[test]
+    fn worker_ids_are_sixteen_hex_digits() {
+        assert!(valid_worker_id("00112233aabbccdd"));
+        for id in [
+            "",
+            "00112233AABBCCDD",
+            "00112233aabbccd",
+            "00112233aabbccdg",
+        ] {
+            assert!(!valid_worker_id(id), "{id:?}");
+        }
+    }
+}

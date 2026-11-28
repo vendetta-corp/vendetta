@@ -118,6 +118,7 @@ impl Client {
             welcome: Welcome {
                 protocol: 0,
                 tmux_socket: PathBuf::new(),
+                build: Default::default(),
             },
         };
         let welcome = client.call_inner(

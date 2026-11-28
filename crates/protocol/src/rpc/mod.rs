@@ -7,6 +7,7 @@ pub mod activity;
 pub mod agents;
 pub mod alerts;
 pub mod conversation;
+pub mod coordinator;
 pub mod deletions;
 pub mod desktop;
 pub mod harnesses;
