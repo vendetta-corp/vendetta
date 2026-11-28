@@ -314,7 +314,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectPlace.status(shop.places[1]), "In ~/work/shop")
         XCTAssertEqual(ProjectPlace.status(shop.places[2]), "forge.test does not answer from mac")
         XCTAssertEqual(ProjectPlace.status(list[2].places[1]), "No checkout there, and it cannot be cloned")
-        XCTAssertEqual(shop.places.map(ProjectPlace.starts), [true, true, false])
+        XCTAssertEqual(shop.places.map { ProjectPlace.starts($0) }, [true, true, false])
         // Only one's own record with more than one place asks where.
         XCTAssertEqual(list.map(\.offersPlaces), [false, true, true])
         XCTAssertFalse(ProjectSession(name: "soup", cwd: "/p/soup").offersPlaces)
@@ -331,6 +331,40 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(list[1].createArgs(place: "host"), ["project_id": "git:https://forge.test/me/shop", "place": "host"])
         XCTAssertEqual(list[1].createArgs(place: "nowhere"), ["project_id": "git:https://forge.test/me/shop"])
         XCTAssertEqual(ProjectSession(name: "soup", cwd: "/p/soup").createArgs(place: nil), ["project": "soup", "cwd": "/p/soup"])
+    }
+
+    /// On a coordinator Chats lists each worker as a place: those that take a chat are offered,
+    /// and one away from this worker's own starts with Chats' id and the place.
+    func testChatsOffersTheWorkersThatTakeAChat() throws {
+        let fleet: JSON = [
+            "projects": [
+                ["id": "chats", "name": "Chats", "color": 0, "default_place": "desk", "chats": true, "agents": 2,
+                 "places": [
+                    ["place": "desk", "os": "linux", "tags": [], "checkout": "/home/me/chats", "clonable": false],
+                    ["place": "vm/box", "os": "linux", "tags": [], "clonable": false],
+                    ["place": "vm", "os": "linux", "tags": [], "clonable": false],
+                    ["place": "mac", "os": "macos", "tags": [], "clonable": false, "refused": "place_unknown"],
+                 ],
+                 "checkouts": []]
+            ]
+        ]
+        let chats = try XCTUnwrap(ProjectSession.list(fleet).first)
+        XCTAssertTrue(chats.isChats)
+        XCTAssertEqual(chats.places.map(\.place), ["desk", "vm/box", "vm"])
+        XCTAssertTrue(chats.picksPlace)
+        XCTAssertEqual(chats.place(nil)?.place, "desk")
+        XCTAssertTrue(chats.places.allSatisfy { ProjectPlace.starts($0, chats: true) })
+        XCTAssertEqual(ProjectPlace.status(chats.places[1], chats: true), "In a folder of its own there")
+        XCTAssertEqual(chats.createArgs(place: nil), [:])
+        XCTAssertEqual(chats.createArgs(place: "host"), [:], "this worker's own, on a direct pairing")
+        XCTAssertEqual(chats.createArgs(place: "vm/box"), ["project_id": "chats", "place": "vm/box"])
+        XCTAssertEqual(chats.createArgs(place: "vm"), ["project_id": "chats", "place": "vm"])
+        XCTAssertEqual(chats.createArgs(place: "mac"), [:])
+        // A coordinator names a worker's place plainly and a machine on it.
+        XCTAssertEqual(ProjectPlace.title("desk"), "desk")
+        XCTAssertEqual(ProjectPlace.title("vm/box"), "box on vm")
+        // A single worker's Chats picks nothing.
+        XCTAssertFalse(ProjectSession.list(Self.records)[0].picksPlace)
     }
 
     /// A project's chats group by checkout, a team with its head; one

@@ -63,7 +63,8 @@ struct VendettaApp: App {
                 .preferredColorScheme(appearance.scheme)
                 .onAppear { model.start() }
                 .onOpenURL { url in
-                    if let link = PairingLink(url.absoluteString), !model.hasCredentials {
+                    // A pairing link always pairs, as when the server refused this device's token.
+                    if let link = PairingLink(url.absoluteString) {
                         model.pair(link, deviceName: UIDevice.current.name)
                     }
                 }

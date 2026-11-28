@@ -61,14 +61,14 @@ struct NewChatScreen: View {
     }
 
     /// Where the agent starts: the project's place picked, else its default;
-    /// nil for Chats and a project that lists no places.
+    /// nil for a project that lists no places, and for Chats with only this worker's.
     private var place: WireProjectPlace? {
-        guard let session, !session.isChats else { return nil }
+        guard let session, !session.isChats || session.picksPlace else { return nil }
         return session.place(chosenPlace)
     }
 
     /// Whether the place refuses the start, which then waits for another.
-    private var placeRefuses: Bool { place.map { !ProjectPlace.starts($0) } ?? false }
+    private var placeRefuses: Bool { place.map { !ProjectPlace.starts($0, chats: session?.isChats == true) } ?? false }
 
     /// The Master the chat list heads with: the most recently active, as an
     /// earlier, exited Master's chat may still be listed.
@@ -330,6 +330,7 @@ struct NewChatScreen: View {
                 .accessibilityIdentifier("new-chat-place")
                 Text(refused
                     ? "Can't start here: \(ProjectPlace.status(place))"
+                    : session.isChats ? ProjectPlace.status(place, chats: true)
                     : place.checkout == nil ? "Clones \(session.name) there first" : ProjectPlace.status(place))
                     .font(.footnote)
                     .foregroundStyle(refused ? Quiet.alarm : Quiet.muted)
@@ -597,14 +598,17 @@ struct PlacePickerSheet: View {
             List {
                 Section {
                     ForEach(project.places, id: \.place) { option in
-                        PlaceRow(place: option, isDefault: option.place == project.defaultPlace, chosen: option.place == chosen) {
+                        PlaceRow(
+                            place: option, isDefault: option.place == project.defaultPlace, chosen: option.place == chosen,
+                            chats: project.isChats
+                        ) {
                             choose(option.place)
                             dismiss()
                         }
                         .accessibilityIdentifier("new-chat-place-\(option.place)")
                     }
                 } footer: {
-                    Text("Change the default in the project's settings.")
+                    if !project.isChats { Text("Change the default in the project's settings.") }
                 }
             }
             .navigationTitle("Start \(project.name) on")
@@ -620,10 +624,12 @@ struct PlaceRow: View {
     var place: WireProjectPlace
     var isDefault: Bool
     var chosen: Bool
+    /// A place for a chat in Chats, which needs no checkout.
+    var chats = false
     var pick: () -> Void
 
     var body: some View {
-        let starts = ProjectPlace.starts(place)
+        let starts = ProjectPlace.starts(place, chats: chats)
         Button {
             Haptics.select()
             pick()
@@ -654,7 +660,7 @@ struct PlaceRow: View {
                     if !detail.isEmpty {
                         Text(detail).font(.caption).foregroundStyle(Quiet.muted)
                     }
-                    Text(ProjectPlace.status(place)).font(.caption)
+                    Text(ProjectPlace.status(place, chats: chats)).font(.caption)
                         .foregroundStyle(starts ? Quiet.muted : Quiet.alarm)
                         .fixedSize(horizontal: false, vertical: true)
                 }

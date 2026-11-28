@@ -162,6 +162,9 @@ pub struct Topic {
     /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
+    /// Another worker of the coordinator runs it; none for the server's own.
+    #[serde(default)]
+    pub worker: Option<wire::TopicWorker>,
     /// The checkout or worktree its agent works in, by which a project's
     /// chats are grouped; none in Chats and for another person's.
     #[serde(default)]
@@ -209,6 +212,7 @@ impl Topic {
                 .deletes_ms
                 .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),
             machine: topic.machine,
+            worker: topic.worker,
             checkout: topic.checkout,
             declared: topic.declared,
             shared: topic.shared,

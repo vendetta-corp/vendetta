@@ -14,6 +14,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 - When the coordinator is down, apps reach the workers directly with the same token
   (the `workers` of `crates/app-wire` name their endpoints), and agents keep running.
+  An empty `workers` never clears the list an app knows: the coordinator's app keeps the
+  last it read, and the kit keeps a named list, since a just-restarted coordinator may name
+  none and then not answer.
 - The coordinator's app and ntfy are the shipped plugins, relayed, never reimplemented.
 - One push for each alert: while a worker is linked, the coordinator's plugins push
   for the whole fleet and the worker's own push nothing.

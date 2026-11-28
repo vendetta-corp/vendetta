@@ -183,7 +183,9 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         // Chats names no folder: each chat there gets its own.
         self.init(
             name: choice.name, cwd: choice.chats ? "" : home, record: choice.id, color: choice.color, defaultPlace: choice.default_place,
-            places: choice.places, checkouts: choice.checkouts, builtIn: choice.chats)
+            // Chats offers only the places that take a chat.
+            places: choice.chats ? choice.places.filter { $0.refused == nil } : choice.places,
+            checkouts: choice.checkouts, builtIn: choice.chats)
     }
 
     /// Chats, Vendetta's own project: a new agent there gets a folder of its
@@ -209,11 +211,17 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     /// place. A tap on one starts it at once only when there is nothing to choose.
     public var offersPlaces: Bool { !isChats && group == nil && record != nil && places.count > 1 }
 
+    /// Whether a new agent picks a place: one's own record, or Chats, with more than one.
+    public var picksPlace: Bool { (isChats || (group == nil && record != nil)) && places.count > 1 }
+
     /// What `create` names for an agent on `place`: its record and, away from
-    /// the default, the place; Chats names nothing, and a project with no
-    /// record its folder.
+    /// the default, the place; Chats names nothing but another worker's place,
+    /// and a project with no record its folder.
     public func createArgs(place chosen: String?) -> [String: JSON] {
-        if isChats { return [:] }
+        if isChats {
+            guard let chosen, chosen != ProjectPlace.host, places.contains(where: { $0.place == chosen }) else { return [:] }
+            return ["project_id": .string(record ?? "chats"), "place": .string(chosen)]
+        }
         guard let record else { return ["project": .string(name), "cwd": .string(cwd)] }
         var args: [String: JSON] = ["project_id": .string(record)]
         if let chosen, chosen != defaultPlace, places.contains(where: { $0.place == chosen }) {
