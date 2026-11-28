@@ -797,7 +797,8 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
         };
         ensure!(
             hello.protocol == LINK_PROTOCOL,
-            "The machine speaks link protocol {}; rebuild the image",
+            "The machine speaks link protocol {}, this Vendetta {LINK_PROTOCOL}: move it onto this \
+             install's image with vendetta machine image refresh, then vendetta machine recreate {name} --stop",
             hello.protocol
         );
         ensure!(hello.machine == name, "The reporter names another machine");
