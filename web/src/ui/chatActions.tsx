@@ -231,7 +231,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   };
   // Simple offers Stop only while the agent works, as the composer does.
   const working = topic.state === "running" || topic.state === "starting";
-  const away = useApp((s) => !!unreachableWorker(topic, s.endpoints));
+  const away = useApp((s) => !!unreachableWorker(topic, s.endpoints, s.savedWorker(topic)));
   // A finger's swipe on its row, as the iOS chat list: Read to the right; Delete, Stop, Pin, and Voice Note to the left.
   const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],

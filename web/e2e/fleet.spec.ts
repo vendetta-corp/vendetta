@@ -220,7 +220,9 @@ test("a vm chat open across a switch to the worker and back keeps its messages, 
   await online(page);
   await expect.poll(() => page.evaluate(() => location.hash)).toBe(open.replace("#/topic/", "#/topic/w"));
   await expect(head).toContainText("Checkout copy");
-  // Out of reach while direct: no composer; the draft waits.
+  // Out of reach while direct, though desk names no worker for it: the coordinator named vm. No composer; the draft waits.
+  await expect(page.locator(".chat__head .chat__state")).toHaveText("Unreachable");
+  await expect(composer).toHaveCount(0);
   await expect.poll(() => messages.count()).toBeGreaterThanOrEqual(shown);
 
   // The coordinator, just started, names the chat's conversation only after its snapshot.

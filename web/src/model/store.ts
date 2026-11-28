@@ -790,6 +790,33 @@ export class AppStore {
     this.changed();
   }
 
+  /** Each chat's worker as the coordinator named it, by `fleet_key`: direct, a worker names none for another's chats. */
+  private fleetWorkers: Record<string, Wire.TopicWorker> = (() => {
+    const saved = readLocal<unknown>("fleetWorkers", {});
+    return saved && typeof saved === "object" ? (saved as Record<string, Wire.TopicWorker>) : {};
+  })();
+
+  /** The worker the coordinator named for chat `topic`, while direct to another that names none for it. */
+  savedWorker(topic: { worker?: Wire.TopicWorker; fleetKey?: string } | undefined): Wire.TopicWorker | undefined {
+    if (!this.direct || !topic || topic.worker || !topic.fleetKey) return undefined;
+    const worker = this.fleetWorkers[topic.fleetKey];
+    return worker && worker.id !== this.direct.id ? worker : undefined;
+  }
+
+  /** On the coordinator, keeps each chat's worker by `fleet_key` for when the app is direct. */
+  private saveFleetWorkers(before: chat.ChatState["topics"]) {
+    if (this.direct || this.state.topics === before) return;
+    const next = { ...this.fleetWorkers };
+    for (const topic of Object.values(this.state.topics)) {
+      if (!topic.fleetKey) continue;
+      if (topic.worker) next[topic.fleetKey] = topic.worker;
+      else delete next[topic.fleetKey];
+    }
+    if (JSON.stringify(next) === JSON.stringify(this.fleetWorkers)) return;
+    this.fleetWorkers = next;
+    writeLocal("fleetWorkers", next);
+  }
+
   /** The chats of the endpoint switched away from, until the new one's snapshot is in. */
   private carryFrom?: CarryTopic[];
 
@@ -1137,6 +1164,7 @@ export class AppStore {
       }
       this.carry(this.carryFrom);
     }
+    this.saveFleetWorkers(topicsBefore);
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
     for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshContainers(instance);
