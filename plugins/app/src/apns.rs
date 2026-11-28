@@ -182,6 +182,8 @@ fn worker(
     stop: Arc<AtomicBool>,
     receiver: Receiver<Notice>,
 ) {
+    // Devices told of once: a stale pairing is skipped on every push.
+    let mut skipped = std::collections::HashSet::new();
     while !stop.load(Ordering::Acquire) {
         let notice = match receiver.recv_timeout(Duration::from_millis(500)) {
             Ok(notice) => notice,
@@ -207,7 +209,9 @@ fn worker(
         let payload = payload(&settings, &notice);
         for (device, push) in targets {
             let Some(topic) = topic_for(&settings, &push) else {
-                eprintln!("App push skipped: the device's app is not in apns.topics");
+                if let Some(line) = skipped_once(&mut skipped, &device) {
+                    eprintln!("{line}");
+                }
                 continue;
             };
             match deliver(&Request {
@@ -485,9 +489,28 @@ fn classify(status: u16, body: &str) -> Result<Delivery> {
     }
 }
 
+/// The line for a push skipped because the device's app is not in
+/// `apns.topics`, said once per device for this process.
+fn skipped_once(told: &mut std::collections::HashSet<String>, device: &str) -> Option<String> {
+    told.insert(device.to_owned()).then(|| {
+        let short: String = device.chars().take(8).collect();
+        format!("App push skipped for device {short}: its app is not in apns.topics; later pushes to it are skipped silently")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stale_pairing_is_named_once_per_device() {
+        let mut told = std::collections::HashSet::new();
+        let first = skipped_once(&mut told, "f8EC-Ce67D9xRest").unwrap();
+        assert!(first.contains("device f8EC-Ce6"), "{first}");
+        assert!(skipped_once(&mut told, "f8EC-Ce67D9xRest").is_none());
+        assert!(skipped_once(&mut told, "c5fXhpKnfp3l").is_some());
+        assert!(skipped_once(&mut told, "c5fXhpKnfp3l").is_none());
+    }
     use ring::signature::{ECDSA_P256_SHA256_FIXED, KeyPair, UnparsedPublicKey};
 
     fn key() -> (String, Vec<u8>) {
