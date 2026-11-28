@@ -1679,10 +1679,11 @@ fn status_print(entries: &[serde_json::Value]) {
             "{}\t{}\t{}\tmemory {}{}",
             entry["name"].as_str().unwrap_or_default(),
             entry["state"].as_str().unwrap_or_default(),
-            if entry["image_current"] == true {
-                "image current"
-            } else {
-                "image stale"
+            // Only a container there has an image to tell.
+            match (entry["state"].as_str(), entry["image_current"] == true) {
+                (Some("absent" | "unavailable"), _) => "image unknown",
+                (_, true) => "image current",
+                (_, false) => "image stale",
             },
             entry["memory"].as_str().unwrap_or_default(),
             entry["unfetched"]
