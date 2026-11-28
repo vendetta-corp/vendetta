@@ -26,7 +26,8 @@ BINARY = build.BIN / 'vendetta'
 
 # A fake omp: a new conversation, or the one `--resume FILE` names, kept as an
 # omp session file; publishes the status a `state-PID` file asks for, logs its
-# input, and runs the argv a `run-PID` file names as an agent's command.
+# input, works on the lead's brief, and runs the argv a `run-PID` file names as
+# an agent's command.
 FAKE = '''#!{python}
 import ctypes, json, os, pathlib, subprocess, sys, threading, time, tty, uuid
 temp = pathlib.Path({temp!r})
@@ -74,11 +75,16 @@ threading.Thread(target=commands, daemon=True).start()
 tty.setraw(0)
 with open(temp / ("input-" + session), "ab", buffering=0) as log:
     os.write(1, b"\\x1b[2J\\x1b[?2004h\\x1b[HFIXTURE READY")
+    typed = b""
     while True:
         data = os.read(0, 4096)
         if not data:
             break
         log.write(data)
+        # The lead works on its brief, as an agent would, until the test says otherwise.
+        if b"LEAD BRIEF" not in typed and b"LEAD BRIEF" in typed + data:
+            publish(state="running", detail="Briefed")
+        typed += data
 '''
 
 FILE = '''
@@ -224,9 +230,13 @@ def run(temp, env, shop):
     wait_for(lambda: (declared('member') or {}).get('managers') == [lead['conversation_key']],
              'The member is not in its manager\'s team')
 
-    # A member at work keeps its manager running.
+    # A member at work keeps its manager running. The lead works on its brief until
+    # then: idle with its team idle, a loaded computer's slow starts outlast its 3 s.
+    wait_for(lambda: 'LEAD BRIEF' in typed(lead['session_id']), 'The lead got no brief')
     set_state(member, state='running', detail='Working')
     wait_for(lambda: declared('member')['state'] == 'running', 'The member did not run')
+    set_state(lead, state='idle', detail='Done')
+    wait_for(lambda: declared('lead')['state'] == 'idle', 'The lead did not go idle')
     busy_since = time.monotonic()
 
     # Idle for its timeout, solo stops, idle-stopped rather than paused.
