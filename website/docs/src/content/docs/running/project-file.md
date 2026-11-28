@@ -182,7 +182,7 @@ given must match, and one of the matching places is picked at random.
 
 With a [coordinator](/running/coordinator/), the places include each linked worker with a
 checkout of the project, by its name (`machine = "studio"`), and its machines as
-`studio/NAME`. One worker runs the file, whichever worker its agents land on, and
+`studio/NAME`; a worker's own places answer to those names too. One worker runs the file, whichever worker its agents land on, and
 starts them there through the coordinator.
 
 The pick sticks: the agent keeps its place, conversation, and checkout across restarts
