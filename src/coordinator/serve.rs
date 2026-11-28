@@ -44,10 +44,9 @@ pub struct Coordinator {
     pub registry: Registry,
     pub invites: Invites,
     pub leases: Leases,
-    /// `[coordinator] master_worker`: the worker leases go to first.
-    pub master: Option<String>,
     pub rollouts: super::rollout::Rollouts,
     pub router: super::route::Router,
+    pub master: super::master::Master,
 }
 
 /// Control connections subscribed to events.
@@ -113,9 +112,12 @@ pub fn run() -> Result<()> {
         )?,
         invites: Invites::default(),
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
-        master: config.coordinator.master_worker.clone(),
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         router: super::route::Router::default(),
+        master: super::master::Master::new(
+            super::config_path(),
+            config.coordinator.master_worker.clone(),
+        ),
     });
     {
         let coordinator = coordinator.clone();
@@ -152,7 +154,8 @@ pub fn run() -> Result<()> {
     let heartbeat = vendetta_protocol::Heartbeat::new("Coordinator", Duration::from_secs(60));
     loop {
         heartbeat.beat();
-        thread::sleep(Duration::from_secs(1));
+        coordinator.master.refresh();
+        thread::sleep(super::master::every());
     }
 }
 
@@ -588,6 +591,13 @@ fn hello_name(coordinator: &Coordinator, id: &str) -> String {
 /// A call from worker `id` on a channel it opened: the fleet's (`route.rs`)
 /// or its leases' (`leases.rs`).
 fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> Result<Value> {
+    if method == "fleet_master" {
+        let master = coordinator
+            .master
+            .resolve(&coordinator.registry)
+            .context("master_unknown: no worker runs the Master")?;
+        return coordinator.router.master(id, &master.id, params);
+    }
     if method.starts_with("fleet_") {
         return coordinator.router.handle(id, method, params);
     }
@@ -606,11 +616,13 @@ fn session_loop(
     name: &str,
     session: u64,
 ) -> Result<()> {
+    let mut master_told = coordinator.master.resolve(&coordinator.registry);
     send(
         socket,
         &Line::Other(Own::Welcome {
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
+            master: master_told.clone(),
         }),
     )?;
     socket
@@ -656,7 +668,7 @@ fn session_loop(
         |other| bail!("Unexpected line from a linked worker: {other:?}"),
         || {
             // What this worker is told on its link: the grants when they
-            // change, and its part in a rollout.
+            // change, its part in a rollout, and the Master's worker.
             let leases = coordinator.leases.version();
             if leases != told {
                 told = leases;
@@ -666,6 +678,12 @@ fn session_loop(
             }
             for own in coordinator.rollouts.take(id) {
                 link.send(&Line::Other(own))?;
+            }
+            // The Master's worker moved: this worker hears it at once.
+            let now = coordinator.master.resolve(&coordinator.registry);
+            if now != master_told {
+                link.send(&Line::Other(Own::Master(now.clone())))?;
+                master_told = now;
             }
             Ok(coordinator.registry.holds(id, session))
         },

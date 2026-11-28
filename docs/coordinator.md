@@ -46,7 +46,7 @@ or your own reverse proxy. Workers then join with the `https://` URL.
 |---|---|---|
 | `listen` | `127.0.0.1:8760` | Where workers dial. |
 | `public_url` | none | The URL workers join with. |
-| `master_worker` | none | The worker that runs the Master. |
+| `master_worker` | none | The worker that runs the [Master](#the-master); the first enrolled when unset. |
 | `updates` | `notify` | `auto` starts a [rollout](#update-every-computer) when a release arrives; `notify` waits for you. |
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
@@ -142,3 +142,18 @@ A worker is healthy once it reports so and relinks as the new build. If any is n
 healthy within its time, every one goes back to what it ran: the coordinator first,
 then each worker that took the release. Agents keep running throughout; machines are
 not recreated. The coordinator keeps the two newest releases of each platform.
+
+## The Master
+
+One worker runs the Master: `master_worker` in `coordinator.toml`, by name, else the
+first worker enrolled. The coordinator tells every worker which one when it links and
+whenever that changes, and each keeps it in `~/.local/state/vendetta/coordinator/master.json`.
+The other workers start no Master, not even while the coordinator is down. Starting
+the Master from any worker's apps or chooser starts it on its worker, and every worker's
+apps list it as the Master; a worker's command feed goes to it.
+
+To move it, set `master_worker` to another worker's name; the coordinator rereads its
+config within seconds, and the new worker starts a Master when asked. A Master still
+running on the old worker is left alone, marked `master_moved` in its listing: stop it
+yourself when you no longer need it. A worker that has left its coordinator runs its
+own Master again.

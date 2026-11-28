@@ -5,6 +5,7 @@ use vendetta_protocol::rpc::launch::{CreateAgent, DeliverFirst, Placement};
 
 pub(super) const METHODS: &[Method] = &[
     ("start_master", start_master),
+    ("master_feed", master_feed),
     ("confirm_master_start", confirm_master_start),
     ("create_agent", create_agent),
     ("resume_agent", resume_agent),
@@ -28,6 +29,15 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
+    // Another worker runs the Master: it starts there, through the coordinator.
+    if let crate::worker::coordinator::MasterPlace::Elsewhere(_) =
+        crate::worker::coordinator::master_place()
+    {
+        return crate::worker::fleet::master_call("start_master", json!({}));
+    }
+    if let Some(why) = crate::agents::master_start::elsewhere() {
+        anyhow::bail!(why);
+    }
     let (project, folder, settings) = crate::agents::master_start::settings()?;
     let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &project)?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
@@ -64,6 +74,28 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
         json!({"target":target, "tmux_session_id":session, "window":window,
             "pane":pane, "server_key":receipt.server_key, "project":project, "created":true}),
     )
+}
+
+/// The command feed's prompt from another worker, for this worker's Master:
+/// only through the coordinator's link. `{refused?}`.
+fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Feed {
+        text: String,
+        name: String,
+    }
+    anyhow::ensure!(
+        control.is_coordinator_link(),
+        "master_feed is the coordinator's link's"
+    );
+    let feed: Feed = serde_json::from_value(arguments)?;
+    anyhow::ensure!(
+        feed.name == crate::agents::command_feed::NAME,
+        "Not the command feed: {}",
+        feed.name
+    );
+    Ok(json!({"refused": control.tell_master(&feed.text, &feed.name)}))
 }
 
 fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

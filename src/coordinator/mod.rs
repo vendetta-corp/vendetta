@@ -9,6 +9,7 @@
 pub mod enroll;
 pub mod leases;
 pub mod link;
+pub mod master;
 pub mod registry;
 pub mod rollout;
 pub mod route;
@@ -205,6 +206,9 @@ pub enum Own {
     Welcome {
         worker_id: String,
         build: BuildInfo,
+        /// The worker that runs the Master; none while no worker can.
+        #[serde(default)]
+        master: Option<MasterWorker>,
     },
     Joined(Joined),
     Left,
@@ -255,6 +259,17 @@ pub enum Own {
     Rollback {
         revision: String,
     },
+    /// The worker that runs the Master, told again whenever it changes.
+    Master(Option<MasterWorker>),
+}
+
+/// The worker that runs the Master: `[coordinator] master_worker`, else the
+/// first worker enrolled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasterWorker {
+    pub id: String,
+    pub name: String,
 }
 
 pub type Line = vendetta_link::Line<Own>;
