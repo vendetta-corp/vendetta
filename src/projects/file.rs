@@ -1838,11 +1838,11 @@ pub(crate) fn mark(entries: &mut [Value]) {
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
     /// Project files Vendetta found, and each declared agent's state. Trust a
-    /// folder, or start a paused or failed agent, from the chooser or the
+    /// project, or start a paused or failed agent, from the chooser or the
     /// Vendetta app: only the owner may, and a shell cannot prove it is them.
     Status,
     /// Bind a declared agent to one already running its work, so trusting
-    /// the folder starts none beside it. Only the owner, from a terminal
+    /// the project starts none beside it. Only the owner, from a terminal
     /// they see. AGENT is its conversation or process key (`vendetta agent list`).
     Adopt {
         folder: String,

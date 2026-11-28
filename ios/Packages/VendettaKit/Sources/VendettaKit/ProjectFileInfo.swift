@@ -3,7 +3,7 @@ import Foundation
 /// What a project's vendetta.toml needs from the owner, most pressing first,
 /// as a project row tags it.
 public enum FileNeed: String, Equatable, Sendable {
-    /// It checks and waits for the owner to trust its folder.
+    /// It checks and waits for the owner to trust its project.
     case trust
     /// It doesn't check.
     case invalid

@@ -74,9 +74,9 @@ should run a team, or say in its brief that it must adopt the agents it starts.
 Teams nest to any depth and may not form a cycle. A file holds up to 32 agents and
 64 schedules.
 
-### Trust the folder
+### Trust the project
 
-Nothing in the file runs until you :term[trust] its folder. Only you can, from the app or
+Nothing in the file runs until you :term[trust] its project. Only you can, from the app or
 the chooser; an agent, the Master, a schedule, and a shell cannot.
 
 Vendetta finds the file once the project is known to it: a tmux session in that
@@ -87,8 +87,8 @@ vendetta project status
 ```
 
 - **Web client:** open the project. A card for the file says nothing in it runs
-  until you trust the folder. Choose **Trust**, read the agents and schedules it
-  lists, and confirm with **Trust folder**.
+  until you trust the project. Choose **Trust**, read the agents and schedules it
+  lists, and confirm with **Trust project**.
 - **iPhone:** open the project, find its `vendetta.toml` section, and tap **Trust**.
 - **Chooser:** select the project and press <kbd>A</kbd>.
 

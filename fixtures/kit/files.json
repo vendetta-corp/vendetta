@@ -310,7 +310,7 @@
    },
    "need": "trust",
    "needsOwner": true,
-   "note": "Nothing in it runs until you trust this folder.",
+   "note": "Nothing in it runs until you trust this project.",
    "pending": [],
    "schedules": [
     {
@@ -334,7 +334,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the project; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust",
    "tag": "trust?",
@@ -479,7 +479,7 @@
    },
    "need": "trust",
    "needsOwner": true,
-   "note": "Nothing in it runs until you trust this folder.",
+   "note": "Nothing in it runs until you trust this project.",
    "pending": [
     {
      "key": "agent:new",
@@ -510,7 +510,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the project; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust · 1 awaiting approval",
    "tag": "trust?",
@@ -652,7 +652,7 @@
    },
    "need": "trust",
    "needsOwner": true,
-   "note": "Nothing in it runs until you trust this folder.",
+   "note": "Nothing in it runs until you trust this project.",
    "pending": [
     {
      "key": "schedule:nightly",
@@ -683,7 +683,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the project; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust · 1 awaiting approval",
    "tag": "trust?",
@@ -820,7 +820,7 @@
    },
    "need": "trust",
    "needsOwner": true,
-   "note": "Nothing in it runs until you trust this folder.",
+   "note": "Nothing in it runs until you trust this project.",
    "pending": [
     {
      "key": "thing:x",
@@ -851,7 +851,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the project; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust · 1 awaiting approval",
    "tag": "trust?",

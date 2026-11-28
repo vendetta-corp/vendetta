@@ -69,7 +69,7 @@ so trusting starts none beside it: AGENT is its conversation or process key from
 `vendetta agent list`, of the declared provider, in the folder (or its machine). Only you
 may, from a terminal you can see.
 
-Trust or untrust a folder, and start a paused or failed agent, from the chooser or the
+Trust or untrust a project, and start a paused or failed agent, from the chooser or the
 Vendetta app.
 
 In the chooser, a project's row marks its file right after its name: ⚿ waiting for

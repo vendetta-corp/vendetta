@@ -149,7 +149,7 @@ pub fn schedule_target(harnesses: &[Harness], schedule: &FileSchedule) -> String
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Need {
-    /// It checks and waits for the owner to trust its folder.
+    /// It checks and waits for the owner to trust its project.
     Trust,
     /// It doesn't check.
     Invalid,
@@ -169,7 +169,7 @@ impl Need {
     pub fn spoken(self) -> &'static str {
         match self {
             Need::Trust => {
-                "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then"
+                "Its vendetta.toml waits for you to trust the project; nothing in it runs until then"
             }
             Need::Invalid => "Its vendetta.toml does not check; nothing changed from it",
             Need::Approval => {
@@ -217,7 +217,7 @@ pub fn state_line(file: &ProjectFile) -> String {
 pub fn note(file: &ProjectFile) -> &'static str {
     match file.state {
         ProjectFileState::Untrusted if file.error.is_none() => {
-            "Nothing in it runs until you trust this folder."
+            "Nothing in it runs until you trust this project."
         }
         ProjectFileState::Untrusted => {
             "It doesn't check, so it can't be trusted yet. Fix the file first."
@@ -292,7 +292,7 @@ pub fn trust_summary(file: &ProjectFile) -> Vec<String> {
     agents.chain(schedules).collect()
 }
 
-pub const TRUST_NOTE: &str = "Trusting a folder lets its vendetta.toml start agents and run schedules on this machine. The file is edited in its repository, not here.";
+pub const TRUST_NOTE: &str = "Trusting a project lets its vendetta.toml start agents and run schedules on this machine. The file is edited in its repository, not here.";
 
 const WEEKDAYS: [&str; 7] = [
     "Sundays",

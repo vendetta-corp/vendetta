@@ -45,7 +45,7 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   await open(page, "#/project/peak-coach");
   const card = fileCard(page, "~/peak-coach");
   await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
-  await expect(card).toContainText("Nothing in it runs until you trust this folder.");
+  await expect(card).toContainText("Nothing in it runs until you trust this project.");
   // Its agents show among the project's, nested by their declared manager, before it is trusted.
   const agents = page.getByRole("main", { name: "peak-coach" }).getByRole("region", { name: "Agents" });
   await expect(declaredRow(agents, "meals")).toHaveAttribute("data-depth", "1");
@@ -53,27 +53,27 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
   // The file changes after the page showed it.
   await fetch(`${MOCK}/project-file?folder=/home/demo/peak-coach&hash=coach-2`);
   await card.getByRole("button", { name: "Trust", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Trust ~/peak-coach?" });
+  const dialog = page.getByRole("dialog", { name: "Trust peak-coach?" });
   // Exactly what trusting starts: each agent and schedule, as the file the page showed declares them.
   await expect(dialog.locator("li")).toHaveText([
     "Agent Coach: claude · opus · medium · manages a team",
     "Agent Meal planner: codex · in Coach's team",
     "Schedule morning-plan: cron 30 7 * * * (Europe/Athens) · prompts coach",
   ]);
-  await dialog.getByRole("button", { name: "Trust folder" }).click();
+  await dialog.getByRole("button", { name: "Trust project" }).click();
   await expect(page.locator(".toast")).toContainText("vendetta.toml changed since it was shown. Look at it again.");
   await expect(card.locator(".project-file__state")).toHaveText("Waiting for trust");
   // Reread, so a second press carries the file as it is now.
   await expect.poll(() => trusts.length).toBe(1);
   await card.getByRole("button", { name: "Trust", exact: true }).click();
-  await page.getByRole("dialog", { name: "Trust ~/peak-coach?" }).getByRole("button", { name: "Trust folder" }).click();
+  await page.getByRole("dialog", { name: "Trust peak-coach?" }).getByRole("button", { name: "Trust project" }).click();
   await expect(card.locator(".project-file__state")).toHaveText("Trusted");
   expect(trusts.map((t) => t.hash)).toEqual(["coach-1", "coach-2"]);
   expect(trusts[1]).toEqual({ folder: "/home/demo/peak-coach", trusted: true, hash: "coach-2" });
   await expect(agents.locator(".row", { hasText: "Coach" }).first()).toBeVisible();
   // Untrusting asks first, and says what stays.
   await card.getByRole("button", { name: "Untrust", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Stop trusting ~/peak-coach?" })).toContainText("its agents keep running as ordinary agents");
+  await expect(page.getByRole("dialog", { name: "Stop trusting peak-coach?" })).toContainText("its agents keep running as ordinary agents");
 });
 
 test("says which projects' files need the owner, in the projects view and the overview, and shows why a file is invalid", async ({ page }) => {
@@ -160,7 +160,7 @@ test("offers Trust only for an untrusted folder whose file checks, and Untrust o
   await expect(garden.locator(".project-file__state")).toHaveText("Untrusted, invalid");
   await expect(garden.locator(".project-file__state")).toHaveClass(/is-alarm/);
   await expect(garden.locator(".project-file__error")).toHaveText("schedules.water: cron needs five fields");
-  await expect(garden).toContainText("Fix the file first: only then can you trust this folder.");
+  await expect(garden).toContainText("Fix the file first: only then can you trust this project.");
   await expect(garden.getByRole("button", { name: "Trust", exact: true })).toHaveCount(0);
   await expect(garden.getByRole("button", { name: "Untrust", exact: true })).toHaveCount(0);
   // Trusted and not checking: Untrust only.
@@ -190,7 +190,7 @@ test("marks a project whose vendetta.toml needs the owner beside its name in the
   await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
   await expect(projectRow(page, "shop").locator(".file-need")).toHaveText("trust?");
   await expect(projectRow(page, "recipes").locator(".file-need")).toHaveClass(/is-alarm/);
-  await expect(projectRow(page, "shop").locator(".row__link")).toHaveAttribute("aria-label", /waits for you to trust the folder/);
+  await expect(projectRow(page, "shop").locator(".row__link")).toHaveAttribute("aria-label", /waits for you to trust the project/);
   // A phone's list shows it too, and keeps the projects' order.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(projectRow(page, "shop").locator(".file-need")).toBeVisible();
@@ -282,5 +282,5 @@ test("opens a project file's details from its header: state, agents, schedules i
   await open(page, "#/project/peak-coach");
   await fileCard(page, "~/peak-coach").locator(".project-file__about").click();
   await page.getByRole("dialog", { name: "vendetta.toml in ~/peak-coach" }).getByRole("button", { name: "Trust", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Trust ~/peak-coach?" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Trust peak-coach?" })).toBeVisible();
 });

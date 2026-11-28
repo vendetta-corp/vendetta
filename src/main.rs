@@ -112,7 +112,7 @@ enum Action {
     /// Open the live agent a vendetta://conversation/… link names, in the
     /// terminal you are at.
     Open { link: String },
-    /// Project files (vendetta.toml): trust a folder, see and start its agents.
+    /// Project files (vendetta.toml): see and start their agents; trust a project from the chooser or app.
     Project {
         #[command(subcommand)]
         command: projects::file::Command,
