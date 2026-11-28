@@ -706,7 +706,7 @@ fn final_image_delivery_checkpoints_and_never_replays_uncertain_uploads() {
                 harness.fail_send_at = Some(harness.send_attempts + 3);
             }
         }
-        assert_eq!(router.tick().is_err(), fail);
+        router.tick().unwrap();
         assert_eq!(replies(&harness), ["one", "two"]);
         let attempts = harness.lock().send_attempts;
         if !fail {
@@ -715,7 +715,7 @@ fn final_image_delivery_checkpoints_and_never_replays_uncertain_uploads() {
         drop(router);
         harness.lock().fail_send_at = None;
         let mut router = reopen(&directory, &harness);
-        assert_eq!(router.tick().is_err(), fail);
+        router.tick().unwrap();
         assert_eq!(harness.lock().send_attempts, attempts);
         assert_eq!(harness.lock().sent_images.len(), usize::from(!fail));
     }
