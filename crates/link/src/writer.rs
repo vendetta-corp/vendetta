@@ -124,6 +124,13 @@ impl Backoff {
         self.wait = (self.wait * 2).min(BACKOFF_MOST);
     }
 
+    /// A failure retrying soon cannot mend, such as a peer of another
+    /// protocol: the longest wait, at once.
+    pub fn hold(&mut self) {
+        self.at = Instant::now() + BACKOFF_MOST;
+        self.wait = BACKOFF_MOST;
+    }
+
     /// Linked, or asked to link now: the next failure waits the least again.
     pub fn reset(&mut self) {
         *self = Self::default();
@@ -192,5 +199,7 @@ mod tests {
         assert!(!backoff.ready());
         backoff.reset();
         assert!(backoff.ready() && backoff.wait() == BACKOFF_FIRST);
+        backoff.hold();
+        assert!(!backoff.ready() && backoff.wait() == BACKOFF_MOST);
     }
 }

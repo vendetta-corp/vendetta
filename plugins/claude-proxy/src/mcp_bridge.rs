@@ -145,7 +145,12 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
     let mut missing_since = Instant::now();
     let mut ever = false;
     let gone_after = crate::timer("BRIDGE_GONE", FIRST);
+    // The wait before connecting again after a connection the server said
+    // nothing on: one refused on the way (a link of another version, a
+    // proxy down) ends at once, and is never retried in a spin.
+    let mut quiet = Duration::ZERO;
     loop {
+        thread::sleep(quiet);
         let stream = match UnixStream::connect(&socket) {
             Ok(stream) => stream,
             Err(_) => {
@@ -180,12 +185,14 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
         };
         let again = ever || shared.state.lock().unwrap().answered_initialize;
         let mut reader = BufReader::new(stream);
+        let mut heard = false;
         // A later connection replays Claude's handshake, its answer kept here.
         if again && let (Some(mut initialize), initialized) = replayed {
             initialize["id"] = json!(REPLAY);
             let mut line = initialize.to_string();
             line.push('\n');
             if writer.write_all(line.as_bytes()).is_err() {
+                quiet = unheard(quiet);
                 continue;
             }
             let mut answer = Vec::new();
@@ -200,8 +207,12 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
                     }
                     shared.state.lock().unwrap().capabilities =
                         value["result"]["capabilities"].clone();
+                    (heard, quiet) = (true, Duration::ZERO);
                 }
-                _ => continue,
+                _ => {
+                    quiet = unheard(quiet);
+                    continue;
+                }
             }
             if let Some(initialized) = initialized {
                 let mut line = initialized.to_string();
@@ -222,6 +233,8 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
         ever = true;
         let mut line = Vec::new();
         while let Ok(true) = read_line(&mut reader, &mut line) {
+            heard = true;
+            quiet = Duration::ZERO;
             let Ok(message) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
@@ -240,6 +253,9 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
                 }
             }
             shared.emit(&message);
+        }
+        if !heard {
+            quiet = unheard(quiet);
         }
         // The server's connection ended: what was in flight fails, once.
         missing_since = Instant::now();
@@ -267,6 +283,12 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
             thread::sleep(START_AGAIN);
         }
     }
+}
+
+/// The next wait after a connection that ended unheard: [`RETRY`], doubling
+/// to eight times it.
+fn unheard(quiet: Duration) -> Duration {
+    (quiet * 2).clamp(RETRY, RETRY * 8)
 }
 
 /// The admin's proxy could not start the server: calls are told so until it
@@ -365,5 +387,44 @@ mod tests {
             &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
         );
         assert!(shared.state.lock().unwrap().answered_initialize);
+    }
+
+    #[test]
+    fn a_server_that_ends_every_connection_at_once_is_never_spun_on() {
+        // As a link of another version refuses each connection: accepted,
+        // then ended before a word.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        {
+            let accepted = accepted.clone();
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    drop(stream);
+                    accepted.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                }
+            });
+        }
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            changed: Condvar::new(),
+            out: Mutex::new(std::io::stdout()),
+            admin: "the admin".into(),
+        });
+        let started = Instant::now();
+        thread::spawn(move || connector(shared, path));
+        // It tries again, after 250 ms, then 500: a spin makes thousands meanwhile.
+        let count = || accepted.load(std::sync::atomic::Ordering::Acquire);
+        while count() < 3 {
+            assert!(started.elapsed() < Duration::from_secs(20), "it gave up");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= RETRY * 3 && count() <= 4,
+            "{} connections in {elapsed:?}",
+            count()
+        );
     }
 }
