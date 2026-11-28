@@ -614,6 +614,13 @@ fn list_machines(links: &Links) -> Result<Value> {
     Ok(json!({"machines": machines, "host": host}))
 }
 
+/// A machine's owner tags, from the settings now.
+pub(crate) fn tags_of(machine: &super::Machine) -> Vec<String> {
+    super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
+        .map(|settings| machine_tags(&settings, machine))
+        .unwrap_or_default()
+}
+
 /// A machine's owner tags: its box's, then its project's own.
 fn machine_tags(settings: &super::Settings, machine: &super::Machine) -> Vec<String> {
     let mut tags: Vec<String> = machine
@@ -797,7 +804,7 @@ fn agent_entry(
     entry["sessions"] = json!([]);
     entry["project"] = json!(name);
     entry["machine"] = machine;
-    super::places::place_entry(&name, &mut entry);
+    super::places::place_entry(link.own(), &mut entry);
     chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }
@@ -975,7 +982,7 @@ fn history_entry(
     entry["tmux_session"] = json!("");
     entry["project"] = json!(name);
     entry["machine"] = machine;
-    super::places::place_entry(&name, &mut entry);
+    super::places::place_entry(link.own(), &mut entry);
     chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }

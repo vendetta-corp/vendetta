@@ -29,6 +29,8 @@ pub enum Kind {
     PeopleUpdate,
     PeopleRemove,
     ProjectCreate,
+    /// A project's origin cloned on this worker, for a launch there.
+    ProjectClone,
     ProjectRemove,
     MachineRecreate,
 }

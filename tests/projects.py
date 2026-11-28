@@ -4,7 +4,8 @@ two worktrees of one repository are one project, each in its own checkout; a
 repository of the same folder name elsewhere is another project, named apart;
 an agent in no repository is in Chats; list_projects lists them, Chats first;
 project_set renames and recolours, announced as `projects`; a launch by record
-is refused until launches use records."""
+starts in its checkout, clones the origin first as a job when it has none here,
+and is refused before anything starts when it cannot."""
 import json
 import os
 from pathlib import Path
@@ -70,8 +71,33 @@ def main():
                     'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
                     'VENDETTA_TEST_PROJECT_FETCH_MS': '500', 'VENDETTA_TEST_PROJECT_READ_MS': '500'})
         config = temp / 'config.toml'
-        config.write_text(owned_worker.tmux_table(socket))
+        # The project's origin, a bare repository the worker's git reaches by its https URL.
+        forge = temp / 'forge/team/tool.git'
+        forge.parent.mkdir(parents=True)
+        seed = temp / 'seed'
+        seed.mkdir()
+        git(seed, 'init', '-q')
+        git(seed, 'commit', '-q', '--allow-empty', '-m', 'tool')
+        subprocess.run(['git', 'clone', '-q', '--bare', str(seed), str(forge)], env={**os.environ, **QUIET},
+                       check=True)
+        gitconfig = temp / 'gitconfig'
+        gitconfig.write_text(f'[url "file://{temp}/forge/"]\n\tinsteadOf = https://git.example.dev/\n'
+                             '[protocol "file"]\n\tallow = always\n')
+        tool = temp / 'c/tool'
+        tool.mkdir(parents=True)
+        git(tool, 'init', '-q')
+        git(tool, 'remote', 'add', 'origin', 'https://git.example.dev/team/tool.git')
+        gone = temp / 'c/gone'
+        gone.mkdir(parents=True)
+        git(gone, 'init', '-q')
+        git(gone, 'remote', 'add', 'origin', 'https://nowhere.invalid/team/gone.git')
+        solo = temp / 'c/solo'
+        solo.mkdir(parents=True)
+        git(solo, 'init', '-q')
+        config.write_text(owned_worker.tmux_table(socket) + f'[machines]\ncheckouts = "{temp}/projects"\n')
         env['VENDETTA_CONFIG'] = str(config)
+        env['GIT_CONFIG_GLOBAL'] = str(gitconfig)
+        env['GIT_CONFIG_NOSYSTEM'] = '1'
         tmux = ['tmux', '-S', socket]
         log = temp / 'worker.log'
         with owned_worker.worker(BINARY, socket, config, env, log):
@@ -149,9 +175,57 @@ def main():
             print('PASS the file is read from origin\'s default branch, and a push from elsewhere arrives by '
                   'the periodic fetch')
 
-            refused = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id}, error=True)
-            assert 'not served yet' in refused, refused
-            print('PASS a launch by record is refused until launches use records')
+            # By record: its checkout on the host, in subdir.
+            receipt = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id, 'place': 'host',
+                                                'subdir': 'src'}, timeout=90)
+            placed = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent by record was not listed')
+            assert placed['project_id'] == api_id and placed['checkout']['path'] in (str(api), str(temp / 'a/api-side')), placed
+            assert receipt['project'] == 'service', receipt
+            checked = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id, 'check_only': True})
+            assert checked['place'] == 'host' and checked['checkout'], checked
+            print('PASS a launch by record starts in its checkout on its default place, in subdir, '
+                  'under its record\'s name; check_only says where')
+
+            # Projects whose checkout here is gone: one clones, one is local-only, one is unreachable.
+            ids = {}
+            for folder in (tool, gone, solo):
+                receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(folder)}, timeout=90)
+                agent = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent was not listed')
+                ids[folder.name] = agent['project_id']
+                rpc.call('close_agent', {'id': agent['id']}, timeout=60)
+                subprocess.run(['rm', '-rf', str(folder)], check=True)
+            assert ids['tool'] == 'git:git.example.dev/team/tool' and ids['solo'].startswith('local:host:'), ids
+            into = str(temp / 'projects/tool')
+            checked = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool'], 'check_only': True})
+            assert checked['clone'] == {'url': 'https://git.example.dev/team/tool', 'into': into}, checked
+            started = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool']}, timeout=60)
+            job = started['job']['id']
+
+            def finished():
+                found = next((j for j in rpc.call('jobs')['jobs'] if j['id'] == job), None)
+                return found if found and found['state'] != 'running' else None
+            done = teams.wait_for(finished, 'The clone job did not end', timeout=120)
+            assert done['state'] == 'done' and done['kind'] == 'project_clone', done
+            assert (Path(into) / '.git').is_dir()
+            record = {p['id']: p for p in rpc.call('list_projects')['projects']}[ids['tool']]
+            assert any(c['path'] == into and c['state'] == 'present' for c in record['checkouts']), record
+            receipt = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool']}, timeout=90)
+            cloned = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent in the clone was not listed')
+            assert cloned['checkout']['path'] == into, cloned
+            print('PASS a launch by record with no checkout here clones its origin as a job, then starts there')
+
+            for args, code in [({'project_id': 'git:nowhere.dev/x'}, 'project_unknown'),
+                               ({'project_id': api_id, 'place': 'lab'}, 'place_unknown'),
+                               ({'project_id': ids['solo']}, 'project_no_checkout'),
+                               ({'project_id': ids['gone']}, 'project_unreachable'),
+                               ({'project_id': api_id, 'subdir': '../out'}, 'subdir')]:
+                refused = rpc.call('create_agent', {'provider': 'omp', **args}, error=True)
+                assert code in refused, (args, refused)
+            assert not (temp / 'projects/gone').exists() and not (temp / 'projects/solo').exists()
+            refused = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['solo'], 'check_only': True})
+            assert refused['refused'].startswith('project_no_checkout'), refused
+            print('PASS a launch it cannot place is refused before anything starts: unknown, no place, '
+                  'local-only, unreachable, a subdir outside')
             watcher.close()
             rpc.close()
         subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
