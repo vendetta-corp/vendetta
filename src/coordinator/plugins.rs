@@ -133,7 +133,8 @@ pub fn revoke(id: &str) -> Result<()> {
     let excess = list.len().saturating_sub(MAX_REVOKED);
     list.drain(..excess);
     super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)?;
-    if let Err(error) = app(&["revoke", id]) {
+    // An id may begin with `-`: never read as a flag.
+    if let Err(error) = app(&["revoke", "--", id]) {
         super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&before)?)?;
         return Err(error);
     }
