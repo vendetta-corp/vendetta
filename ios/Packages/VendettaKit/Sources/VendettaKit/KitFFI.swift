@@ -10786,6 +10786,29 @@ public func wordsTokens(count: Int64) -> String  {
     )
 })
 }
+/**
+ * Whether a chat's agent is out of reach: while the app is direct to one
+ * worker, the coordinator cannot relay to another (docs/app-protocol.md,
+ * "Workers"). `worker` is the chat's `worker` id, `direct` the worker serving.
+ */
+public func workerUnreachable(worker: String?, direct: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_worker_unreachable(
+        FfiConverterOptionString.lower(worker),
+        FfiConverterOptionString.lower(direct),$0
+    )
+})
+}
+/**
+ * The chat's note in the composer's place while its worker is out of reach.
+ */
+public func workerUnreachableNote(name: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_worker_unreachable_note(
+        FfiConverterString.lower(name),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -11268,6 +11291,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_tokens() != 34967) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_worker_unreachable() != 48632) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 14005) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {

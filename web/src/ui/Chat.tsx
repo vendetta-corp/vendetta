@@ -1,16 +1,17 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Server, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
+import { type ChatRow, type Message, type Pin, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart, unreachableWorker } from "../kit/models";
+import { workerUnreachableNote } from "../kit/rust";
 import { isResolvedMenu } from "../kit/question";
 import type * as Wire from "../kit/wire";
 import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerMark, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -147,6 +148,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
+  // Another worker's while the app is direct: nothing reaches it until the coordinator is back.
+  const away = useApp((s) => unreachableWorker(info, s.direct));
   const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);
   const provider = useApp((s) => (topic ? s.history?.find((e) => e.topic === topic)?.provider : undefined));
@@ -589,12 +592,13 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       }}
     >
       <header className="chat__head">
-        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={machineDown(simple ? simpleMachine(info?.machine) : info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
+        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={!!away || machineDown(simple ? simpleMachine(info?.machine) : info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>
             {!tagBelow && <TeamTags topic={topic} opens className="chat__tag" />}
             <MachineMark machine={simple ? simpleMachine(info?.machine) : info?.machine} />
+            {away && <WorkerMark names={[away.name]} unreachable />}
             <SharedMark shared={shared} />
             <DeclaredMark declared={info?.declared} />
             {info?.muted && (
@@ -624,7 +628,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             {info ? (
               <>
                 {/* Simple says only that the agent works or needs you; ready and not running look alike. */}
-                {info.start ? (
+                {away ? (
+                  <span className="chat__state">Unreachable</span>
+                ) : info.start ? (
                   <StartStatus start={info.start} className="chat__state" />
                 ) : !(simple && simpleState(info.state) === "idle") && (
                   <>
@@ -751,7 +757,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             </div>
           )}
           {!messages.length && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {!messages.length && !loading && !info?.start && (
+          {!messages.length && !loading && away && <Empty title={`${away.name} can't be reached`}>Its messages show once the coordinator is back.</Empty>}
+          {!messages.length && !loading && !info?.start && !away && (
             <Empty title="No messages yet">
               {topic ? "Send a prompt to start." : "Vendetta commands go here."}
             </Empty>
@@ -835,8 +842,13 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         {topic && info?.start && <StartCard topic={topic} start={info.start} />}
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
-        {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
-        {shared && blocked ? (
+        {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !away && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {away ? (
+          <div className="shared-line" role="status">
+            <Server size={14} aria-hidden />
+            <span>{workerUnreachableNote(away.name)}</span>
+          </div>
+        ) : shared && blocked ? (
           <SharedInputLine shared={shared} />
         ) : voiceHere ? (
           <VoicePanel />

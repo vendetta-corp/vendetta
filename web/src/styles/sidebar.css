@@ -394,7 +394,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.machine-mark.is-down {
+.machine-mark.is-down,
+.worker-mark.is-down {
   opacity: 0.6;
 }
 .machine-mark__state::before {

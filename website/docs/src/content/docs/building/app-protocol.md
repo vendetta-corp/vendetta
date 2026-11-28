@@ -337,6 +337,9 @@ worker with no coordinator. A device paired with the coordinator is paired with 
 them too: while the coordinator does not answer, a client connects to a worker's `url`
 with the same token, takes a snapshot there, and returns to the coordinator once it
 answers again.
+While a client is direct to one worker, a chat whose `worker` is another is out of
+reach: clients mark it unreachable, show no state for it, and take no input there until
+the coordinator answers again; a prompt sent anyway is refused.
 
 ## Progress
 
