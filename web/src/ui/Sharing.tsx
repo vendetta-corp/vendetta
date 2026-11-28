@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
 import { shortPath } from "../kit/launch";
 import {
+  type ContainerBox,
   type ContainerProject,
   type Job,
   type Person,
@@ -22,6 +23,7 @@ import {
   machineName,
   plainJobFailure,
   machineError,
+  shownContainerState,
 } from "../kit/sharing";
 import * as kit from "../kit/rust";
 import { type ProviderItem } from "../kit/providers";
@@ -78,6 +80,7 @@ export function SharedInputLine({ shared }: { shared: SharedFrom }) {
 
 /** No people yet: one array, so a selector that finds none returns the same one. */
 const NOBODY: readonly Person[] = [];
+const NO_BOXES: readonly ContainerBox[] = [];
 
 const STEP_GLYPH = {
   done: <Check size={13} aria-hidden />,
@@ -171,6 +174,7 @@ export function QrCode({ text, size = 176 }: { text: string; size?: number }) {
 /** A container project's machine: its state and what can be done to it. Another person's opens from People, never their chats. */
 export function MachinePanel({ project, instance, owner, onClose }: { project: string; instance?: string; owner?: string; onClose: () => void }) {
   const list = useApp((s) => s.containers[instance ?? ""]);
+  const boxes = useApp((s) => s.containerBoxes[instance ?? ""]) ?? NO_BOXES;
   const error = useApp((s) => s.containersError);
   const busy = useApp((s) => s.sharingBusy);
   const p = list?.find((x) => x.name === project);
@@ -182,7 +186,10 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   const simple = useApp((s) => s.simple);
   /** The project being removed, as it was: once it goes from the list, its removal still shows. */
   const [removing, setRemoving] = useState<ContainerProject>();
-  const job = useJob(id);
+  const own = useJob(id);
+  const jobs = useApp((s) => s.state.jobs);
+  // A recreate or every machine's update started elsewhere (another device, the worker after an install) shows here too.
+  const job = own ?? jobs?.find((j) => j.state === "running" && ((j.kind === "machine_recreate" && j.target === project && (j.person ?? "") === (instance ?? "")) || (j.kind === "machines_update" && !instance)));
   useEffect(() => {
     void store.refreshContainers(instance);
   }, [instance]);
@@ -220,21 +227,36 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   const running = expecting ? expecting.state === "running" : p?.state === "running";
   // A recorded project with no machine is being made while its create runs; else it was never finished.
   const creating = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "project_create" && j.state === "running" && j.target === project && (j.person ?? "") === (instance ?? "")));
-  const absent = p?.state === "absent";
+  // Being made again on a new image: it reads updating, never absent or unavailable meanwhile, and offers nothing until it runs.
+  const state = p && shownContainerState(p, jobs, instance);
+  const updating = state === "updating";
+  const absent = state === "absent";
+  useEffect(() => {
+    if (!updating) return;
+    const timer = setInterval(() => void store.refreshContainers(instance), 3000);
+    return () => clearInterval(timer);
+  }, [updating, instance]);
   return (
     <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
       {!list && !error && <SkeletonRows count={2} label="Loading the container" />}
       {error && !list && <p className="tone-alarm-text small">{error}</p>}
       {list && !p && !removing && <p className="muted">{project} isn’t a container project.</p>}
-      {p && (
+      {p && state && (
         <>
           <dl className="facts">
             <div>
               <dt>Container</dt>
-              <dd className={cx(expecting ? "muted" : running ? "tone-live-text" : p.state === "stopped" ? "muted" : "tone-alarm-text")} aria-live="polite">
-                {expecting ? expecting.label : kit.machineStateLabel(p.state)}
+              <dd className={cx(expecting || updating ? "muted" : running ? "tone-live-text" : state === "stopped" ? "muted" : "tone-alarm-text")} aria-live="polite">
+                {expecting ? expecting.label : kit.machineStateLabel(state)}
               </dd>
             </div>
+            {/* Where it runs: a box by name; this computer said only where boxes are set up. */}
+            {(p.box || boxes.length > 0) && (
+              <div>
+                <dt>Runs on</dt>
+                <dd>{p.box || "This computer"}</dd>
+              </div>
+            )}
             {!simple && (
               <>
                 <div>
@@ -258,21 +280,34 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               </div>
             )}
           </dl>
-          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the container to use it." : "Vendetta was updated: recreate the container to run its new image."}</p>}
+          {updating && (
+            <section className="machine-panel__updating" aria-label="Updating">
+              {job ? (
+                <JobProgress job={job} />
+              ) : (
+                <p className="small muted" role="status">
+                  <Spinner size={13} label="Updating" /> Its container is being made again.
+                </p>
+              )}
+              <p className="small muted">It moves to the new image; its volumes and clone stay. Its conversations resume once it runs.</p>
+            </section>
+          )}
+          {!p.image_current && !absent && !updating && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the container to use it." : "Vendetta was updated: recreate the container to run its new image."}</p>}
           {p.unfetched?.length && !simple ? (
             <p className="small muted">
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
             </p>
           ) : null}
           {/* A runtime's own error helps; a link's ("event channel closed") is how it reads while it stops. */}
-          {machineError(p, !!expecting) && <p className="small tone-alarm-text">{machineError(p, !!expecting)}</p>}
-          {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
+          {machineError({ ...p, state }, !!expecting) && <p className="small tone-alarm-text">{machineError({ ...p, state }, !!expecting)}</p>}
+          {job && !updating && <JobProgress job={job} onRetry={job.kind === "machines_update" ? undefined : () => void act(job.kind === "machine_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
           {absent && !job && (creating ? <p className="small muted">Its container is being made.</p> : <p className="small tone-alarm-text">Its container was never finished. Finish creating it, or remove it.</p>)}
           {said && (
             <p className="small muted machine-panel__said" role="status">
               <Check size={13} aria-hidden /> {said}
             </p>
           )}
+          {!updating && (
           <div className="machine-panel__actions">
             {absent ? (
               !creating && (
@@ -283,17 +318,17 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             ) : (
               // As iOS: Start only when stopped, Stop when running or out of reach, neither while a start or stop settles or when unavailable.
               !expecting &&
-              (p.state === "stopped" ? (
+              (state === "stopped" ? (
                 <Button size="sm" icon={<Play size={14} />} busy={busy.has(`machine:start:${project}`)} onClick={() => void act("start", `${project} is starting`)}>
                   Start
                 </Button>
-              ) : p.state === "running" || p.state === "unreachable" ? (
+              ) : state === "running" || state === "unreachable" ? (
                 <Button size="sm" icon={<Square size={14} />} busy={busy.has(`machine:stop:${project}`)} onClick={() => void act("stop", `${project} is stopping`)}>
                   Stop
                 </Button>
               ) : null)
             )}
-            {!absent && !simple && (p.state === "running" || p.state === "stopped") && (
+            {!absent && !simple && (state === "running" || state === "stopped") && (
               <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
                 Fetch branches
               </Button>
@@ -314,6 +349,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               {simple ? "Remove project" : "Remove"}
             </Button>
           </div>
+          )}
         </>
       )}
       {recreating && p && (
@@ -452,6 +488,13 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   // Simple mode: a name, or a Git URL instead; no folder of one's own, and only one's own project.
   const simple = useApp((s) => s.simple) && !existing;
   const [instance, setInstance] = useState("");
+  // Where it runs: this computer (none) or one of the configured boxes; a person has none.
+  const boxes = useApp((s) => (instance ? undefined : s.containerBoxes[""])) ?? NO_BOXES;
+  const [box, setBox] = useState("");
+  useEffect(() => {
+    if (!instance && !store.containerBoxes[""]) void store.refreshContainers();
+  }, [instance]);
+  const onBox = instance || !boxes.some((b) => b.name === box) ? "" : box;
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   // A `new_project` source being picked from (`plugin/id`), and the item picked: made as a clone of its URL.
@@ -481,7 +524,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const job = useJob(id);
   const busy = useApp((s) => s.sharingBusy.has("create"));
   // Changing what to make clears an earlier refusal.
-  useEffect(() => setRefused(undefined), [from, path, name, url, instance, source]);
+  useEffect(() => setRefused(undefined), [from, path, name, url, instance, source, box]);
   useEffect(() => {
     if (admin && !overviewPeople) void store.refreshOverview();
   }, [admin]);
@@ -497,6 +540,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
     ...(instance ? { person: instance } : {}),
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
     ...(makeGit ? { make_git: true } : {}),
+    ...(onBox ? { box: onBox } : {}),
   });
   const create = async (makeGit = false) => {
     setAskGit(undefined);
@@ -643,6 +687,20 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
                   </button>
                 ))}
             </div>
+          )}
+          {boxes.length > 0 && (
+            <label className="field">
+              <span className="field__label">Runs on</span>
+              <select className="setting__select" value={onBox} onChange={(e) => setBox(e.target.value)} aria-label="Runs on">
+                <option value="">This computer</option>
+                {boxes.map((b) => (
+                  <option key={b.name} value={b.name}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <span className="field__help">{onBox ? `Its container runs on ${onBox}, over SSH.` : "Its container runs on this computer."}</span>
+            </label>
           )}
           {refused && (
             <p className="field__help is-error container-refused" role="alert">

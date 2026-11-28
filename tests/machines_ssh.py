@@ -8,7 +8,8 @@ so its containers, volumes, and images are never the owner's. An owned host
 worker (on `--runtime`, docker by default) makes the machine there with the
 `ssh` provisioner: the image copied over, the clone made inside, nothing of
 this computer's mounted. It checks the link, the files copied in and copied
-again when they change, branches moved in and out, the machine's shell over
+again when they change, the worker moving the machine onto a newer image by itself
+(only its new layer copied, volumes kept, the agent resumed, old images removed), branches moved in and out, the machine's shell over
 `ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched. A
 launch by record with `box` makes the project's own container place on the box,
 cloned from its origin, and starts there.
@@ -24,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -67,7 +69,14 @@ class Box:
                     'XDG_RUNTIME_DIR': str(storage / 'xdg')}
         exports = ''.join(f'export {key}={value}\n' for key, value in self.env.items())
         wrapper = root / 'box-shell'
-        wrapper.write_text(f'#!/bin/sh\n{exports}exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n')
+        # An image load's stream is counted on its way in: what crossed SSH.
+        counter = root / 'count.py'
+        counter.write_text('import sys\nn = 0\nwhile chunk := sys.stdin.buffer.read(1 << 20):\n'
+                           '    n += len(chunk)\n    sys.stdout.buffer.write(chunk)\n'
+                           f'open("{root / "loaded"}", "a").write(f"{{n}}\\n")\n')
+        wrapper.write_text(f'#!/bin/sh\n{exports}case "$SSH_ORIGINAL_COMMAND" in\n'
+                           f'  *" load") {sys.executable} {counter} | /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;\n'
+                           '  *) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;\nesac\n')
         wrapper.chmod(0o755)
         for key in ('host_key', 'client_key'):
             run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)])
@@ -210,7 +219,10 @@ listen = "{relay_socket}"
             env=env)
         run(['tmux', '-S', str(tmux_socket), 'new-session', '-d', '-s', name, '-x', '160', '-y', '45',
              '-c', str(repo)], env=env)
-        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
+        # The worker looks for machines behind the image every few seconds here.
+        worker_env = dict(env, VENDETTA_TEST_MACHINE_UPDATE_MS='1000', VENDETTA_TEST_MACHINE_UPDATE_AGAIN_MS='2000',
+                          VENDETTA_TEST_MACHINE_BUSY_MS='500')
+        with owned_worker.worker(BINARY, tmux_socket, config, worker_env, scratch / 'worker.log'):
             control = Owner(relay_socket)
 
             def listed():
@@ -246,6 +258,9 @@ listen = "{relay_socket}"
             pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],
                             '#{pane_pid}'], env=env).stdout.strip()
             argv = Path(f'/proc/{pane_pid}/cmdline').read_bytes().decode().split('\0')
+            # The wrapper that outlives a stop, around the runtime's ssh -t attach.
+            assert argv[1:4] == ['machine', 'attach-pane', name] and argv[4] == '--', argv
+            argv = argv[5:]
             assert argv[0] == 'ssh' and '-t' in argv and container in argv and 'attach-session' in argv, argv
             wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], env=boxed,
                              check=False).stdout.strip(), 'the attach pane\'s client in the box\'s tmux', timeout=20)
@@ -276,6 +291,14 @@ listen = "{relay_socket}"
             assert run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'from-box'],
                        env=quiet).stdout.strip() == 'from the box'
             assert GIT_TOKEN not in run([*git_inside, 'env'], env=boxed).stdout + pushed.stderr
+            # Its record is made once its link reports the clone, its checkout there.
+            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
+
+            def record_of(id):
+                return next((p for p in control.call('list_projects')['projects'] if p['id'] == id), None)
+            wait(lambda: (lambda r: r and any(c['place'] == 'gitdemo' for c in r['checkouts']))(record_of(git_id)),
+                 lambda: f'gitdemo\'s record, its checkout on its machine: {control.call("list_projects")}',
+                 timeout=60)
             run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
             # No longer a container project either, as `machine project remove` leaves it.
             listed_projects = scratch / 'state/vendetta/machines/projects.json'
@@ -286,10 +309,6 @@ listen = "{relay_socket}"
 
             # Its record outlives its machine: a launch by it makes the project's own container again, on
             # the box it names, cloned from its origin, and starts there.
-            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
-
-            def record_of(id):
-                return next((p for p in control.call('list_projects')['projects'] if p['id'] == id), None)
             gitdemo = wait(lambda: (lambda r: r if r and not any(c['place'] == 'gitdemo' for c in r['checkouts'])
                                     else None)(record_of(git_id)),
                            lambda: f'the removed machine\'s record, its checkout gone: {record_of(git_id)}',
@@ -320,8 +339,10 @@ listen = "{relay_socket}"
                      lambda: f'the new machine to report its checkout: {record_of(git_id)}', timeout=120)
                 receipt = control.call('create_agent', {'provider': 'claude', 'project_id': git_id}, timeout=240)
                 assert receipt['machine']['name'] == 'gitdemo', receipt
-            finally:
+            except BaseException:
                 run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300, check=False)
+                raise
+            # It stays, the box's other machine while the update below makes this one again.
             forge.shutdown()
             print('PASS a launch by record on its own container place, with box, makes the container on that box '
                   'from its origin as a job and starts there; a box not configured is refused')
@@ -380,6 +401,66 @@ listen = "{relay_socket}"
             wait(lambda: f'on-{container}' in pane(), lambda: f'the shell to run inside\n{pane()}', timeout=20)
             run(['tmux', '-S', str(tmux_socket), 'kill-session', '-t', 'shell'], env=env, check=False)
             print('PASS vendetta machine shell reaches the box\'s machine on a terminal')
+
+            # A new install's image: the worker moves the running machine onto it by
+            # itself once its agent is idle, sending the box only the new layer, keeping
+            # its volumes, resuming the agent, and removing the old image on both sides.
+            conversation = agent['conversation_key']
+            run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
+            newer = f'{tag}-claude0'
+            user = run([runtime, 'image', 'inspect', '--format', '{{.Config.User}}', tag]).stdout.strip() or 'root'
+            (scratch / 'Newer').write_text(
+                f'FROM {tag}\nUSER root\nRUN echo newer > /etc/vendetta-newer\nUSER {user}\n')
+            run([runtime, 'build', '-q', '-t', newer, '-f', str(scratch / 'Newer'), str(scratch)], timeout=300)
+            built_file = scratch / 'state/vendetta/machines/image.json'
+            built = json.loads(built_file.read_text())
+            built.update(tag=newer, id=run([runtime, 'image', 'inspect', '--format', '{{.Id}}', newer]).stdout.strip())
+            built_file.write_text(json.dumps(built))
+            # The box's other machine, while this one is made again, never reads unavailable.
+            other_states = []
+            watching = threading.Event()
+
+            def watch_other():
+                watcher_control = Owner(relay_socket)
+                while not watching.is_set():
+                    for machine in watcher_control.call('list_machines')['machines']:
+                        if machine['name'] == 'gitdemo':
+                            other_states.append(machine['state'])
+                    watching.wait(.5)
+                watcher_control.close()
+            watcher = threading.Thread(target=watch_other, daemon=True)
+            watcher.start()
+            wait(lambda: listed().get('state') == 'updating', lambda: f'the machine to read updating: {listed()}',
+                 timeout=120, every=.1)
+            print('PASS a machine behind the install\'s image reads updating while the worker makes it again')
+            updated = lambda: listed().get('state') == 'running' and listed().get('image_current')
+            wait(updated, lambda: f'the machine on the new image: {listed()}', timeout=600)
+            assert run([*inside, 'cat', '/etc/vendetta-newer'], env=boxed).stdout.strip() == 'newer'
+            assert run([*inside, 'cat', '/home/agent/.claude/kept'], env=boxed).stdout.strip() == 'kept'
+            loads = [int(n) for n in (box.root / 'loaded').read_text().split()]
+            assert len(loads) == 2 and loads[1] < 50 << 20 and loads[0] > 20 * loads[1], loads
+            grown = loads[1] // 1024
+            jobs = control.call('jobs')['jobs']
+            job = next(job for job in jobs if job['kind'] == 'machines_update')
+            wait(lambda: next(j for j in control.call('jobs')['jobs'] if j['id'] == job['id'])['state'] == 'done',
+                 lambda: f'the update job to end: {control.call("jobs")}', timeout=300)
+            resumed = wait(lambda: next((a for a in machine_agents(control)
+                                         if a['conversation_key'] == conversation), None),
+                           'the agent to be resumed on the new image', timeout=120)
+            assert resumed['process_key'] != agent['process_key'], resumed
+            box_tags = box.podman('images', '--format', '{{.Repository}}:{{.Tag}}').stdout.split()
+            assert not [t for t in box_tags if t.endswith(tag.split('/')[-1])], box_tags
+            assert run([runtime, 'image', 'inspect', tag], check=False).returncode != 0, 'the old image stayed here'
+            watching.set()
+            watcher.join()
+            assert other_states and 'unavailable' not in other_states, other_states
+            run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
+            again = run([*cli, 'update-all', '--wait'], env=env, timeout=120)
+            assert 'job' in again.stdout, again.stdout
+            tag = newer
+            print(f'PASS the worker moves the idle machine onto the new image by itself: {grown} KiB '
+                  'reached the box, its volumes kept, its agent resumed, the old image removed here and there, the box\'s other '
+                  'machine never unavailable meanwhile')
 
             run([*cli, 'stop', name], env=env)
             wait(lambda: listed().get('state') == 'stopped', 'the machine to read stopped', timeout=60)

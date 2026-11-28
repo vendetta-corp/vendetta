@@ -18,6 +18,11 @@
 //   /sharing/jobs                 the jobs so far
 //   /sharing/note?topic=ts1&text=…
 //                                 Ana writes a note to Georgi in a chat she shares
+//   /sharing/updating?name=garden&state=updating|running
+//                                 Georgi's machine is being updated (as the worker after
+//                                 an install) or runs again: its list and chats follow
+// Garden runs on the box lab; `projects list` names the boxes lab and studio, and
+// `create` takes `box`. A recreate reads updating until its job ends.
 // Notes between people ("Notes between people"): a shared chat's people are its sharer
 // and whoever else it is shared with; `notes add` writes a note, which arrives as a message.
 import { createPeople } from "./people";
@@ -58,6 +63,8 @@ const RECEIVED_PEOPLE: Record<string, J[]> = {
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
 const PROJECT_REMOVE_STEPS = ["shares", "container", "folder", "forget"];
 const STEP_MS = 600;
+/** The boxes a new project of Georgi's can run on (`[machines.boxes]`); a person has none. */
+const BOXES = [{ name: "lab", tags: ["gpu"] }, { name: "studio" }];
 /** The worker's folding of a typed project name (vendetta_protocol::machine_name). */
 function machineName(typed: string): string | undefined {
   let folded = "";
@@ -121,7 +128,7 @@ export function createSharing(d: SharingDeps) {
     projects = {
       georgi: [
         { name: "groceries", state: "running", repo: "/home/georgi/projects/groceries", origin: "existing", image_current: true, memory: "4g", agents: 1, shares: [{ id: "s-groceries", name: "Ana" }] },
-        { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"], shares: [{ id: "s-garden", name: "Boris" }] },
+        { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"], shares: [{ id: "s-garden", name: "Boris" }], box: "lab" },
         // A create a restart cut off, or that failed: recorded, with no machine and no job.
         { name: "half-made", state: "absent", repo: "/home/georgi/projects/half-made", origin: "new", image_current: false, memory: "4g", agents: 0 },
       ],
@@ -278,6 +285,16 @@ export function createSharing(d: SharingDeps) {
   const refreshTopics = (person: string) => {
     for (const [id, s] of Object.entries(sharedTopics)) if (s.person === person && d.topics[id]) d.emit({ type: "topic", topic: d.topics[id] });
   };
+  /** A project's machine changes state: its list entry and each of its chats' topic events follow. */
+  const setMachine = (project: J, state: string) => {
+    project.state = state;
+    if (state !== "unavailable") delete project.error;
+    for (const id of Object.keys(d.machines)) {
+      if (d.machines[id].name !== project.name || !d.topics[id]) continue;
+      d.machines[id] = { name: project.name, state };
+      d.emit({ type: "topic", topic: d.topics[id] });
+    }
+  };
   const refreshGiven = () => {
     for (const t of Object.values(d.topics)) if (!sharedTopics[t.id] && d.machines[t.id]) d.emit({ type: "topic", topic: t });
   };
@@ -391,7 +408,7 @@ export function createSharing(d: SharingDeps) {
         };
         switch (frame.action) {
           case "list":
-            return ok({ projects: structuredClone(list) }), true;
+            return ok({ projects: structuredClone(list), boxes: owner === ME.name ? structuredClone(BOXES) : [] }), true;
           case "create": {
             const from: J = args.from ?? {};
             let name: string;
@@ -417,7 +434,10 @@ export function createSharing(d: SharingDeps) {
             // Retry reruns a create whose job failed: each step checks before it acts.
             const earlier = list.find((p) => p.name === name);
             if (earlier && earlier.state !== "absent") return fail("exists", typed.trim() === name ? `${name} is already a container project` : `“${typed.trim()}” becomes ${name}, which is already a container project`), true;
-            const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0 };
+            // As the worker: only a configured box, and only for one's own project.
+            const box = args.box === undefined ? undefined : String(args.box);
+            if (box !== undefined && (owner !== ME.name || !BOXES.some((b) => b.name === box))) return fail("invalid", `There is no box ${box} in [machines.boxes]`), true;
+            const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0, ...(box ? { box } : {}) };
             if (!earlier) list.push(entry);
             const steps = PROJECT_STEPS.filter((s) => s !== "clone" || origin === "clone");
             const job = startJob("project_create", owner, name, steps, () => {
@@ -456,8 +476,10 @@ export function createSharing(d: SharingDeps) {
             if (!project) return fail("unknown", "No such container project."), true;
             // As the worker: a running machine is recreated only when the person said to stop it.
             if (project.state === "running" && args.stop !== true) return fail("machine_busy", `${project.name} is running. Recreating it stops it first, which ends its agents.`), true;
+            // As the worker: it reads updating while its container is made again, its chats too.
+            setMachine(project, "updating");
             const job = startJob("machine_recreate", owner, project.name, ["image", "create", "ready"], () => {
-              project.state = "running";
+              setMachine(project, "running");
               project.image_current = true;
             });
             return ok({ job: job.id }), true;
@@ -631,6 +653,15 @@ export function createSharing(d: SharingDeps) {
         return new Response("refusing the next share");
       case "/sharing/jobs":
         return Response.json(jobs);
+      case "/sharing/updating": {
+        const project = (projects[ME.name] ?? []).find((p) => p.name === q("name"));
+        if (!project) return new Response("no such project", { status: 404 });
+        const state = q("state") || "updating";
+        setMachine(project, state);
+        if (state === "running") project.image_current = true;
+        d.emit({ type: "machines" });
+        return new Response(state);
+      }
     }
     return new Response("Not found", { status: 404 });
   }

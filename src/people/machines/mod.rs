@@ -4,11 +4,13 @@
 //! about them there (`route`). `docs/machines.md` is the guide; the protocol's
 //! "Project machines" section is the contract.
 
+pub mod attach;
 pub mod boxes;
 pub mod cli;
 pub mod container;
 pub mod host_calls;
 pub mod inside;
+pub mod layers;
 pub mod link;
 pub mod places;
 pub mod project_file;
@@ -20,6 +22,7 @@ pub mod report;
 pub mod route;
 pub mod secrets;
 pub mod sockets;
+pub mod updates;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

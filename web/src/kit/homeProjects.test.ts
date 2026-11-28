@@ -25,6 +25,9 @@ describe("home's projects without agents", () => {
     // With no create running, as after a restart cut one off, it was never finished: never building for good.
     const none = emptyState();
     expect(withProjects(tree(none), none, [container("half", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "failed"]);
+    // One being made again on a new image reads updating, though the list meanwhile says absent or unavailable.
+    const recreating = { ...emptyState(), jobs: [job("j4", "running", "garden", "machine_recreate")] };
+    expect(withProjects(tree(recreating), recreating, [container("garden", "absent"), container("shop", "updating")]).sections.map((s) => s.status)).toEqual([undefined, "updating", "updating"]);
   });
 
   it("lists a project shared with this person that has no chats yet, and a search filters them", () => {

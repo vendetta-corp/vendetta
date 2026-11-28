@@ -6,7 +6,9 @@ owned machine (`vendetta-test-*` container, volumes, and image) whose Claude
 talks to a synthetic loopback model inside it. The chooser, in an owned client,
 lists the machine's agent under its project with the machine badge, previews its
 screen read-only, opens it in the host attach pane through focus_machine_agent,
-stops it, restores and deletes its conversation from the history, and shows
+stops it, restores and deletes its conversation from the history, keeps the
+attach pane (alone in its session, a client on it) as a placeholder while the
+machine is stopped and attaches it again after, and shows
 refusals' sentences in its error line. Everything is removed by exact name.
 
 Usage: tests/tmux_machines.py [--runtime docker|podman] [--keep] [--keep-image]
@@ -74,7 +76,9 @@ memory = "1g"
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
-    owned_worker.container_projects(env, {name: repo})
+    # A second container project, never created: no agents, session, or history.
+    empty = 'pantry'
+    owned_worker.container_projects(env, {name: repo, empty: scratch / empty})
     chooser_config = scratch / 'chooser.toml'
     chooser_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
     cli = [str(BINARY), '--config', str(config), 'machine']
@@ -156,9 +160,10 @@ listen = "{relay_socket}"
         shown(lambda s: f'machine {name}' in s, 'the machine agent to be selected, its preview header shown')
 
     try:
-        run(['git', 'init', '-q', '-b', 'main', str(repo)])
-        run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
-             '--allow-empty', '-m', 'init'])
+        for folder in (repo, scratch / empty):
+            run(['git', 'init', '-q', '-b', 'main', str(folder)])
+            run(['git', '-C', str(folder), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+                 '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=env, timeout=900)
         tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
@@ -184,6 +189,32 @@ listen = "{relay_socket}"
             owner = Owner(relay_socket)
             wait(lambda: [m for m in owner.call('list_machines')['machines'] if m['state'] == 'running'],
                  'the machine to link')
+
+            # A container project with no agents is listed, and starts one in its machine.
+            open_chooser()
+            listing = shown(lambda s: re.search(rf'{empty}\s+▣ not created', s) and s,
+                            'the container project with no agents, its badge and state')
+            print(f'SCREEN the empty container project:\n{listing}')
+            # One with a host session open shows the badge before its folder.
+            assert re.search(rf'▾ {name}\s+▣\s+/', listing), listing
+            row = next(line for line in listing.splitlines() if re.search(rf'{empty}\s+▣', line))
+            if not row.startswith('│›'):
+                key(*re.match(r'│[› ]\s*(\d+)', row).group(1))
+                shown(lambda s: any(line.startswith('│›') and empty in line for line in s.splitlines()),
+                      'the container project selected')
+            for opens in ('n', 'Enter'):
+                key(opens)
+                shown(lambda s: re.search(rf'Project\s+{empty}', s), f'{opens} to prefill New agent with it')
+                key('Enter')
+                review = shown(lambda s: re.search(rf'Starts \S+ in the machine {empty} on this computer', s) and s,
+                               f'the review after {opens} to name the machine')
+                print(f'SCREEN the review after {opens}:\n{review}')
+                key('Escape')
+                shown(lambda s: 'Launch this agent?' not in s, 'the review to close unlaunched')
+            assert not [a for a in machine_agents(owner) if a.get('project') == empty]
+            key('q')
+            waited(lambda: not chooser_open(), 'the chooser to close')
+            print('PASS a container project with no agents is listed with its badge, and n and Enter start one there')
             receipt = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)},
                                  timeout=240)
             agent = wait(lambda: next((a for a in machine_agents(owner) if a['state'] == 'idle'), None),
@@ -325,8 +356,22 @@ listen = "{relay_socket}"
             owner.call('close_agent', {'id': listed(resumed['process_key'])[0]['id']}, timeout=120)
             waited(lambda: any(e.get('machine') and e['exited'] and e['conversation_key'] == agent['conversation_key']
                                for e in owner.call('list_history')['entries']), 'the closed conversation', timeout=60)
+            # The attach pane alone in its session, the client watching it: stopping the
+            # machine leaves the pane as a placeholder, and the client attached.
+            attach = host_attach_panes()[0]
+            attach_window = tmux('display-message', '-p', '-t', attach, '#{window_id}')
+            for window in tmux('list-windows', '-t', name, '-F', '#{window_id}').split():
+                if window != attach_window:
+                    tmux('kill-window', '-t', window)
+            assert tmux('list-panes', '-s', '-t', name, '-F', '#{pane_id}').split() == [attach]
+            tmux('switch-client', '-c', client_name, '-t', name)
             run([*cli, 'stop', name], env=env)
             waited(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped', 'the machine to stop')
+            waited(lambda: f'{name} is stopped' in tmux('capture-pane', '-p', '-t', attach),
+                   'the attach pane to say the machine is stopped', timeout=30)
+            assert tmux('list-clients', '-F', '#{client_session}').split() == [name], 'the client was detached'
+            tmux('switch-client', '-c', client_name, '-t', 'home')
+            print('PASS stopping the machine keeps its attach pane as a placeholder: its session and client stay')
             select_exited()
             shown(lambda s: re.search(r'▣\s+\S+ demo \(exited\) / ', s), 'the stopped machine\'s conversation, from the host\'s copy')
             key('x')
@@ -340,6 +385,10 @@ listen = "{relay_socket}"
             run([*cli, 'start', name], env=env, timeout=240)
             waited(lambda: owner.call('list_machines')['machines'][0]['state'] == 'running', 'the machine to start',
                    timeout=120)
+            waited(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], check=False).stdout.strip(),
+                   'the placeholder to attach to the machine again', timeout=60)
+            assert host_attach_panes() == [attach], host_attach_panes()
+            print('PASS the attach pane attaches again by itself once the machine runs')
             # A machine just started lists the conversation untitled until it reads its transcript;
             # the deletion plan names it as the worker lists it.
             entry = lambda: next((e for e in owner.call('list_history')['entries']

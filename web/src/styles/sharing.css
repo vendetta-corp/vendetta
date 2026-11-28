@@ -358,6 +358,15 @@
 .provider-items-link:hover {
   background: var(--color-paper-2);
 }
+.machine-panel__updating {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+.machine-panel__updating p {
+  margin: 0;
+}
+.machine-panel__updating [role="status"],
 .machine-panel__said {
   display: flex;
   align-items: center;

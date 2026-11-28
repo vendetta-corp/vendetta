@@ -261,6 +261,9 @@ pub struct Dialog {
     place: Option<String>,
     /// The owner typed in the Folder: it stays theirs on any place.
     folder_edited: bool,
+    /// The container projects, as `list_machines` lists them: a project
+    /// named here starts in its machine.
+    machines: Vec<crate::machines_ui::Project>,
 }
 
 /// What a place offers a launch, in words: its os and tags, then its
@@ -340,6 +343,98 @@ impl Dialog {
             place: None,
             folder_edited: false,
             provisional: true,
+            machines: Vec::new(),
+        }
+    }
+
+    /// The container projects, whose agents start in their machines.
+    pub fn with_machines(mut self, machines: Vec<crate::machines_ui::Project>) -> Self {
+        self.machines = machines;
+        self
+    }
+
+    /// The container project the launch starts in, if it names one.
+    fn machine(&self) -> Option<&crate::machines_ui::Project> {
+        if self.terminal || self.shared.is_some() {
+            return None;
+        }
+        let project = self.project.trim();
+        self.machines.iter().find(|machine| machine.name == project)
+    }
+
+    /// What the review says the launch does, before `confirm` confirms it.
+    fn review(&self, provider: &str, confirm: &str) -> String {
+        // Where it starts: the place picked, a container project's machine
+        // (here or on a box, which the project's Agents window shows), or
+        // the project's Agents window here.
+        let (place, shown) = self.whereabouts();
+        let shown = if shown {
+            ", shown in the project's Agents window"
+        } else {
+            ""
+        };
+        if self.manager {
+            let members = match self.members.len() {
+                0 => String::new(),
+                1 => " of 1 agent".to_owned(),
+                count => format!(" of {count} agents"),
+            };
+            let brief =
+                "then sends it its brief: the manager instructions, its team, and your request";
+            return match place {
+                Some(place) => format!(
+                    "Starts {provider} in {place} as a manager{members}{shown}, {brief}. {confirm} confirms."
+                ),
+                None => format!(
+                    "Starts {provider} in the project's Agents window as a manager{members}, {brief}. {confirm} confirms."
+                ),
+            };
+        }
+        let first = if self.prompts() && !self.task.trim().is_empty() {
+            ", then sends it your first message"
+        } else {
+            ""
+        };
+        match place {
+            Some(place) => {
+                format!("Starts {provider} in {place}{shown}{first}. {confirm} confirms.")
+            }
+            None => format!(
+                "Starts {provider} in {}{first}. {confirm} confirms.",
+                if self.terminal {
+                    "a new terminal window"
+                } else {
+                    "the project's Agents window"
+                },
+            ),
+        }
+    }
+
+    /// Where the launch starts other than here, in words, and whether that
+    /// is a machine the project's Agents window shows.
+    fn whereabouts(&self) -> (Option<String>, bool) {
+        if self.terminal {
+            return (None, false);
+        }
+        if let Some((_, choice)) = self.elsewhere() {
+            let machine = self
+                .machines
+                .iter()
+                .find(|machine| machine.name == choice.place);
+            let at = match machine {
+                Some(machine) => format!("the place {}, {}", choice.place, machine.place()),
+                None => choice.place.clone(),
+            };
+            let words = if choice.checkout.is_some() {
+                format!("its checkout on {at}")
+            } else {
+                format!("a new clone on {at}, made first")
+            };
+            return (Some(words), machine.is_some());
+        }
+        match self.machine() {
+            Some(machine) => (Some(machine.place()), true),
+            None => (None, false),
         }
     }
 
@@ -659,12 +754,15 @@ impl Dialog {
             chat || self.terminal || !self.project.trim().is_empty(),
             "Enter a project name, or clear the folder to start a chat"
         );
+        // A container project's agent starts in its machine's clone, which
+        // the worker chooses: a folder here is not needed.
+        let in_machine = self.machine().is_some();
         anyhow::ensure!(
-            chat || std::path::Path::new(&self.cwd).is_absolute(),
+            chat || in_machine || std::path::Path::new(&self.cwd).is_absolute(),
             "Give the folder's full path, starting with /"
         );
         anyhow::ensure!(
-            chat || std::path::Path::new(&self.cwd).is_dir(),
+            chat || in_machine || std::path::Path::new(&self.cwd).is_dir(),
             "{} is not an existing folder",
             self.cwd
         );
@@ -1112,41 +1210,9 @@ impl Dialog {
             Some((self.warning.clone(), dialog::Tone::Warn))
         } else if !self.error.is_empty() {
             Some((self.error.clone(), dialog::Tone::Bad))
-        } else if self.confirming && self.manager {
-            Some((
-                format!(
-                    "Starts {provider} in the project's Agents window as a manager{}, then sends it its brief: the manager instructions, its team, and your request. {} confirms.",
-                    match self.members.len() {
-                        0 => String::new(),
-                        1 => " of 1 agent".to_owned(),
-                        count => format!(" of {count} agents"),
-                    },
-                    keys.label(Action::Confirm)
-                ),
-                dialog::Tone::Warn,
-            ))
         } else if self.confirming {
             Some((
-                format!(
-                    "Starts {provider} in {}{}. {} confirms.",
-                    if self.terminal {
-                        "a new terminal window".to_owned()
-                    } else if let Some((_, choice)) = self.elsewhere() {
-                        if choice.checkout.is_some() {
-                            format!("its checkout on {}", choice.place)
-                        } else {
-                            format!("a new clone on {}, made first", choice.place)
-                        }
-                    } else {
-                        "the project's Agents window".to_owned()
-                    },
-                    if self.prompts() && !self.task.trim().is_empty() {
-                        ", then sends it your first message"
-                    } else {
-                        ""
-                    },
-                    keys.label(Action::Confirm)
-                ),
+                self.review(&provider, &keys.label(Action::Confirm)),
                 dialog::Tone::Warn,
             ))
         } else {

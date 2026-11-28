@@ -69,6 +69,7 @@ pub fn job_title(kind: &str, target: &str) -> String {
         "people_remove" | "project_remove" => format!("Removing {target}"),
         "project_create" => format!("Creating {target}"),
         "machine_recreate" => format!("Recreating {target}"),
+        "machines_update" => "Updating the machines".to_owned(),
         _ => target.to_owned(),
     }
 }
@@ -179,6 +180,7 @@ pub fn container_state_label(state: &str) -> &'static str {
         "stopped" => "Stopped",
         "unavailable" => "Unavailable",
         "absent" => "Not finished",
+        "updating" => "Updating",
         _ => "Not reachable",
     }
 }
@@ -212,14 +214,18 @@ pub fn machine_shown_state(state: &str, change: Option<&str>) -> &'static str {
     }
 }
 
-/// The error worth showing beside the state: none while a change settles, and
-/// none for a link that merely ended, which the state already says.
+/// The error worth showing beside the state: none while a change settles or
+/// the machine is being made again, and none for a link that merely ended,
+/// which the state already says.
 pub fn machine_shown_error<'a>(
     state: &str,
     error: Option<&'a str>,
     change: Option<&str>,
 ) -> Option<&'a str> {
     let error = error.filter(|error| !error.is_empty())?;
+    if state == "updating" {
+        return None;
+    }
     if change.is_some_and(|change| !machine_change_settled(change, state)) {
         return None;
     }

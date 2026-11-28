@@ -183,6 +183,7 @@ extension AppModel {
         switch await sharing(.projects(person: person)) {
         case .done(let value):
             containerProjects[key] = WireContainerProject.list(value)
+            containerBoxes[key] = WireContainerBox.list(value)
             containerProjectsError[key] = nil
         case .refused(let message, _), .uncertain(let message):
             containerProjectsError[key] = message

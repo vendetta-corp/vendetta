@@ -43,11 +43,13 @@ const METHODS: &[&str] = &[
     "machine_recreate",
     "machine_fetch",
     "machine_update",
+    "machines_update_all",
 ];
 
 /// Starts the worker's jobs, which tell its subscribers each step.
 pub(crate) fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
     jobs::start(publish);
+    crate::people::machines::updates::watch();
     // A create the last worker's end cut off is finished, not left half made.
     let _ = std::thread::Builder::new()
         .name("resume-creates".into())
@@ -175,8 +177,9 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         "container_project_create" => project_create(args),
         "container_project_finish" => {
             let name = machine_name(args)?;
-            let (source, memory) = crate::people::machines::container::recorded_source(name)?;
-            create_job(source, false, false, memory)
+            let (source, memory, on_box) =
+                crate::people::machines::container::recorded_source(name)?;
+            create_job(source, false, false, memory, on_box)
         }
         "container_project_remove_plan" => {
             require_owner(control, name)?;
@@ -220,6 +223,10 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             })?;
             Ok(json!({ "job": job }))
         }
+        "machines_update_all" => {
+            require_owner(control, name)?;
+            Ok(json!({ "job": update_all()? }))
+        }
         "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
             let machine = machine_name(args)?;
             unfinished(machine)?;
@@ -237,6 +244,33 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         _ => unreachable!(),
     };
     result.map(Some)
+}
+
+/// Moves every machine onto this install's image as one job
+/// (`machine update-all`), or returns the one already doing it.
+pub(crate) fn update_all() -> Result<jobs::Job> {
+    if let Some(job) = jobs::list()
+        .into_iter()
+        .find(|job| job.kind == Kind::MachinesUpdate && job.state == jobs::State::Running)
+    {
+        return Ok(job);
+    }
+    let job = jobs::begin(
+        Kind::MachinesUpdate,
+        None,
+        "all",
+        &crate::people::machines::updates::STEPS,
+    )?;
+    jobs::run(
+        &job.id,
+        jobs::vendetta(&["machine", "update-all", "--run"]),
+        SLOW,
+        |_| {
+            publish(Event::Machines);
+            None
+        },
+    )?;
+    Ok(job)
 }
 
 fn people_add(args: &Value) -> Result<Value> {
@@ -397,7 +431,8 @@ fn project_create(args: &Value) -> Result<Value> {
     let make_git = args["make_git"].as_bool().unwrap_or(false);
     let remote = args["remote"].as_bool().unwrap_or(false);
     let memory = args["memory"].as_str().map(str::to_owned);
-    create_job(source, make_git, remote, memory)
+    let on_box = args["box"].as_str().map(str::to_owned);
+    create_job(source, make_git, remote, memory, on_box)
 }
 
 /// A recorded project whose machine was never made: its machine actions
@@ -423,7 +458,7 @@ fn resume_cut_off() {
             continue;
         }
         let resumed = crate::people::machines::container::recorded_source(&name)
-            .and_then(|(source, memory)| create_job(source, false, false, memory));
+            .and_then(|(source, memory, on_box)| create_job(source, false, false, memory, on_box));
         if let Err(error) = resumed {
             eprintln!("Could not finish creating {name}: {error:#}");
         }
@@ -469,8 +504,9 @@ fn create_job(
     make_git: bool,
     remote: bool,
     memory: Option<String>,
+    on_box: Option<String>,
 ) -> Result<Value> {
-    create_job_for(source, make_git, remote, memory, None, SLOW)
+    create_job_for(source, make_git, remote, memory, on_box, SLOW)
 }
 
 fn create_job_for(
@@ -481,7 +517,7 @@ fn create_job_for(
     on_box: Option<String>,
     limit: Duration,
 ) -> Result<Value> {
-    // Checked now, so the app hears `not_git` before any job.
+    // Checked now, so the app hears `not_git` or an unknown box before any job.
     let plan = crate::people::machines::container::resolve(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
         source.clone(),

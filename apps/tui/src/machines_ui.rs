@@ -54,6 +54,70 @@ pub(crate) fn machine_of(key: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
+/// A container project as `list_machines` lists it, agents or none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Project {
+    /// The project, which is the machine's name.
+    pub name: String,
+    /// Its state as the worker names it: `running`, `stopped`, `updating`,
+    /// `unreachable`, `unavailable`, or `absent` (not created yet).
+    pub state: String,
+    /// The box it runs on; `None` on this computer.
+    pub on_box: Option<String>,
+    /// The project's repository on this computer.
+    pub repo: String,
+}
+
+impl Project {
+    /// Its state in a word, when it is not running.
+    pub(crate) fn state_label(&self) -> Option<&str> {
+        match self.state.as_str() {
+            "running" => None,
+            "absent" => Some("not created"),
+            "" => Some("unknown"),
+            other => Some(other),
+        }
+    }
+
+    /// Where it runs, as the launch review says it.
+    pub(crate) fn place(&self) -> String {
+        match &self.on_box {
+            Some(on) => format!("the machine {} on the box {on}", self.name),
+            None => format!("the machine {} on this computer", self.name),
+        }
+    }
+}
+
+/// The container projects a `list_machines` reply lists, by name.
+pub(crate) fn projects(listing: &Value) -> Vec<Project> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let mut projects: Vec<Project> = listing["machines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|machine| {
+            let name = machine["project"]
+                .as_str()
+                .or_else(|| machine["name"].as_str())
+                .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+                // A person's Chats machine is their Chats, listed as such, never a project row.
+                .filter(|name| *name != vendetta_protocol::rpc::projects::CHATS_ID)?;
+            Some(Project {
+                name: name.to_owned(),
+                state: text(&machine["state"]),
+                on_box: machine["box"]
+                    .as_str()
+                    .filter(|on| !on.is_empty())
+                    .map(str::to_owned),
+                repo: text(&machine["repo"]),
+            })
+        })
+        .collect();
+    projects.sort_by(|a, b| a.name.cmp(&b.name));
+    projects.dedup_by(|a, b| a.name == b.name);
+    projects
+}
+
 /// Machine agents and conversations by handle.
 pub(crate) type Machines = HashMap<u32, MachineAgent>;
 

@@ -165,7 +165,7 @@ export const startable = (declared?: Declared): boolean => !!declared && (declar
 
 export type AgentMachine = Wire.AgentMachine;
 export type MachineState = Wire.MachineState;
-const MACHINE_STATES: MachineState[] = ["running", "stopped", "unreachable", "unavailable"];
+const MACHINE_STATES: MachineState[] = ["running", "stopped", "unreachable", "unavailable", "updating"];
 
 /**
  * An agent's project machine. A state this client does not know reads
@@ -181,7 +181,7 @@ export function parseMachine(value: unknown): AgentMachine | undefined {
   return { name, state };
 }
 
-/** A machine agent that takes no input now: its machine is stopped, out of reach, or its runtime is unusable. */
+/** A machine agent that takes no input now: its machine is stopped, out of reach, being updated, or its runtime is unusable. */
 export const machineDown = (machine?: AgentMachine): boolean => !!machine && machine.state !== "running";
 
 const REFUSALS: Wire.Refusal[] = [
@@ -190,6 +190,7 @@ const REFUSALS: Wire.Refusal[] = [
   "machine_unavailable",
   "machine_unsupported",
   "machine_busy",
+  "machine_updating",
   "share_none",
   "sharer_only",
   "share_revoked",

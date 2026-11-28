@@ -189,23 +189,31 @@ struct MachinePanel: View {
         let error = model.containerProjectsError[person ?? ""]
         // Simple mode's words for updating its machine.
         let update = MachineUpdateConfirm(project: project, running: machine?.state == .running)
+        // Made again on a new image: nothing to do with it until it runs, whatever the list read meanwhile.
+        let updating = machine?.updating(jobs: model.jobs, person: person) == true
+        let boxes = model.containerBoxes[person ?? ""] ?? []
         NavigationStack {
             Form {
                 if let machine {
                     Section {
                         LabeledContent {
                             HStack(spacing: 6) {
-                                if let change, !change.settled(machine.state) {
+                                if updating || change.map({ !$0.settled(machine.state) }) == true {
                                     ProgressView().controlSize(.mini)
                                 } else {
                                     Circle().fill(color(machine.state)).frame(width: 8, height: 8)
                                 }
-                                Text(machine.shownState(change))
+                                Text(updating ? WireContainerState.updating.label : machine.shownState(change))
                             }
                         } label: {
                             Text("State")
                         }
                         .accessibilityIdentifier("machine-state")
+                        // Where it runs: a box by name; this computer said only where boxes are set up.
+                        if let place = machine.boxLabel ?? (boxes.isEmpty ? nil : "This computer") {
+                            LabeledContent("Runs on", value: place)
+                                .accessibilityIdentifier("machine-box")
+                        }
                         // Simple mode shows how it runs, not what it is made of.
                         if !model.simple {
                             LabeledContent("Repository", value: machine.repo)
@@ -213,7 +221,10 @@ struct MachinePanel: View {
                             LabeledContent("Memory", value: machine.memory)
                         }
                         LabeledContent("Agents", value: "\(machine.agents)")
-                        if !machine.image_current && machine.state != .absent && model.simple {
+                        // While its image is replaced: no warning, and no error from the moment it was gone.
+                        if updating {
+                            EmptyView()
+                        } else if !machine.image_current && machine.state != .absent && model.simple {
                             Label("A newer container is ready. Update it when it suits you.", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
@@ -222,7 +233,7 @@ struct MachinePanel: View {
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
                         }
-                        if let error = machine.shownError(change) {
+                        if !updating, let error = machine.shownError(change) {
                             Text(error).font(.footnote).foregroundStyle(.red)
                         }
                     } header: {
@@ -237,7 +248,26 @@ struct MachinePanel: View {
                             Text("Branches in the container not yet fetched into \(machine.repo). Fetch brings them over.")
                         }
                     }
-                    if machine.state == .absent {
+                    if updating {
+                        // Its progress in place of the actions: the recreate's, else the update of every machine.
+                        let job = recreateJob.flatMap { model.jobs[$0] }.flatMap { $0.running ? $0 : nil }
+                            ?? model.jobs.all.first {
+                                $0.kind == .machineRecreate && $0.running && $0.target == project && $0.person == person
+                            }
+                            ?? model.jobs.all.first { $0.kind == .machinesUpdate && $0.running }
+                        Section {
+                            if let job {
+                                JobProgressView(job: job)
+                            } else {
+                                HStack { ProgressView(); Text("Its container is being made again.").foregroundStyle(.secondary) }
+                            }
+                        } header: {
+                            Text("Updating")
+                        } footer: {
+                            Text("It moves to the new image; its volumes and clone stay. Its conversations resume once it runs.")
+                                .accessibilityIdentifier("machine-updating")
+                        }
+                    } else if machine.state == .absent {
                         // Recorded with no machine: being made while its create runs, else never finished.
                         let creating = model.jobs.all.contains {
                             $0.kind == .projectCreate && $0.running && $0.target == project && $0.person == person
@@ -293,12 +323,12 @@ struct MachinePanel: View {
                         }
                     }
                     }
-                    if let id = recreateJob, let job = model.jobs[id] {
+                    if !updating, let id = recreateJob, let job = model.jobs[id] {
                         Section(model.simple ? "Updating" : "Recreating") { JobProgressView(job: job) { recreate() } }
                     }
                     if let id = removeJob, let job = model.jobs[id] {
                         Section("Removing") { JobProgressView(job: job) { if let plan { remove(plan) } } }
-                    } else {
+                    } else if !updating {
                         Section {
                             // A folder the person brought is theirs to keep.
                             if machine.origin == .existing {
@@ -395,7 +425,7 @@ struct MachinePanel: View {
         switch state {
         case .running: .green
         case .stopped: .gray
-        case .absent: .secondary
+        case .absent, .updating: .secondary
         case .unreachable, .unavailable: .orange
         }
     }
@@ -589,6 +619,8 @@ struct NewContainerProjectSheet: View {
     @State private var path = ""
     /// The person whose project it is; "" for this person's own.
     @State private var person = ""
+    /// The box it runs on, one of the listed boxes; "" for this computer.
+    @State private var box = ""
     @State private var job: String?
     @State private var sent: ProjectSource?
     @State private var askGit = false
@@ -633,8 +665,11 @@ struct NewContainerProjectSheet: View {
                     path = folder
                 }
             }
-            .onChange(of: [name, url, path, person, source.rawValue]) { refused = nil }
-            .task { if model.state.admin { await model.refreshPeople() } }
+            .onChange(of: [name, url, path, person, box, source.rawValue]) { refused = nil }
+            .task {
+                if model.containerBoxes[""] == nil { await model.refreshContainerProjects() }
+                if model.state.admin { await model.refreshPeople() }
+            }
             .sheet(item: $picking) { offer in
                 SourceItemsPicker(source: offer) { item in
                     // As the URL path does: a clone named after its URL.
@@ -723,6 +758,18 @@ struct NewContainerProjectSheet: View {
                 }
             }
         }
+        // Where it runs, once boxes are set up: here unless a box is picked. One's own only.
+        if person.isEmpty, let boxes = model.containerBoxes[""], !boxes.isEmpty {
+            Section {
+                Picker("Runs on", selection: $box) {
+                    Text("This computer").tag("")
+                    ForEach(boxes, id: \.name) { Text($0.name).tag($0.name) }
+                }
+                .accessibilityIdentifier("container-box")
+            } footer: {
+                Text(box.isEmpty ? "Its container runs on this computer." : "Its container runs on \(box), over SSH.")
+            }
+        }
         // Each `new_project` source, beside the URL: this person's own projects only.
         let sources = model.uiSlot("new_project").filter { if case .action = $0.on { true } else { false } }
         if folder == nil, person.isEmpty, source != .existing, !sources.isEmpty {
@@ -769,7 +816,9 @@ struct NewContainerProjectSheet: View {
         Task {
             defer { starting = false }
             switch await model.startJob(
-                .createProject(person: person.isEmpty ? nil : person, from: from, makeGit: makeGit), inline: true)
+                .createProject(
+                    person: person.isEmpty ? nil : person, from: from, makeGit: makeGit,
+                    box: person.isEmpty && !box.isEmpty ? box : nil), inline: true)
             {
             case .done(let value): job = startedJob(value) ?? ""
             case .refused(_, let refusal) where refusal == .notGit: askGit = true

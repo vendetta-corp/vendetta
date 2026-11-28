@@ -108,6 +108,7 @@ export function machineRefusal(topic?: string): { reason: string; message: strin
   if (!machine || machine.state === "running") return undefined;
   if (machine.state === "stopped") return { reason: "machine_stopped", message: `The machine ${machine.name} is stopped. Resume the conversation to start it.` };
   if (machine.state === "unreachable") return { reason: "machine_unreachable", message: `The machine ${machine.name} is out of reach; nothing was sent.` };
+  if (machine.state === "updating") return { reason: "machine_updating", message: `${machine.name} is being updated onto Vendetta's new image; nothing was sent. Try again once it runs.` };
   return { reason: "machine_unavailable", message: "The container runtime cannot be used; nothing was sent." };
 }
 

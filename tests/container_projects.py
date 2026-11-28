@@ -347,7 +347,7 @@ checkouts = "{checkouts}"
 
             listing = json.loads(run([str(BINARY), '--config', str(config), 'machine', 'project',
                                       'list'], env=env).stdout)
-            assert listing == {'projects': []}, listing
+            assert listing == {'projects': [], 'boxes': []}, listing
             control.close()
 
         # A create cut off by the worker's restart, as a deploy does it (QA N1).

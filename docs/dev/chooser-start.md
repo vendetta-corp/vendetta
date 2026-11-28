@@ -29,6 +29,11 @@ These rules are the owner's: change them only when asked, and add new ones here.
   one navigated to; a project only when it is chosen itself or a pane without an
   agent), the one shown now second, then by activity; with a query, by name and
   when used (owner, 2026-11-25): names holding it first, the last used of them first.
+- Every container project the worker's `list_machines` names is a project row, agents
+  or none, in both views and in search, with the machine badge and its state when it is
+  not running. Enter on one with no host pane opens New agent in it, as `n` does: there
+  is no session here to open until an agent starts in its machine. The launch review
+  names the place picked and, when that is a machine, the machine and its box or this computer.
 
 - Project headers are records (owner, 2026-11-28; [projects.md](projects.md)): a pane is
   listed under its agent's record, else the record whose checkout here holds its folder,

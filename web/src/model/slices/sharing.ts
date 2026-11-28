@@ -3,7 +3,7 @@
 import * as chat from "../../kit/chatState";
 import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
-import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type RemovalPlan, parseContainerProjects, parseJobs, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
+import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type RemovalPlan, parseContainerBoxes, parseContainerProjects, parseJobs, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
 import type { NotePerson } from "../../kit/wire";
 import { type Connect, type SourceEntry, type Target, parseConnect, parseOverview, parseSources } from "../../kit/people";
 import type { AppStore, RequestOutcome } from "../store";
@@ -88,6 +88,7 @@ export class SharingSlice {
     const outcome = await this.call("projects", "list", instance ? { person: instance } : undefined, 30);
     if (outcome.kind === "done") {
       this.containers = { ...this.containers, [instance ?? ""]: parseContainerProjects(outcome.value) };
+      this.containerBoxes = { ...this.containerBoxes, [instance ?? ""]: parseContainerBoxes(outcome.value) };
       this.containersError = undefined;
     } else {
       this.containersError = outcome.message;
