@@ -58,6 +58,9 @@ final class FleetFactory: SocketFactory, @unchecked Sendable {
     let lock = NSLock()
     var down = false
     var connections: [(url: URL, socket: ScriptedSocket)] = []
+    /// Each endpoint's snapshot topics, as JSON: the same chats, each endpoint's own ids.
+    var coordinatorTopics = "[]"
+    var deskTopics = "[]"
 
     func connect(_ url: URL) async throws -> SocketConnection {
         try lock.withLock {
@@ -65,7 +68,7 @@ final class FleetFactory: SocketFactory, @unchecked Sendable {
             if down && !worker { throw SessionError(message: "unavailable") }
             let workers = worker ? "" : #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(Self.desk)","state":"linked"}]"#
             let socket = ScriptedSocket(replies: [
-                #"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":[],"messages":[]\#(workers)}"#
+                #"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":\#(worker ? deskTopics : coordinatorTopics),"messages":[]\#(workers)}"#
             ])
             connections.append((url, socket))
             return socket
@@ -93,7 +96,69 @@ actor DirectRecorder {
     func record(_ worker: KitWorker?) { if direct.last != .some(worker?.name) { direct.append(worker?.name) } }
 }
 
+/// What an app holds across endpoints: the snapshot's chats, the open chat, and the drafts.
+actor CarriedChat {
+    var topics: [KitCarryTopic] = []
+    var open: String?
+    var drafts: [String: String]
+    var opened: [String?] = []
+    private var carry = EndpointCarry()
+    private var direct: String?
+
+    init(open: String, drafts: [String: String]) {
+        self.open = open
+        self.drafts = drafts
+    }
+
+    func endpoint(_ worker: KitWorker?) {
+        guard worker?.id != direct else { return }
+        direct = worker?.id
+        carry.switched(from: topics)
+    }
+
+    func frame(_ frame: JSON) {
+        guard frame["type"] == "snapshot" else { return }
+        topics = (frame["topics"].array ?? []).map { KitCarryTopic(id: $0["id"].string ?? "", fleetKey: $0["fleet_key"].string) }
+        guard let moves = carry.landed(on: topics) else { return }
+        open = open.flatMap(moves.open)
+        drafts = moves.drafts(drafts)
+        opened.append(open)
+    }
+}
+
 final class SessionFallbackTests: XCTestCase {
+    /// QA item B: the coordinator and desk give one chat different ids. The open chat and its
+    /// draft move to desk's id when desk serves, and back when the coordinator does again.
+    func testTheOpenChatAndItsDraftCarryOverEachEndpointSwitch() async throws {
+        let factory = FleetFactory()
+        factory.coordinatorTopics = #"[{"id":"t3","fleet_key":"aa"},{"id":"t4","fleet_key":"bb"}]"#
+        factory.deskTopics = #"[{"id":"t11","fleet_key":"bb"},{"id":"t12","fleet_key":"aa"}]"#
+        let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 300, retryMs: 1_000)
+        let app = CarriedChat(open: "t3", drafts: ["t3": "half a thought", "": "to the root"])
+        let session = Session(
+            factory: factory, url: FleetFactory.coordinator, credentials: .token("secret"), pingInterval: 60,
+            resume: { ("e", 3) }, endpoints: endpoints, onEndpoint: { await app.endpoint($0) },
+            onFrame: { frame, _ in await app.frame(frame) }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online && endpoints.hasWorkers() }
+        XCTAssertTrue(online)
+
+        factory.setDown(true)
+        let onDesk = await eventually { await app.open == "t12" }
+        XCTAssertTrue(onDesk)
+        let deskDrafts = await app.drafts
+        XCTAssertEqual(deskDrafts, ["t12": "half a thought", "": "to the root"])
+
+        factory.setDown(false)
+        let back = await eventually(10) { await app.open == "t3" && endpoints.direct() == nil }
+        XCTAssertTrue(back)
+        let drafts = await app.drafts
+        XCTAssertEqual(drafts, ["t3": "half a thought", "": "to the root"])
+        let opened = await app.opened
+        XCTAssertEqual(opened, ["t12", "t3"])
+        await session.stop()
+    }
+
     func testAWorkerServesWhileTheCoordinatorIsDownAndTheAppMovesBack() async throws {
         let factory = FleetFactory()
         let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 300, retryMs: 1_000)
