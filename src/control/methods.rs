@@ -235,8 +235,13 @@ pub(crate) struct Control {
     person: Option<crate::agents::prompts::Origin>,
     /// This connection's handles for what other people share.
     peer_handles: crate::people::peers::route::Handles,
+    /// Handles for other workers' agents and entries, through the coordinator.
+    fleet_handles: crate::worker::fleet::Handles,
     /// Never reach other people: a link's own control, which answers them.
     without_peers: bool,
+    /// The coordinator's link: other workers' calls, answered with this
+    /// worker's own entries only, never the fleet's it got back.
+    coordinator_link: bool,
 }
 
 /// How one prompt names the conversation it goes to.
@@ -442,7 +447,9 @@ impl Control {
             machine_link: false,
             person: None,
             peer_handles: Default::default(),
+            fleet_handles: Default::default(),
             without_peers: false,
+            coordinator_link: false,
         }
     }
 
@@ -489,6 +496,12 @@ impl Control {
 
     /// This connection is a machine's link from its host, which decided
     /// the origin of each prompt it sends.
+    pub(super) fn coordinator_link(mut self, link: bool) -> Self {
+        self.coordinator_link = link;
+        self.without_peers |= link;
+        self
+    }
+
     pub(super) fn machine_link(mut self, link: bool) -> Self {
         self.machine_link = link;
         self
@@ -539,6 +552,14 @@ impl Control {
     pub(crate) fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
         let namespace = self.namespace.clone();
         self.peer_handles.handle(&namespace, target)
+    }
+
+    pub(crate) fn fleet_handle(&mut self, target: crate::worker::fleet::Target) -> String {
+        self.fleet_handles.handle("fleet", target)
+    }
+
+    pub(crate) fn fleet_target(&self, id: &str) -> Option<crate::worker::fleet::Target> {
+        self.fleet_handles.get(id).cloned()
     }
 
     pub(crate) fn peer_handles(&self) -> &crate::people::peers::route::Handles {
@@ -3517,6 +3538,20 @@ impl Control {
     }
 
     pub(crate) fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        // Only a caller's own call: one the worker makes while serving another stays here.
+        if self.depth == 0 && !self.local_only && !self.coordinator_link {
+            match crate::worker::fleet::route(self, name, &arguments) {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.call_inner(name, arguments)
+    }
+
+    /// [`Self::call`] without other workers: this worker's own answer with
+    /// its people's and machines', what the fleet route builds on.
+    pub(crate) fn call_inner(&mut self, name: &str, arguments: Value) -> Result<Value> {
         self.depth += 1;
         let result = if self.depth == 1 && !self.local_only && !self.without_peers {
             match crate::people::peers::route::route(self, name, &arguments) {

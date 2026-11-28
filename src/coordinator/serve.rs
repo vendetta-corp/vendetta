@@ -21,7 +21,6 @@ use std::{
 use tungstenite::{
     Message, WebSocket, handshake::server::ErrorResponse, protocol::WebSocketConfig,
 };
-use vendetta_link::Side;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
@@ -48,6 +47,7 @@ pub struct Coordinator {
     /// `[coordinator] master_worker`: the worker leases go to first.
     pub master: Option<String>,
     pub rollouts: super::rollout::Rollouts,
+    pub router: super::route::Router,
 }
 
 /// Control connections subscribed to events.
@@ -115,6 +115,7 @@ pub fn run() -> Result<()> {
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
         master: config.coordinator.master_worker.clone(),
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
+        router: super::route::Router::default(),
     });
     {
         let coordinator = coordinator.clone();
@@ -387,7 +388,7 @@ pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
 
 // tungstenite gives the handshake callback its error type.
 #[allow(clippy::result_large_err)]
-fn link(stream: TcpStream, coordinator: &Coordinator) -> Result<()> {
+fn link(stream: TcpStream, coordinator: &Arc<Coordinator>) -> Result<()> {
     stream.set_read_timeout(Some(TICK))?;
     stream.set_write_timeout(Some(Duration::from_secs(15)))?;
     stream.set_nodelay(true)?;
@@ -529,7 +530,13 @@ fn link(stream: TcpStream, coordinator: &Coordinator) -> Result<()> {
             return Ok(());
         }
     };
-    let result = session_loop(&mut socket, coordinator, &id, session);
+    let result = session_loop(
+        &mut socket,
+        coordinator,
+        &id,
+        &hello_name(coordinator, &id),
+        session,
+    );
     if !coordinator.registry.holds(&id, session)
         && coordinator.registry.list().iter().all(|w| w.id != id)
     {
@@ -566,10 +573,37 @@ fn handshake<C: tungstenite::handshake::server::Callback>(
     }
 }
 
+fn hello_name(coordinator: &Coordinator, id: &str) -> String {
+    coordinator
+        .registry
+        .list()
+        .into_iter()
+        .find(|worker| worker.id == id)
+        .map(|worker| worker.name)
+        .unwrap_or_default()
+}
+
+/// A linked worker: welcome, then the link both ways until it ends, goes
+/// silent, or the worker is removed or relinks.
+/// A call from worker `id` on a channel it opened: the fleet's (`route.rs`)
+/// or its leases' (`leases.rs`).
+fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value) -> Result<Value> {
+    if method.starts_with("fleet_") {
+        return coordinator.router.handle(id, method, params);
+    }
+    let before = coordinator.leases.version();
+    let result = super::leases::serve(coordinator, id, method, params);
+    if coordinator.leases.version() != before {
+        coordinator.registry.changed();
+    }
+    result
+}
+
 fn session_loop(
     socket: &mut WebSocket<TcpStream>,
-    coordinator: &Coordinator,
+    coordinator: &Arc<Coordinator>,
     id: &str,
+    name: &str,
     session: u64,
 ) -> Result<()> {
     send(
@@ -579,90 +613,67 @@ fn session_loop(
             build: coordinator.registry.build().clone(),
         }),
     )?;
-    let silence = super::silence();
-    let mut heard = Instant::now();
-    let mut pinged = Instant::now();
-    // Channels the worker opened for its calls (leases now; stores later).
-    let mut calls = std::collections::HashSet::new();
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(50)))?;
+    let accept = {
+        let (coordinator, id) = (Arc::downgrade(coordinator), id.to_owned());
+        Box::new(move || -> Result<UnixStream> {
+            let (near, far) = UnixStream::pair()?;
+            let (coordinator, id) = (coordinator.clone(), id.clone());
+            thread::Builder::new()
+                .name("coordinator fleet".into())
+                .spawn(move || {
+                    let _ = super::link::serve_frames(far, move |method, params| {
+                        let coordinator = coordinator
+                            .upgrade()
+                            .context("The coordinator is stopping")?;
+                        worker_call(&coordinator, &id, method, params)
+                    });
+                })?;
+            Ok(near)
+        })
+    };
+    let on_event = {
+        let (coordinator, id) = (Arc::downgrade(coordinator), id.to_owned());
+        Box::new(move |event| {
+            if let Some(coordinator) = coordinator.upgrade() {
+                coordinator.router.event(&id, event);
+            }
+        })
+    };
+    let (link, lines) = super::link::Link::new(vendetta_link::Side::Listener, accept, on_event);
     let mut told = 0;
-    while coordinator.registry.holds(id, session) {
-        let leases = coordinator.leases.version();
-        if leases != told {
-            told = leases;
-            send(
-                socket,
-                &Line::Other(Own::Leases {
-                    grants: coordinator.leases.all(),
-                }),
-            )?;
-        }
-        for own in coordinator.rollouts.take(id) {
-            send(socket, &Line::Other(own))?;
-        }
-        match receive(socket)? {
-            Some(Line::Other(Own::Ping)) => {
-                heard = Instant::now();
-                send(socket, &Line::Other(Own::Pong))?;
-            }
-            Some(Line::Other(Own::Pong)) => heard = Instant::now(),
-            Some(Line::Open { c }) => {
-                heard = Instant::now();
-                if Side::Dialer.owns(c)
-                    && c != vendetta_link::EVENTS
-                    && calls.len() < vendetta_link::MAX_CHANNELS as usize
-                {
-                    calls.insert(c);
-                } else {
-                    send(
-                        socket,
-                        &Line::Closed {
-                            c,
-                            error: Some("The coordinator serves no such channel".into()),
-                        },
-                    )?;
-                }
-            }
-            Some(Line::Frame { c, frame }) if calls.contains(&c) => {
-                heard = Instant::now();
-                let Ok(Frame::Request {
-                    id: call,
-                    method,
-                    params,
-                }) = serde_json::from_str::<Frame>(frame.get())
-                else {
-                    bail!("A worker's call is no request");
-                };
-                let before = coordinator.leases.version();
-                let result = super::leases::serve(coordinator, id, &method, params);
-                if coordinator.leases.version() != before {
-                    coordinator.registry.changed();
-                }
-                let reply = Frame::response(call, result, "The answer is too large");
-                send(
-                    socket,
-                    &Line::Frame {
-                        c,
-                        frame: serde_json::value::RawValue::from_string(serde_json::to_string(
-                            &reply,
-                        )?)?,
-                    },
-                )?;
-            }
-            Some(Line::Close { c }) => {
-                heard = Instant::now();
-                if calls.remove(&c) {
-                    send(socket, &Line::Closed { c, error: None })?;
-                }
-            }
-            Some(Line::Other(other)) => bail!("Unexpected line from a linked worker: {other:?}"),
-            Some(_) => heard = Instant::now(),
-            None => {}
-        }
-        ensure!(heard.elapsed() < silence, "The worker went silent");
-        if pinged.elapsed() >= super::ping_every() {
-            pinged = Instant::now();
-            send(socket, &Line::Other(Own::Ping))?;
-        }
+    coordinator.router.add(id, name, link.clone());
+    // Every other worker rereads: this one's agents joined the fleet.
+    for event in [Event::Agents, Event::History, Event::Machines] {
+        coordinator.router.event(id, event);
     }
-    Ok(())
+    let result = super::link::drive(
+        socket,
+        &link,
+        &lines,
+        |other| bail!("Unexpected line from a linked worker: {other:?}"),
+        || {
+            // What this worker is told on its link: the grants when they
+            // change, and its part in a rollout.
+            let leases = coordinator.leases.version();
+            if leases != told {
+                told = leases;
+                link.send(&Line::Other(Own::Leases {
+                    grants: coordinator.leases.all(),
+                }))?;
+            }
+            for own in coordinator.rollouts.take(id) {
+                link.send(&Line::Other(own))?;
+            }
+            Ok(coordinator.registry.holds(id, session))
+        },
+    );
+    coordinator.router.remove(id, &link);
+    // And again: its agents left the fleet.
+    for event in [Event::Agents, Event::History, Event::Machines] {
+        coordinator.router.event(id, event);
+    }
+    result
 }

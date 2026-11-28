@@ -8,8 +8,10 @@
 
 pub mod enroll;
 pub mod leases;
+pub mod link;
 pub mod registry;
 pub mod rollout;
+pub mod route;
 pub mod serve;
 
 use anyhow::{Context, Result, bail, ensure};
