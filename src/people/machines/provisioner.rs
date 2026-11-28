@@ -316,6 +316,30 @@ impl Runtime {
                 binds,
                 volumes,
                 network,
+                user: None,
+            },
+            deadline,
+        )
+    }
+
+    /// A throwaway shell as root from `image` with `volumes`, no network,
+    /// removed after: for what the image's user cannot do to its volumes.
+    pub fn run_once_root(
+        &self,
+        image: &str,
+        args: &[&str],
+        volumes: Vec<Volume>,
+        deadline: Duration,
+    ) -> Result<Output> {
+        self.driver.call(
+            Request::RunOnce {
+                image: image.into(),
+                entrypoint: "/bin/sh".into(),
+                args: strings(args),
+                binds: Vec::new(),
+                volumes,
+                network: false,
+                user: Some("root".into()),
             },
             deadline,
         )

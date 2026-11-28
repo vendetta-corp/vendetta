@@ -110,7 +110,7 @@ project already has it, which the refusal names.
 | `vendetta machine start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
 | `vendetta machine recreate NAME [--stop]` | Moves a stopped machine onto the current image, keeping its login, history, and clone. |
 | `vendetta machine remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
-| `vendetta machine status [NAME] [--json]` | State, image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
+| `vendetta machine status [NAME] [--json]` | State (as your worker reads it while it runs, with why a machine cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
 | `vendetta machine login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |
 | `vendetta machine fetch NAME` | Brings the machine's branches into your repo as `refs/remotes/machine/*`. |
 | `vendetta machine update NAME [REF]` | Sends your `REF` (default: your current branch) into the machine. |

@@ -49,6 +49,14 @@ pub struct Checkout {
     pub state: CheckoutState,
 }
 
+impl Checkout {
+    /// This worker's own checkout on its host: another worker's names its
+    /// worker, whatever its `place` (a worker may be named `host`).
+    pub fn own_host(&self) -> bool {
+        self.worker.is_empty() && self.place == HOST
+    }
+}
+
 /// Where an agent runs: its place and the checkout its cwd is in, by which
 /// the surfaces group a project's agents.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

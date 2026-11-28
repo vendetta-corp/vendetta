@@ -461,9 +461,11 @@ impl Dialog {
                 self.projects.iter().find(|listed| {
                     !listed.record.chats
                         && !listed.places.is_empty()
-                        && listed.record.checkouts.iter().any(|checkout| {
-                            checkout.place == HOST && inside(folder, &checkout.path)
-                        })
+                        && listed
+                            .record
+                            .checkouts
+                            .iter()
+                            .any(|checkout| checkout.own_host() && inside(folder, &checkout.path))
                 })
             })
     }
@@ -495,7 +497,7 @@ impl Dialog {
             .record
             .checkouts
             .iter()
-            .filter(|checkout| checkout.place == HOST)
+            .filter(|checkout| checkout.own_host())
             .find_map(|checkout| {
                 folder
                     .strip_prefix(checkout.path.trim_end_matches('/'))?
@@ -539,7 +541,7 @@ impl Dialog {
                 .record
                 .checkouts
                 .iter()
-                .any(|checkout| checkout.place == HOST && inside(folder, &checkout.path))
+                .any(|checkout| checkout.own_host() && inside(folder, &checkout.path))
         })
     }
 
