@@ -55,9 +55,9 @@ impl App {
                     &entry.title
                 });
             let place = if compact {
-                format!("{}:{} ", pane.project(), pane.window_index)
+                format!("{}:{} ", self.pane_project(pane), pane.window_index)
             } else {
-                format!("{} / {}: ", pane.project(), pane.window_index)
+                format!("{} / {}: ", self.pane_project(pane), pane.window_index)
             };
             (place, title.to_owned(), String::new())
         } else if let Some(found) = self.unplaced.iter().find(|found| {
@@ -70,10 +70,11 @@ impl App {
             } else {
                 &found.title
             };
+            let project = self.entry_project(entry);
             let place = if compact {
-                format!("{} ", entry.project)
+                format!("{project} ")
             } else {
-                format!("{} / ", entry.project)
+                format!("{project} / ")
             };
             (place, title.to_owned(), String::new())
         } else {
@@ -84,7 +85,7 @@ impl App {
                     .unwrap_or(&entry.pane);
                 (project, &entry.session_id)
             } else {
-                (entry.project.as_str(), &entry.tab)
+                (self.entry_project(entry), &entry.tab)
             };
             let recorded = entry.title.clone();
             let title = if !recorded.is_empty() {
@@ -157,6 +158,26 @@ impl App {
         }
         units.sort_by_cached_key(|unit| {
             let row = &unit[0];
+            // A checkout ranks by the rows beneath it.
+            if row.key.contains(CHECKOUT) {
+                let latest = unit
+                    .iter()
+                    .flat_map(|row| row_agents(row, &self.panes, &self.unplaced))
+                    .map(|agent| agent.updated_ms)
+                    .max();
+                return match latest {
+                    Some(latest) => (1, -latest),
+                    None => (
+                        3,
+                        -unit
+                            .iter()
+                            .filter_map(|row| row.archive)
+                            .map(|archive| self.history[archive].updated_ms)
+                            .max()
+                            .unwrap_or(0),
+                    ),
+                };
+            }
             if row.key.starts_with(crate::project_file_ui::FILE_ROW_PREFIX) {
                 (-1, 0)
             } else if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
@@ -198,6 +219,10 @@ impl App {
                         .is_some_and(|file| file.opens_by_default())
                 });
         }
+        // A project's checkouts are open unless folded.
+        if key.contains(CHECKOUT) {
+            return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(true);
+        }
         let session = !key.contains('\x1f');
         // The projects view lists a project's agents apart from it.
         if session && self.projects_view() {
@@ -216,6 +241,40 @@ impl App {
     pub(super) fn rebuild(&mut self) {
         let old = self.rows.get(self.selected).map(|r| r.key.clone());
         self.agent_windows.clear();
+        // The project each pane is listed under, by its record.
+        let pane_projects: Vec<String> = self
+            .panes
+            .iter()
+            .map(|pane| self.pane_project(pane).to_owned())
+            .collect();
+        // The checkout or worktree each pane, agent outside tmux, and history
+        // entry is in, by place and path.
+        let pane_checkouts: Vec<Option<(String, String)>> = self
+            .panes
+            .iter()
+            .map(|pane| self.pane_checkout(pane).map(|c| (c.place, c.path)))
+            .collect();
+        let hostless_checkouts: Vec<Option<(String, String)>> = self
+            .unplaced
+            .iter()
+            .map(|agent| {
+                let (_, checkout) = self.teams.agent_record(agent)?;
+                checkout.map(|c| (c.place, c.path))
+            })
+            .collect();
+        let entry_checkouts: Vec<Option<(String, String)>> = self
+            .history
+            .iter()
+            .map(|entry| {
+                let (_, checkout) = self.teams.entry_record(entry)?;
+                checkout.map(|c| (c.place, c.path))
+            })
+            .collect();
+        let entry_projects: Vec<String> = self
+            .history
+            .iter()
+            .map(|entry| self.entry_project(entry).to_owned())
+            .collect();
         let mut project_keys: HashMap<&str, String> = self
             .panes
             .iter()
@@ -226,10 +285,10 @@ impl App {
                 )
             })
             .collect();
-        for pane in &self.panes {
+        for project in &pane_projects {
             project_keys
-                .entry(pane.project())
-                .or_insert_with(|| format!("archive-{}", pane.project()));
+                .entry(project)
+                .or_insert_with(|| format!("archive-{project}"));
         }
         let group_key = |project: &str| {
             project_keys
@@ -243,7 +302,7 @@ impl App {
             if masters[i] {
                 MASTER_GROUP.to_owned()
             } else {
-                project_keys[self.panes[i].project()].clone()
+                project_keys[pane_projects[i].as_str()].clone()
             }
         };
         // Carry archive tree state into a restored native project session.
@@ -304,7 +363,8 @@ impl App {
                 continue;
             }
             let searchable = format!(
-                "{} {} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {} {} {}",
+                entry_projects[i],
                 entry.project,
                 entry.tab,
                 entry.title,
@@ -315,7 +375,7 @@ impl App {
                 entry.activity().label()
             )
             .folded();
-            if !passes(&entry.project, &searchable) {
+            if !passes(&entry_projects[i], &searchable) {
                 continue;
             }
             archives.entry(session).or_default().push((index, i));
@@ -334,7 +394,7 @@ impl App {
             }
             let searchable = format!(
                 "{} {} {} {} {} {} {}",
-                p.project(),
+                pane_projects[i],
                 p.window_name,
                 p.command,
                 p.cwd,
@@ -353,7 +413,7 @@ impl App {
                     .join(" ")
             )
             .folded();
-            if !passes(p.project(), &searchable) {
+            if !passes(&pane_projects[i], &searchable) {
                 continue;
             }
             // A match the view or the needs-you filter hides, for the empty-list hint.
@@ -378,7 +438,7 @@ impl App {
         }
         if let Some(project) = &self.origin_project
             && (words.is_empty() || matches!(scope, Some(SearchScope::Agents(_))))
-            && self.panes.iter().any(|pane| pane.project() == project)
+            && pane_projects.iter().any(|name| name == project)
         {
             sessions.entry(group_key(project)).or_default();
         }
@@ -391,7 +451,7 @@ impl App {
             let key = group_key(project);
             sessions.entry(key.clone()).or_default();
             let all = (0..self.panes.len())
-                .filter(|i| self.panes[*i].project() == project)
+                .filter(|i| pane_projects[*i] == *project)
                 .collect();
             searched = Some((key, all));
         }
@@ -472,11 +532,11 @@ impl App {
             }
             members
                 .first()
-                .map(|i| self.panes[*i].project())
+                .map(|i| pane_projects[*i].as_str())
                 .or_else(|| {
                     archives
                         .get(session)
-                        .map(|entries| self.history[entries[0].1].project.as_str())
+                        .map(|entries| entry_projects[entries[0].1].as_str())
                 })
                 .or_else(|| {
                     crons
@@ -489,9 +549,9 @@ impl App {
                         .map(|agents| hostless_projects[agents[0]].as_str())
                 })
                 .or_else(|| {
-                    self.panes
+                    pane_projects
                         .iter()
-                        .map(Pane::project)
+                        .map(String::as_str)
                         .find(|project| project_keys[project] == session)
                 })
                 .or_else(|| file_projects.get(session).map(String::as_str))
@@ -647,137 +707,251 @@ impl App {
                     }
                 }
             }
-            for &index in hostless.get(&session).into_iter().flatten() {
-                if moved_hostless.contains(&index) {
-                    continue;
-                }
-                let agent = &self.unplaced[index];
-                let key = format!("hostless:{}:{}", agent.provider, agent.pid);
-                rows.push(Row {
-                    key: key.clone(),
-                    parent: Some(session.clone()),
-                    kind: Kind::Window,
-                    pane: None,
-                    archive: None,
-                    members: vec![],
-                    agents: vec![index],
-                    label: if agent.title.is_empty() {
-                        agent.provider.to_string()
-                    } else {
-                        agent.title.clone()
-                    },
-                });
-                if let Some(team) = nested.get(&Anchor::Hostless(index)) {
-                    rows.extend(self.member_rows(
-                        team,
-                        &key,
-                        &hostless_projects[index],
-                        &project_keys,
-                        &hostless_projects,
-                        &nested,
-                        0,
-                        false,
-                    ));
-                }
-            }
-            let mut windows: std::collections::BTreeMap<(u32, String), Vec<usize>> =
-                std::collections::BTreeMap::new();
-            for i in members {
-                windows
-                    .entry((
-                        self.panes[i].window_index,
-                        format!("{:?}/{}", self.panes[i].server, self.panes[i].window),
-                    ))
-                    .or_default()
-                    .push(i);
-            }
-            if let Some(entries) = archives.get(&session) {
-                for (index, _) in entries {
-                    windows.entry((*index, String::new())).or_default();
-                }
-            }
-            for ((index, window_id), window) in windows {
-                if let Some(entries) = archives.get(&session).filter(|_| window_id.is_empty()) {
-                    for (_, archive) in entries.iter().filter(|(location, _)| *location == index) {
-                        let entry = &self.history[*archive];
+            // A project in several checkouts lists each one's rows beneath
+            // a row of its own; one in a single checkout, beneath itself.
+            let mut checkouts: Vec<(String, String)> = members
+                .iter()
+                .filter_map(|i| pane_checkouts[*i].clone())
+                .chain(
+                    hostless
+                        .get(&session)
+                        .into_iter()
+                        .flatten()
+                        .filter(|index| !moved_hostless.contains(index))
+                        .filter_map(|index| hostless_checkouts[*index].clone()),
+                )
+                .chain(
+                    archives
+                        .get(&session)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(_, archive)| entry_checkouts[*archive].clone()),
+                )
+                .collect();
+            checkouts.sort();
+            checkouts.dedup();
+            let grouped = checkouts.len() > 1;
+            let groups: Vec<Option<(String, String)>> = if grouped {
+                std::iter::once(None)
+                    .chain(checkouts.into_iter().map(Some))
+                    .collect()
+            } else {
+                vec![None]
+            };
+            for group in groups {
+                // Rows in no checkout stay beneath the project itself.
+                let in_group =
+                    |checkout: Option<&(String, String)>| !grouped || checkout == group.as_ref();
+                let parent = match &group {
+                    None => session.clone(),
+                    Some((place, path)) => {
+                        let key = format!("{session}{CHECKOUT}{place}:{path}");
                         rows.push(Row {
-                            key: format!("archive:{:?}", entry.agent_key()),
+                            key: key.clone(),
                             parent: Some(session.clone()),
                             kind: Kind::Window,
                             pane: None,
-                            archive: Some(*archive),
+                            archive: None,
                             members: vec![],
-                            label: if entry.title.is_empty() {
-                                entry.tab.clone()
-                            } else {
-                                format!("{index}: {}", entry.title.clone())
-                            },
                             agents: vec![],
+                            label: checkout_label(place, path),
                         });
+                        if !self.is_expanded(&key) {
+                            continue;
+                        }
+                        key
+                    }
+                };
+                for &index in hostless.get(&session).into_iter().flatten() {
+                    if moved_hostless.contains(&index)
+                        || !in_group(hostless_checkouts[index].as_ref())
+                    {
+                        continue;
+                    }
+                    let agent = &self.unplaced[index];
+                    let key = format!("hostless:{}:{}", agent.provider, agent.pid);
+                    rows.push(Row {
+                        key: key.clone(),
+                        parent: Some(parent.clone()),
+                        kind: Kind::Window,
+                        pane: None,
+                        archive: None,
+                        members: vec![],
+                        agents: vec![index],
+                        label: if agent.title.is_empty() {
+                            agent.provider.to_string()
+                        } else {
+                            agent.title.clone()
+                        },
+                    });
+                    if let Some(team) = nested.get(&Anchor::Hostless(index)) {
+                        rows.extend(self.member_rows(
+                            team,
+                            &key,
+                            &hostless_projects[index],
+                            &project_keys,
+                            &hostless_projects,
+                            &nested,
+                            0,
+                            false,
+                        ));
                     }
                 }
-                // Members listed beneath their manager leave their own tab.
-                let shown: Vec<usize> = window
+                let mut windows: std::collections::BTreeMap<(u32, String), Vec<usize>> =
+                    std::collections::BTreeMap::new();
+                for &i in members
                     .iter()
-                    .copied()
-                    .filter(|i| !moved.contains(i))
-                    .collect();
-                let Some(representative) = shown
-                    .iter()
-                    .find(|i| self.panes[**i].active)
-                    .or_else(|| shown.first())
-                    .copied()
-                else {
-                    continue;
-                };
-                let p = &self.panes[representative];
-                let key = format!("{}\x1f{:?}/{}", session, p.server, p.window);
-                // A single native agent is already exactly targeted by its tab row.
-                if window.len() > 1
-                    && window
-                        .iter()
-                        .any(|i| self.panes[*i].managed_project.is_some())
+                    .filter(|i| in_group(pane_checkouts[**i].as_ref()))
                 {
-                    self.agent_windows.insert(key.clone());
+                    windows
+                        .entry((
+                            self.panes[i].window_index,
+                            format!("{:?}/{}", self.panes[i].server, self.panes[i].window),
+                        ))
+                        .or_default()
+                        .push(i);
                 }
-                // Listed children carry their own agent titles; the tab keeps its name.
-                let listed = window.len() > 1 && self.is_expanded(&key);
-                let title = if listed {
-                    String::new()
-                } else {
-                    titles(shown.iter().flat_map(|i| &self.panes[*i].agents))
-                };
-                rows.push(Row {
-                    key: key.clone(),
-                    parent: Some(session.clone()),
-                    kind: Kind::Window,
-                    pane: Some(representative),
-                    archive: None,
-                    label: format!(
-                        "{}: {}{}",
-                        p.window_index,
-                        if title.is_empty() {
-                            &p.window_name
-                        } else {
-                            &title
-                        },
-                        if p.window_active {
-                            format!(" {}", self.icons.get(Icon::Active))
-                        } else {
-                            String::new()
+                let entries: Vec<(u32, usize)> = archives
+                    .get(&session)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|(_, archive)| in_group(entry_checkouts[*archive].as_ref()))
+                    .collect();
+                for (index, _) in &entries {
+                    windows.entry((*index, String::new())).or_default();
+                }
+                for ((index, window_id), window) in windows {
+                    if window_id.is_empty() {
+                        for (_, archive) in
+                            entries.iter().filter(|(location, _)| *location == index)
+                        {
+                            let entry = &self.history[*archive];
+                            rows.push(Row {
+                                key: format!("archive:{:?}", entry.agent_key()),
+                                parent: Some(parent.clone()),
+                                kind: Kind::Window,
+                                pane: None,
+                                archive: Some(*archive),
+                                members: vec![],
+                                label: if entry.title.is_empty() {
+                                    entry.tab.clone()
+                                } else {
+                                    format!("{index}: {}", entry.title.clone())
+                                },
+                                agents: vec![],
+                            });
                         }
-                    ),
-                    members: shown.clone(),
-                    agents: vec![],
-                });
-                if !self.is_expanded(&key) {
-                    // Folded, the tab is the row of the one manager it shows.
-                    for &i in &shown {
+                    }
+                    // Members listed beneath their manager leave their own tab.
+                    let shown: Vec<usize> = window
+                        .iter()
+                        .copied()
+                        .filter(|i| !moved.contains(i))
+                        .collect();
+                    let Some(representative) = shown
+                        .iter()
+                        .find(|i| self.panes[**i].active)
+                        .or_else(|| shown.first())
+                        .copied()
+                    else {
+                        continue;
+                    };
+                    let p = &self.panes[representative];
+                    let key = format!("{}\x1f{:?}/{}", parent, p.server, p.window);
+                    // A single native agent is already exactly targeted by its tab row.
+                    if window.len() > 1
+                        && window
+                            .iter()
+                            .any(|i| self.panes[*i].managed_project.is_some())
+                    {
+                        self.agent_windows.insert(key.clone());
+                    }
+                    // Listed children carry their own agent titles; the tab keeps its name.
+                    let listed = window.len() > 1 && self.is_expanded(&key);
+                    let title = if listed {
+                        String::new()
+                    } else {
+                        titles(shown.iter().flat_map(|i| &self.panes[*i].agents))
+                    };
+                    rows.push(Row {
+                        key: key.clone(),
+                        parent: Some(parent.clone()),
+                        kind: Kind::Window,
+                        pane: Some(representative),
+                        archive: None,
+                        label: format!(
+                            "{}: {}{}",
+                            p.window_index,
+                            if title.is_empty() {
+                                &p.window_name
+                            } else {
+                                &title
+                            },
+                            if p.window_active {
+                                format!(" {}", self.icons.get(Icon::Active))
+                            } else {
+                                String::new()
+                            }
+                        ),
+                        members: shown.clone(),
+                        agents: vec![],
+                    });
+                    if !self.is_expanded(&key) {
+                        // Folded, the tab is the row of the one manager it shows.
+                        for &i in &shown {
+                            if let Some(team) = nested.get(&Anchor::Pane(i)) {
+                                rows.extend(self.member_rows(
+                                    team,
+                                    &key,
+                                    &pane_projects[i],
+                                    &project_keys,
+                                    &hostless_projects,
+                                    &nested,
+                                    0,
+                                    false,
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+                    for i in shown {
+                        let p = &self.panes[i];
+                        let title = titles(p.agents.iter());
+                        let pane_key = format!("{key}.{}", p.id);
+                        rows.push(Row {
+                            key: pane_key.clone(),
+                            parent: Some(key.clone()),
+                            kind: Kind::Pane,
+                            pane: Some(i),
+                            archive: None,
+                            // An agent pane is identified by its agent; other panes
+                            // by their tmux index, ID and command.
+                            label: if title.is_empty() {
+                                format!(
+                                    "{} {}{}  {}",
+                                    p.index,
+                                    p.id,
+                                    if p.active {
+                                        format!(" {}", self.icons.get(Icon::Active))
+                                    } else {
+                                        String::new()
+                                    },
+                                    p.command
+                                )
+                            } else if p.active {
+                                format!("{title} {}", self.icons.get(Icon::Active))
+                            } else {
+                                title
+                            },
+                            members: vec![i],
+                            agents: vec![],
+                        });
                         if let Some(team) = nested.get(&Anchor::Pane(i)) {
                             rows.extend(self.member_rows(
                                 team,
-                                &key,
-                                self.panes[i].project(),
+                                &pane_key,
+                                &pane_projects[i],
                                 &project_keys,
                                 &hostless_projects,
                                 &nested,
@@ -785,52 +959,6 @@ impl App {
                                 false,
                             ));
                         }
-                    }
-                    continue;
-                }
-                for i in shown {
-                    let p = &self.panes[i];
-                    let title = titles(p.agents.iter());
-                    let pane_key = format!("{key}.{}", p.id);
-                    rows.push(Row {
-                        key: pane_key.clone(),
-                        parent: Some(key.clone()),
-                        kind: Kind::Pane,
-                        pane: Some(i),
-                        archive: None,
-                        // An agent pane is identified by its agent; other panes
-                        // by their tmux index, ID and command.
-                        label: if title.is_empty() {
-                            format!(
-                                "{} {}{}  {}",
-                                p.index,
-                                p.id,
-                                if p.active {
-                                    format!(" {}", self.icons.get(Icon::Active))
-                                } else {
-                                    String::new()
-                                },
-                                p.command
-                            )
-                        } else if p.active {
-                            format!("{title} {}", self.icons.get(Icon::Active))
-                        } else {
-                            title
-                        },
-                        members: vec![i],
-                        agents: vec![],
-                    });
-                    if let Some(team) = nested.get(&Anchor::Pane(i)) {
-                        rows.extend(self.member_rows(
-                            team,
-                            &pane_key,
-                            p.project(),
-                            &project_keys,
-                            &hostless_projects,
-                            &nested,
-                            0,
-                            false,
-                        ));
                     }
                 }
             }
@@ -1350,7 +1478,7 @@ impl App {
                 let elsewhere = pane.agents.iter().any(|agent| {
                     self.teams
                         .key(agent)
-                        .is_some_and(|key| self.elsewhere(key, pane.project()))
+                        .is_some_and(|key| self.elsewhere(key, self.pane_project(pane)))
                 });
                 if !elsewhere {
                     moved.insert(i);
@@ -1411,7 +1539,7 @@ impl App {
                 .iter()
                 .any(|agent| self.teams.key(agent) == Some(key))
             {
-                return Some(pane.project().to_owned());
+                return Some(self.pane_project(pane).to_owned());
             }
         }
         if let Some(agent) = self
@@ -1491,7 +1619,7 @@ impl App {
             let key = copied(
                 format!(
                     "{}\x1f{:?}/{}.{}",
-                    project_keys[p.project()],
+                    project_keys[self.pane_project(p)],
                     p.server,
                     p.window,
                     p.id
@@ -1506,7 +1634,7 @@ impl App {
                 archive: None,
                 members: vec![i],
                 agents: vec![],
-                label: named(p.project(), title),
+                label: named(self.pane_project(p), title),
             });
             beneath(Anchor::Pane(i), &key, copy, &mut rows);
         }
@@ -1571,4 +1699,18 @@ pub(super) struct TeamFold {
 pub(super) enum Anchor {
     Pane(usize),
     Hostless(usize),
+}
+
+/// A checkout's row: its folder's name, after its place when that is not
+/// this worker.
+pub(super) fn checkout_label(place: &str, path: &str) -> String {
+    let name = std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(path);
+    if place == vendetta_protocol::rpc::projects::HOST {
+        name.to_owned()
+    } else {
+        format!("{place} · {name}")
+    }
 }

@@ -56,6 +56,8 @@ pub(crate) const MANAGER: Color = Color::Rgb(245, 194, 231);
 pub(crate) const MEMBER: Color = Color::Rgb(176, 140, 168);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
+/// What follows a project's key in its checkouts' rows' keys.
+const CHECKOUT: &str = "\x1fcheckout:";
 /// The key of the Master's own header, above Chats: its tabs and exited
 /// conversations, which the worker marks `master`, whatever session holds them.
 const MASTER_GROUP: &str = "master";
@@ -64,6 +66,7 @@ const MASTER_LABEL: &str = "Master";
 
 use crate::project_file_ui::FileShown as _;
 use vendetta_protocol::deletion::{Deletion, Kind, SelectionScope};
+use vendetta_protocol::rpc::projects::{CheckoutRef, HOST, ListedProject};
 use vendetta_protocol::{State, agent::Agent};
 use vendetta_ui_common::icons::{Icon, IconSet};
 
@@ -95,10 +98,12 @@ impl Row {
             match self.kind {
                 // The Master's header opens its tab, not the Chats session holding it.
                 Kind::Session if self.key == MASTER_GROUP => return Some(p.location()),
+                // The session named as its project, else the one it is shown from.
                 Kind::Session => {
                     return panes
                         .iter()
                         .find(|pane| pane.session_name == self.label)
+                        .or(Some(p))
                         .map(|pane| TerminalRef::new(pane.server.clone(), pane.session.clone()));
                 }
                 Kind::Window if p.managed_project.is_some() => return Some(p.location()),
@@ -130,6 +135,9 @@ impl Row {
         }
     }
 }
+
+/// A listed agent's or entry's project id and checkout.
+type Located = (String, Option<CheckoutRef>);
 
 /// Who manages whom, as the worker lists its agents and their history.
 #[derive(Clone, Debug, Default)]
@@ -165,6 +173,127 @@ struct Teams {
     files: Vec<crate::project_file_ui::File>,
     /// Why the last `project_files` did not read back.
     files_error: Option<String>,
+    /// The project records, as `list_projects` lists them.
+    projects: Vec<ListedProject>,
+    /// Each record's index in `projects`, by id.
+    project_ids: HashMap<String, usize>,
+    /// This worker's checkouts, deepest first, with their record's index.
+    host_checkouts: Vec<(String, usize)>,
+    /// Each live agent's project id and checkout, by provider and PID; the
+    /// wire's agent does not read them.
+    agent_projects: HashMap<(String, u32), Located>,
+    /// Each history entry's project id and checkout, by its agent key, as
+    /// `agent_projects`.
+    entry_projects: HashMap<(String, String, u32, String), Located>,
+}
+
+impl Teams {
+    /// Takes `list_projects`'s records and indexes them.
+    fn set_projects(&mut self, projects: Vec<ListedProject>) {
+        self.project_ids = projects
+            .iter()
+            .enumerate()
+            .map(|(index, listed)| (listed.record.id.clone(), index))
+            .collect();
+        self.host_checkouts = projects
+            .iter()
+            .enumerate()
+            .flat_map(|(index, listed)| {
+                listed
+                    .record
+                    .checkouts
+                    .iter()
+                    .filter(|checkout| checkout.place == HOST)
+                    .map(move |checkout| (checkout.path.clone(), index))
+            })
+            .collect();
+        self.host_checkouts
+            .sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+        self.projects = projects;
+    }
+
+    /// The record with this id. Chats groups nothing: an agent in no
+    /// repository stays where its session lists it, as chats do in Chats.
+    fn record(&self, id: &str) -> Option<&ListedProject> {
+        self.projects
+            .get(*self.project_ids.get(id)?)
+            .filter(|listed| !listed.record.chats)
+    }
+
+    /// The project id and checkout `list_agents` and `list_history` give each
+    /// agent and entry, read from their replies.
+    fn read_projects(&mut self, agents: &[serde_json::Value], history: &[serde_json::Value]) {
+        let read = |value: &serde_json::Value| {
+            let id = value["project_id"].as_str().filter(|id| !id.is_empty())?;
+            Some((
+                id.to_owned(),
+                serde_json::from_value(value["checkout"].clone()).ok(),
+            ))
+        };
+        self.agent_projects = agents
+            .iter()
+            .filter_map(|value| {
+                let key = (
+                    value["provider"].as_str()?.to_owned(),
+                    u32::try_from(value["pid"].as_u64()?).ok()?,
+                );
+                Some((key, read(value)?))
+            })
+            .collect();
+        self.entry_projects = history
+            .iter()
+            .filter_map(|value| {
+                let entry: vendetta_protocol::history::Entry =
+                    serde_json::from_value(value.clone()).ok()?;
+                Some((entry.agent_key(), read(value)?))
+            })
+            .collect();
+    }
+
+    /// A live agent's record and checkout.
+    fn agent_record(
+        &self,
+        agent: &vendetta_protocol::agent::Agent,
+    ) -> Option<(&ListedProject, Option<CheckoutRef>)> {
+        let (id, checkout) = self
+            .agent_projects
+            .get(&(agent.provider.to_string(), agent.pid))?;
+        Some((self.record(id)?, checkout.clone()))
+    }
+
+    /// The record whose checkout on this worker holds `folder`, and that
+    /// checkout, the deepest.
+    fn record_at(&self, folder: &str) -> Option<(&ListedProject, CheckoutRef)> {
+        let folder = folder.trim_end_matches('/');
+        let (path, index) = self.host_checkouts.iter().find(|(path, _)| {
+            folder == path
+                || folder
+                    .strip_prefix(path.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })?;
+        Some((
+            &self.projects[*index],
+            CheckoutRef {
+                place: HOST.into(),
+                path: path.clone(),
+            },
+        ))
+    }
+
+    /// A history entry's record and checkout, as the worker listed them, else
+    /// by its folder.
+    fn entry_record(
+        &self,
+        entry: &vendetta_protocol::history::Entry,
+    ) -> Option<(&ListedProject, Option<CheckoutRef>)> {
+        if let Some((id, checkout)) = self.entry_projects.get(&entry.agent_key())
+            && let Some(record) = self.record(id)
+        {
+            return Some((record, checkout.clone()));
+        }
+        self.record_at(&entry.cwd)
+            .map(|(record, checkout)| (record, Some(checkout)))
+    }
 }
 
 impl Teams {
@@ -684,6 +813,8 @@ struct App {
     /// A manager's "Team model & effort".
     team_dialog: Option<crate::launch_ui::TeamDialog>,
     session_dialog: Option<crate::session_ui::Dialog>,
+    /// The selected project's editor: its name, colour, and default place.
+    project_dialog: Option<crate::project_ui::Dialog>,
     launched_target: Option<TerminalRef>,
     // The project the chooser was opened from keeps its header even without agents.
     origin_project: Option<String>,
@@ -1082,6 +1213,7 @@ impl App {
             launch_dialog: None,
             team_dialog: None,
             session_dialog: None,
+            project_dialog: None,
             launched_target: None,
             origin_project: None,
             server: String::new(),
@@ -1279,10 +1411,10 @@ impl App {
     /// is under, such as past schedules'.
     fn launch_place(&self) -> Option<(String, String)> {
         if let Some(entry) = self.selected_entry() {
-            return Some((entry.project.clone(), entry.cwd.clone()));
+            return Some((self.entry_project(entry).to_owned(), entry.cwd.clone()));
         }
         if let Some(pane) = self.selected_pane() {
-            return Some((pane.project().to_owned(), pane.cwd.clone()));
+            return Some((self.pane_project(pane).to_owned(), pane.cwd.clone()));
         }
         let mut row = self.rows.get(self.selected)?;
         loop {
@@ -1291,7 +1423,7 @@ impl App {
                 return Some((self.unplaced_project(agent), agent.cwd.clone()));
             }
             if let Some(pane) = row.pane.and_then(|index| self.panes.get(index)) {
-                return Some((pane.project().to_owned(), pane.cwd.clone()));
+                return Some((self.pane_project(pane).to_owned(), pane.cwd.clone()));
             }
             // A schedule, or the first of those grouped under this row.
             let schedule = self.rows.iter().find_map(|candidate| {
@@ -1350,10 +1482,55 @@ impl App {
     /// The project an agent outside tmux is listed under: its git project, or
     /// a machine agent's host project, since its folder is the machine's clone.
     fn unplaced_project(&self, agent: &vendetta_protocol::agent::Agent) -> String {
+        if let Some((record, _)) = self.teams.agent_record(agent) {
+            return record.record.name.clone();
+        }
         match self.machine(agent.pid) {
             Some(machine) => machine.project.clone(),
             None => vendetta_protocol::agent::project(&agent.cwd),
         }
+    }
+
+    /// The record a pane is in: its agent's, else the one whose checkout
+    /// holds its folder. A pane's tmux session never names its project.
+    fn pane_record(&self, pane: &Pane) -> Option<&ListedProject> {
+        pane.agents
+            .iter()
+            .find_map(|agent| self.teams.agent_record(agent).map(|(record, _)| record))
+            .or_else(|| self.teams.record_at(&pane.cwd).map(|(record, _)| record))
+    }
+
+    /// The project a pane is listed under: its record's name, else, with no
+    /// record, its session's.
+    fn pane_project<'a>(&'a self, pane: &'a Pane) -> &'a str {
+        self.pane_record(pane)
+            .map_or(pane.project(), |record| record.record.name.as_str())
+    }
+
+    /// The checkout or worktree a pane's agent, else its folder, is in.
+    fn pane_checkout(&self, pane: &Pane) -> Option<CheckoutRef> {
+        pane.agents
+            .iter()
+            .find_map(|agent| {
+                self.teams
+                    .agent_record(agent)
+                    .and_then(|(_, checkout)| checkout)
+            })
+            .or_else(|| {
+                self.teams
+                    .record_at(&pane.cwd)
+                    .map(|(_, checkout)| checkout)
+            })
+    }
+
+    /// The project a history entry is listed under: its record's name, else
+    /// the session or folder it recorded.
+    fn entry_project<'a>(&'a self, entry: &'a vendetta_protocol::history::Entry) -> &'a str {
+        self.teams
+            .entry_record(entry)
+            .map_or(entry.project.as_str(), |(record, _)| {
+                record.record.name.as_str()
+            })
     }
 
     /// The received agent, conversation, or project the selection is, with
@@ -1537,7 +1714,7 @@ impl App {
             && let Some(row) = self
                 .rows
                 .get(self.selected)
-                .filter(|row| row.key.ends_with(PAST_SCHEDULES))
+                .filter(|row| row.key.ends_with(PAST_SCHEDULES) || row.key.contains(CHECKOUT))
         {
             let key = row.key.clone();
             let expanded = self.is_expanded(&key);
@@ -2279,6 +2456,9 @@ impl App {
         let (session, index) = archive_location(entry, &self.panes, &self.server)?;
         Some(if self.master_entry(entry) {
             (MASTER_GROUP.to_owned(), index)
+        } else if let Some((record, _)) = self.teams.entry_record(entry) {
+            // Under its record's header, wherever its session was.
+            (project_key(&record.record.name, &self.panes), index)
         } else {
             (session, index)
         })

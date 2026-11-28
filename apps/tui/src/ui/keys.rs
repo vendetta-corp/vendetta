@@ -679,6 +679,7 @@ pub(super) fn event(
         Some(Action::Keep) => app.toggle_mark(Mark::Keep, hosts.socket(), true),
         Some(Action::Release) => app.release_mode(),
         Some(Action::TeamChoice) => app.team_choice_dialog(hosts),
+        Some(Action::EditProject) => app.project_editor(),
         Some(Action::OtherPlace) => app.go_other_place(),
         Some(Action::Trust) if app.focus == Focus::Tree => app.project_file_mode(),
         Some(Action::Rename) => {
@@ -782,7 +783,8 @@ pub(super) fn new_agent(
     }
     let mut dialog =
         crate::launch_ui::Dialog::new(project, cwd, app.config.master.sessions.profiles.clone())
-            .on_server(app.server.clone());
+            .on_server(app.server.clone())
+            .with_projects(app.teams.projects.clone());
     // Started from a plain terminal, new agents open beside it.
     match &launch_host {
         Some(host) => dialog = dialog.in_host(host.clone()),
@@ -824,6 +826,7 @@ impl App {
         self.session_dialog = None;
         self.launch_dialog = None;
         self.team_dialog = None;
+        self.project_dialog = None;
         self.schedule_manager = None;
         self.tasks_screen = None;
         self.people_screen = None;
@@ -1126,8 +1129,8 @@ impl App {
                 self.panes
                     .iter()
                     .find(|p| entry.matches_pane(p))
-                    .map(|p| p.project().to_owned())
-                    .unwrap_or_else(|| entry.project.clone())
+                    .map(|p| self.pane_project(p).to_owned())
+                    .unwrap_or_else(|| self.entry_project(entry).to_owned())
             };
             let current = project(current);
             let len = self.history_rows.len();
@@ -1258,7 +1261,7 @@ impl App {
                 for &member in &row.members {
                     let pane = &self.panes[member];
                     for agent in &pane.agents {
-                        add(agent, pane.project());
+                        add(agent, self.pane_project(pane));
                     }
                 }
                 for &index in &row.agents {
@@ -1405,6 +1408,30 @@ impl App {
         }
         self.help_scroll = 0;
         self.mode = Mode::Absorb { manager, members };
+    }
+
+    /// Opens the selected project header's editor, for its record.
+    pub(super) fn project_editor(&mut self) {
+        let record = self
+            .rows
+            .get(self.selected)
+            .filter(|row| {
+                self.focus == Focus::Tree && row.kind == Kind::Session && row.key != MASTER_GROUP
+            })
+            .and_then(|row| {
+                self.teams
+                    .projects
+                    .iter()
+                    .find(|listed| listed.record.name == row.label)
+            });
+        match record {
+            Some(record) => {
+                self.project_dialog = Some(crate::project_ui::Dialog::new(record.clone()));
+            }
+            None => {
+                self.error = "Select a project's header to edit its name, colour, and default place; a session in no repository has none.".into();
+            }
+        }
     }
 
     /// Opens the selected manager's "Team model & effort".

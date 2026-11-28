@@ -143,6 +143,9 @@ def main():
                 key('Right')
             wait(lambda: re.search(r'Provider\s+‹ OMP ›', screen()), 'provider selection failed')
             key('Tab', 'Tab')
+            # A project with places asks for one before the folder.
+            if re.search(r'▌\s*Place', screen()):
+                key('Tab')
             replace(str(root), str(cwd))
             key('Tab', 'Right')
             wait(lambda: re.search(r'Profile\s+‹ limited ›', screen()), 'configured profile not selectable')
@@ -203,6 +206,8 @@ def main():
                 tmux('resize-window', '-t', chooser, '-x', str(width), '-y', str(height))
                 wait(lambda: 'New agent' in screen() and 'cancel' in screen(), 'compact launch dialog unusable')
                 key('Tab', 'Tab')
+                if re.search(r'▌\s*Place', screen()):
+                    key('Tab')
                 wait(lambda: re.search(r'▌\s*Folder', screen()), 'focused cwd is clipped')
                 key('Enter')
                 wait(lambda: 'Launch this agent?' in screen() and 'cancel' in screen(), 'compact confirmation obscured')

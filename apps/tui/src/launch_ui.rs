@@ -10,6 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 use vendetta_protocol::Profile;
+use vendetta_protocol::rpc::projects::{HOST, ListedProject, PlaceChoice, refusals};
 
 /// The longest request a new manager's brief carries, as the worker allows.
 const MAX_TASK: usize = 32 * 1024;
@@ -114,6 +115,7 @@ enum Input {
     Type,
     Provider,
     Project,
+    Place,
     Folder,
     Profile,
     Model,
@@ -250,6 +252,47 @@ pub struct Dialog {
     warning: String,
     /// Start in another person's shared project, as a collaborator.
     shared: Option<SharedProject>,
+    /// The project records, as `list_projects` lists them.
+    projects: Vec<ListedProject>,
+    /// The place picked; `None` is the project's `default_place`.
+    place: Option<String>,
+}
+
+/// What a place offers a launch, in words: its os and tags, then its
+/// checkout, a clone, or why it cannot start there.
+fn place_words(choice: &PlaceChoice) -> String {
+    let mut words = vec![choice.place.clone()];
+    if !choice.os.is_empty() {
+        words.push(choice.os.clone());
+    }
+    if !choice.tags.is_empty() {
+        words.push(choice.tags.join(", "));
+    }
+    words.push(match (&choice.reason, &choice.checkout) {
+        (Some(reason), _) => format!("cannot start: {}", refusal(reason)),
+        (None, Some(path)) => path.clone(),
+        (None, None) if choice.clonable => "clones it there".into(),
+        (None, None) => "no checkout".into(),
+    });
+    words.join(" · ")
+}
+
+/// A place's refusal in words: the worker's reason after its code, else
+/// what the code means.
+fn refusal(reason: &str) -> String {
+    let (code, said) = reason
+        .split_once(':')
+        .map_or((reason, ""), |(code, said)| (code.trim(), said.trim()));
+    if !said.is_empty() {
+        return said.to_owned();
+    }
+    match code {
+        refusals::NO_CHECKOUT => "no checkout there, and it cannot be cloned there".into(),
+        refusals::UNREACHABLE => "its remote does not answer from there".into(),
+        refusals::PLACE_UNKNOWN => "no such place".into(),
+        refusals::UNKNOWN => "the worker has no such project".into(),
+        _ => reason.to_owned(),
+    }
 }
 
 /// Another person's project this person may start agents in.
@@ -288,7 +331,91 @@ impl Dialog {
             error: String::new(),
             warning: String::new(),
             shared: None,
+            projects: Vec::new(),
+            place: None,
         }
+    }
+
+    /// Offers the places of the records `list_projects` lists.
+    pub fn with_projects(mut self, projects: Vec<ListedProject>) -> Self {
+        self.projects = projects;
+        self
+    }
+
+    /// The record it starts in: the one named as the Project, else the one
+    /// whose checkout here holds the folder. Chats has no places to offer.
+    fn record(&self) -> Option<&ListedProject> {
+        if self.terminal || self.shared.is_some() {
+            return None;
+        }
+        let name = self.project.trim();
+        let folder = self.cwd.trim().trim_end_matches('/');
+        self.projects
+            .iter()
+            .filter(|listed| !listed.record.chats && !listed.places.is_empty())
+            .find(|listed| !name.is_empty() && listed.record.name == name)
+            .or_else(|| {
+                (name.is_empty() && !folder.is_empty()).then_some(())?;
+                self.projects.iter().find(|listed| {
+                    !listed.record.chats
+                        && !listed.places.is_empty()
+                        && listed.record.checkouts.iter().any(|checkout| {
+                            checkout.place == HOST && inside(folder, &checkout.path)
+                        })
+                })
+            })
+    }
+
+    /// The place it starts on, and what that place offers.
+    fn place(&self) -> Option<(&ListedProject, &PlaceChoice)> {
+        let record = self.record()?;
+        // A place picked for another project gives way to this one's default.
+        let find = |place: &str| record.places.iter().find(|choice| choice.place == place);
+        let choice = self
+            .place
+            .as_deref()
+            .and_then(find)
+            .or_else(|| find(&record.record.default_place))?;
+        Some((record, choice))
+    }
+
+    /// Whether it starts elsewhere than here: by the project's id, in its
+    /// checkout there or a clone of it.
+    fn elsewhere(&self) -> Option<(&ListedProject, &PlaceChoice)> {
+        self.place().filter(|(_, choice)| choice.place != HOST)
+    }
+
+    /// The folder within its checkout here, which it starts in there too.
+    fn subdir(&self) -> Option<String> {
+        let record = self.record()?;
+        let folder = self.cwd.trim().trim_end_matches('/');
+        record
+            .record
+            .checkouts
+            .iter()
+            .filter(|checkout| checkout.place == HOST)
+            .find_map(|checkout| {
+                folder
+                    .strip_prefix(checkout.path.trim_end_matches('/'))?
+                    .strip_prefix('/')
+                    .filter(|rest| !rest.is_empty())
+                    .map(str::to_owned)
+            })
+    }
+
+    /// Picks the next place, or the one before.
+    fn cycle_place(&mut self, backwards: bool) {
+        let Some(record) = self.record() else {
+            return;
+        };
+        let places: Vec<String> = record.places.iter().map(|c| c.place.clone()).collect();
+        let current = self.place().map(|(_, choice)| choice.place.clone());
+        let index = current
+            .and_then(|current| places.iter().position(|place| *place == current))
+            .unwrap_or(0);
+        let next = cycled(index, places.len(), backwards);
+        let default = record.record.default_place.clone();
+        self.place = places.get(next).filter(|place| **place != default).cloned();
     }
 
     /// Whether it starts a chat: in a host, with neither a project nor a
@@ -423,13 +550,11 @@ impl Dialog {
             }
             return inputs;
         }
-        let mut inputs = vec![
-            Input::Provider,
-            Input::Project,
-            Input::Folder,
-            Input::Profile,
-            Input::Model,
-        ];
+        let mut inputs = vec![Input::Provider, Input::Project];
+        if self.record().is_some() {
+            inputs.push(Input::Place);
+        }
+        inputs.extend([Input::Folder, Input::Profile, Input::Model]);
         if !self.efforts().is_empty() {
             inputs.push(Input::Effort);
         }
@@ -470,6 +595,20 @@ impl Dialog {
             !(self.manager && self.terminal),
             "A manager starts in its project's Agents tab, not a terminal window"
         );
+        // Elsewhere: by the project's id, in its checkout there or a clone.
+        if let Some((record, choice)) = self.place() {
+            if let Some(reason) = &choice.reason {
+                anyhow::bail!("It cannot start on {}: {}", choice.place, refusal(reason));
+            }
+            if choice.place != HOST {
+                let mut value = serde_json::json!({"provider": self.provider,
+                    "project_id": record.record.id, "place": choice.place});
+                if let Some(subdir) = self.subdir() {
+                    value["subdir"] = subdir.into();
+                }
+                return self.launch_options(value);
+            }
+        }
         // Neither a project nor a folder: the worker starts a chat in Chats.
         let chat = self.chat();
         anyhow::ensure!(
@@ -485,13 +624,19 @@ impl Dialog {
             "{} is not an existing folder",
             self.cwd
         );
-        let mut value = if chat {
+        let value = if chat {
             serde_json::json!({"provider": self.provider})
         } else if self.terminal {
             serde_json::json!({"provider": self.provider, "cwd": self.cwd, "placement": "terminal"})
         } else {
             serde_json::json!({"provider": self.provider, "project": self.project, "cwd": self.cwd})
         };
+        self.launch_options(value)
+    }
+
+    /// The rest of a launch's arguments: its terminal host, profile, model,
+    /// effort, and a manager's team and request or an agent's first message.
+    fn launch_options(&self, mut value: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         if let Some(host) = &self.host {
             value["host"] = host.clone().into();
         }
@@ -727,6 +872,7 @@ impl Dialog {
                         self.error.clear();
                     }
                     Input::Provider => self.switch_provider(backwards),
+                    Input::Place => self.cycle_place(backwards),
                     Input::Model => {
                         self.model = cycled_model(&self.provider, &self.model, backwards);
                     }
@@ -771,6 +917,31 @@ impl Dialog {
         let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
             format!("{} · {}'s machine", shared.project, shared.by)
         });
+        let place = self.place().map_or_else(String::new, |(record, choice)| {
+            let words = place_words(choice);
+            if choice.place == record.record.default_place {
+                format!("{words} · default")
+            } else {
+                words
+            }
+        });
+        let elsewhere = self.elsewhere().map(|(_, choice)| {
+            if choice.reason.is_some() {
+                return format!("none on {}", choice.place);
+            }
+            let checkout = choice
+                .checkout
+                .clone()
+                .unwrap_or_else(|| "a new clone".into());
+            match self.subdir() {
+                Some(subdir) => format!(
+                    "{}/{subdir} on {}",
+                    checkout.trim_end_matches('/'),
+                    choice.place
+                ),
+                None => format!("{checkout} on {}", choice.place),
+            }
+        });
         let effort =
             effort_name(&self.provider, self.effort).unwrap_or_else(|| "Default".to_owned());
         let fallback = crate::launch_options::team(&self.provider);
@@ -813,6 +984,10 @@ impl Dialog {
                     dialog::Field::fixed("Project", "Chats · or type a project")
                 }
                 Input::Project => dialog::Field::text("Project", &self.project),
+                Input::Place => dialog::Field::choice("Place", &place),
+                Input::Folder if elsewhere.is_some() => {
+                    dialog::Field::fixed("Folder", elsewhere.as_deref().unwrap_or_default())
+                }
                 Input::Folder if self.chat() && focused != Some(index) => {
                     dialog::Field::fixed("Folder", "a new folder in Chats")
                 }
@@ -895,9 +1070,15 @@ impl Dialog {
                 format!(
                     "Starts {provider} in {}{}. {} confirms.",
                     if self.terminal {
-                        "a new terminal window"
+                        "a new terminal window".to_owned()
+                    } else if let Some((_, choice)) = self.elsewhere() {
+                        if choice.checkout.is_some() {
+                            format!("its checkout on {}", choice.place)
+                        } else {
+                            format!("a new clone on {}, made first", choice.place)
+                        }
                     } else {
-                        "the project's Agents window"
+                        "the project's Agents window".to_owned()
                     },
                     if self.prompts() && !self.task.trim().is_empty() {
                         ", then sends it your first message"
@@ -1382,3 +1563,12 @@ impl crate::ui::Screen for TeamDialog {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `folder` is `root` or inside it.
+fn inside(folder: &str, root: &str) -> bool {
+    let root = root.trim_end_matches('/');
+    folder == root
+        || folder
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+}

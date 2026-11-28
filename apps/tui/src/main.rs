@@ -17,6 +17,7 @@ mod people_ui;
 mod plugin_page;
 mod preview;
 mod project_file_ui;
+mod project_ui;
 mod scheduling_ui;
 mod secrets_ui;
 mod server;

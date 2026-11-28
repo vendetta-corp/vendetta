@@ -2,7 +2,7 @@
 title: "The chooser"
 description: "Press Alt+s (set it up), or run vendetta tui in any terminal."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/chooser.md"
-lastUpdated: 2026-11-26
+lastUpdated: 2026-11-28
 lead: false
 ---
 
@@ -26,6 +26,16 @@ you last selected there. Enter on a project with nothing beneath it opens its
 session. The project you opened the chooser from is selected, and it stays listed
 even when it has no agents. The Master is always first, under its own header, then
 **Chats**, which holds every other chat.
+
+A project is a repository: its checkouts and worktrees, here and on your machines, are
+one project, whatever tmux session shows them. When its agents run in more than one
+checkout, each checkout gets a row of its own beneath the project (its folder's name,
+after the machine's name when it is not this computer), which **Enter** folds.
+
+**n** starts a new agent in the selected project. Its **Place** is the project's default
+place; **←** and **→** pick another, each shown with its OS, its tags, and its checkout
+there, or that a launch clones the repository there first, or why it cannot start there.
+Elsewhere it starts in the same folder of that place's checkout.
 
 [Arrange the panels](#layout) as you like, or list every project's agents in one
 tree.
@@ -151,6 +161,7 @@ not be told; the footer says why.
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | E | The selected manager's team model and effort, by provider |
+| Y | Edit the selected project: its name, colour, and default place |
 | A | On a project with a [`vendetta.toml`](/running/project-file/): trust it, approve what it added, or stop trusting it, after a confirmation listing the agents (provider, model, team) and schedules it runs; on a declared agent awaiting approval, approve it alone |
 | d | Mute the selected or tagged agents, or unmute them when all are muted: only their own alerts and timers reach you |
 | P | Keep the selected or tagged conversations, live or exited, from auto-delete, or stop keeping them when all are kept |
