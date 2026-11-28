@@ -1126,8 +1126,8 @@ impl App {
                 self.panes
                     .iter()
                     .find(|p| entry.matches_pane(p))
-                    .map(|p| p.project().to_owned())
-                    .unwrap_or_else(|| entry.project.clone())
+                    .map(|p| self.pane_project(p).to_owned())
+                    .unwrap_or_else(|| self.entry_project(entry).to_owned())
             };
             let current = project(current);
             let len = self.history_rows.len();
@@ -1258,7 +1258,7 @@ impl App {
                 for &member in &row.members {
                     let pane = &self.panes[member];
                     for agent in &pane.agents {
-                        add(agent, pane.project());
+                        add(agent, self.pane_project(pane));
                     }
                 }
                 for &index in &row.agents {

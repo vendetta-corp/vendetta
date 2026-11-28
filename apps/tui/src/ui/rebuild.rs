@@ -55,9 +55,9 @@ impl App {
                     &entry.title
                 });
             let place = if compact {
-                format!("{}:{} ", pane.project(), pane.window_index)
+                format!("{}:{} ", self.pane_project(pane), pane.window_index)
             } else {
-                format!("{} / {}: ", pane.project(), pane.window_index)
+                format!("{} / {}: ", self.pane_project(pane), pane.window_index)
             };
             (place, title.to_owned(), String::new())
         } else if let Some(found) = self.unplaced.iter().find(|found| {
@@ -70,10 +70,11 @@ impl App {
             } else {
                 &found.title
             };
+            let project = self.entry_project(entry);
             let place = if compact {
-                format!("{} ", entry.project)
+                format!("{project} ")
             } else {
-                format!("{} / ", entry.project)
+                format!("{project} / ")
             };
             (place, title.to_owned(), String::new())
         } else {
@@ -84,7 +85,7 @@ impl App {
                     .unwrap_or(&entry.pane);
                 (project, &entry.session_id)
             } else {
-                (entry.project.as_str(), &entry.tab)
+                (self.entry_project(entry), &entry.tab)
             };
             let recorded = entry.title.clone();
             let title = if !recorded.is_empty() {
@@ -216,6 +217,17 @@ impl App {
     pub(super) fn rebuild(&mut self) {
         let old = self.rows.get(self.selected).map(|r| r.key.clone());
         self.agent_windows.clear();
+        // The project each pane is listed under, by its record.
+        let pane_projects: Vec<String> = self
+            .panes
+            .iter()
+            .map(|pane| self.pane_project(pane).to_owned())
+            .collect();
+        let entry_projects: Vec<String> = self
+            .history
+            .iter()
+            .map(|entry| self.entry_project(entry).to_owned())
+            .collect();
         let mut project_keys: HashMap<&str, String> = self
             .panes
             .iter()
@@ -226,10 +238,10 @@ impl App {
                 )
             })
             .collect();
-        for pane in &self.panes {
+        for project in &pane_projects {
             project_keys
-                .entry(pane.project())
-                .or_insert_with(|| format!("archive-{}", pane.project()));
+                .entry(project)
+                .or_insert_with(|| format!("archive-{project}"));
         }
         let group_key = |project: &str| {
             project_keys
@@ -243,7 +255,7 @@ impl App {
             if masters[i] {
                 MASTER_GROUP.to_owned()
             } else {
-                project_keys[self.panes[i].project()].clone()
+                project_keys[pane_projects[i].as_str()].clone()
             }
         };
         // Carry archive tree state into a restored native project session.
@@ -304,7 +316,8 @@ impl App {
                 continue;
             }
             let searchable = format!(
-                "{} {} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {} {} {}",
+                entry_projects[i],
                 entry.project,
                 entry.tab,
                 entry.title,
@@ -315,7 +328,7 @@ impl App {
                 entry.activity().label()
             )
             .folded();
-            if !passes(&entry.project, &searchable) {
+            if !passes(&entry_projects[i], &searchable) {
                 continue;
             }
             archives.entry(session).or_default().push((index, i));
@@ -334,7 +347,7 @@ impl App {
             }
             let searchable = format!(
                 "{} {} {} {} {} {} {}",
-                p.project(),
+                pane_projects[i],
                 p.window_name,
                 p.command,
                 p.cwd,
@@ -353,7 +366,7 @@ impl App {
                     .join(" ")
             )
             .folded();
-            if !passes(p.project(), &searchable) {
+            if !passes(&pane_projects[i], &searchable) {
                 continue;
             }
             // A match the view or the needs-you filter hides, for the empty-list hint.
@@ -378,7 +391,7 @@ impl App {
         }
         if let Some(project) = &self.origin_project
             && (words.is_empty() || matches!(scope, Some(SearchScope::Agents(_))))
-            && self.panes.iter().any(|pane| pane.project() == project)
+            && pane_projects.iter().any(|name| name == project)
         {
             sessions.entry(group_key(project)).or_default();
         }
@@ -391,7 +404,7 @@ impl App {
             let key = group_key(project);
             sessions.entry(key.clone()).or_default();
             let all = (0..self.panes.len())
-                .filter(|i| self.panes[*i].project() == project)
+                .filter(|i| pane_projects[*i] == *project)
                 .collect();
             searched = Some((key, all));
         }
@@ -472,11 +485,11 @@ impl App {
             }
             members
                 .first()
-                .map(|i| self.panes[*i].project())
+                .map(|i| pane_projects[*i].as_str())
                 .or_else(|| {
                     archives
                         .get(session)
-                        .map(|entries| self.history[entries[0].1].project.as_str())
+                        .map(|entries| entry_projects[entries[0].1].as_str())
                 })
                 .or_else(|| {
                     crons
@@ -489,9 +502,9 @@ impl App {
                         .map(|agents| hostless_projects[agents[0]].as_str())
                 })
                 .or_else(|| {
-                    self.panes
+                    pane_projects
                         .iter()
-                        .map(Pane::project)
+                        .map(String::as_str)
                         .find(|project| project_keys[project] == session)
                 })
                 .or_else(|| file_projects.get(session).map(String::as_str))
@@ -777,7 +790,7 @@ impl App {
                             rows.extend(self.member_rows(
                                 team,
                                 &key,
-                                self.panes[i].project(),
+                                &pane_projects[i],
                                 &project_keys,
                                 &hostless_projects,
                                 &nested,
@@ -824,7 +837,7 @@ impl App {
                         rows.extend(self.member_rows(
                             team,
                             &pane_key,
-                            p.project(),
+                            &pane_projects[i],
                             &project_keys,
                             &hostless_projects,
                             &nested,
@@ -1350,7 +1363,7 @@ impl App {
                 let elsewhere = pane.agents.iter().any(|agent| {
                     self.teams
                         .key(agent)
-                        .is_some_and(|key| self.elsewhere(key, pane.project()))
+                        .is_some_and(|key| self.elsewhere(key, self.pane_project(pane)))
                 });
                 if !elsewhere {
                     moved.insert(i);
@@ -1411,7 +1424,7 @@ impl App {
                 .iter()
                 .any(|agent| self.teams.key(agent) == Some(key))
             {
-                return Some(pane.project().to_owned());
+                return Some(self.pane_project(pane).to_owned());
             }
         }
         if let Some(agent) = self
@@ -1491,7 +1504,7 @@ impl App {
             let key = copied(
                 format!(
                     "{}\x1f{:?}/{}.{}",
-                    project_keys[p.project()],
+                    project_keys[self.pane_project(p)],
                     p.server,
                     p.window,
                     p.id
@@ -1506,7 +1519,7 @@ impl App {
                 archive: None,
                 members: vec![i],
                 agents: vec![],
-                label: named(p.project(), title),
+                label: named(self.pane_project(p), title),
             });
             beneath(Anchor::Pane(i), &key, copy, &mut rows);
         }
