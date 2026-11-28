@@ -7,13 +7,14 @@ use super::*;
 use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWorkers};
 
 /// The coordinator's own app: the linked workers' app endpoints, and the
-/// worker it is relayed through, as chats name it.
+/// worker it is relayed through, as chats name it; none when they cannot be
+/// read, as just after a restart.
 fn fleet(
     connected: &vendetta_protocol::Client,
-) -> (Vec<wire::WorkerAddress>, Option<wire::TopicWorker>) {
-    let Ok(listed) = connected.request_timeout(&ListWorkers {}, CALL_TIMEOUT) else {
-        return (Vec::new(), None);
-    };
+) -> Option<(Vec<wire::WorkerAddress>, Option<wire::TopicWorker>)> {
+    let listed = connected
+        .request_timeout(&ListWorkers {}, CALL_TIMEOUT)
+        .ok()?;
     let relay = connected
         .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
         .ok()
@@ -37,7 +38,7 @@ fn fleet(
             })
         })
         .collect();
-    (addresses, own)
+    Some((addresses, own))
 }
 
 /// Set for the coordinator's own plugins.
@@ -63,15 +64,19 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                         && connected
                             .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
                             .is_ok_and(|status| status.state == LinkState::Linked);
-                    let (workers, relay) = if own {
+                    // Workers not read keep the ones known: a device that hears
+                    // none forgets where to fall back to.
+                    let fleet = if own {
                         fleet(connected)
                     } else {
-                        (Vec::new(), None)
+                        Some((Vec::new(), None))
                     };
                     let mut state = shared.hub.lock();
                     state.quiet = quiet;
-                    state.workers = workers;
-                    state.set_own_worker(relay);
+                    if let Some((workers, relay)) = fleet {
+                        state.workers = workers;
+                        state.set_own_worker(relay);
+                    }
                 }
                 thread::sleep(every);
             }

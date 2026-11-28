@@ -130,6 +130,33 @@ final class SessionFallbackTests: XCTestCase {
         await session.stop()
     }
 
+    /// QA Stage C (2): the coordinator restarted, its first snapshot named no workers (its app
+    /// could not read them yet), and then it accepted connections and never answered. The app
+    /// kept the workers it knew, gave up on the silent coordinator, and a worker served.
+    func testAWorkerServesWhenTheRestartedCoordinatorNamesNoneAndThenGoesSilent() async throws {
+        let factory = RestartingCoordinator()
+        let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 1_000, retryMs: 60_000)
+        let session = Session(
+            factory: factory, url: FleetFactory.coordinator, credentials: .token("secret"), pingInterval: 60,
+            resume: { ("e", 3) }, endpoints: endpoints, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online && endpoints.hasWorkers() }
+        XCTAssertTrue(online)
+        factory.restart()
+        let empty = await eventually {
+            let state = await session.state
+            return factory.coordinatorConnections == 2 && state == .online
+        }
+        XCTAssertTrue(empty)
+        XCTAssertTrue(endpoints.hasWorkers(), "an empty list keeps the workers known")
+        factory.restart()
+        let direct = await eventually(LinkHealth.connectTimeout + 10) {
+            await session.state == .online && endpoints.direct()?.name == "desk"
+        }
+        XCTAssertTrue(direct)
+        await session.stop()
+    }
+
     func testAPairingWithoutWorkersStaysOnItsServer() async throws {
         let factory = ScriptedFactory([[#"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":[],"messages":[]}"#]], failures: 0)
         let endpoints = KitEndpoints(coordinator: "wss://example.invalid/v1", fallbackMs: 0, retryMs: 0)
@@ -142,5 +169,41 @@ final class SessionFallbackTests: XCTestCase {
         XCTAssertFalse(endpoints.hasWorkers())
         XCTAssertNil(endpoints.direct())
         await session.stop()
+    }
+}
+
+/// A coordinator that restarts: its first connection names desk; after a restart its next
+/// names no workers; after another, each is accepted and never answered. Desk always answers.
+final class RestartingCoordinator: SocketFactory, @unchecked Sendable {
+    let lock = NSLock()
+    var restarts = 0
+    var open: [ScriptedSocket] = []
+    private var coordinator = 0
+
+    var coordinatorConnections: Int { lock.withLock { coordinator } }
+
+    func connect(_ url: URL) async throws -> SocketConnection {
+        lock.withLock {
+            let snapshot = #"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":[],"messages":[]"#
+            guard url.absoluteString != FleetFactory.desk else { return ScriptedSocket(replies: [snapshot + "}"]) }
+            coordinator += 1
+            let replies: [String] = switch restarts {
+            case 0: [snapshot + #","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(FleetFactory.desk)"}]}"#]
+            case 1: [snapshot + "}"]
+            default: []
+            }
+            let socket = ScriptedSocket(replies: replies)
+            open.append(socket)
+            return socket
+        }
+    }
+
+    func restart() {
+        let dropped = lock.withLock {
+            restarts += 1
+            defer { open = [] }
+            return open
+        }
+        dropped.forEach { $0.drop() }
     }
 }
