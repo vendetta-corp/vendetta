@@ -571,7 +571,7 @@ fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Resul
 
 /// The build context's files.
 fn context_files() -> Result<[(&'static str, Vec<u8>); 7]> {
-    let executable = std::env::current_exe()?;
+    let executable = installed_exe()?;
     let bin = executable.parent().context("No install directory")?;
     Ok([
         ("Dockerfile", DOCKERFILE.as_bytes().to_vec()),
@@ -626,6 +626,21 @@ fn tag_prefix(context: &Machines, hash: &str) -> String {
     )
 }
 
+/// This install's `vendetta`: once an install replaced the running binary, the
+/// one at its path, whose link names the old inode with " (deleted)".
+fn installed_exe() -> Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    Ok(
+        match executable
+            .to_str()
+            .and_then(|path| path.strip_suffix(" (deleted)"))
+        {
+            Some(path) => PathBuf::from(path),
+            None => executable,
+        },
+    )
+}
+
 /// The hash of this install's build context, read again only when its
 /// binaries change: a worker asks on every listing.
 fn install_hash() -> Result<String> {
@@ -633,7 +648,7 @@ fn install_hash() -> Result<String> {
     /// Each binary's size and modification time, and the hash they made.
     type Cached = Option<(Vec<(u64, i64, i64)>, String)>;
     static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
-    let executable = std::env::current_exe()?;
+    let executable = installed_exe()?;
     let bin = executable.parent().context("No install directory")?;
     let key = [
         executable.clone(),
