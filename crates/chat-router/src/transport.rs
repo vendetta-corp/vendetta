@@ -1269,4 +1269,8 @@ pub enum Opened {
     Hold,
     /// Its chat: the router binds the agent there.
     Bind(Destination),
+    /// The chat the platform still holds for this conversation from before the
+    /// router's state named it (that state was reset): the router binds the
+    /// agent there rather than making a second, its replies from now on.
+    Adopt(Destination),
 }

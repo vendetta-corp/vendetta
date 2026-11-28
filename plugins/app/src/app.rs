@@ -98,6 +98,10 @@ pub(crate) struct TopicMeta {
     /// The launch the router binds a new agent here by, until it is bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<LaunchRecord>,
+    /// The conversation it was last bound to, as every endpoint of the fleet
+    /// names it: a router whose state was reset binds that conversation here again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

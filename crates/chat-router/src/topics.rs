@@ -490,17 +490,53 @@ impl Router {
         } else {
             None
         };
+        let mut adopted = false;
         let original_destination = match self.session_destination(agent) {
             Some(destination) => Some(destination),
             None => match self.transport.opened_for(agent) {
                 crate::Opened::None => None,
                 crate::Opened::Hold => return Ok(()),
                 crate::Opened::Bind(destination) => Some(destination),
+                crate::Opened::Adopt(destination) => {
+                    adopted = true;
+                    Some(destination)
+                }
             },
         };
         // A deleted topic's destination is free again only for a chat the
         // platform opened for this agent, which outlived that topic.
-        let opened = original_destination.is_some() && self.session_destination(agent).is_none();
+        let opened =
+            !adopted && original_destination.is_some() && self.session_destination(agent).is_none();
+        // A chat the platform opened for this agent's launch holds its whole
+        // life: its replies count from its process's start, so a first reply
+        // written before the router saw the agent still comes.
+        let cursor = match cursor {
+            // Only a provider whose baseline defers can read from a time (Claude, OMP);
+            // others keep the end, read on the first drain.
+            None if opened
+                && self.has(agent.provider.as_str(), Capability::Transcripts)
+                && self.has(agent.provider.as_str(), Capability::DefersBaseline) =>
+            {
+                let read = self.call(
+                    "read_agent_messages",
+                    json!({"id": agent.id, "since_start": true}),
+                )?;
+                ensure!(
+                    read["id"] == agent.id,
+                    "Opened chat baseline identity changed"
+                );
+                // Its turns all come as replies: a backfill would show them twice.
+                self.history_shown.insert(agent.conversation_key.clone());
+                Some(
+                    read["cursor"]
+                        .as_str()
+                        .filter(|cursor| bounded(cursor, 8192))
+                        .context("Invalid opened chat reply baseline")?
+                        .to_owned(),
+                )
+            }
+            cursor => cursor,
+        };
         ensure!(
             original_destination.as_ref().is_none_or(|destination| !self
                 .state
@@ -527,7 +563,7 @@ impl Router {
             destination: original_destination,
             // A chat the platform opened has the platform's placeholder name:
             // none recorded, so the agent's name is applied once bound.
-            name: if opened {
+            name: if opened || adopted {
                 String::new()
             } else if self.transport.status_root().is_some() {
                 stable_topic_name(agent, master)

@@ -264,15 +264,19 @@ impl Router {
         Ok(result)
     }
 
-    /// `create_agent` on the worker named `worker`.
+    /// `create_agent` on the worker named `worker`: the caller itself when it
+    /// is named, as a worker that did not know its own name would.
     fn create(&self, caller: &str, params: Value) -> Result<Value> {
         let name = params["worker"]
             .as_str()
             .context("fleet_create names a worker")?;
-        let (id, _, link) = self
-            .others(caller)
-            .into_iter()
-            .find(|(_, known, _)| known == name)
+        let (id, link) = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, session)| session.name == name)
+            .map(|(id, session)| (id.clone(), session.link.clone()))
             .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(&id, &mut args)?;
@@ -281,7 +285,10 @@ impl Router {
             args.clone(),
             BOUNDS.timeout("create_agent", &args),
         )?;
-        WRAPPING.wrap(&id, &mut result);
+        // The caller's own keys stay its own.
+        if id != caller {
+            WRAPPING.wrap(&id, &mut result);
+        }
         Ok(result)
     }
 }

@@ -735,6 +735,41 @@ both! {
         assert_eq!(reply.messages[0].text, "new");
     }
 
+    fn a_read_since_a_time_gets_the_first_reply_after_it_and_none_before() {
+        let dir = tempdir();
+        let path = dir.path().join(format!("{CLAUDE_SESSION}.jsonl"));
+        let since = 1_795_888_444_910;
+        let at = |ms: i64| json!(chrono::DateTime::from_timestamp_millis(ms).unwrap().to_rfc3339());
+        let mut file = File::create(&path).unwrap();
+        // A turn of the conversation before its process started, as a resumed one has.
+        let mut old = claude_record(dir.path(), "old-user", "user", "", json!("before"));
+        old["timestamp"] = at(since - 60_000);
+        let mut reply = claude_record(dir.path(), "old-reply", "assistant", "end_turn",
+                                      json!([{"type":"text","text":"old"}]));
+        reply["timestamp"] = at(since - 59_000);
+        writeln!(file, "{old}\n{reply}").unwrap();
+        // The first message after it, and its reply, both written before anyone read.
+        let mut first = old.clone();
+        first["uuid"] = json!("first-user");
+        first["timestamp"] = at(since + 4_000);
+        first["message"]["content"] = json!("first message");
+        let mut answer = claude_record(dir.path(), "first-reply", "assistant", "end_turn",
+                                       json!([{"type":"text","text":"first reply"}]));
+        answer["timestamp"] = at(since + 4_400);
+        writeln!(file, "{first}\n{answer}").unwrap();
+        drop(file);
+        // At the end, as a chat the router made baselines, it is gone.
+        let end = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        let after = read("claude", CLAUDE_SESSION, "c", Some(&path), Some(&end.cursor)).unwrap();
+        assert!(after.messages.is_empty());
+        // From the process's start it comes, once, and the older turn never.
+        let cursor = read_since(CLAUDE_SESSION, "c", Some(&path), since);
+        let got = read("claude", CLAUDE_SESSION, "c", Some(&path), Some(&cursor)).unwrap();
+        assert_eq!(got.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["first reply"]);
+        let again = read("claude", CLAUDE_SESSION, "c", Some(&path), Some(&got.cursor)).unwrap();
+        assert!(again.messages.is_empty());
+    }
+
     fn claude_progress_is_opt_in_and_tracks_real_user_and_final_boundaries() {
         for commentary in [false, true] {
             for reasoning in [false, true] {

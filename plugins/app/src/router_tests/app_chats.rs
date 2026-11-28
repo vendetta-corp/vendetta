@@ -489,3 +489,41 @@ fn a_removed_workers_chats_leave_the_coordinators_app_and_come_back_with_it() {
     enrolled(&hub, &[other, vm], &["desk", "vm"]);
     assert_eq!(listed(&hub), ["vm"]);
 }
+
+#[test]
+fn another_workers_chat_never_shows_its_id_as_its_name_and_is_named_once_known() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let vm = "90f3161ee73892d5";
+    let inner = vendetta_protocol::serialized_key("conversation", &["omp", "session-a"]);
+    harness.lock().agents[0]["conversation_key"] =
+        json!(vendetta_protocol::worker_key(vm, &inner).unwrap());
+    router.tick().unwrap();
+    // Its agent unlisted, as when vm is out of reach, before the first poll named the workers.
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    let worker = |hub: &std::sync::Arc<crate::app::Hub>| {
+        hub.lock().snapshot_json()["topics"][0]["worker"].clone()
+    };
+    assert_eq!(
+        worker(&hub),
+        Value::Null,
+        "named by its id: {}",
+        worker(&hub)
+    );
+    let seq = hub.lock().seq;
+    hub.lock()
+        .set_worker_names(vec![vm.to_owned()], vec!["vm".to_owned()]);
+    assert_eq!(worker(&hub)["name"], "vm");
+    // And told: the chat goes out again with its worker's name.
+    let state = hub.lock();
+    let told: Vec<Value> = state
+        .events_after(&state.epoch.clone(), seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .filter(|event| event["type"] == "topic")
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["topic"]["worker"]["name"], "vm");
+    assert!(!told[0].to_string().contains(&format!("\"name\":\"{vm}\"")));
+}

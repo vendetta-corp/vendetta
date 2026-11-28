@@ -102,6 +102,55 @@ impl State {
         Some(vendetta_protocol::reference::conversation_hash(&fleet))
     }
 
+    /// A conversation `key` as every endpoint of the fleet names it, hashed:
+    /// `None` for this endpoint's own while its worker's id is unknown.
+    pub(crate) fn fleet_hash(&self, key: &str) -> Option<String> {
+        if vendetta_protocol::worker_identity(key).is_some() {
+            return Some(vendetta_protocol::reference::conversation_hash(key));
+        }
+        let own = self
+            .own_worker
+            .as_ref()
+            .map(|worker| worker.id.as_str())
+            .or(self.worker_id.as_deref())?;
+        let fleet = vendetta_protocol::worker_key(own, key)?;
+        Some(vendetta_protocol::reference::conversation_hash(&fleet))
+    }
+
+    /// Each bound chat keeps its conversation's fleet key, saved once it changes.
+    fn remember_fleet_keys(&mut self) {
+        let keys: Vec<(String, String)> = self
+            .conversation_keys
+            .iter()
+            .filter_map(|(topic, key)| Some((topic.clone(), self.fleet_hash(key)?)))
+            .collect();
+        let mut changed = false;
+        for (topic, key) in keys {
+            if let Some(meta) = self.persisted.topics.get_mut(&topic)
+                && meta.fleet_key.as_deref() != Some(key.as_str())
+            {
+                meta.fleet_key = Some(key);
+                changed = true;
+            }
+        }
+        if changed && let Err(error) = self.save() {
+            eprintln!("app: a chat's conversation was not saved: {error:#}");
+        }
+    }
+
+    /// The chat this app still holds for `agent`'s conversation that the router
+    /// binds to none: one it bound before its state was reset.
+    pub(crate) fn held_for(&self, agent: &crate::router::Agent) -> Option<&TopicMeta> {
+        let key = self.fleet_hash(&agent.conversation_key)?;
+        self.persisted.topics.values().find(|meta| {
+            !meta.deleted
+                && meta.start.is_none()
+                && meta.launch.is_none()
+                && meta.fleet_key.as_deref() == Some(key.as_str())
+                && !self.conversation_keys.contains_key(&meta.id)
+        })
+    }
+
     /// This worker's id in its coordinator's fleet, while it has one; each
     /// bound chat's `fleet_key` changes with it.
     pub(crate) fn set_worker_id(&mut self, id: Option<String>) {
@@ -109,6 +158,7 @@ impl State {
             return;
         }
         self.worker_id = id;
+        self.remember_fleet_keys();
         let mut changed: Vec<String> = self.conversation_keys.keys().cloned().collect();
         changed.sort();
         for topic in changed {
@@ -428,6 +478,7 @@ impl State {
         );
         self.conversations = conversations;
         self.conversation_keys = conversation_keys;
+        self.remember_fleet_keys();
         self.machines = machines;
         self.declared = declared;
         self.shared = shared;
@@ -456,24 +507,60 @@ impl State {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
         }
-        // Another worker's chat whose agent the listings lack: still that worker's.
+        // Another worker's chat whose agent the listings lack: still that
+        // worker's, once its name is known; its id is never shown as one.
         if let Some(id) = self.key_workers.get(topic) {
-            // Both lists are `list_workers`' own order.
-            let name = self
-                .worker_ids
-                .iter()
-                .position(|known| known == id)
-                .and_then(|index| self.worker_names.get(index))
-                .map_or_else(|| id.clone(), Clone::clone);
-            return Some(wire::TopicWorker {
+            return self.worker_name(id).map(|name| wire::TopicWorker {
                 id: id.clone(),
-                name,
+                name: name.to_owned(),
             });
         }
         self.locals
             .contains(topic)
             .then(|| self.own_worker.clone())
             .flatten()
+    }
+
+    /// Worker `id`'s name, as `list_workers` last gave it.
+    fn worker_name(&self, id: &str) -> Option<&str> {
+        // Both lists are `list_workers`' own order.
+        self.worker_ids
+            .iter()
+            .position(|known| known == id)
+            .and_then(|index| self.worker_names.get(index))
+            .map(String::as_str)
+    }
+
+    /// The fleet's workers, ids and names in `list_workers`' order: a chat
+    /// named by a worker whose name changed, or was not known, is told again.
+    pub(crate) fn set_worker_names(&mut self, ids: Vec<String>, names: Vec<String>) {
+        if self.worker_ids == ids && self.worker_names == names {
+            return;
+        }
+        let before: HashMap<String, Option<String>> = self
+            .key_workers
+            .iter()
+            .map(|(topic, id)| (topic.clone(), self.worker_name(id).map(str::to_owned)))
+            .collect();
+        self.worker_ids = ids;
+        self.worker_names = names;
+        let mut changed: Vec<String> = before
+            .into_iter()
+            .filter(|(topic, name)| {
+                self.key_workers
+                    .get(topic)
+                    .is_some_and(|id| self.worker_name(id) != name.as_deref())
+            })
+            .map(|(topic, _)| topic)
+            .collect();
+        changed.sort();
+        for topic in changed {
+            if let Some(meta) = self.persisted.topics.get(&topic).cloned()
+                && !meta.deleted
+            {
+                self.emit_topic(&meta);
+            }
+        }
     }
 
     /// On the coordinator's own app, a chat of a worker that left or was
@@ -499,6 +586,7 @@ impl State {
             return;
         }
         self.own_worker = worker;
+        self.remember_fleet_keys();
         let mut changed: Vec<String> = self
             .locals
             .iter()
