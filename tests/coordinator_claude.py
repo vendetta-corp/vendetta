@@ -173,7 +173,12 @@ prefix = "vendetta-test-claude-sync-{name}-"
         for worker in (a, b):
             left = base.cli(worker['env'], worker['config'], 'coordinator', 'leave')
             assert left.returncode == 0, left
+            # The old link gone first: a call right after joining must reach the fresh one.
+            waiting.wait(lambda: worker['control'].call('coordinator_status')['state'] == 'off',
+                         f'{worker["name"]} is still linked after leaving', 30)
             join(worker, fresh_env, fresh_url, worker['name'])
+            waiting.wait(lambda: worker['control'].call('coordinator_status').get('url') == fresh_url,
+                         f'{worker["name"]} did not link to the fresh coordinator', 30)
         b_id = json.loads((temp / 'b/state/vendetta/coordinator/enrollment.json').read_text())['worker_id']
         assert b_id not in old['keys'], 'the fresh coordinator gave B its old id'
         proxy.credentials(a_login, TOKENS[2], int(time.time() * 1000) + 8 * 3600 * 1000)
