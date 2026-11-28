@@ -2,12 +2,12 @@
 import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
-import { type AgentState, type Topic, machineDown, needsAttention, simpleMachine, simpleState, stateLabel, toolText } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, onWorkers, simpleMachine, simpleState, stateLabel, toolText } from "../kit/models";
 import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, StaleFor, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
@@ -145,6 +145,7 @@ export const TopicRow = memo(function TopicRow({
   const simpleMode = useApp((s) => s.simple);
   const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), machine: simpleMachine(given.machine) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
+  const fleet = useApp((s) => onWorkers(s.state.topics));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   // Each row its own key: a chat listed twice, beneath a manager and at the top of its own
   // project or beneath two managers, has a letter on each row.
@@ -184,6 +185,7 @@ export const TopicRow = memo(function TopicRow({
           <span className="row__title">{highlight(title, query)}</span>
           {/* On its project's own page, its container shows only while down, unnamed. */}
           {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
+          {fleet && topic.worker && <WorkerMark names={[topic.worker.name]} className="row__machine" />}
           <SharedMark shared={topic.shared} className="row__shared" />
           <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}
