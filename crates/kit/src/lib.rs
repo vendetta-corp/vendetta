@@ -10,6 +10,7 @@ pub mod chat;
 pub mod clock;
 pub mod colors;
 pub mod commands;
+pub mod connect;
 pub mod constants;
 pub mod diffs;
 pub mod files;
