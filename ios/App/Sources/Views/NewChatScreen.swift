@@ -665,3 +665,39 @@ struct PlaceRow: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
+
+/// A project's place as a list row: where an agent starts, and what starting
+/// there does or why it cannot; a tap opens the project's places.
+struct PlaceButton: View {
+    var project: ProjectSession
+    var place: WireProjectPlace
+    var open: () -> Void
+
+    var body: some View {
+        let refused = !ProjectPlace.starts(place)
+        Button {
+            Haptics.select()
+            open()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: place.place == ProjectPlace.host ? "desktopcomputer" : "server.rack")
+                    .foregroundStyle(.tint).frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On \(ProjectPlace.title(place.place))").font(.body.weight(.medium)).foregroundStyle(Color.primary)
+                    Text(refused
+                        ? "Can't start here: \(ProjectPlace.status(place))"
+                        : place.checkout == nil ? "Clones \(project.name) there first" : ProjectPlace.status(place))
+                        .font(.caption)
+                        .foregroundStyle(refused ? Quiet.alarm : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Place: \(ProjectPlace.title(place.place))")
+        .accessibilityIdentifier("new-agent-place")
+    }
+}

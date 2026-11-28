@@ -297,6 +297,7 @@ final class NewAgentTests: XCTestCase {
     func testARecordReadsWithItsPlaces() {
         let list = ProjectSession.list(Self.records)
         XCTAssertTrue(list[0].isChats)
+        XCTAssertEqual(list[0].cwd, "", "Chats names no folder: each chat gets its own")
         XCTAssertEqual(ProjectSession.launchable(list, containers: []).first, list[0])
         let shop = list[1]
         XCTAssertEqual(shop.record, "git:https://forge.test/me/shop")
@@ -314,6 +315,10 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectPlace.status(shop.places[2]), "forge.test does not answer from mac")
         XCTAssertEqual(ProjectPlace.status(list[2].places[1]), "No checkout there, and it cannot be cloned")
         XCTAssertEqual(shop.places.map(ProjectPlace.starts), [true, true, false])
+        // Only one's own record with more than one place asks where.
+        XCTAssertEqual(list.map(\.offersPlaces), [false, true, true])
+        XCTAssertFalse(ProjectSession(name: "soup", cwd: "/p/soup").offersPlaces)
+        XCTAssertFalse(ProjectSession(name: "shop", cwd: "", group: "g1", sharedBy: "Ana").offersPlaces)
     }
 
     /// Chats names nothing; a record its id, and its place away from the

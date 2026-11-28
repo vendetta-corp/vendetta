@@ -180,8 +180,9 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         let home = choice.places.first { $0.place == choice.default_place }?.checkout
             ?? choice.checkouts.first { $0.place == choice.default_place && !$0.gone }?.path
             ?? choice.checkouts.first { !$0.gone }?.path ?? ""
+        // Chats names no folder: each chat there gets its own.
         self.init(
-            name: choice.name, cwd: home, record: choice.id, color: choice.color, defaultPlace: choice.default_place,
+            name: choice.name, cwd: choice.chats ? "" : home, record: choice.id, color: choice.color, defaultPlace: choice.default_place,
             places: choice.places, checkouts: choice.checkouts, builtIn: choice.chats)
     }
 
@@ -203,6 +204,10 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         chosen.flatMap { name in places.first { $0.place == name } }
             ?? places.first { $0.place == defaultPlace } ?? places.first
     }
+
+    /// Whether starting here asks where: one's own record with more than one
+    /// place. A tap on one starts it at once only when there is nothing to choose.
+    public var offersPlaces: Bool { !isChats && group == nil && record != nil && places.count > 1 }
 
     /// What `create` names for an agent on `place`: its record and, away from
     /// the default, the place; Chats names nothing, and a project with no
