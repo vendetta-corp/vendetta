@@ -122,9 +122,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   when the admin stops giving it, with no restart. The speech plugin, which holds the
   credentials, serves the calls.
 
-- A container project's `vendetta.toml` (owner, 2026-11-17): the host reads it only through
-  its machine (`read_project_file`), never the clone; trust and starts are the host's, never a
-  machine's. Declared machine agents get the host's guards and the machine's (`set_declared`).
+- A container project's `vendetta.toml` (owner, 2026-11-17; read as #40 decided, 2026-11-28):
+  the host reads it from the default branch of the project's repository on this computer, as
+  every project's (`docs/dev/projects.md`), never the clone; trust and starts are the host's,
+  never a machine's. Declared machine agents get the host's guards and the machine's (`set_declared`).
   A person's own container projects get them too, trusted by that person; a share never
   trusts or resumes one.
 
