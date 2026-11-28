@@ -250,6 +250,9 @@ listen = "{relay_socket}"
             pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],
                             '#{pane_pid}'], env=env).stdout.strip()
             argv = Path(f'/proc/{pane_pid}/cmdline').read_bytes().decode().split('\0')
+            # The wrapper that outlives a stop, around the runtime's ssh -t attach.
+            assert argv[1:4] == ['machine', 'attach-pane', name] and argv[4] == '--', argv
+            argv = argv[5:]
             assert argv[0] == 'ssh' and '-t' in argv and container in argv and 'attach-session' in argv, argv
             wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], env=boxed,
                              check=False).stdout.strip(), 'the attach pane\'s client in the box\'s tmux', timeout=20)
