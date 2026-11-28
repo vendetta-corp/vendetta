@@ -137,6 +137,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "overview" => overview(control, &link, args).map(Some),
         "list_projects" => projects(control, &link, args).map(Some),
         "create_agent" => create(control, &link, args),
+        "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
         _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
         _ => Ok(None),
@@ -213,6 +214,22 @@ fn alert_id(worker: &str, id: u64) -> u64 {
 pub fn ask_coordinator(method: &str, params: Value, timeout: Duration) -> Result<Value> {
     let link = link().ok_or_else(|| anyhow::anyhow!("The coordinator is not linked"))?;
     ask(&link, method, params, timeout)
+}
+
+/// The full text of another worker's reply, as the coordinator marked its
+/// reference: read on that worker. A reference of this worker's own is
+/// read here.
+fn final_text(link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
+    let Some((worker, args)) = crate::coordinator::route::WRAPPING.final_reference(args) else {
+        return Ok(None);
+    };
+    ask(
+        link,
+        "fleet_final",
+        json!({"worker": worker, "params": args}),
+        Duration::from_secs(70),
+    )
+    .map(Some)
 }
 
 /// Asks the coordinator, on a channel of this worker's.

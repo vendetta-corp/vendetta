@@ -324,6 +324,11 @@ pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
         keeps_transcripts(&reference.provider),
         "Unsupported final provider"
     );
+    // Another worker's reply: only the coordinator's route reads it, there.
+    anyhow::ensure!(
+        reference.worker.is_none(),
+        "worker_unreachable: this reply is another worker's, read through the coordinator"
+    );
     harness_link::link(&reference.provider)?
         .get()
         .final_text(reference)

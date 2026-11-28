@@ -61,15 +61,20 @@ pub(super) fn refused(error: &anyhow::Error) -> Option<&MachineRefused> {
 
 /// The conversation a final reference names, as this computer keys it: a
 /// machine's reference carries the machine's own key and the machine's name.
-/// Another person's reference carries their own key, wrapped here with their name.
+/// Another person's reference carries their own key, wrapped here with their
+/// name, and another worker's its own, wrapped with its id.
 pub(super) fn final_conversation(reference: &vendetta_protocol::FinalReference) -> Option<String> {
     let own = match &reference.machine {
         Some(name) => vendetta_protocol::machine_key(name, &reference.conversation)?,
         None => reference.conversation.clone(),
     };
-    match &reference.peer {
-        Some(person) => vendetta_protocol::peer_key(person, &own),
-        None => Some(own),
+    let shared = match &reference.peer {
+        Some(person) => vendetta_protocol::peer_key(person, &own)?,
+        None => own,
+    };
+    match &reference.worker {
+        Some(worker) => vendetta_protocol::worker_key(worker, &shared),
+        None => Some(shared),
     }
 }
 
@@ -320,6 +325,37 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_workers_final_reply_belongs_to_its_wrapped_conversation() {
+        let reference = vendetta_protocol::FinalReference {
+            provider: "claude".into(),
+            session_id: "s".into(),
+            conversation: "vendetta:conversation:v1/6:claude/1:s".into(),
+            path: "/tmp/t.jsonl".into(),
+            record_id: "r".into(),
+            digest: "0".repeat(64),
+            offset: 0,
+            device: 0,
+            inode: 0,
+            machine: None,
+            peer: None,
+            worker: Some("00112233aabbccdd".into()),
+        };
+        assert_eq!(
+            final_conversation(&reference),
+            vendetta_protocol::worker_key("00112233aabbccdd", &reference.conversation)
+        );
+        let on_machine = vendetta_protocol::FinalReference {
+            machine: Some("groceries".into()),
+            ..reference.clone()
+        };
+        let inner = vendetta_protocol::machine_key("groceries", &reference.conversation).unwrap();
+        assert_eq!(
+            final_conversation(&on_machine),
+            vendetta_protocol::worker_key("00112233aabbccdd", &inner)
+        );
+    }
 
     #[test]
     fn refusals_are_told_apart_from_other_errors_by_their_code() {
