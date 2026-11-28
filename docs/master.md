@@ -191,8 +191,9 @@ have one. `command = [...]` instead runs a launcher of your own, as an argv. Wit
 Agents tab, or does nothing if one is running. Only one Master can run at a time. A message in the root
 chat of Telegram, Discord's `#control`, or the app also starts it when none is running.
 
-**Claude Master.** `install.sh` installs a default `~/.config/vendetta/master-prompt.md`.
-The launcher behaves as follows:
+**Claude Master.** `install.sh` installs a default `~/.config/vendetta/master-prompt.md`
+for you to edit. Without it (an install from a release writes none), the Master starts on
+the built-in default. The launcher behaves as follows:
 
 - It runs `claude` with no MCP servers and appends the prompt file to the system
   prompt.

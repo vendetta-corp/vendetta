@@ -756,6 +756,13 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_master_start.py"
+paths = ["plugins/harness-claude/integrations/master", "plugins/harness-claude/src/lib.rs", "crates/harness/src/install.rs", "integrations/master-prompt.md", "src/agents/master_start.rs", "tests/claude_master_start.py"]
+before = ["itest"]
+needs = "claude"
+note = "A real Claude Master on an owned worker against a synthetic loopback model, with no master-prompt.md of the owner's: it starts on the default prompt and is listed as the Master."
+
+[[test]]
 run = "python3 tests/claude_model_choice.py"
 paths = ["src/control/methods/conversation.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "plugins/harness-claude/src/usage.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "src/agents/interactive.rs", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
