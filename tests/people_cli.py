@@ -498,7 +498,7 @@ def worker_scenario(fixture):
         # The admin's machine commands in her Vendetta, through his worker.
         wait(lambda: admin.call('people_overview')['people'][0]['status'] == 'online', 'not relinked')
         listed = fixture.vendetta('machine', 'project', 'list', '--person', 'ana')
-        check(json.loads(listed.stdout) == {'projects': []}, listed.stdout)
+        check(json.loads(listed.stdout) == {'projects': [], 'boxes': []}, listed.stdout)
         refused = fixture.vendetta('machine', 'project', 'list', '--person', ADMIN,
                                    env=fixture.person_env('ana'), ok=False)
         check('admin_only' in refused.stderr or 'contained' in refused.stderr, refused.stderr)
