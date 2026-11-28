@@ -267,6 +267,7 @@ fn topic(t: &Topic) -> Value {
     set("deletesMs", json!(t.deletes_ms));
     set("staleMs", json!(t.stale_ms));
     set("machine", json!(t.machine));
+    set("checkout", json!(t.checkout));
     set("declared", json!(t.declared));
     set("shared", json!(t.shared));
     set("start", json!(t.start));
@@ -402,6 +403,9 @@ fn report(
                 }
                 if let Some(machine) = &g.machine {
                     group["machine"] = json!(machine);
+                }
+                if let Some(id) = &g.project_id {
+                    group["projectId"] = json!(id);
                 }
                 group
             })

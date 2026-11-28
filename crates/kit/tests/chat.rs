@@ -304,3 +304,30 @@ fn a_stale_status_shows_while_live_and_is_never_saved() {
     );
     assert_eq!(vendetta_kit::words::stale_for(1_000, 1_500), "Status stale");
 }
+
+#[test]
+fn a_chat_keeps_its_checkout_and_a_group_its_project_record() {
+    let mut chat = Chat::new();
+    let mut frame = snapshot("e1", 0..1, false);
+    frame["groups"] =
+        json!([{"id": "g", "name": "shop", "project_id": "git:https://forge.test/me/shop"}]);
+    frame["topics"][0]["checkout"] =
+        json!({"place": "host", "path": "/p/shop-wt/fix", "name": "fix"});
+    chat.apply(&frame);
+    assert_eq!(
+        chat.state.groups["g"].project_id.as_deref(),
+        Some("git:https://forge.test/me/shop")
+    );
+    let checkout = chat.state.topics["t1"].checkout.clone().unwrap();
+    assert_eq!(
+        (checkout.place.as_str(), checkout.name.as_str()),
+        ("host", "fix")
+    );
+    // Saved and loaded again, a resumed connection still groups the chat.
+    let mut loaded = Chat::new();
+    assert!(loaded.load_meta(&chat.save_meta()));
+    assert_eq!(loaded.state.topics["t1"].checkout, Some(checkout));
+    // A record changed: the app reads the projects again.
+    let effects = chat.apply(&json!({"type": "projects", "seq": 2}));
+    assert!(matches!(effects.as_slice(), [Effect::Pass(None)]));
+}
