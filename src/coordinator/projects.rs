@@ -289,7 +289,8 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
                 ..checkout.clone()
             })
             .collect();
-        if !file.projects.iter().any(|known| known.id == record.id) {
+        let held = file.projects.iter().any(|known| known.id == record.id);
+        if !held {
             if file.projects.len() >= MAX_RECORDS {
                 continue;
             }
@@ -306,6 +307,19 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
         }
         reported.insert(record.id.clone());
         if let Some(known) = file.projects.iter_mut().find(|known| known.id == record.id) {
+            // A machine's clone first filed: the project is that machine's
+            // container project, and runs there unless the owner picked
+            // another place since (`registry::merge_in` alike).
+            let machine = own.iter().map(|checkout| checkout.place.as_str()).find(|place| {
+                *place != HOST
+                    && !known
+                        .checkouts
+                        .iter()
+                        .any(|checkout| checkout.worker == caller && checkout.place == *place)
+            });
+            if let Some(machine) = machine.filter(|_| held && known.default_place == caller) {
+                known.default_place = super::places::join(caller, machine);
+            }
             known.checkouts.retain(|checkout| checkout.worker != caller);
             known.checkouts.extend(own);
             known.checkouts.truncate(MAX_CHECKOUTS * 4);
@@ -412,6 +426,47 @@ mod tests {
         assert_eq!(view.shown("bbbb/gpu").as_deref(), Some("beta/gpu"));
         assert_eq!(view.shown("aaaa/lab").as_deref(), Some("lab"));
         assert_eq!(view.shown("aaaa").as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn a_record_its_workers_machine_first_clones_runs_there_by_default() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
+        projects
+            .serve(&workers, "bbbb", "projects_sync", sync("/b/api"))
+            .unwrap();
+        let mut cloned = sync("/b/api");
+        cloned["records"][0]["checkouts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"place": "lab", "path": "/s/lab/api", "seen_ms": 2}));
+        cloned["places"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"place": "lab", "os": "linux", "tags": []}));
+        projects
+            .serve(&workers, "bbbb", "projects_sync", cloned.clone())
+            .unwrap();
+        let (answer, _) = projects
+            .serve(&workers, "aaaa", "projects_sync", json!({"records": [], "places": []}))
+            .unwrap();
+        let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
+        assert_eq!(reply.records[0].default_place, "beta/lab");
+        // The owner's pick after that stays.
+        projects
+            .serve(
+                &workers,
+                "aaaa",
+                "projects_set",
+                json!({"id": "git:git.example.dev/o/api", "default_place": "beta"}),
+            )
+            .unwrap();
+        let (answer, _) = projects
+            .serve(&workers, "bbbb", "projects_sync", cloned)
+            .unwrap();
+        let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
+        assert_eq!(reply.records[0].default_place, "host");
     }
 
     #[test]
