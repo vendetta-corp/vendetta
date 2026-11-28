@@ -75,12 +75,15 @@ export class Backoff {
   }
 }
 
-/** A real tmux project session an agent can start in. */
-export type ProjectSession = Wire.Project;
+/** A project an agent can start in, by its name and folder. */
+export interface ProjectSession {
+  name: string;
+  cwd: string;
+}
 
 /** Projects a new agent can start in, one per name, most recently used first, as the server lists them. */
 export function parseProjects(value: unknown): ProjectSession[] {
-  return (value as { sessions?: Wire.Project[] }).sessions ?? [];
+  return (value as { sessions?: ProjectSession[] }).sessions ?? [];
 }
 
 /** One live or exited conversation from the TUI's activity history. */
