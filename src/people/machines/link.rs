@@ -562,6 +562,15 @@ impl Link {
         self.known.lock().unwrap().clone()
     }
 
+    /// Whether its link is up and has read its agents: it runs.
+    fn live(&self) -> bool {
+        self.conn.lock().unwrap().as_ref().is_some_and(|conn| {
+            !conn.closed.load(Ordering::Acquire)
+                && conn.hello.lock().unwrap().is_some()
+                && conn.fresh.load(Ordering::Acquire)
+        })
+    }
+
     /// While its container is made again (`cli::updating`), it reads
     /// updating, whatever the runtime says meanwhile, and its link is let go.
     fn mark_updating(&self, links: &Links) -> bool {
@@ -1374,9 +1383,17 @@ impl Links {
         }
     }
 
+    /// The runtime's status call failed. A machine whose link answers runs,
+    /// whatever the call said; while another machine of this runtime is
+    /// being made again (a box's Podman busy with it), the rest keep their
+    /// last state. Only then is the runtime called unavailable.
     fn mark_unavailable(&self, links: &[Arc<Link>], error: String) {
+        let busy = links.iter().any(|link| super::cli::updating(&link.machine));
         for link in links {
-            if link.mark_updating(self) {
+            if link.mark_updating(self) || link.live() {
+                continue;
+            }
+            if busy && link.known().state.is_some() {
                 continue;
             }
             link.drop_conn();
