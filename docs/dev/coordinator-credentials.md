@@ -33,8 +33,12 @@ These rules are the owner's (2026-11-28): change them only when asked.
   pushes each refresh back (`claude_push`, under its epoch); every other worker serves
   the synced token and never refreshes. `plugins/claude-proxy/AGENTS.md` says the rule.
 - A worker keeps the latest sealed copy sealed to it and opens it only when a value is
-  asked for: its own provider `synced` (`synced://synced/NAME`, trusted as shipped)
-  serves it through the policy, grants, and approvals, which is how it reaches machines.
+  asked for. A copy counts only while it is sealed to the worker's id now: a fresh
+  coordinator gives a joining worker a new id, so a copy from an earlier enrollment is
+  ignored and the new coordinator's version 1 taken; `sync list` counts this worker
+  among the holders only once it keeps the current version. Its own provider `synced`
+  (`synced://synced/NAME`, trusted as shipped) serves it through the policy, grants, and
+  approvals, which is how it reaches machines.
 
 ## Files
 
