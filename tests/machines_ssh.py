@@ -68,7 +68,14 @@ class Box:
                     'XDG_RUNTIME_DIR': str(storage / 'xdg')}
         exports = ''.join(f'export {key}={value}\n' for key, value in self.env.items())
         wrapper = root / 'box-shell'
-        wrapper.write_text(f'#!/bin/sh\n{exports}exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n')
+        # An image load's stream is counted on its way in: what crossed SSH.
+        counter = root / 'count.py'
+        counter.write_text('import sys\nn = 0\nwhile chunk := sys.stdin.buffer.read(1 << 20):\n'
+                           '    n += len(chunk)\n    sys.stdout.buffer.write(chunk)\n'
+                           f'open("{root / "loaded"}", "a").write(f"{{n}}\\n")\n')
+        wrapper.write_text(f'#!/bin/sh\n{exports}case "$SSH_ORIGINAL_COMMAND" in\n'
+                           f'  *" load") {sys.executable} {counter} | /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;\n'
+                           '  *) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;\nesac\n')
         wrapper.chmod(0o755)
         for key in ('host_key', 'client_key'):
             run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)])
@@ -393,9 +400,6 @@ listen = "{relay_socket}"
             # its volumes, resuming the agent, and removing the old image on both sides.
             conversation = agent['conversation_key']
             run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
-            graph = lambda: int(run(['podman', 'unshare', 'du', '-sk', str(box.root / 'podman/graph')],
-                                    env=boxed).stdout.split()[0])
-            before_kib = graph()
             newer = f'{tag}-claude0'
             user = run([runtime, 'image', 'inspect', '--format', '{{.Config.User}}', tag]).stdout.strip() or 'root'
             (scratch / 'Newer').write_text(
@@ -412,8 +416,9 @@ listen = "{relay_socket}"
             wait(updated, lambda: f'the machine on the new image: {listed()}', timeout=600)
             assert run([*inside, 'cat', '/etc/vendetta-newer'], env=boxed).stdout.strip() == 'newer'
             assert run([*inside, 'cat', '/home/agent/.claude/kept'], env=boxed).stdout.strip() == 'kept'
-            grown = graph() - before_kib
-            assert grown < 200 * 1024, f'the box got {grown} KiB for one small layer'
+            loads = [int(n) for n in (box.root / 'loaded').read_text().split()]
+            assert len(loads) == 2 and loads[1] < 50 << 20 and loads[0] > 20 * loads[1], loads
+            grown = loads[1] // 1024
             jobs = control.call('jobs')['jobs']
             job = next(job for job in jobs if job['kind'] == 'machines_update')
             wait(lambda: next(j for j in control.call('jobs')['jobs'] if j['id'] == job['id'])['state'] == 'done',
@@ -428,7 +433,7 @@ listen = "{relay_socket}"
             again = run([*cli, 'update-all', '--wait'], env=env, timeout=120)
             assert 'job' in again.stdout, again.stdout
             tag = newer
-            print(f'PASS the worker moves the idle machine onto the new image by itself: {grown // 1024} MiB '
+            print(f'PASS the worker moves the idle machine onto the new image by itself: {grown} KiB '
                   'reached the box, its volumes kept, its agent resumed, the old image removed here and there')
 
             run([*cli, 'stop', name], env=env)
