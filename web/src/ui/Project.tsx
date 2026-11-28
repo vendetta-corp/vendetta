@@ -1,23 +1,24 @@
 // One project with all of its agents: live chats, by checkout or worktree when they run in
 // more than one, exited chats, and exited conversations to resume, plus its tasks, schedules,
 // pin, and settings.
-import { CalendarClock, ChevronDown, GitBranch, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { CalendarClock, ChevronDown, Ellipsis, GitBranch, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
-import type { Topic } from "../kit/models";
+import type { AgentMachine, Topic } from "../kit/models";
 import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { matchingRows, nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
 import { filesOf, placeDeclared } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, ProjectTile, SkeletonRows, colorItems, projectColorItem, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
 import { HistoryRow } from "./HistoryRow";
 import { NewChat } from "./NewChat";
 import { TopicRow, teamProps } from "./TopicRow";
 import { resumeConfirmation } from "./chatActions";
 import { DeclaredRow, ProjectFileCard } from "./ProjectFiles";
-import { ProjectSharing, useSharedStart } from "./Sharing";
+import { ProjectSharing, useProjectSharing, useSharedStart } from "./Sharing";
+import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ProjectSettings } from "./Places";
 import { checkoutGroups } from "../kit/places";
@@ -39,6 +40,7 @@ export function Project({ project }: { project: string }) {
   const [confirm, setConfirm] = useState<Confirmation>();
   const [newAgent, setNewAgent] = useState(false);
   const [settings, setSettings] = useState(false);
+  const phone = usePhone();
   /** Filters the project's agents and resumable conversations by name. */
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [project]);
@@ -133,24 +135,31 @@ export function Project({ project }: { project: string }) {
         <ProjectTile project={project} className="screen__tile" />
         <h1>{project}</h1>
         <span className="screen__spacer" />
-        <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
-        {store.hasUnread({ projects: [project] }) && (
-          <Button variant="ghost" icon={<MailOpen size={16} />} onClick={() => store.markReadAll({ projects: [project] })}>
-            Mark as read
-          </Button>
-        )}
-        {hasRecord ? (
-          <Button variant="ghost" icon={<SlidersHorizontal size={16} />} onClick={() => setSettings(true)}>
-            Settings
-          </Button>
-        ) : (
-          <ProjectColorButton project={project} group={group} />
+        {/* Wider than a phone, each action is a button of its own. */}
+        {!(phone && !sharedBy) && (
+          <>
+            <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
+            {store.hasUnread({ projects: [project] }) && (
+              <Button variant="ghost" icon={<MailOpen size={16} />} onClick={() => store.markReadAll({ projects: [project] })}>
+                Mark as read
+              </Button>
+            )}
+            {hasRecord ? (
+              <Button variant="ghost" icon={<SlidersHorizontal size={16} />} onClick={() => setSettings(true)}>
+                Settings
+              </Button>
+            ) : (
+              <ProjectColorButton project={project} group={group} />
+            )}
+          </>
         )}
         {!simple && (
           <Button variant="ghost" icon={pinned ? <PinOff size={16} /> : <Pin size={16} />} onClick={() => store.pinProject(project, !pinned)}>
             {pinned ? "Unpin project" : "Pin project"}
           </Button>
         )}
+        {/* A phone keeps the name in view: Pin, and the rest in one menu after it, as on iOS. */}
+        {phone && !sharedBy && <ProjectActions project={project} name={name} folder={folder} machine={machine} group={group} hasRecord={hasRecord} onSettings={() => setSettings(true)} />}
       </header>
       <div className="screen__body" ref={pull.ref}>
         {pull.indicator}
@@ -280,5 +289,26 @@ function SettingsLoading({ onClose }: { onClose: () => void }) {
     <Dialog title="Project settings" onClose={onClose} closeLabel="Cancel">
       <SkeletonRows count={3} label="Loading the project" />
     </Dialog>
+  );
+}
+
+/** A project's actions on a phone, in one menu: Mark as read, Settings (or Color), and its container and share actions. */
+function ProjectActions({ project, name, folder, machine, group, hasRecord, onSettings }: { project: string; name: string; folder?: string; machine?: AgentMachine; group?: { id: string; name: string; sharedBy?: string }; hasRecord: boolean; onSettings: () => void }) {
+  const menu = useMenu();
+  const sharing = useProjectSharing({ project: name, folder, machine });
+  const color = useProjectColor(project);
+  const target = useColorTarget(group, project);
+  const dark = useDark();
+  const items: MenuItem[] = [
+    ...(store.hasUnread({ projects: [project] }) ? [{ label: "Mark as read", icon: <MailOpen size={15} />, onSelect: () => store.markReadAll({ projects: [project] }) }] : []),
+    ...(hasRecord ? [{ label: "Settings…", icon: <SlidersHorizontal size={15} />, onSelect: onSettings }] : target ? [projectColorItem(target, color, dark)] : []),
+    ...sharing.items,
+  ];
+  return (
+    <>
+      <Button variant="ghost" label="Project actions" icon={<Ellipsis size={18} />} onClick={menu.fromButton} />
+      {menu.at && <Menu at={menu.at} onClose={menu.close} items={items} />}
+      {sharing.dialogs}
+    </>
   );
 }

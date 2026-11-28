@@ -36,6 +36,13 @@ for (const size of sizes) {
     test.use(size.use);
     const phone = size.name === "phone";
     const press = (l: ReturnType<Page["locator"]>) => (phone ? l.tap() : l.click());
+    /** The project's Container sheet: on a phone, from its Project actions menu. */
+    const containerSheet = async (page: Page) => {
+      if (phone) {
+        await press(page.getByRole("button", { name: "Project actions" }));
+        await press(page.getByRole("menuitem", { name: "Container…" }));
+      } else await press(page.getByRole("button", { name: "Container…" }));
+    };
 
     test(`home is chats by project, nothing else (${size.name})`, async ({ page }) => {
       await open(page, "#/", ["/sharing?on"]);
@@ -240,7 +247,7 @@ for (const size of sizes) {
       await open(page, "#/project/groceries", ["/sharing?on"]);
       const main = page.getByRole("main", { name: "groceries" });
       await expect(main.getByRole("link", { name: /Tasks|Schedules/ })).toHaveCount(0);
-      await press(page.getByRole("button", { name: "Container…" }));
+      await containerSheet(page);
       const sheet = page.locator("dialog[open]").last();
       await expect(sheet.getByRole("button", { name: "Remove project" })).toBeVisible();
       await expect(sheet.getByRole("button", { name: /Stop|Start/ }).first()).toBeVisible();
@@ -250,7 +257,7 @@ for (const size of sizes) {
 
     test(`Remove project says first what would be lost (${size.name})`, async ({ page }) => {
       await open(page, "#/project/garden", ["/sharing?on"]);
-      await press(page.getByRole("button", { name: "Container…" }));
+      await containerSheet(page);
       const sheet = page.locator("dialog[open]").last();
       await press(sheet.getByRole("button", { name: "Remove project" }));
       const remove = page.getByRole("dialog", { name: /Remove garden/ });
@@ -262,7 +269,7 @@ for (const size of sizes) {
 
     test(`Update the machine asks "Update {name}?" in plain words (${size.name})`, async ({ page }) => {
       await open(page, "#/project/garden", ["/sharing?on"]);
-      await press(page.getByRole("button", { name: "Container…" }));
+      await containerSheet(page);
       const sheet = page.locator("dialog[open]").last();
       await press(sheet.getByRole("button", { name: "Update the container" }));
       const confirm = page.getByRole("dialog", { name: "Update garden?" });

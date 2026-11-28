@@ -68,7 +68,8 @@ test("a project whose default place refuses says why and waits for another", asy
 test("a project's settings set its record's name, colour, and default place", async ({ page }) => {
   const sets = agentsSent(page, "project_set");
   await project(page, "peak-coach");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Project actions" }).click();
+  await page.getByRole("menuitem", { name: "Settings…" }).click();
   const dialog = page.getByRole("dialog", { name: "Project settings" });
   await expect(dialog.getByRole("textbox", { name: "Project name" })).toHaveValue("peak-coach");
   await expect(dialog.getByRole("radio")).toHaveCount(12);
@@ -88,7 +89,8 @@ test("a project's settings set its record's name, colour, and default place", as
   // The group follows its record, and the page its name.
   await expect(page).toHaveURL(/#\/project\/coach$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("coach");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Project actions" }).click();
+  await page.getByRole("menuitem", { name: "Settings…" }).click();
   await expect(page.getByRole("dialog", { name: "Project settings" }).getByRole("option", { name: /gpu-box/ })).toContainText("Default");
 });
 
@@ -135,4 +137,19 @@ test("a new manager for chosen chats offers its project's places, its refusing d
   await expect(dialog.getByRole("button", { name: "Place: This computer" })).toBeVisible();
   await dialog.getByRole("button", { name: "Start manager" }).click();
   await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("peak-coach"), place: "host", manager: true })]);
+});
+
+test("a project's name stays in its header on a phone, its actions in one menu", async ({ page }) => {
+  await open(page, "#/");
+  await page.evaluate(() => (location.hash = "#/project/vendetta"));
+  const title = page.getByRole("heading", { level: 1, name: "vendetta" });
+  await expect(title).toBeVisible();
+  // The whole name shows, not an ellipsis.
+  await expect.poll(() => title.evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientWidth > 40)).toBe(true);
+  const head = page.locator(".screen__head");
+  await expect(head.getByRole("button", { name: "Pin project" })).toBeVisible();
+  await head.getByRole("button", { name: "Project actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Settings…" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Run in a container" })).toBeVisible();
+  await page.screenshot({ path: `test-results/places-header-${test.info().project.name}.png` });
 });

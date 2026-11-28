@@ -2,7 +2,7 @@
 // with their jobs, and the marks shared chats carry (docs/app-protocol.md).
 import { ArrowLeftRight, ArrowUpCircle, Check, Container, Download, FolderGit2, GitBranch, LogOut, Play, RefreshCw, RotateCw, Share2, Square, Trash2, X } from "lucide-react";
 import qrcode from "qrcode-generator";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
 import { shortPath } from "../kit/launch";
 import {
@@ -29,7 +29,7 @@ import * as kit from "../kit/rust";
 import { type ProviderItem } from "../kit/providers";
 import { type UiContribution } from "../kit/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, type MenuItem, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
 import { SourcePicker } from "./Connections";
 import { UiIcon } from "./plugin/icons";
@@ -776,14 +776,38 @@ export function LeaveButton({ id, by, project, compact }: { id: string; by: stri
 
 // MARK: Project actions
 
-/** The project screen's container and share buttons: Share and Machine for one's own container project, Run in a container otherwise; a shared one's sharer and Leave. */
-export function ProjectSharing({ project, folder, group, machine, sharedBy }: { project: string; folder?: string; group?: string; machine?: AgentMachine; sharedBy?: string }) {
+/**
+ * One's own project's container and share actions, as buttons or as menu
+ * items: Share and Container for a container project, Run in a container
+ * otherwise; `dialogs` are the sheets they open.
+ */
+export function useProjectSharing({ project, folder, machine }: { project: string; folder?: string; machine?: AgentMachine }): { items: MenuItem[]; dialogs: ReactNode } {
   const [panel, setPanel] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [container, setContainer] = useState(false);
-  const received = useReceived(group);
   // One's own container project has its Container sheet, made or not.
   const recorded = useApp((s) => s.containers[""]?.find((p) => p.name === project)?.state);
+  const items: MenuItem[] =
+    machine || recorded
+      ? [
+          { label: "Container…", icon: <Container size={15} />, onSelect: () => setPanel(true) },
+          ...(machine || recorded !== "absent" ? [{ label: "Share", icon: <Share2 size={15} />, onSelect: () => setSheet(true) }] : []),
+        ]
+      : [{ label: "Run in a container", icon: <Container size={15} />, onSelect: () => setContainer(true) }];
+  const dialogs = (
+    <>
+      {panel && <MachinePanel project={project} onClose={() => setPanel(false)} />}
+      {sheet && <ShareProject project={project} onClose={() => setSheet(false)} />}
+      {container && <ContainerDialog existing={project} folder={folder} onClose={() => setContainer(false)} />}
+    </>
+  );
+  return { items, dialogs };
+}
+
+/** The project screen's container and share buttons: Share and Machine for one's own container project, Run in a container otherwise; a shared one's sharer and Leave. */
+export function ProjectSharing({ project, folder, group, machine, sharedBy }: { project: string; folder?: string; group?: string; machine?: AgentMachine; sharedBy?: string }) {
+  const received = useReceived(group);
+  const own = useProjectSharing({ project, folder, machine });
   if (sharedBy) {
     return (
       <>
@@ -794,25 +818,12 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
   }
   return (
     <>
-      {machine || recorded ? (
-        <>
-          <Button variant="ghost" icon={<Container size={16} />} onClick={() => setPanel(true)}>
-            Container…
-          </Button>
-          {(machine || recorded !== "absent") && (
-            <Button variant="ghost" icon={<Share2 size={16} />} onClick={() => setSheet(true)}>
-              Share
-            </Button>
-          )}
-        </>
-      ) : (
-        <Button variant="ghost" icon={<Container size={16} />} onClick={() => setContainer(true)}>
-          Run in a container
+      {own.items.map((item) => (
+        <Button key={item.label} variant="ghost" icon={item.label === "Share" ? <Share2 size={16} /> : <Container size={16} />} onClick={item.onSelect}>
+          {item.label}
         </Button>
-      )}
-      {panel && <MachinePanel project={project} onClose={() => setPanel(false)} />}
-      {sheet && <ShareProject project={project} onClose={() => setSheet(false)} />}
-      {container && <ContainerDialog existing={project} folder={folder} onClose={() => setContainer(false)} />}
+      ))}
+      {own.dialogs}
     </>
   );
 }

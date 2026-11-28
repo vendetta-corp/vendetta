@@ -4,7 +4,8 @@
 # by checkout; a new agent in shop offers its default place, gpu-box, which clones it first, and
 # its place picker lists every place with its system, tags, and checkout, mac-mini refusing with
 # why; peak-coach's default refuses, so Start waits; shop's settings show its name, colour, and
-# default place; a new manager for peak-coach's chat offers its places too, its refusing default
+# default place, its Default badge on one line on the narrowest iPhone; a file waiting for trust
+# names the project; a new manager for peak-coach's chat offers its places too, its refusing default
 # holding Start until another is picked.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
@@ -40,9 +41,9 @@ new_in() {
 }
 clone() {
   new_in shop
-  look clone; to "shot $out/clone.png; tapid new-chat-place"
+  look "$case_name"; to "shot $out/$case_name.png; tapid new-chat-place"
   until_has new-chat-place-mac-mini
-  look picker; to "shot $out/picker.png"
+  look "$case_name-picker"; to "shot $out/$case_name-picker.png"
 }
 refused() { new_in peak-coach; until_has new-chat-place-note; look refused; to "shot $out/refused.png"; }
 settings() {
@@ -71,6 +72,15 @@ drive manager manager
 drive home home MUX_CHECKOUTS=1 MUX_PINS=vendetta
 drive checkouts checkouts MUX_CHECKOUTS=1
 drive clone clone
+# The narrowest iPhone: the place picker's Default badge keeps its word whole.
+ISIM_DEVICE=iphonese drive narrow clone
+# A project file waiting for trust: trust is the project's.
+trust() {
+  until_says Master; to "openurl vendetta://project/blog"
+  until_says "vendetta.toml"
+  look trust; to "shot $out/trust.png"
+}
+drive trust trust
 drive refused refused
 drive settings settings
 cases_done
@@ -86,11 +96,15 @@ check has checkouts project-checkout-places
 check says clone "gpu-box"
 check says clone "On gpu-box"
 check says clone "Clones shop there first"
-check says picker "This computer"
-check says picker "forge.example does not answer from mac-mini"
+check says clone-picker "This computer"
+check says clone-picker "forge.example does not answer from mac-mini"
 # peak-coach's default refuses: the note says why.
 check says refused "On mac-mini"
 check says refused "Can.t start here: forge.example does not answer from mac-mini"
+# The narrowest iPhone's picker shows the Default badge (that it keeps one line, its screenshot shows).
+check says narrow-picker "Default"
+# A file waiting for trust says the project's.
+check says trust "Nothing in it runs until you trust this project."
 # The manager sheet: peak-coach's default refuses, with why; This computer picked instead.
 check says manager "On mac-mini"
 check says manager "Can.t start here: forge.example does not answer from mac-mini"

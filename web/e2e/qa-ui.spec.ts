@@ -7,6 +7,12 @@ const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebK
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, userAgent: IPHONE, deviceScaleFactor: 3 });
 
+/** A project's Container sheet on a phone: in its Project actions menu. */
+async function containerSheet(page: Page) {
+  await page.getByRole("button", { name: "Project actions" }).tap();
+  await page.getByRole("menuitem", { name: "Container…" }).tap();
+}
+
 /** Opens the app paired, after the mock paths in `setup` (`/reset` first). */
 async function open(page: Page, route = "#/", setup: string[] = []) {
   await fetch(`${MOCK}/reset`);
@@ -53,7 +59,7 @@ test("#4 an existing folder the worker refuses says why in the dialog", async ({
 
 test("after removing a project, its Machine sheet closes and its page goes home", async ({ page }) => {
   await open(page, "#/project/groceries", ["/sharing?on"]);
-  await page.getByRole("button", { name: "Container…" }).tap();
+  await containerSheet(page);
   await sheet(page).getByRole("button", { name: "Remove" }).tap();
   const plan = page.getByRole("dialog", { name: /Remove groceries/ });
   await expect(plan.locator(".confirm__items li").first()).toBeVisible();
@@ -66,7 +72,7 @@ test("after removing a project, its Machine sheet closes and its page goes home"
 
 test("#7 the Machine sheet says Stopping… and Starting… plainly until the machine is so, never the link's error", async ({ page }) => {
   await open(page, "#/project/groceries", ["/sharing?on"]);
-  await page.getByRole("button", { name: "Container…" }).tap();
+  await containerSheet(page);
   const state = sheet(page).locator(".facts dd").first();
   await expect(state).toHaveText("Running");
   await sheet(page).getByRole("button", { name: "Stop" }).tap();
@@ -140,7 +146,7 @@ test("#16 for a person who uses only the apps, New agent says nothing of termina
 
 test("#17 Fetch branches says what it did inside the open Machine sheet, as on iOS", async ({ page }) => {
   await open(page, "#/project/garden", ["/sharing?on"]);
-  await page.getByRole("button", { name: "Container…" }).tap();
+  await containerSheet(page);
   await sheet(page).getByRole("button", { name: "Fetch branches" }).tap();
   // In the sheet, where it can be read: a toast would be behind it.
   await expect(sheet(page).getByRole("status")).toHaveText("Fetched 1 branches into refs/remotes/machine/");
