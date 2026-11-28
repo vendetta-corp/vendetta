@@ -1807,9 +1807,14 @@ fn status_entries(context: &Machines, name: Option<&str>) -> Result<Vec<serde_js
             Err(error) => ("unavailable", false, Some(format!("{error:#}"))),
         };
         // The worker's state, while it runs, as the apps show it: a container
-        // the runtime reads running may have no link (crash-looping, its box
-        // gone), and the worker says why.
-        let (state, current, error) = match listed.as_ref().and_then(|listed| listed.get(&name)) {
+        // the runtime reads running may have no link (crash-looping), and the
+        // worker says why. A runtime that cannot be reached (its box down)
+        // says why itself, more exactly.
+        let worker = listed
+            .as_ref()
+            .and_then(|listed| listed.get(&name))
+            .filter(|_| state != "unavailable");
+        let (state, current, error) = match worker {
             Some(entry) => (
                 entry["state"].as_str().unwrap_or(state).to_owned(),
                 entry["image_current"] == true,
