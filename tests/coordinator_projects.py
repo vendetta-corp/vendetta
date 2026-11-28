@@ -253,6 +253,36 @@ def main():
         assert remote_on_b().get('place') == 'host', remote_on_b()
         print('PASS master_worker = "b" moves the file to B: its binding comes along, nothing starts again')
 
+        # As the apps start one: checked first, then launched, by project_id and place. A
+        # repository with no remote is B's alone (a local: id); and Chats on b is B's Chats.
+        solo = temp / 'b/solo'
+        solo.mkdir()
+        git(solo, 'init', '-q')
+        git(solo, 'commit', '-q', '--allow-empty', '-m', 'solo')
+        b['control'].call('create_agent', {'provider': 'omp', 'cwd': str(solo)}, timeout=90)
+        solo_id = waiting.wait(lambda: next((p['id'] for p in a['control'].call('list_projects')['projects']
+                                             if p['name'] == 'solo'), None),
+                               'A does not list B\'s local project', 60)
+        assert solo_id.startswith('local:'), solo_id
+        solo_record = next(p for p in a['control'].call('list_projects')['projects'] if p['id'] == solo_id)
+        assert solo_record['default_place'] == 'b', solo_record
+        before = len(agents(b))
+        # By its default place (no place given, as QA's app sent it), by place, and Chats on b.
+        for launch in ({'project_id': solo_id}, {'project_id': solo_id, 'place': 'b'},
+                       {'project_id': 'chats', 'place': 'b'}):
+            launch = {'provider': 'omp', **launch}
+            checked = a['control'].call('create_agent', {**launch, 'check_only': True}, timeout=60)
+            assert checked.get('checked') and not checked.get('refused'), (launch, checked)
+            a['control'].call('create_agent', launch, timeout=120)
+        waiting.wait(lambda: len(agents(b)) == before + 3, lambda: f'The launches on b did not start: {agents(b)}',
+                     60)
+        cwds = [Path(agent['cwd']) for agent in agents(b)]
+        assert cwds.count(solo) == 2, cwds
+        chats = [agent for agent in agents(b) if agent.get('project_id') == 'chats']
+        assert chats, agents(b)
+        assert all(Path(agent['cwd']) != solo for agent in agents(a)), agents(a)
+        print('PASS as the apps start one: B\'s local project by its default place and on b, and Chats on b, start on B')
+
 
 if __name__ == '__main__':
     sys.exit(main())

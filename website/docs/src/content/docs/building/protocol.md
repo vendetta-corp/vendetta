@@ -524,7 +524,7 @@ record's.
 
 `create_agent` also takes `project_id`, `place`, `subdir`, and `box`. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when
-absent), in `subdir` within it (of several checkouts there, one that has `subdir`). A
+absent; on another worker's place, that worker places it, before anything is looked up here), in `subdir` within it (of several checkouts there, one that has `subdir`). A
 machine holds its own project's clone only: a project's container place is a machine
 named after it. With no checkout there, the worker starts a clone as a [job](#jobs)
 and answers `{job, place, clone: {url, into?}}` with nothing launched: on `host`, `git
