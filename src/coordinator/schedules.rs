@@ -8,7 +8,9 @@
 //!
 //! The target: a place's worker; a plugin's schedule, its plugin's lease
 //! holder, else the worker whose plugin last kept it; a project file's, the
-//! worker that has the file; any other, the Master's worker.
+//! worker that has the file; any other, the Master's worker. A schedule for
+//! one exact conversation made with no place is placed on the worker that
+//! made it, where that conversation is.
 
 use super::write_private;
 use anyhow::{Context, Result, bail, ensure};
@@ -178,6 +180,15 @@ impl Schedules {
                 }
                 None => {
                     ensure!(entries.len() < MAX_ENTRIES, "Schedule limit reached");
+                    let mut after = after;
+                    // One exact conversation lives on the worker it was made on.
+                    if exact(&after) {
+                        after.schedule.place = fleet
+                            .names
+                            .iter()
+                            .find(|(_, id)| id.as_str() == caller)
+                            .map(|(name, _)| name.clone());
+                    }
                     entries.push(Entry {
                         record: Record {
                             target: None,
@@ -255,6 +266,16 @@ impl Schedules {
         self.save(&mut file)?;
         Ok(true)
     }
+}
+
+/// A schedule of the owner's for one exact conversation, made with no
+/// place: it runs where that conversation is.
+fn exact(record: &Record) -> bool {
+    let schedule = &record.schedule;
+    schedule.place.is_none()
+        && schedule.plugin.is_none()
+        && schedule.source.is_none()
+        && (schedule.session_id.is_some() || record.conversation.is_some())
 }
 
 /// The worker `entry` runs on now.
@@ -405,6 +426,12 @@ mod tests {
             })
         );
         assert_eq!(target("on-b").unwrap().epoch, 1);
+        // One exact conversation runs where it was made.
+        let mut exact = record("exact", None, None);
+        exact.schedule.session_id = Some("s".into());
+        let exact = put(&schedules, B, exact, &moved).unwrap();
+        assert_eq!(exact.schedule.place.as_deref(), Some("b"));
+        assert_eq!(exact.target.unwrap().worker, B);
         // An unknown place is refused.
         let refused = put(&schedules, A, record("x", Some("c"), None), &moved).unwrap_err();
         assert!(
@@ -413,7 +440,7 @@ mod tests {
         );
         // The epochs survive a restart.
         let again = Schedules::open(dir.path().join("schedules.json")).unwrap();
-        assert_eq!(again.records().1.len(), 3);
+        assert_eq!(again.records().1.len(), 4);
         assert_eq!(again.version(), schedules.version());
     }
 
