@@ -333,6 +333,8 @@ pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
     }
 }
 
+// tungstenite gives the handshake callback its error type.
+#[allow(clippy::result_large_err)]
 fn link(stream: TcpStream, coordinator: &Coordinator) -> Result<()> {
     stream.set_read_timeout(Some(TICK))?;
     stream.set_write_timeout(Some(Duration::from_secs(15)))?;
