@@ -159,6 +159,7 @@ for a server). Nothing is shared until you pick it.
 [plugins.tailscale]
 # admin = "vendetta-arch"       # your name; default vendetta-HOST; "" serves you by port only
 # prefix = "vendetta-arch-"     # each person's: svc:vendetta-arch-ana; "" serves them by port only
+# coordinator = "vendetta-coordinator"  # serve this computer's coordinator too; "" by port only
 # tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
 ```
@@ -168,7 +169,9 @@ The plugin serves your app endpoint (the port of whichever plugin serves
 `[plugins.app] listen`) and each
 [person](people.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
-its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
+its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator` set and a
+`coordinator.toml` on this computer, it serves the [coordinator](coordinator.md#set-up-a-coordinator)'s
+`listen` port the same way. Every 30 seconds it checks
 that each name answers with an HTTPS request from this machine. A Service name belongs to
 the whole tailnet, so the default names carry this machine's tailnet name (HOST in
 `HOST.tailnet.ts.net`): `vendetta-arch` and `vendetta-arch-ana` on `arch`.

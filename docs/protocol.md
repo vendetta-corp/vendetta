@@ -1701,7 +1701,8 @@ The `claude-shared` service (`remote` host and admin; in a machine any caller of
 ## Tailscale
 
 The plugin that exposes (its manifest's `exposes`, [plugins](plugins.md#roles); Vendetta
-ships `tailscale`) serves each target (the admin's app endpoint, each instance's) by port
+ships `tailscale`) serves each target (the admin's app endpoint, each instance's, this
+computer's coordinator) by port
 and at its own name ([plugins](plugins.md#tailscale)). The worker
 moves a target's address in use to its name once the name answers, and back to its port
 when it stops answering, only between those two addresses. It keeps the address in its
@@ -1710,7 +1711,7 @@ config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
+| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and `coordinator.toml`'s `listen` port while that file exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only). |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
 | `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. A report over the limits below is refused. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
