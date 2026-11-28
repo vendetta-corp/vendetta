@@ -336,6 +336,8 @@ pub fn retire(
         })
         .context("Recovery operation is missing")?;
     retire_fence(&mut state, index, Disposition::WithoutReplay)?;
+    // The save writes the state file whole, as its next generation.
+    state.generation += 1;
     state.validate_scope("telegram", &state.account, &state.owner, false, false, None)?;
     // Complete fallible presentation before the only persistent mutation.
     let result = inspection(
@@ -343,7 +345,7 @@ pub fn retire(
         self::revision(&serde_json::to_vec(&state)?),
         &state,
     )?;
-    store.save(&state)?;
+    store.save(&mut state)?;
     Ok(result)
 }
 
