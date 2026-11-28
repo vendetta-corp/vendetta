@@ -85,7 +85,14 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 let read = snapshot.worker_read();
                 let mut panes = snapshot.panes;
                 let unplaced = place_agents(&mut panes, &read.listed);
-                let result = Ok((panes, unplaced, read.history, read.teams, snapshot.server));
+                let result = Ok((
+                    panes,
+                    unplaced,
+                    read.history,
+                    false,
+                    read.teams,
+                    snapshot.server,
+                ));
                 if sender.send(result).is_err() {
                     return;
                 }
@@ -118,7 +125,14 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             machines: read.raw.machines.clone(),
                         });
                         let unplaced = place_agents(&mut panes, &read.listed);
-                        Ok((panes, unplaced, read.history, read.teams, server))
+                        Ok((
+                            panes,
+                            unplaced,
+                            read.history,
+                            read.history_listed,
+                            read.teams,
+                            server,
+                        ))
                     })
                     .map_err(|e| e.to_string());
                 if sender.send(result).is_err() {
@@ -426,12 +440,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 while let Ok(result) = receiver.try_recv() {
                     app.reading = false;
                     match result {
-                        Ok((panes, unplaced, history, teams, server)) => {
+                        Ok((panes, unplaced, history, listed, teams, server)) => {
                             app.server = server;
                             app.panes = panes;
                             app.unplaced = unplaced;
                             app.teams = teams;
-                            app.update_history(history);
+                            // The worker's first listing takes its own order: the
+                            // snapshot's was the last chooser's, not this one's.
+                            let first = listed && !app.history_listed;
+                            app.history_listed |= listed;
+                            app.refresh_history(history, !first);
                             if !origin_asked {
                                 origin_asked = true;
                                 // Found by now, or not worth waiting for.
@@ -834,6 +852,9 @@ struct WorkerRead {
     listed: Vec<serde_json::Value>,
     history: Vec<vendetta_protocol::history::Entry>,
     teams: Teams,
+    /// Whether `history` is the worker's own listing, not a snapshot's kept
+    /// until it lists one.
+    history_listed: bool,
     /// The replies it came from.
     raw: std::sync::Arc<Replies>,
 }
@@ -891,6 +912,7 @@ impl WorkerRead {
             listed,
             history,
             teams,
+            history_listed: false,
             raw: std::sync::Arc::new(Replies {
                 agents,
                 entries,
@@ -1005,6 +1027,7 @@ fn read_worker(
     {
         std::thread::sleep(Duration::from_millis(delay));
     }
+    let history_listed = std::cell::Cell::new(false);
     let publish = |agents: &[serde_json::Value],
                    entries: &[serde_json::Value],
                    files: &Option<serde_json::Value>,
@@ -1021,6 +1044,7 @@ fn read_worker(
         if files_error.is_some() {
             worker.teams.files_error = files_error.clone();
         }
+        worker.history_listed = history_listed.get();
         *state.lock().unwrap() = Some(worker);
         let _ = read.try_send(());
     };
@@ -1102,6 +1126,7 @@ fn read_worker(
                     serde_json::json!({"limit": history_config.max_entries}),
                 )?;
                 entries = recorded["entries"].as_array().cloned().unwrap_or_default();
+                history_listed.set(true);
                 // A worker without project files lists none.
                 if let Ok(listing) = connection.call("project_files", serde_json::json!({})) {
                     // One that does not read back keeps the last, and says so.
