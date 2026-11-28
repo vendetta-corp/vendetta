@@ -970,11 +970,14 @@ at once.
 `person` for another person's (admin only):
 
 - `list` → `{projects: [{name, state, repo, origin, image_current, memory, agents,
-  unfetched?, shares?, error?}]}`, `state` `running`, `stopped`, `unreachable`,
+  unfetched?, shares?, error?, box?}], boxes: [{name, tags?}]}`: `box` the box a project
+  runs on (none: this computer); `boxes` those a new one can run on (`[machines.boxes]`,
+  none for a person); `state` `running`, `stopped`, `unreachable`,
   `unavailable`, `absent`, or `updating` (being made again on a new image, its volumes
   kept: show "Updating" and no actions until it ends); `origin` `existing`, `new`, or `clone`.
-- `create {from, make_git?}`: `from` `{existing: folder}` ("Run in a container"),
-  `{new: name}`, or `{clone: url, name?}` → `{job}`. A name goes as typed; the worker
+- `create {from, make_git?, box?}`: `from` `{existing: folder}` ("Run in a container"),
+  `{new: name}`, or `{clone: url, name?}`, on the box named by `box` (one of `boxes`) or
+  this computer → `{job}`. A name goes as typed; the worker
   folds it into the machine's name (`fixtures/machine-names.json`), and clients preview
   that under the field ("Makes ~/projects/test626"), with an error only when nothing is left.
 - `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their machine methods.
