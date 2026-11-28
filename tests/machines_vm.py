@@ -76,6 +76,7 @@ class Vm:
 
     def __init__(self, root):
         self.root = root
+        root.mkdir(mode=0o700)
         self.port = free_port()
         for key in ('host_key', 'client_key'):
             run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)])
@@ -235,28 +236,34 @@ listen = "{relay_socket}"
         run([*cli, 'image', 'build', '--local'], env=env, timeout=900)
         tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
 
-        # The box's first container of the image maps the image's files first.
-        started = time.monotonic()
-        run([*cli, 'project', 'add', '--existing', str(repo), '--box', 'lab'], env=env, timeout=1200)
-        clone = scratch / 'state/vendetta/machines' / name / name
-        inside = f'podman exec {container}'
-        assert vm.ssh(f'{inside} git -C {clone} log --format=%s').stdout.strip() == 'init'
-        print(f'PASS project add --box makes the machine on a fresh box in one run '
-              f'({time.monotonic() - started:.0f} s, its first container included)')
-
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home', 'sleep 3600'],
             env=env)
         with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
             control = Owner(relay_socket)
+            # With the worker up, as when the owner adds one: its git proxy names the origin.
+            # The box's first container of the image maps the image's files first.
+            started = time.monotonic()
+            run([*cli, 'project', 'add', '--existing', str(repo), '--box', 'lab'], env=env, timeout=1200)
+            clone = scratch / 'state/vendetta/machines' / name / name
+            inside = f'podman exec {container}'
+            assert vm.ssh(f'{inside} git -C {clone} log --format=%s').stdout.strip() == 'init'
+            assert vm.ssh(f'{inside} git -C {clone} config remote.origin.url').stdout.strip() == origin
+            print(f'PASS project add --box makes the machine on a fresh box in one run '
+                  f'({time.monotonic() - started:.0f} s, its first container included)')
 
             def listed():
                 return next((m for m in control.call('list_machines')['machines'] if m['name'] == name), {})
             wait(lambda: listed().get('state') == 'running', lambda: f'the box\'s machine to link: {listed()}',
                  timeout=90)
 
+            used = set()
+
             def ask(text):
-                agent = wait(lambda: next((a for a in machine_agents(control) if a['state'] == 'idle'), None),
+                """Asks the newest agent: one started before the box went keeps its last state a while."""
+                agent = wait(lambda: next((a for a in machine_agents(control)
+                                           if a['state'] == 'idle' and a['process_key'] not in used), None),
                              'the box\'s agent to idle', timeout=180)
+                used.add(agent['process_key'])
                 cursor = control.call('read_agent_messages', {'id': agent['id']})['cursor']
                 control.call('send_message', {'id': agent['id'], 'text': text})
                 wait(lambda: any('SYNTHETIC REPLY' in m.get('text', '') for m in control.call(
