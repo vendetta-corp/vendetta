@@ -723,18 +723,29 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(text.contains("host · linux · /tmp"), "{text}");
-    // Here with no folder, or one outside it: its checkout here.
-    dialog.cwd = "/var/lib/vendetta".into();
-    press(&mut dialog, KeyCode::Right);
-    press(&mut dialog, KeyCode::Right);
-    press(&mut dialog, KeyCode::Right);
-    assert_eq!(dialog.cwd, "/tmp");
-    // A folder outside it, given once there, starts there, as before.
+    // Here with a folder the owner did not type outside it (a machine pane's):
+    // its checkout here.
+    let mut prefilled = Dialog::new("repo".into(), "/var/lib/vendetta".into(), vec![])
+        .with_projects(placed_projects());
+    prefilled.field = place;
+    press(&mut prefilled, KeyCode::Left);
+    assert_eq!(
+        prefilled.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
+            "place": "host"})
+    );
+    let text = rendered(|frame| prefilled.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("Folder  /tmp") && !text.contains("/var/lib"),
+        "{text}"
+    );
+    // A folder the owner types outside it starts there, as before.
     let mut outside =
-        Dialog::new("repo".into(), "/var".into(), vec![]).with_projects(placed_projects());
+        Dialog::new("repo".into(), "/va".into(), vec![]).with_projects(placed_projects());
     outside.field = place;
     press(&mut outside, KeyCode::Left);
-    outside.cwd = "/var".into();
+    outside.field = place + 1;
+    outside.paste("r");
     assert_eq!(
         outside.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/var"})
