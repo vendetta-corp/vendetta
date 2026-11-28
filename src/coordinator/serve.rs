@@ -428,11 +428,21 @@ pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
     }
 }
 
+/// A worker's connection as its link runs on it: short reads and writes,
+/// which `link::drive` takes turns with.
+pub fn prepare(stream: &TcpStream) -> Result<()> {
+    stream.set_read_timeout(Some(TICK))?;
+    stream.set_write_timeout(Some(Duration::from_millis(50)))?;
+    stream.set_nodelay(true)?;
+    Ok(())
+}
+
 // tungstenite gives the handshake callback its error type.
 #[allow(clippy::result_large_err)]
 fn link(stream: TcpStream, coordinator: &Arc<Coordinator>) -> Result<()> {
+    // Until the link runs: a first line and one-off exchanges, whole.
     stream.set_read_timeout(Some(TICK))?;
-    stream.set_write_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_write_timeout(Some(vendetta_link::WRITE_DEADLINE))?;
     stream.set_nodelay(true)?;
     let callback = |request: &tungstenite::handshake::server::Request,
                     response: tungstenite::handshake::server::Response|
@@ -718,6 +728,7 @@ fn session_loop(
     for event in [Event::Agents, Event::History, Event::Machines] {
         coordinator.router.event(id, event);
     }
+    prepare(socket.get_ref())?;
     let result = super::link::drive(
         socket,
         &link,
