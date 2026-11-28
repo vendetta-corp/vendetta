@@ -621,7 +621,14 @@ impl Chat {
             .topics
             .extend(self.state.topics.keys().cloned());
         self.changes.topics.extend(topics.keys().cloned());
-        // Topics missing from a snapshot were deleted on the server.
+        // Topics missing from a snapshot were deleted on the server, but for one
+        // this endpoint names by another id, after a switch between a coordinator
+        // and its worker (`fleet_key`): its messages move to that chat, since the
+        // `known` the hello listed kept them out of this snapshot.
+        let by_fleet_key: HashMap<&str, &str> = topics
+            .values()
+            .filter_map(|t| Some((t.fleet_key.as_deref()?, t.id.as_str())))
+            .collect();
         let gone: Vec<String> = self
             .state
             .messages
@@ -629,11 +636,26 @@ impl Chat {
             .filter(|k| k.as_str() != ROOT && !topics.contains_key(*k))
             .cloned()
             .collect();
+        let mut moved = Vec::new();
         for k in gone {
-            self.state.messages.remove(&k);
+            let to = self
+                .state
+                .topics
+                .get(&k)
+                .and_then(|t| t.fleet_key.as_deref())
+                .and_then(|fleet_key| by_fleet_key.get(fleet_key))
+                .map(|to| (*to).to_owned());
+            let held = self.state.messages.remove(&k).unwrap_or_default();
+            if let Some(to) = to {
+                moved.extend(held.into_iter().map(|mut message| {
+                    message.topic = Some(to.clone());
+                    message
+                }));
+            }
             self.changes.chat(&k).reordered = true;
         }
         self.state.topics = topics;
+        self.upsert_all(moved);
         let root_read = text(frame, "root_read")
             .and_then(|r| r.parse().ok())
             .unwrap_or(0);

@@ -239,6 +239,36 @@ fn asks(effects: &[Effect]) -> Vec<String> {
 }
 
 #[test]
+fn an_endpoint_switch_keeps_a_chats_messages_under_its_new_id() {
+    // The coordinator names the chat t1; desk, serving directly, names it t9. The
+    // hello to desk listed the messages held as `known`, so desk sends none of them.
+    let topic = |id: &str| {
+        json!({"id": id, "title": "t", "state": "idle", "group": "g", "master": false,
+               "manager": false, "read": "0", "created_ms": 1, "muted": false, "kept": false,
+               "ephemeral": false, "reload_pending": false, "fleet_key": "conversation-a"})
+    };
+    let frame = |id: &str, messages: Vec<Value>| {
+        json!({"type": "snapshot", "epoch": id, "seq": 1, "device": "d1", "features": {},
+               "groups": [], "topics": [topic(id)], "messages": messages, "root_read": "0",
+               "queues": [], "older": []})
+    };
+    let mut chat = Chat::new();
+    chat.apply(&frame("t1", (100..103).map(message).collect()));
+    chat.apply(&frame("t9", vec![]));
+    let held: Vec<(&str, &str)> = chat.state.messages["t9"]
+        .iter()
+        .map(|m| (m.id.as_str(), m.topic.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(held, [("100", "t9"), ("101", "t9"), ("102", "t9")]);
+    assert!(!chat.state.messages.contains_key("t1"));
+    // A chat no longer listed under any id is gone, as before.
+    let mut other = frame("t5", vec![]);
+    other["topics"][0]["fleet_key"] = json!("conversation-b");
+    chat.apply(&other);
+    assert!(!chat.state.messages.contains_key("t9"));
+}
+
+#[test]
 fn a_snapshot_after_a_gap_asks_for_older_pages_until_it_meets_what_was_held() {
     let mut chat = Chat::new();
     // Held from before: 100..110. The server restarted and sent 300..320.
