@@ -1,4 +1,4 @@
-//! The coordinator's plugins (docs/dev/coordinator.md, "Relay"):
+//! The coordinator's plugins (docs/dev/coordinator-apps.md, "Relay"):
 //! `[plugins.app|ntfy|tailscale]` of `coordinator.toml`, supervised as a
 //! worker supervises its own, with their state under the coordinator's
 //! (`plugins/vendetta`), apart from any worker's on the same box.
