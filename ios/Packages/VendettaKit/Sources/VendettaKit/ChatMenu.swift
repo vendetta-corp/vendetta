@@ -43,17 +43,21 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// Without `voice`, where Vendetta transcribes nothing, there is no voice note.
     /// With `unread`, the chat or its team has something unread: Mark as Read leads the rest.
     /// While its agent starts, it is neither interrupted, stopped, nor sent a voice note.
+    /// With `unreachable`, its worker is out of reach (`workerUnreachable`): no terminal, no stop.
     /// A chat of a project another person shares works as one's own but for
     /// what stays the sharer's (rename, keep, picture, teams, stop, delete);
     /// while the sharer cannot be reached, nothing that sends.
     public static func menu(
         for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true, simple: Bool = false,
-        unread: Bool = false
+        unread: Bool = false, unreachable: Bool = false
     ) -> [[ChatAction]] {
         var sections = fullMenu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice, unread: unread)
         // A starting agent takes nothing yet and cannot be stopped; it can be deleted.
         if topic.starting {
             sections = sections.map { $0.filter { !startingHidden.contains($0) } }.filter { !$0.isEmpty }
+        }
+        if unreachable {
+            sections = sections.map { $0.filter { !unreachableHidden.contains($0) } }.filter { !$0.isEmpty }
         }
         guard simple else { return sections }
         // Simple stops an agent only while it works, as the composer's Stop.
@@ -72,6 +76,9 @@ public enum ChatAction: String, CaseIterable, Sendable {
 
     /// What a chat offers none of while its agent starts (`Topic.starting`).
     public static let startingHidden: Set<ChatAction> = [.interrupt, .voiceNote, .stop, .pause]
+
+    /// What a chat offers none of while its worker is out of reach: no terminal to read, no agent to stop.
+    public static let unreachableHidden: Set<ChatAction> = [.terminal, .stop, .pause]
 
     static func fullMenu(
         for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool, voice: Bool, unread: Bool

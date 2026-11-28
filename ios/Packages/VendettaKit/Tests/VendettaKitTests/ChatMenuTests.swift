@@ -25,6 +25,15 @@ final class ChatMenuTests: XCTestCase {
         XCTAssertTrue(ChatAction.enabled(.voiceNote, topic: running, interrupting: true))
     }
 
+    func testAnUnreachableWorkersChatOffersNoTerminalAndNoStop() {
+        let running = Topic(id: "t", title: "Fix", state: .running)
+        XCTAssertEqual(
+            ChatAction.menu(for: running, interrupt: true, pinned: false, unreachable: true),
+            [[.interrupt], [.voiceNote, .pin, .mute, .keep, .ephemeral, .rename, .picture, .managers, .delete]])
+        // A declared agent's stop, Pause, goes with it.
+        XCTAssertEqual(ChatAction.unreachableHidden, [.terminal, .stop, .pause])
+    }
+
     func testAnIdleWindowCannotBeInterruptedAndTheMasterIsNeverRenamedOrDeleted() {
         let idle = Topic(id: "m", title: "Master", state: .idle, master: true)
         let menu = ChatAction.menu(for: idle, interrupt: true, pinned: true)
