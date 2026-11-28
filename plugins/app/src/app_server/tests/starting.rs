@@ -742,3 +742,51 @@ fn a_create_by_project_id_opens_in_its_records_group() {
         );
     }
 }
+
+/// Chats on another worker's place starts there: `project_id` and `place`
+/// go to the worker, and the chat opens in Chats.
+#[test]
+fn a_chat_on_another_place_keeps_its_place() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"omp",
+                "server_key":"server","pane":"%9","target":"Chats:@1.%9"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"x","action":"create","args":{"project_id":"chats",
+            "place":"vm","subdir":"web","provider":"omp"}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], false);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":"chats",
+            "place":"vm","provider":"omp","prompt":"Hello"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
+    wait_until("the start's end", || {
+        start(&fixture, &created.topic).is_none()
+    });
+    let calls = calls.lock().unwrap().clone();
+    let creates: Vec<&Value> = calls
+        .iter()
+        .filter(|(method, _)| method == "create_agent")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(creates.len(), 2, "{calls:?}");
+    for params in creates {
+        assert_eq!(
+            (params["project_id"].as_str(), params["place"].as_str()),
+            (Some("chats"), Some("vm"))
+        );
+    }
+}

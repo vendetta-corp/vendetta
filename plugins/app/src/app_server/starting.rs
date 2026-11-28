@@ -148,7 +148,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
 /// name when that is a record's id: `project_id` names the record, and the
 /// worker finds its checkout on `place`, so `project` does not go with it.
 /// Neither project nor folder is a new chat: in Chats, in a folder the worker
-/// makes, so neither goes to it.
+/// makes, so neither goes to it; Chats on another place keeps its place.
 fn chat_project(arguments: &mut Value) -> Result<(String, Option<String>)> {
     let given = |name: &str| {
         arguments[name]
@@ -156,6 +156,20 @@ fn chat_project(arguments: &mut Value) -> Result<(String, Option<String>)> {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
+    // Chats on another worker (`place` one `list_projects` offers for it):
+    // a chat started there, in this worker's Chats group.
+    if given("project_id").as_deref() == Some(CHATS_ID)
+        && given("place").is_some_and(|place| place != vendetta_protocol::rpc::projects::HOST)
+    {
+        ensure!(
+            given("cwd").is_none() && given("subdir").is_none(),
+            "A chat has no folder to start in"
+        );
+        if let Some(fields) = arguments.as_object_mut() {
+            fields.remove("project");
+        }
+        return Ok((vendetta_protocol::CHATS.to_owned(), None));
+    }
     let id = given("project_id").filter(|id| id != CHATS_ID);
     if let Some(id) = id {
         ensure!(

@@ -1259,8 +1259,9 @@ The chat's `topic` event brings the new title; its reply is `{conversation_key, 
 #### A new agent's start
 
 A `create` with neither `project`, `project_id` (but `chats`), nor `cwd` (absent or empty) is
-a new chat: it opens in Chats, and the worker makes its folder. A `cwd` needs its `project`;
-`place` and `subdir` need `project_id`. A place's refusal is the create's error, its words
+a new chat: it opens in Chats, and the worker makes its folder. `project_id` `chats` with
+a `place` Chats lists (another worker's, with a coordinator) starts that chat there. A `cwd`
+needs its `project`; `place` and `subdir` need `project_id`. A place's refusal is the create's error, its words
 as `projects` gives them.
 
 `create` checks everything first: a refused create starts nothing and makes no chat. Then

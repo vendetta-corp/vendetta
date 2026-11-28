@@ -316,6 +316,14 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
 fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
     for (id, name, result) in fleet(link, "list_projects", args) {
+        // A place as that worker names it, as this one does.
+        let theirs = |own: &str| {
+            if own == vendetta_protocol::rpc::projects::HOST {
+                name.clone()
+            } else {
+                format!("{name}/{own}")
+            }
+        };
         for mut project in result["projects"].as_array().cloned().unwrap_or_default() {
             let places: Vec<Value> = project["places"]
                 .as_array()
@@ -323,12 +331,7 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 .unwrap_or_default()
                 .into_iter()
                 .map(|mut place| {
-                    let own = text(&place, "place").to_owned();
-                    place["place"] = json!(if own == vendetta_protocol::rpc::projects::HOST {
-                        name.clone()
-                    } else {
-                        format!("{name}/{own}")
-                    });
+                    place["place"] = json!(theirs(text(&place, "place")));
                     place["worker"] = json!(id);
                     place
                 })
@@ -340,7 +343,15 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
             match known {
                 Some(known) => extend(known, "places", places),
                 None => {
+                    // A project only that worker has, before the coordinator's records
+                    // bring it here: its default place and checkouts named as this
+                    // worker names them, so a launch by it goes there.
                     project["places"] = json!(places);
+                    project["default_place"] = json!(theirs(text(&project, "default_place")));
+                    for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
+                        checkout["place"] = json!(theirs(text(checkout, "place")));
+                        checkout["worker"] = json!(id);
+                    }
                     extend(&mut listing, "projects", vec![project]);
                 }
             }
@@ -391,14 +402,28 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             let Some(id) = args["project_id"].as_str().filter(|id| !id.is_empty()) else {
                 return Ok(None);
             };
-            let Some(place) = crate::projects::registry::records()?
+            let known = crate::projects::registry::records()?
                 .into_iter()
                 .find(|record| record.id == id)
-                .map(|record| record.default_place)
-            else {
-                return Ok(None);
-            };
-            place
+                .map(|record| record.default_place);
+            match known {
+                Some(place) => place,
+                // Not in this worker's records yet: the fleet's listing names
+                // the worker that has it, before anything is looked up here.
+                None => {
+                    let listed = projects(control, link, &json!({}))?;
+                    let Some(place) = listed["projects"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|project| text(project, "id") == id)
+                        .map(|project| text(project, "default_place").to_owned())
+                    else {
+                        return Ok(None);
+                    };
+                    place
+                }
+            }
         }
     };
     // Another worker's place goes there; this worker's own, and its
