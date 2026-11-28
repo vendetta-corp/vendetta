@@ -177,7 +177,7 @@ fn uncertain_reply_and_create_are_never_replayed() {
         );
         harness.fail_send_at = Some(harness.send_attempts + 1);
     }
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert!(matches!(
         router.state.topics[0].pending,
         Some(Pending::Reply { chunk: 0, .. })

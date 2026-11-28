@@ -73,7 +73,7 @@ fn delivered_final_reference_waits_for_every_chunk_and_survives_restart() {
                 harness.fail_send_at = Some(harness.send_attempts + 3);
             }
         }
-        assert_eq!(router.tick().is_err(), fail);
+        router.tick().unwrap();
         let expected = if fail { &previous } else { &reference };
         assert_eq!(
             router.state.topics[0].final_reference.as_ref(),
