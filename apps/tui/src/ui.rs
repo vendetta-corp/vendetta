@@ -212,12 +212,10 @@ impl Teams {
         self.projects = projects;
     }
 
-    /// The record with this id. Chats groups nothing: an agent in no
-    /// repository stays where its session lists it, as chats do in Chats.
+    /// The record with this id; an agent in no repository is in Chats,
+    /// whatever session shows it.
     fn record(&self, id: &str) -> Option<&ListedProject> {
-        self.projects
-            .get(*self.project_ids.get(id)?)
-            .filter(|listed| !listed.record.chats)
+        self.projects.get(*self.project_ids.get(id)?)
     }
 
     /// The project id and checkout `list_agents` and `list_history` give each

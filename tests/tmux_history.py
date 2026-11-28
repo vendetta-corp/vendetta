@@ -917,14 +917,19 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         # is archived. They must not depend on provider resume metadata.
         for index, (closed, immediate) in enumerate(((False, False), (True, False), (True, True))):
             project = f"header-project-{index}"
+            # Its own repository: conversations in no repository are in Chats.
+            folder = Path(temp) / project
+            folder.mkdir()
+            subprocess.run(["git", "init", "-q", str(folder)], check=True)
             origin = tmux("new-session", "-d", "-P", "-F", "#{session_id}",
-                          "-s", project, "-c", str(workdir).replace("#", "##"), "sh", "-i")
+                          "-s", project, "-c", str(folder), "sh", "-i")
             first_shell = tmux("display-message", "-p", "-t", origin, "#{pane_id}")
             active_shell = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", origin + ":1", "sh", "-i")
             shells = tmux("list-panes", "-s", "-t", origin, "-F", "#{pane_id} #{pane_pid}").splitlines()
             project_archives = [
                 {**restart_archive, "server": current_server, "pid": 42424800 + index * 2 + tab,
                  "tmux_session": origin, "pane": pane, "project": project, "tab": f"{tab}: old-agent",
+                 "cwd": str(folder),
                  "title": f"ProjectHeaderTask{index}-{tab}", "session_id": ""}
                 for tab, pane in enumerate((first_shell, active_shell))
             ]
@@ -932,7 +937,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             subprocess.run(
                 [str(BINARY), "--socket", socket, "--config", str(worker_config), "schedule", "add",
                  "--id", f"header-cron-{index}", "--cron", "0 0 29 2 *",
-                 "--provider", "omp", "--new", "--cwd", str(workdir),
+                 "--provider", "omp", "--new", "--cwd", str(folder),
                  "--tmux-session", project, "--prompt", "Owned header fixture; never dispatch"],
                 env={**ENV, "XDG_STATE_HOME": str(Path(temp) / "state")},
                 capture_output=True, text=True, check=True)
@@ -953,7 +958,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             assert len(launches()) == launch_count, "project header resumed an archived conversation"
             if closed:
                 assert destination != origin, "closed project reused its old session ID"
-                assert tmux("display-message", "-p", "-c", client_name, "#{pane_current_path}") == str(workdir)
+                assert tmux("display-message", "-p", "-c", client_name, "#{pane_current_path}") == str(folder)
                 assert tmux("list-windows", "-t", destination, "-F", "#{window_id}").count("\n") == 0
             else:
                 assert destination == origin and current().endswith(active_shell)
@@ -973,8 +978,12 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         # Actual confirmed multi-agent/tagged deletion stays local while the worker
         # is offline, retaining exact topic authority for later synthetic delivery.
         project = "lifecycle-owned"
-        owned = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", project, "sleep 300")
-        sibling = tmux("split-window", "-h", "-t", owned, "-P", "-F", "#{pane_id}", "sleep 300")
+        # Its own repository: conversations in no repository are in Chats.
+        lifecycle = Path(temp) / project
+        lifecycle.mkdir()
+        subprocess.run(["git", "init", "-q", str(lifecycle)], check=True)
+        owned = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", project, "-c", str(lifecycle), "sleep 300")
+        sibling = tmux("split-window", "-h", "-t", owned, "-c", str(lifecycle), "-P", "-F", "#{pane_id}", "sleep 300")
         selected = []
         for index, pane in enumerate((owned, sibling)):
             pid = int(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"))
@@ -982,6 +991,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             entry = {**archive_base, "server": current_server, "pane": pane, "pid": pid, "process_start": start,
                      "tmux_session": tmux("display-message", "-p", "-t", pane, "#{session_id}"),
                      "session_id": f"local-deletion-{index}", "title": f"Lifecycle agent {index}",
+                     "cwd": str(lifecycle),
                      "project": project, "tab": "0: agents", "updated_ms": int(time.time() * 1000)}
             update_agent(entry)
             selected.append(entry)
