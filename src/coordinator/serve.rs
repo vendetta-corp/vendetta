@@ -1,0 +1,484 @@
+//! `vendetta coordinator run`: the control socket clients reach it on, and
+//! the WebSocket on `listen` that workers dial. Each worker connection is one
+//! link: its first line is `hello`, `join`, or `leave`, and after a `welcome`
+//! it stays open, pinged both ways, until it ends, goes silent, or the worker
+//! is removed. Everything a connection says is untrusted until its token checks.
+
+use super::{Line, Own, enroll::Invites, registry::Registry};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    io::{BufReader, ErrorKind},
+    net::{TcpListener, TcpStream},
+    os::unix::net::{UnixListener, UnixStream},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tungstenite::{
+    Message, WebSocket, handshake::server::ErrorResponse, protocol::WebSocketConfig,
+};
+use vendetta_protocol::{
+    Event, Frame, Subscribe, Topic, Welcome,
+    rpc::coordinator::{CoordinatorInvite, CoordinatorRemove, ListWorkers, ListWorkersReply},
+};
+
+/// How long a new connection has to say its first line.
+const FIRST_LINE: Duration = Duration::from_secs(10);
+/// How often a link's loop looks up from its socket.
+const TICK: Duration = Duration::from_millis(500);
+/// A client that reads nothing this long loses its connection.
+const WRITE_DEADLINE: Duration = Duration::from_secs(5);
+/// Control connections at once.
+const MAX_CONTROL: usize = 64;
+/// Worker connections at once, linked or arriving.
+const MAX_LINKS: usize = 256;
+
+pub struct Coordinator {
+    pub registry: Registry,
+    pub invites: Invites,
+}
+
+/// Control connections subscribed to events.
+#[derive(Default)]
+struct Subscribers(Mutex<Vec<(Weak<Connection>, Vec<Topic>)>>);
+
+impl Subscribers {
+    fn publish(&self, event: &Event) {
+        let topic = event.topic();
+        let mut subscribers = self.0.lock().unwrap();
+        subscribers.retain(|(connection, _)| connection.strong_count() > 0);
+        for (connection, topics) in subscribers.iter() {
+            if topics.contains(&topic)
+                && let Some(connection) = connection.upgrade()
+            {
+                let seq = connection.seq.fetch_add(1, Ordering::Relaxed) + 1;
+                connection.write(&Frame::Event {
+                    seq,
+                    event: event.clone(),
+                });
+            }
+        }
+    }
+}
+
+struct Connection {
+    writer: Mutex<UnixStream>,
+    seq: AtomicU64,
+}
+
+impl Connection {
+    fn write(&self, frame: &Frame) {
+        let mut writer = self.writer.lock().unwrap();
+        if vendetta_protocol::write_frame(&mut *writer, frame).is_err() {
+            let _ = writer.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+pub fn run() -> Result<()> {
+    vendetta_protocol::exit_on_panic();
+    let config = super::Config::load(&super::config_path())?;
+    let state = super::state_directory();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)
+        .with_context(|| format!("Make {}", state.display()))?;
+    let socket_path = super::socket_path()?;
+    let control = bind_control(&socket_path)?;
+    let listener = TcpListener::bind(config.coordinator.listen)
+        .with_context(|| format!("Listen on {}", config.coordinator.listen))?;
+    let address = listener.local_addr()?;
+    let subscribers = Arc::new(Subscribers::default());
+    let coordinator = Arc::new(Coordinator {
+        registry: Registry::open(
+            state.join("workers.json"),
+            crate::people::sharing::build_info(),
+            {
+                let subscribers = subscribers.clone();
+                Box::new(move |event| subscribers.publish(event))
+            },
+        )?,
+        invites: Invites::default(),
+    });
+    {
+        let coordinator = coordinator.clone();
+        thread::Builder::new()
+            .name("coordinator control".into())
+            .spawn(move || accept_control(control, coordinator, subscribers))?;
+    }
+    {
+        let coordinator = coordinator.clone();
+        thread::Builder::new()
+            .name("coordinator link".into())
+            .spawn(move || accept_links(listener, coordinator))?;
+    }
+    println!(
+        "Coordinator running: workers link at ws://{address}/v1/worker, control socket {}",
+        socket_path.display()
+    );
+    let heartbeat = vendetta_protocol::Heartbeat::new("Coordinator", Duration::from_secs(60));
+    loop {
+        heartbeat.beat();
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+/// The control socket, unless a coordinator of this state answers on it already.
+fn bind_control(path: &std::path::Path) -> Result<UnixListener> {
+    let parent = path.parent().context("A socket has a folder")?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)?;
+    if UnixStream::connect(path).is_ok() {
+        bail!("A coordinator runs already on {}", path.display());
+    }
+    let _ = std::fs::remove_file(path);
+    let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+fn accept_control(
+    listener: UnixListener,
+    coordinator: Arc<Coordinator>,
+    subscribers: Arc<Subscribers>,
+) {
+    let open = Arc::new(AtomicU64::new(0));
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        if open.load(Ordering::Acquire) >= MAX_CONTROL as u64 {
+            continue;
+        }
+        open.fetch_add(1, Ordering::AcqRel);
+        let (coordinator, subscribers, open) =
+            (coordinator.clone(), subscribers.clone(), open.clone());
+        let _ = thread::Builder::new()
+            .name("coordinator client".into())
+            .spawn(move || {
+                if let Err(error) = control_connection(stream, &coordinator, &subscribers) {
+                    eprintln!("Coordinator: a client: {error:#}");
+                }
+                open.fetch_sub(1, Ordering::AcqRel);
+            });
+    }
+}
+
+fn control_connection(
+    stream: UnixStream,
+    coordinator: &Coordinator,
+    subscribers: &Subscribers,
+) -> Result<()> {
+    let (peer, uid) = vendetta_protocol::process::peer(&stream)?;
+    ensure!(uid == unsafe { libc::getuid() }, "A client of another user");
+    stream.set_write_timeout(Some(WRITE_DEADLINE))?;
+    let connection = Arc::new(Connection {
+        writer: Mutex::new(stream.try_clone()?),
+        seq: AtomicU64::new(0),
+    });
+    let gate = crate::control::owner::Gate::new(peer);
+    let mut reader = BufReader::new(stream);
+    while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
+        let Frame::Request { id, method, params } = frame else {
+            continue;
+        };
+        let result = (|| -> Result<Value> {
+            match method.as_str() {
+                "hello" => Ok(serde_json::to_value(Welcome {
+                    protocol: vendetta_protocol::PROTOCOL,
+                    tmux_socket: Default::default(),
+                    build: coordinator.registry.build().clone(),
+                })?),
+                "subscribe" => {
+                    let subscribe: Subscribe = serde_json::from_value(params)?;
+                    subscribers
+                        .0
+                        .lock()
+                        .unwrap()
+                        .push((Arc::downgrade(&connection), subscribe.topics));
+                    Ok(json!({}))
+                }
+                "list_workers" => {
+                    let _: ListWorkers = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(ListWorkersReply {
+                        workers: coordinator.registry.list(),
+                    })?)
+                }
+                "coordinator_invite" => {
+                    owner(&gate, &method)?;
+                    let invite: CoordinatorInvite = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        coordinator.invites.invite(invite.name)?,
+                    )?)
+                }
+                "coordinator_remove" => {
+                    owner(&gate, &method)?;
+                    let remove: CoordinatorRemove = serde_json::from_value(params)?;
+                    ensure!(
+                        coordinator.registry.remove(&remove.id)?,
+                        "No worker {} is enrolled",
+                        remove.id
+                    );
+                    Ok(json!({}))
+                }
+                _ => bail!(
+                    "Unknown method {method}: this is a coordinator, which serves list_workers, coordinator_invite, and coordinator_remove"
+                ),
+            }
+        })();
+        connection.write(&Frame::response(id, result, "The answer is too large"));
+    }
+    Ok(())
+}
+
+/// The owner, on a coordinator: a caller no agent runs (docs/dev/coordinator.md).
+fn owner(gate: &crate::control::owner::Gate, method: &str) -> Result<()> {
+    gate.not_agent()
+        .map_err(|refusal| anyhow::anyhow!("{method} is the owner's: {refusal}"))
+}
+
+fn accept_links(listener: TcpListener, coordinator: Arc<Coordinator>) {
+    let open = Arc::new(AtomicU64::new(0));
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        if open.load(Ordering::Acquire) >= MAX_LINKS as u64 {
+            continue;
+        }
+        open.fetch_add(1, Ordering::AcqRel);
+        let (coordinator, open) = (coordinator.clone(), open.clone());
+        let _ = thread::Builder::new()
+            .name("coordinator worker".into())
+            .spawn(move || {
+                if let Err(error) = link(stream, &coordinator) {
+                    eprintln!("Coordinator: a worker's link: {error:#}");
+                }
+                open.fetch_sub(1, Ordering::AcqRel);
+            });
+    }
+}
+
+pub fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(vendetta_link::MAX_LINE))
+        .max_frame_size(Some(vendetta_link::MAX_LINE))
+}
+
+pub fn send(
+    socket: &mut WebSocket<impl std::io::Read + std::io::Write>,
+    line: &Line,
+) -> Result<()> {
+    let bytes = line.to_vec()?;
+    socket.send(Message::text(String::from_utf8(bytes)?))?;
+    Ok(())
+}
+
+/// The next line, `None` at a timeout (the socket's read timeout) or a clean close.
+pub fn receive(
+    socket: &mut WebSocket<impl std::io::Read + std::io::Write>,
+) -> Result<Option<Line>, Ended> {
+    match socket.read() {
+        Ok(Message::Text(text)) => Line::parse(text.as_bytes())
+            .map(Some)
+            .map_err(|error| Ended::Error(error.context("Invalid link line"))),
+        Ok(Message::Close(_)) => Err(Ended::Closed),
+        Ok(_) => Ok(None),
+        Err(tungstenite::Error::Io(error))
+            if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            Ok(None)
+        }
+        Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+            Err(Ended::Closed)
+        }
+        Err(error) => Err(Ended::Error(error.into())),
+    }
+}
+
+/// Why a link's socket ended.
+pub enum Ended {
+    Closed,
+    Error(anyhow::Error),
+}
+
+impl From<Ended> for anyhow::Error {
+    fn from(ended: Ended) -> Self {
+        match ended {
+            Ended::Closed => anyhow::anyhow!("The link closed"),
+            Ended::Error(error) => error,
+        }
+    }
+}
+
+/// The first line, within [`FIRST_LINE`].
+pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
+    let deadline = Instant::now() + FIRST_LINE;
+    loop {
+        if let Some(line) = receive(socket)? {
+            return Ok(line);
+        }
+        ensure!(Instant::now() < deadline, "No first line");
+    }
+}
+
+fn link(stream: TcpStream, coordinator: &Coordinator) -> Result<()> {
+    stream.set_read_timeout(Some(TICK))?;
+    stream.set_write_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_nodelay(true)?;
+    let callback = |request: &tungstenite::handshake::server::Request,
+                    response: tungstenite::handshake::server::Response|
+     -> Result<_, ErrorResponse> {
+        if request.uri().path() == "/v1/worker" {
+            Ok(response)
+        } else {
+            let mut refused = ErrorResponse::new(Some("Not found".into()));
+            *refused.status_mut() = tungstenite::http::StatusCode::NOT_FOUND;
+            Err(refused)
+        }
+    };
+    let mut socket = handshake(stream, callback)?;
+    let answer = |socket: &mut WebSocket<TcpStream>, own: Own| {
+        let _ = send(socket, &Line::Other(own));
+        let _ = socket.close(None);
+        let _ = socket.flush();
+    };
+    let hello = match first(&mut socket)? {
+        Line::Other(Own::Hello(hello)) => hello,
+        Line::Other(Own::Join(join)) => {
+            let own = match coordinator.invites.join(&coordinator.registry, join) {
+                Ok(joined) => Own::Joined(joined),
+                Err(error) => Own::Refused {
+                    error: format!("{error:#}"),
+                },
+            };
+            answer(&mut socket, own);
+            return Ok(());
+        }
+        Line::Other(Own::Leave { worker_id, token }) => {
+            let own = match coordinator.registry.leave(&worker_id, &token) {
+                Ok(()) => Own::Left,
+                Err(error) => Own::Refused {
+                    error: format!("{error:#}"),
+                },
+            };
+            answer(&mut socket, own);
+            return Ok(());
+        }
+        _ => {
+            answer(
+                &mut socket,
+                Own::Refused {
+                    error: "A link starts with hello, join, or leave".into(),
+                },
+            );
+            return Ok(());
+        }
+    };
+    let id = hello.worker_id.clone();
+    let session = match coordinator.registry.link(&hello) {
+        Ok(session) => session,
+        Err(error) => {
+            answer(
+                &mut socket,
+                Own::Refused {
+                    error: format!("{error:#}"),
+                },
+            );
+            return Ok(());
+        }
+    };
+    let result = session_loop(&mut socket, coordinator, &id, session);
+    if !coordinator.registry.holds(&id, session)
+        && coordinator.registry.list().iter().all(|w| w.id != id)
+    {
+        answer(
+            &mut socket,
+            Own::Refused {
+                error: "This worker was removed: join again".into(),
+            },
+        );
+    } else {
+        let _ = socket.close(None);
+        let _ = socket.flush();
+    }
+    coordinator.registry.unlink(&id, session);
+    result
+}
+
+fn handshake<C: tungstenite::handshake::server::Callback>(
+    stream: TcpStream,
+    callback: C,
+) -> Result<WebSocket<TcpStream>> {
+    let deadline = Instant::now() + FIRST_LINE;
+    let mut attempt =
+        tungstenite::accept_hdr_with_config(stream, callback, Some(websocket_config()));
+    loop {
+        match attempt {
+            Ok(socket) => return Ok(socket),
+            Err(tungstenite::HandshakeError::Interrupted(middle)) => {
+                ensure!(Instant::now() < deadline, "The handshake took too long");
+                attempt = middle.handshake();
+            }
+            Err(tungstenite::HandshakeError::Failure(error)) => return Err(error.into()),
+        }
+    }
+}
+
+fn session_loop(
+    socket: &mut WebSocket<TcpStream>,
+    coordinator: &Coordinator,
+    id: &str,
+    session: u64,
+) -> Result<()> {
+    send(
+        socket,
+        &Line::Other(Own::Welcome {
+            worker_id: id.to_owned(),
+            build: coordinator.registry.build().clone(),
+        }),
+    )?;
+    let silence = super::silence();
+    let mut heard = Instant::now();
+    let mut pinged = Instant::now();
+    while coordinator.registry.holds(id, session) {
+        match receive(socket)? {
+            Some(Line::Other(Own::Ping)) => {
+                heard = Instant::now();
+                send(socket, &Line::Other(Own::Pong))?;
+            }
+            Some(Line::Other(Own::Pong)) => heard = Instant::now(),
+            // Channels come with routing (stage 3): none is served yet.
+            Some(Line::Open { c }) => {
+                heard = Instant::now();
+                send(
+                    socket,
+                    &Line::Closed {
+                        c,
+                        error: Some("The coordinator serves no channels yet".into()),
+                    },
+                )?;
+            }
+            Some(Line::Other(other)) => bail!("Unexpected line from a linked worker: {other:?}"),
+            Some(_) => heard = Instant::now(),
+            None => {}
+        }
+        ensure!(heard.elapsed() < silence, "The worker went silent");
+        if pinged.elapsed() >= super::ping_every() {
+            pinged = Instant::now();
+            send(socket, &Line::Other(Own::Ping))?;
+        }
+    }
+    Ok(())
+}

@@ -136,6 +136,11 @@ pub enum Event {
     /// The activity feed grew to entry `seq`; read the new ones with
     /// `activity`.
     Activity { seq: u64 },
+    /// This worker's link to its coordinator changed; reread `coordinator_status`.
+    Coordinator,
+    /// On a coordinator: a worker enrolled, linked, went unreachable, or was
+    /// removed; reread `list_workers`.
+    Workers,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -175,6 +180,8 @@ impl Event {
             Self::Secrets { .. } => Topic::Secrets,
             Self::Harnesses => Topic::Harnesses,
             Self::Activity { .. } => Topic::Activity,
+            Self::Coordinator => Topic::Coordinator,
+            Self::Workers => Topic::Workers,
             Self::Resync => Topic::Resync,
         }
     }
@@ -215,6 +222,8 @@ pub enum Topic {
     Secrets,
     Harnesses,
     Activity,
+    Coordinator,
+    Workers,
     Resync,
 }
 

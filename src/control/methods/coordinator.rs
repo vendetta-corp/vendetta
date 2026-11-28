@@ -1,7 +1,7 @@
 //! The coordinator's methods as a worker answers them (docs/protocol.md,
-//! "Coordinator"): a worker works alone until it enrolls, so
-//! `coordinator_status` reads `off`, and what only a coordinator serves is
-//! refused.
+//! "Coordinator"): `coordinator_status` is its link's
+//! (`src/worker/coordinator.rs`), `off` until it joins one, and what only a
+//! coordinator serves is refused.
 
 use super::*;
 use vendetta_protocol::rpc::coordinator::{
@@ -21,7 +21,8 @@ pub(super) const METHODS: &[Method] = &[
 
 fn coordinator_status(_: &mut Control, _: &str, arguments: Value) -> Result<Value> {
     let _: CoordinatorStatus = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(CoordinatorStatusReply::default())?)
+    let status: CoordinatorStatusReply = crate::worker::coordinator::status();
+    Ok(serde_json::to_value(status)?)
 }
 
 fn not_coordinator<T: serde::de::DeserializeOwned>(

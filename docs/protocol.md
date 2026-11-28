@@ -110,6 +110,8 @@ connections always scan afresh.
 | `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
 | `harnesses` | A [harness](#harnesses) was declared, went down, or came back; reread `harnesses`. |
 | `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
+| `coordinator` | This worker's link to its [coordinator](#coordinator) changed; reread `coordinator_status`. |
+| `workers` | On a coordinator: a worker enrolled, linked, went unreachable, or was removed; reread `list_workers`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the

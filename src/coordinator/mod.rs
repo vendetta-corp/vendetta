@@ -1,0 +1,335 @@
+//! `vendetta coordinator`: the mode that holds what one owner's workers share
+//! and links them (docs/coordinator.md, docs/dev/coordinator.md). It is the
+//! same binary with its own config (`coordinator.toml`) and state
+//! (`vendetta-coordinator`), hence its own control socket; it runs no host,
+//! harness, scheduler, or agent. Workers dial its `/v1/worker` WebSocket,
+//! which carries `crates/link`'s envelope; the worker's side is
+//! `src/worker/coordinator.rs`.
+
+pub mod enroll;
+pub mod registry;
+pub mod serve;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use vendetta_protocol::{
+    BuildInfo,
+    rpc::coordinator::{Join, Joined, LinkHello},
+};
+
+/// The coordinator's commands, and the worker's `join` and `leave`.
+#[derive(clap::Subcommand, Debug)]
+pub enum Command {
+    /// Run the coordinator: its control socket, and the workers' link on `listen`.
+    Run,
+    /// Make a single-use code a worker joins with: 10 minutes, 5 tries.
+    Invite {
+        /// The joining worker's name; else the name it gives.
+        name: Option<String>,
+    },
+    /// Join this worker to the coordinator at URL with an invite's CODE.
+    Join {
+        url: String,
+        code: String,
+        /// This worker's name; its host name when absent.
+        #[arg(long)]
+        name: Option<String>,
+        /// A tag for placing work on this worker; repeat for more.
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
+    /// Leave this worker's coordinator: its token is revoked, and it works alone.
+    Leave,
+    /// Unenroll a worker, by name or id: its token is refused from now on.
+    Remove { name: String },
+    /// The enrolled workers, linked or not.
+    Workers {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+    match command {
+        Command::Run => serve::run(),
+        Command::Invite { name } => enroll::invite_command(name),
+        Command::Remove { name } => enroll::remove_command(&name),
+        Command::Workers { json } => enroll::workers_command(json),
+        Command::Join {
+            url,
+            code,
+            name,
+            tags,
+        } => crate::worker::coordinator::join(config, &url, &code, name, tags),
+        Command::Leave => crate::worker::coordinator::leave(config),
+    }
+}
+
+/// The coordinator's state: `$XDG_STATE_HOME/vendetta-coordinator`.
+pub fn state_directory() -> PathBuf {
+    vendetta_protocol::state_directory().with_file_name("vendetta-coordinator")
+}
+
+/// Its control socket, named for its state as a worker's is.
+pub fn socket_path() -> Result<PathBuf> {
+    let runtime = vendetta_protocol::runtime_directory()
+        .context("XDG_RUNTIME_DIR is required for the control socket")?;
+    Ok(vendetta_protocol::socket_path_in(
+        &runtime,
+        &state_directory(),
+    ))
+}
+
+/// `$XDG_CONFIG_HOME/vendetta/coordinator.toml`.
+pub fn config_path() -> PathBuf {
+    crate::config::default_path().with_file_name("coordinator.toml")
+}
+
+/// The plugins a coordinator may run.
+const PLUGINS: &[&str] = &["app", "ntfy", "tailscale"];
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// Where workers dial, loopback only: TLS comes from `tailscale serve` or a reverse proxy.
+    pub listen: SocketAddr,
+    /// The URL workers join with, as they reach it.
+    pub public_url: Option<String>,
+    /// The worker that runs the Master.
+    pub master_worker: Option<String>,
+    /// `notify` or `auto`.
+    pub updates: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            listen: SocketAddr::from(([127, 0, 0, 1], 8760)),
+            public_url: None,
+            master_worker: None,
+            updates: "notify".into(),
+        }
+    }
+}
+
+/// `coordinator.toml`, read whole: `[coordinator]`, and `[plugins.*]` for
+/// [`PLUGINS`] only. Any other section is refused.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Config {
+    pub coordinator: Settings,
+    pub plugins: toml::Table,
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(raw) => Self::parse(&raw).with_context(|| format!("Read {}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        let mut table: toml::Table = toml::from_str(raw)?;
+        let coordinator: Settings = match table.remove("coordinator") {
+            Some(value) => value.try_into().context("[coordinator]")?,
+            None => Settings::default(),
+        };
+        let plugins = match table.remove("plugins") {
+            Some(toml::Value::Table(plugins)) => plugins,
+            Some(_) => bail!("plugins must be a table"),
+            None => toml::Table::new(),
+        };
+        if let Some(other) = table.keys().next() {
+            bail!("A coordinator's config takes [coordinator] and [plugins] only, not {other}");
+        }
+        for name in plugins.keys() {
+            ensure!(
+                PLUGINS.contains(&name.as_str()),
+                "A coordinator runs the {} plugins only, not {name}",
+                PLUGINS.join(", ")
+            );
+        }
+        ensure!(
+            coordinator.listen.ip().is_loopback(),
+            "[coordinator] listen must be a loopback address; TLS comes from `tailscale serve` or a reverse proxy"
+        );
+        ensure!(
+            matches!(coordinator.updates.as_str(), "notify" | "auto"),
+            "[coordinator] updates must be notify or auto"
+        );
+        if let Some(url) = &coordinator.public_url {
+            endpoint(url).context("[coordinator] public_url")?;
+        }
+        Ok(Self {
+            coordinator,
+            plugins,
+        })
+    }
+}
+
+/// The link's own lines, beside the envelope's channels and pipes. A
+/// worker's first line is `hello`, `join`, or `leave`; the coordinator
+/// answers `welcome`, `joined`, `left`, or `refused`. `ping` and `pong` keep
+/// a link alive both ways.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Own {
+    Hello(LinkHello),
+    Join(Join),
+    Leave { worker_id: String, token: String },
+    Welcome { worker_id: String, build: BuildInfo },
+    Joined(Joined),
+    Left,
+    Refused { error: String },
+    Ping,
+    Pong,
+}
+
+pub type Line = vendetta_link::Line<Own>;
+
+/// How long a link may be silent, pings included, before it ends.
+pub fn silence() -> Duration {
+    vendetta_protocol::timer("LINK_SILENCE", vendetta_link::SILENCE)
+}
+
+/// How often a linked worker pings.
+pub fn ping_every() -> Duration {
+    silence() / 3
+}
+
+/// The `/v1/worker` endpoint of a coordinator `url`: `http`, `https`,
+/// `ws`, or `wss`, with no path but `/`.
+pub fn endpoint(url: &str) -> Result<String> {
+    let url = url.trim_end_matches('/');
+    let (scheme, rest) = url
+        .split_once("://")
+        .context("A coordinator URL starts with https://, http://, wss://, or ws://")?;
+    let scheme = match scheme {
+        "https" | "wss" => "wss",
+        "http" | "ws" => "ws",
+        _ => bail!("A coordinator URL starts with https://, http://, wss://, or ws://"),
+    };
+    ensure!(
+        !rest.is_empty()
+            && !rest.contains(['/', '?', '#', '@'])
+            && !rest.chars().any(|c| c.is_whitespace() || c.is_control()),
+        "A coordinator URL is its scheme and host, with an optional port"
+    );
+    Ok(format!("{scheme}://{rest}/v1/worker"))
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+pub fn random<const N: usize>() -> Result<[u8; N]> {
+    use ring::rand::SecureRandom;
+    let mut bytes = [0; N];
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("No random bytes"))?;
+    Ok(bytes)
+}
+
+/// Lowercase hex SHA-256.
+pub fn digest(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(value.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Writes `bytes` to `path` whole, replacing it, private to this user.
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if let Some(parent) = path.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .with_context(|| format!("Make {}", parent.display()))?;
+    }
+    let temporary = path.with_extension("tmp");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)
+        .with_context(|| format!("Write {}", temporary.display()))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&temporary, path).with_context(|| format!("Write {}", path.display()))?;
+    Ok(())
+}
+
+use std::os::unix::fs::DirBuilderExt;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coordinators_config_takes_its_own_sections_only() {
+        let config = Config::parse(
+            "[coordinator]\nlisten = \"127.0.0.1:9000\"\nmaster_worker = \"arch\"\n[plugins.app]\nenabled = true\n",
+        )
+        .unwrap();
+        assert_eq!(config.coordinator.listen.port(), 9000);
+        assert_eq!(config.coordinator.master_worker.as_deref(), Some("arch"));
+        assert_eq!(Config::parse("").unwrap(), Config::default());
+        for bad in [
+            "[master]\nenabled = true\n",
+            "[plugins.telegram]\nenabled = true\n",
+            "[coordinator]\nlisten = \"0.0.0.0:8760\"\n",
+            "[coordinator]\nupdates = \"never\"\n",
+            "[coordinator]\nother = 1\n",
+            "[coordinator]\npublic_url = \"ftp://x\"\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn urls_name_the_worker_endpoint() {
+        assert_eq!(
+            endpoint("https://coordinator.example.ts.net/").unwrap(),
+            "wss://coordinator.example.ts.net/v1/worker"
+        );
+        assert_eq!(
+            endpoint("http://127.0.0.1:8760").unwrap(),
+            "ws://127.0.0.1:8760/v1/worker"
+        );
+        for bad in [
+            "127.0.0.1:8760",
+            "ftp://x",
+            "https://",
+            "https://x/y",
+            "https://u@x",
+        ] {
+            assert!(endpoint(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_links_own_lines_have_their_shape() {
+        let line = Line::Other(Own::Ping);
+        assert_eq!(line.to_vec().unwrap(), b"\"ping\"");
+        assert!(matches!(
+            Line::parse(br#"{"refused":{"error":"no"}}"#).unwrap(),
+            Line::Other(Own::Refused { .. })
+        ));
+        assert!(matches!(
+            Line::parse(br#"{"open":{"c":1}}"#).unwrap(),
+            Line::Open { c: 1 }
+        ));
+        assert!(Line::parse(br#"{"exec":{}}"#).is_err());
+    }
+}
