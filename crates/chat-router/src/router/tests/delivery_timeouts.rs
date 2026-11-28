@@ -20,7 +20,8 @@ fn uncertain_delivery_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
         );
         h.fail_send_at = Some(h.send_attempts + 2);
     }
-    assert!(router.tick().is_err());
+    // The uncertain chunk holds back only its chat.
+    router.tick().unwrap();
     assert!(matches!(
         router.state.topics[0].pending,
         Some(Pending::Reply { chunk: 1, .. })
@@ -41,7 +42,7 @@ fn age_pending_delivery(router: &mut Router) {
 fn pending_delivery_timeout_skips_uncertain_remainder_and_delivers_next_reply() {
     let (_directory, harness, mut router) = uncertain_delivery_fixture();
     let attempts = harness.lock().send_attempts;
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(harness.lock().send_attempts, attempts);
     age_pending_delivery(&mut router);
     router.tick().unwrap();
@@ -73,7 +74,7 @@ fn pending_delivery_timeout_initializes_undated_receipt_once() {
     *started_ms = None;
     router.save().unwrap();
     let attempts = harness.lock().send_attempts;
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     let Some(Pending::Reply {
         started_ms: Some(start),
         ..
@@ -83,7 +84,7 @@ fn pending_delivery_timeout_initializes_undated_receipt_once() {
     };
     drop(router);
     let mut resumed = reopen(&directory, &harness);
-    assert!(resumed.tick().is_err());
+    resumed.tick().unwrap();
     assert!(
         matches!(resumed.state.topics[0].pending, Some(Pending::Reply { started_ms: Some(saved), .. }) if saved == start)
     );
@@ -316,7 +317,28 @@ fn unconfirmed_tool_image_does_not_hold_back_the_final_reply() {
 fn unconfirmed_final_text_still_pauses_without_replay() {
     let (_directory, harness, mut router) = uncertain_delivery_fixture();
     let attempts = harness.lock().send_attempts;
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_some());
     assert_eq!(harness.lock().send_attempts, attempts);
+}
+
+#[test]
+fn an_unconfirmed_reply_holds_back_only_its_chat() {
+    let (_directory, harness, mut router) = uncertain_delivery_fixture();
+    let sends = harness.lock().send_attempts;
+    // Its reply is never resent, and messaging stays available.
+    router.tick().unwrap();
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Reply { chunk: 1, .. })
+    ));
+    assert_eq!(harness.lock().send_attempts, sends);
+    // Any other uncertain operation still keeps messaging from saying so.
+    router.state.topics[0].pending = Some(Pending::Blocked);
+    router.save().unwrap();
+    let error = router.tick().unwrap_err().to_string();
+    assert!(
+        error.contains("1 topics with a pending operation"),
+        "{error}"
+    );
 }

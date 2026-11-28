@@ -92,7 +92,7 @@ fn idle_timeout_unrelated_pending_reply_does_not_reset_elapsed_grace() {
     });
     router.state.topics.push(stale);
     age_idle(&mut router);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(idle_close_calls(&harness).len(), 1);
     assert!(matches!(
         router.state.topics[1].pending,

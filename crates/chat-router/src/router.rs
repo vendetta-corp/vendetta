@@ -1470,6 +1470,9 @@ pub struct Router {
     troubled: HashMap<String, String>,
     /// Conversations whose last read of their replies failed: troubled until one succeeds.
     unread: HashSet<String>,
+    /// Conversations holding an unconfirmed reply: said once when it starts and once
+    /// when it settles. Only that chat waits; messaging stays available.
+    unconfirmed_replies: HashSet<String>,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers
     /// here as its question (the app's devices alone), by conversation key.
@@ -1650,6 +1653,7 @@ impl Router {
             arranged: HashSet::new(),
             next_agent: 0,
             troubled: HashMap::new(),
+            unconfirmed_replies: HashSet::new(),
             unread: HashSet::new(),
             questions: HashMap::new(),
             dialogs: HashMap::new(),
@@ -2165,12 +2169,7 @@ impl Router {
         if !self.state.notices.is_empty() {
             blocked.push(format!("{} notices waiting", self.state.notices.len()));
         }
-        let pending_before = self
-            .state
-            .topics
-            .iter()
-            .filter(|topic| topic.pending.is_some())
-            .count();
+        let pending_before = self.blocking_pending();
         if let Ok(agents) = &discovery {
             if let Err(error) = self.reconcile(agents) {
                 blocked.push(say("reconcile", &error));
@@ -2180,13 +2179,8 @@ impl Router {
         }
         // An uncertain operation a chat held when the tick began, or holds after its
         // reconcile, is settled before messaging says it is available.
-        let pending = pending_before.max(
-            self.state
-                .topics
-                .iter()
-                .filter(|topic| topic.pending.is_some())
-                .count(),
-        );
+        let pending = pending_before.max(self.blocking_pending());
+        self.say_unconfirmed_replies();
         if pending > 0 {
             blocked.push(format!("{pending} topics with a pending operation"));
         }
@@ -2551,6 +2545,44 @@ impl Router {
 
     /// A conversation that could not reconcile, or reconciled again: said once per reason,
     /// by the conversation's short hash and the error, never a message's content.
+    /// Topics whose uncertain operation keeps messaging from saying it is
+    /// available. An unconfirmed reply holds back only its own chat, whose
+    /// card says so; it settles on its own (`delivery_timeout.rs`).
+    fn blocking_pending(&self) -> usize {
+        self.state
+            .topics
+            .iter()
+            .filter(|topic| {
+                topic
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| !matches!(pending, Pending::Reply { .. }))
+            })
+            .count()
+    }
+
+    fn say_unconfirmed_replies(&mut self) {
+        let now: HashSet<String> = self
+            .state
+            .topics
+            .iter()
+            .filter(|topic| matches!(topic.pending, Some(Pending::Reply { .. })))
+            .map(|topic| topic.conversation_key.clone())
+            .collect();
+        let platform = self.transport.platform();
+        for key in now.difference(&self.unconfirmed_replies) {
+            let hash = vendetta_protocol::reference::conversation_hash(key);
+            eprintln!(
+                "{platform} messaging: conversation {hash} holds an unconfirmed reply, never resent; only its chat waits"
+            );
+        }
+        for key in self.unconfirmed_replies.difference(&now) {
+            let hash = vendetta_protocol::reference::conversation_hash(key);
+            eprintln!("{platform} messaging: conversation {hash}'s unconfirmed reply settled");
+        }
+        self.unconfirmed_replies = now;
+    }
+
     pub(crate) fn trouble(&mut self, key: &str, error: Option<&anyhow::Error>) {
         let hash = vendetta_protocol::reference::conversation_hash(key);
         let platform = self.transport.platform();

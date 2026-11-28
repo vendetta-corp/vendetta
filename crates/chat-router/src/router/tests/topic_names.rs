@@ -463,7 +463,10 @@ fn cosmetic_intent_never_overwrites_uncertain_input_or_reply() {
         router.save().unwrap();
         harness.lock().agents[0]["title"] = json!("New title");
         update(&mut router, &harness, 2, "must not submit", false);
-        assert!(router.tick().is_err());
+        assert_eq!(
+            router.tick().is_err(),
+            matches!(expected["kind"].as_str(), Some("input"))
+        );
         assert!(
             router
                 .rename_topic(0, "✓ project / New title".into())
