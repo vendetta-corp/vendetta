@@ -144,7 +144,8 @@ listen = "{relay_socket}"
                    '--config', str(chooser_config)]
         if focus:
             command += ['--focus', focus]
-        state['chooser'] = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'chooser', *command)
+        state['chooser'] = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'chooser',
+                                '-c', str(scratch / 'chooser'), *command)
         tmux('switch-client', '-c', client_name, '-t', state['chooser'])
         shown(lambda s: 'VENDETTA' in s, 'the chooser to open')
 
@@ -175,7 +176,11 @@ listen = "{relay_socket}"
         print('PASS owned machine created')
 
         tmux('-f', '/dev/null', 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(repo))
-        tmux('new-session', '-d', '-s', 'home', '-n', 'home', 'sleep 3600')
+        # The chooser's own repository names its project: in the checkout the test runs from, its
+        # pane joined that checkout's project, whose rows pushed the agent's jump hint past digits.
+        own = scratch / 'chooser'
+        run(['git', 'init', '-q', str(own)])
+        tmux('new-session', '-d', '-s', 'home', '-n', 'home', '-c', str(own), 'sleep 3600')
 
         def controlling_terminal():
             os.setsid()
@@ -200,7 +205,7 @@ listen = "{relay_socket}"
             assert re.search(rf'▾ {name}\s+▣\s+/', listing), listing
             row = next(line for line in listing.splitlines() if re.search(rf'{empty}\s+▣', line))
             if not row.startswith('│›'):
-                key(*re.match(r'│[› ]\s*(\d+)', row).group(1))
+                key(*re.match(r'│[› ]\s*([0-9a-z]+)', row).group(1))
                 shown(lambda s: any(line.startswith('│›') and empty in line for line in s.splitlines()),
                       'the container project selected')
             for opens in ('n', 'Enter'):
