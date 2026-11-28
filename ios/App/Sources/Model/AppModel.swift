@@ -245,6 +245,8 @@ final class AppModel {
     /// History's coming reread after chats changed state, once for a burst.
     @ObservationIgnored private var historyRereading: Task<Void, Never>?
     private(set) var link: LinkState = .idle
+    /// The worker serving directly while the coordinator does not answer; nil on the paired server.
+    private(set) var direct: KitWorker?
     private(set) var server: URL?
     private(set) var hasCredentials = false
     /// The phone's navigation stack.
@@ -692,7 +694,25 @@ final class AppModel {
         connect(url: link.url, credentials: .pairing(code: link.code, deviceName: deviceName))
     }
 
+    static let endpointsKey = "endpoints"
+
+    /// A pairing's endpoints, with the coordinator's workers kept from the last run.
+    private static func endpoints(_ url: URL) -> KitEndpoints {
+        var fallback: Int64 = 10_000
+        var retry: Int64 = 30_000
+        #if DEBUG
+            let environment = ProcessInfo.processInfo.environment
+            fallback = environment["VENDETTA_TEST_FALLBACK_MS"].flatMap(Int64.init) ?? fallback
+            retry = environment["VENDETTA_TEST_RETRY_MS"].flatMap(Int64.init) ?? retry
+        #endif
+        let endpoints = KitEndpoints(coordinator: url.absoluteString, fallbackMs: fallback, retryMs: retry)
+        if let saved = UserDefaults.standard.string(forKey: endpointsKey) { _ = endpoints.load(json: saved) }
+        return endpoints
+    }
+
     private func connect(url: URL, credentials: Credentials) {
+        let endpoints = Self.endpoints(url)
+        direct = nil
         let session = Session(
             factory: factory, url: url, credentials: credentials,
             resume: { [weak self] in
@@ -702,6 +722,14 @@ final class AppModel {
                 // The state is taken on the main actor and its keys listed away from it.
                 let state = await MainActor.run { self?.chat.reading }
                 return state?.knownKeys() ?? []
+            },
+            endpoints: endpoints,
+            onEndpoint: { [weak self] worker in
+                await MainActor.run {
+                    UserDefaults.standard.set(endpoints.save(), forKey: Self.endpointsKey)
+                    guard let self, self.direct != worker else { return }
+                    self.direct = worker
+                }
             },
             onFrame: { [weak self] frame, text in await self?.handle(frame, text: text) },
             onState: { [weak self] state in await self?.linkChanged(state) })
@@ -782,6 +810,8 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: Self.markDraftsKey)
         UserDefaults.standard.removeObject(forKey: Self.draftsKey)
         UserDefaults.standard.removeObject(forKey: Self.collapsedKey)
+        UserDefaults.standard.removeObject(forKey: Self.endpointsKey)
+        direct = nil
         server = nil
         hasCredentials = false
         link = .idle

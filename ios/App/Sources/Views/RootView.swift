@@ -108,6 +108,11 @@ struct RootView: View {
                 MockApps.rewrite(MockApps.instance, MockApps.newSession())
                 return true
             }
+            // vendetta://mock-fleet/down and /up: the mock's coordinator stops answering, and answers again.
+            if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-fleet" {
+                MockFleet.setDown(url.lastPathComponent == "down")
+                return true
+            }
             // vendetta://mock-previews: every official app's preview, as a gallery draws them.
             if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-previews" {
                 previewGallery = true
@@ -395,7 +400,19 @@ struct ConnectionBanner: View {
 
     @ViewBuilder private var content: some View {
         switch model.link {
-        case .online, .idle:
+        case .online:
+            // The coordinator is not answering: a worker serves directly, until it is back.
+            if let direct = model.direct {
+                Button {
+                    model.toast = .init(
+                        text: "Your coordinator isn't answering, so this iPhone talks to \(direct.name) directly. "
+                            + "It moves back once the coordinator answers.", isWarning: true)
+                } label: {
+                    banner("Direct to \(direct.name)", icon: "server.rack")
+                }
+                .buttonStyle(.plain)
+            }
+        case .idle:
             EmptyView()
         case .connecting:
             if slow { banner("Connecting…", icon: nil) }
