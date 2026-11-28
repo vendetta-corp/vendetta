@@ -1024,6 +1024,11 @@ public protocol KitEndpointsProtocol: AnyObject, Sendable {
     
     func failed(nowMs: Int64) 
     
+    /**
+     * Whether the paired server is a coordinator with workers to fall back to.
+     */
+    func hasWorkers()  -> Bool
+    
     func load(json: String)  -> Bool
     
     /**
@@ -1134,6 +1139,16 @@ open func failed(nowMs: Int64)  {try! rustCall() {
         FfiConverterInt64.lower(nowMs),$0
     )
 }
+}
+    
+    /**
+     * Whether the paired server is a coordinator with workers to fall back to.
+     */
+open func hasWorkers() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_has_workers(self.uniffiClonePointer(),$0
+    )
+})
 }
     
 open func load(json: String) -> Bool  {
@@ -11326,6 +11341,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_failed() != 53181) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_has_workers() != 55860) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_load() != 63196) {
