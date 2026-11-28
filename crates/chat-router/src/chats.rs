@@ -45,6 +45,8 @@ pub(super) struct Flags {
     pub(crate) machine: Option<crate::app_wire::AgentMachine>,
     /// Another worker of the coordinator runs it.
     pub(crate) worker: Option<crate::app_wire::TopicWorker>,
+    /// This worker lists it, live or in its history, as its own: no other worker runs it.
+    pub(crate) local: bool,
     /// The checkout it works in.
     pub(crate) checkout: Option<crate::app_wire::TopicCheckout>,
     /// The project file that declares it.
@@ -210,6 +212,7 @@ impl Router {
                         .worker
                         .as_ref()
                         .and_then(crate::app_wire::worker_from_info),
+                    local: agent.worker.is_none(),
                     checkout: agent
                         .checkout
                         .as_ref()
@@ -243,6 +246,7 @@ impl Router {
                 deletes_ms: listed.deletes_ms.filter(|_| !kept),
                 machine: listed.machine,
                 worker: listed.worker,
+                local: listed.local,
                 checkout: listed.checkout,
                 declared: listed.declared,
                 shared: listed.shared,

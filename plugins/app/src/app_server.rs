@@ -295,7 +295,7 @@ impl Shared {
 }
 
 mod agents;
-mod coordinator;
+pub(crate) mod coordinator;
 mod handle;
 mod harnesses;
 mod notes;

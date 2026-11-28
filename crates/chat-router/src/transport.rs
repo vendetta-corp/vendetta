@@ -715,6 +715,9 @@ pub struct Chat {
     pub machine: Option<crate::app_wire::AgentMachine>,
     /// Another worker of the coordinator runs its agent.
     pub worker: Option<crate::app_wire::TopicWorker>,
+    /// This worker lists its agent, live or in its history, as its own; false for one
+    /// it does not list at all, whose worker is unknown.
+    pub local: bool,
     /// The checkout its agent works in.
     pub checkout: Option<crate::app_wire::TopicCheckout>,
     /// The project file that declares its agent.

@@ -153,6 +153,7 @@ pub fn start(
     serving: &vendetta_chat_router::plugin::Serving,
 ) -> Result<Runtime> {
     validate(&settings, &master)?;
+    let master = app_server::coordinator::fleet_master(master, app_server::coordinator::own_app());
     // Devices, links, and pages use the address the worker moved it to.
     if let Some(url) = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN) {
         settings.public_url = url;

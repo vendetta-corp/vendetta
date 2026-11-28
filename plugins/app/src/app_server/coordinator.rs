@@ -56,9 +56,30 @@ fn fleet(connected: &vendetta_protocol::Client) -> Option<Fleet> {
 /// Set for the coordinator's own plugins.
 const COORDINATOR_PLUGIN: &str = "VENDETTA_COORDINATOR_PLUGIN";
 
+/// Whether this is the coordinator's own app.
+pub(crate) fn own_app() -> bool {
+    std::env::var_os(COORDINATOR_PLUGIN).is_some()
+}
+
+/// The Master as the app serves it: the coordinator's own app serves the
+/// fleet's, which its config never names (`[master]` is a worker's). Its calls
+/// go to the Master's worker, whose `launch_options` say whether it starts there.
+pub(crate) fn fleet_master(
+    master: vendetta_protocol::Master,
+    own: bool,
+) -> vendetta_protocol::Master {
+    if !own || master.on() {
+        return master;
+    }
+    vendetta_protocol::Master {
+        start: Some(Default::default()),
+        ..master
+    }
+}
+
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
-    let own = std::env::var_os(COORDINATOR_PLUGIN).is_some();
+    let own = own_app();
     let every = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     thread::Builder::new()
         .name("app-coordinator".into())
@@ -115,4 +136,26 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
             }
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fleet_master;
+
+    #[test]
+    fn the_coordinators_own_app_serves_the_fleets_master() {
+        let none = vendetta_protocol::Master::default();
+        assert!(fleet_master(none.clone(), true).on());
+        // A worker's app has one only as its `[master]` says.
+        assert!(!fleet_master(none, false).on());
+        let named = vendetta_protocol::Master {
+            start: Some(vendetta_protocol::MasterStart {
+                harness: Some("codex".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let kept = fleet_master(named, true);
+        assert_eq!(kept.start.unwrap().harness.as_deref(), Some("codex"));
+    }
 }
