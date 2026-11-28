@@ -250,6 +250,11 @@ final class AppModel {
     /// How many workers the paired coordinator has, as its snapshot or welcome lists
     /// them; chats name their worker only while there is more than one.
     private(set) var fleetWorkers = 0
+    /// Whether the coordinator hears each of its workers, by id, as its latest list says;
+    /// a chat on one it does not hear is out of reach.
+    private(set) var workerLinks: [String: Bool] = [:]
+    /// The paired server's endpoints, the session's.
+    @ObservationIgnored private var endpoints: KitEndpoints?
     /// The workers each project's chats run on, by group.
     private var groupWorkers: [String: Set<String>] = [:]
     private(set) var server: URL?
@@ -725,7 +730,9 @@ final class AppModel {
 
     private func connect(url: URL, credentials: Credentials) {
         let endpoints = Self.endpoints(url)
+        self.endpoints = endpoints
         direct = nil
+        workerLinks = [:]
         let session = Session(
             factory: factory, url: url, credentials: credentials,
             resume: { [weak self] in
@@ -849,8 +856,10 @@ final class AppModel {
     /// The worker a chat's agent runs on while it is out of reach: the app is direct
     /// to another worker, which only the coordinator relays to (`workerUnreachable`).
     func unreachableWorker(_ topic: Topic?) -> WireTopicWorker? {
-        guard let worker = topic?.worker, workerUnreachable(worker: worker.id, direct: direct?.id) else { return nil }
-        return worker
+        guard let worker = topic?.worker else { return nil }
+        // Read so a view redraws as the app goes direct or the worker drops off.
+        _ = (direct, workerLinks[worker.id])
+        return endpoints?.workerUnreachable(worker: worker.id) == true ? worker : nil
     }
 
     func workerNames(_ topics: [Topic]) -> [String] {
@@ -997,10 +1006,13 @@ final class AppModel {
             }
             logos.list(harnesses)
         }
-        if let latest = events.last(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {
+        if let latest = events.last(where: { ["snapshot", "welcome", "workers"].contains($0["type"].string ?? "") }) {
             // A worker serving directly lists none: its chats name no worker either.
             let count = latest["workers"].array?.count ?? 0
             if count != fleetWorkers { fleetWorkers = count }
+            // An empty list keeps the workers known, as the session's endpoints do.
+            let links = Dictionary(Session.workers(latest["workers"]).map { ($0.id, $0.linked) }, uniquingKeysWith: { a, _ in a })
+            if !links.isEmpty, links != workerLinks { workerLinks = links }
         }
         // A snapshot, a resumed connection's welcome, and a features event each
         // say whether the server takes the `live` frame.

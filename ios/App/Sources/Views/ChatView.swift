@@ -213,8 +213,8 @@ struct ChatView: View {
         // The chat redraws as its messages change.
         let all = messages
         // Out of reach: neither working nor taking input until the coordinator is back.
-        let away = model.unreachableWorker(info)
-        let running = info?.state == .running && away == nil
+        let away: WireTopicWorker? = model.unreachableWorker(info)
+        let running: Bool = info?.state == .running && away == nil
         // Simple: a message sent into a chat whose agent had exited resumes it, quietly "Starting…".
         // A new agent's start shows in its own bar until it is ready, and the composer queues meanwhile.
         let starting = info?.starting == true
@@ -272,7 +272,7 @@ struct ChatView: View {
                     } else if messages.isEmpty, let away {
                         ContentUnavailableView(
                             "\(away.name) can't be reached", systemImage: "server.rack",
-                            description: Text("Its messages show once the coordinator is back."))
+                            description: Text(model.direct != nil ? "Its messages show once the coordinator is back." : "Its messages show once it links again."))
                             .padding(.top, 80)
                     } else if messages.isEmpty {
                         ContentUnavailableView(
@@ -496,7 +496,7 @@ struct ChatView: View {
                         VoiceModeBar(voice: voice)
                             .transition(.opacity)
                     } else if let away {
-                        UnreachableComposerNote(note: workerUnreachableNote(name: away.name))
+                        UnreachableComposerNote(note: workerUnreachableNote(name: away.name, direct: model.direct != nil))
                     } else if let note = info?.access.composerNote {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)

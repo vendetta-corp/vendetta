@@ -337,7 +337,7 @@ public actor Session {
 
     /// `workers` as `welcome` and `snapshot` carry it; none when absent. One with no `url` is
     /// never fallen back to; `state` says whether the coordinator hears it.
-    static func workers(_ value: JSON) -> [KitWorker] {
+    public static func workers(_ value: JSON) -> [KitWorker] {
         (value.array ?? []).compactMap { worker in
             guard let id = worker["id"].string, let name = worker["name"].string else { return nil }
             return KitWorker(id: id, name: name, url: worker["url"].string, linked: worker["state"].string == "linked")
