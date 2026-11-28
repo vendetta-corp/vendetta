@@ -157,8 +157,8 @@ def declared(root, env, bridge, quiet):
     (state / 'vendetta').mkdir(parents=True)
     (state / 'vendetta').chmod(0o700)
     project = root / 'declared'
-    subprocess.run(['git', 'init', '-q', str(project)], check=True)
-    (project / 'vendetta.toml').write_text(f"""
+    owned_worker.git_repo(project)
+    owned_worker.Committed(project).write_text(f"""
 [agents.quiet]
 provider = "claude"
 idle_timeout = "3s"

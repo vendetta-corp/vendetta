@@ -162,7 +162,12 @@ request!(BindSessionProfile = "bind_session_profile");
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectItem {
+    /// The project's root as `project_files` names it, or another checkout of it.
+    #[serde(default)]
     pub folder: String,
+    /// Its project, for untrusting one with no checkout left to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trusted: Option<bool>,
     /// The file's hash as `project_files` showed it, for trusting and approving.

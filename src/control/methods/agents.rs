@@ -537,6 +537,7 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
     match (name, args.trusted, args.id) {
         ("trust_project", Some(trusted), None) => crate::projects::file::set_trust(
             &args.folder,
+            args.project_id.as_deref(),
             trusted,
             args.hash.as_deref(),
             control.master_project(),

@@ -9,6 +9,7 @@ file changes nothing; file schedules follow the file, refuse edits, and
 still pause and run now. Every agent is a harmless fixture `omp` that logs
 its input and keeps its conversation in an owned session folder."""
 import json
+import shutil
 import os
 from pathlib import Path
 import signal
@@ -190,14 +191,14 @@ exec '{fixture}' "$@"
 ''')
         fake.chmod(0o755)
         shop = temp / 'shop'
-        (shop / '.git').mkdir(parents=True)
-        (shop / 'vendetta.toml').write_text(FILE)
+        owned_worker.git_repo(shop)
+        owned_worker.Committed(shop).write_text(FILE)
         other = temp / 'other'
         other.mkdir()
         # A folder shown under a project of another name, its file naming none.
         studio = temp / 'studio'
-        (studio / '.git').mkdir(parents=True)
-        (studio / 'vendetta.toml').write_text('[schedules.weekly]\ncron = "0 9 * * 1"\nprompt = "Go"\n')
+        owned_worker.git_repo(studio)
+        owned_worker.Committed(studio).write_text('[schedules.weekly]\ncron = "0 9 * * 1"\nprompt = "Go"\n')
         relay_socket = temp / 'relay.sock'
         (temp / 'relay.py').write_text(RELAY)
         config = config_home / 'vendetta/config.toml'
@@ -278,7 +279,7 @@ def run(temp, env, shop, sessions, socket, config, log):
                 if record['schedule'].get('source')}
 
     def passes(backoff=0):
-        later_passes(shop / 'vendetta.toml', lambda: ours()['hash'], backoff)
+        later_passes(owned_worker.Committed(shop), lambda: ours()['hash'], backoff)
 
     # Trust gates everything.
     found = wait_for(lambda: (lambda file: file and file['agents'] and file)(ours()),
@@ -329,10 +330,10 @@ def run(temp, env, shop, sessions, socket, config, log):
 
     # Trusting takes the file as the owner was shown it.
     shown = ours()['hash']
-    (shop / 'vendetta.toml').write_text(FILE + '\n# edited after it was shown\n')
+    owned_worker.Committed(shop).write_text(FILE + '\n# edited after it was shown\n')
     error = owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown}, error=True)
     assert 'changed' in error, error
-    (shop / 'vendetta.toml').write_text(FILE)
+    owned_worker.Committed(shop).write_text(FILE)
     wait_for(lambda: ours()['hash'] == shown, 'The restored file was not read')
     owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown})
     print('PASS trusting refuses a file that changed since it was shown')
@@ -397,7 +398,7 @@ def run(temp, env, shop, sessions, socket, config, log):
     print('PASS file schedules are read-only, but pause and run now')
 
     # The file changes them; the owner's pause stays.
-    (shop / 'vendetta.toml').write_text(FILE.replace('PING FROM FILE', 'PING CHANGED')
+    owned_worker.Committed(shop).write_text(FILE.replace('PING FROM FILE', 'PING CHANGED')
                                         .split('[schedules.later]')[0])
     wait_for(lambda: (lambda s: set(s) == {'ping'} and s['ping']['schedule']['prompt'] == 'PING CHANGED')(
         file_schedules()), lambda: f'File schedules did not follow the file: {file_schedules()}')
@@ -405,9 +406,9 @@ def run(temp, env, shop, sessions, socket, config, log):
     print('PASS file schedules follow the file and keep the owner\'s pause')
 
     # What the trusted file adds waits for the owner's approval.
-    approved_file = (shop / 'vendetta.toml').read_text()
+    approved_file = owned_worker.Committed(shop).read_text()
     count = len(starts())
-    (shop / 'vendetta.toml').write_text(approved_file + '''
+    owned_worker.Committed(shop).write_text(approved_file + '''
 [agents.newbie]
 name = "Newbie"
 provider = "omp"
@@ -449,11 +450,11 @@ prompt = "EXTRA"
     print('PASS what a trusted file adds waits for the owner, who alone approves it')
 
     # An id removed and added back needs approval again.
-    (shop / 'vendetta.toml').write_text(approved_file)
+    owned_worker.Committed(shop).write_text(approved_file)
     wait_for(lambda: 'newbie' not in agent_states() or agent_states()['newbie']['state'] == 'superseded',
              'Removing the approved agent did not supersede it')
     wait_for(lambda: 'extra' not in file_schedules(), 'Removing the schedule kept it')
-    (shop / 'vendetta.toml').write_text(approved_file + '''
+    owned_worker.Committed(shop).write_text(approved_file + '''
 [agents.newbie]
 name = "Newbie"
 provider = "omp"
@@ -465,7 +466,7 @@ brief = "NEWBIE BRIEF"
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'newbie', 'hash': ours()['hash']})
     again = wait_for(lambda: declared('newbie'), 'The re-approved agent was not bound')
     assert again['conversation_key'] == newbie['conversation_key'], 'Re-approved, it did not take back its conversation'
-    (shop / 'vendetta.toml').write_text(approved_file)
+    owned_worker.Committed(shop).write_text(approved_file)
     wait_for(lambda: declared('newbie') is None, 'Removing the agent again did not supersede it')
     print('PASS an id removed and added back needs approval again, then takes back its conversation')
 
@@ -482,8 +483,8 @@ brief = "NEWBIE BRIEF"
     print('PASS a killed declared agent is resumed in its own conversation')
 
     # An invalid file changes nothing.
-    valid = (shop / 'vendetta.toml').read_text()
-    (shop / 'vendetta.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
+    valid = owned_worker.Committed(shop).read_text()
+    owned_worker.Committed(shop).write_text(valid + '\n[agents.broken]\nbogus = 1\n')
     wait_for(lambda: ours()['state'] == 'invalid' and 'bogus' in (ours().get('error') or ''),
              lambda: f'The invalid file was not shown: {ours()}')
     assert set(file_schedules()) == {'ping'}
@@ -498,7 +499,7 @@ brief = "NEWBIE BRIEF"
     error = owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'broken',
                                                 'hash': invalid['hash']}, error=True)
     assert 'does not check' in error, error
-    (shop / 'vendetta.toml').write_text(valid)
+    owned_worker.Committed(shop).write_text(valid)
     wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
     print('PASS an invalid file keeps agents and schedules as they were')
 
@@ -508,9 +509,9 @@ brief = "NEWBIE BRIEF"
     for gone in ('delete', 'empty'):
         count = len(starts())
         if gone == 'delete':
-            (shop / 'vendetta.toml').unlink()
+            owned_worker.Committed(shop).unlink()
         else:
-            (shop / 'vendetta.toml').write_text('')
+            owned_worker.Committed(shop).write_text('')
         wait_for(lambda: ours() and ours()['state'] == 'missing', lambda: f'A {gone} file is not shown missing: {ours()}')
         assert {a['id'] for a in ours()['agents'] if a['state'] != 'superseded'} == {'lead', 'helper', 'deep'}, ours()
         assert set(file_schedules()) == {'ping'}
@@ -520,7 +521,7 @@ brief = "NEWBIE BRIEF"
         after = wait_for(lambda: (lambda a: a and a['pid'] != before['pid'] and a)(declared('helper')),
                          f'A {gone} file stopped resuming', timeout=60)
         assert after['conversation_key'] == keys['helper']
-        (shop / 'vendetta.toml').write_text(valid)
+        owned_worker.Committed(shop).write_text(valid)
         wait_for(lambda: ours()['state'] == 'trusted', 'The file coming back was not taken')
         passes()
         assert all('--resume' in start['args'] for start in starts()[count:]), starts()[count:]
@@ -530,11 +531,11 @@ brief = "NEWBIE BRIEF"
     # An id leaving a valid file is superseded; back, it takes its conversation again.
     count = len(starts())
     deep_table = valid[valid.index('[agents.deep]'):valid.index('[schedules.ping]')]
-    (shop / 'vendetta.toml').write_text(valid.replace(deep_table, ''))
+    owned_worker.Committed(shop).write_text(valid.replace(deep_table, ''))
     wait_for(lambda: (lambda states: states.get('deep', {}).get('state') == 'superseded')(agent_states()),
              lambda: f'Removing an id did not supersede it: {agent_states()}')
     assert declared('deep') is None and any(a['conversation_key'] == keys['deep'] for a in agents())
-    (shop / 'vendetta.toml').write_text(valid)
+    owned_worker.Committed(shop).write_text(valid)
     wait_for(lambda: agent_states().get('deep', {}).get('state') == 'awaiting_approval',
              'The id back in the file did not wait for approval')
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep', 'hash': ours()['hash']})
@@ -600,8 +601,8 @@ brief = "NEWBIE BRIEF"
     # A fresh start that may have launched is never repeated on its own.
     (temp / 'vanish').write_text('')
     count = len(starts())
-    current_file = (shop / 'vendetta.toml').read_text()
-    (shop / 'vendetta.toml').write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
+    current_file = owned_worker.Committed(shop).read_text()
+    owned_worker.Committed(shop).write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'awaiting_approval', 'flaky was not seen')
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'flaky', 'hash': ours()['hash']})
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'failed',
@@ -612,7 +613,7 @@ brief = "NEWBIE BRIEF"
     passes(backoff=2.5)
     assert (temp / 'vanished').read_text() == 'x', 'The uncertain start was repeated'
     (temp / 'vanish').unlink()
-    (shop / 'vendetta.toml').write_text(current_file)
+    owned_worker.Committed(shop).write_text(current_file)
     print('PASS a start that may have launched fails as uncertain and is never repeated')
 
     # Deleting its conversation pauses it; its next start is fresh.
@@ -636,8 +637,8 @@ brief = "NEWBIE BRIEF"
     print('PASS deleting a declared agent\'s conversation pauses it, and its next start is fresh')
 
     # A worker started while the file is invalid resumes from what it recorded.
-    valid = (shop / 'vendetta.toml').read_text()
-    (shop / 'vendetta.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
+    valid = owned_worker.Committed(shop).read_text()
+    owned_worker.Committed(shop).write_text(valid + '\n[agents.broken]\nbogus = 1\n')
     wait_for(lambda: ours()['state'] == 'invalid', 'The invalid file was not seen')
     owner.close()
     subprocess.run([str(BINARY), '--socket', str(socket), '--config', str(config), 'notify', 'stop'],
@@ -654,9 +655,19 @@ brief = "NEWBIE BRIEF"
         after = wait_for(lambda: (lambda a: a and a['pid'] != before['pid'] and a)(declared('lead')),
                          'A worker started with an invalid file did not resume', timeout=90)
         assert after['conversation_key'] == before['conversation_key']
-        (shop / 'vendetta.toml').write_text(valid)
+        owned_worker.Committed(shop).write_text(valid)
         wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
         print('PASS a worker started while the file is invalid resumes from what it recorded')
+        # Read from main only: an uncommitted edit and another branch change nothing.
+        shown = ours()['hash']
+        assert ours()['branch'] == 'main' and ours()['id'].startswith('local:host:'), ours()
+        (shop / 'vendetta.toml').write_text(valid + '\n[agents.uncommitted]\nprovider = "omp"\n')
+        owned_worker.git(shop, 'switch', '-q', '-c', 'feature')
+        owned_worker.git(shop, 'commit', '-q', '-am', 'on a branch')
+        time.sleep(2)
+        assert ours()['hash'] == shown and 'uncommitted' not in {a['id'] for a in ours()['agents']}, ours()
+        owned_worker.git(shop, 'switch', '-q', 'main')
+        print('PASS the file is read from its default branch: uncommitted edits and other branches change nothing')
         untrust(owner, folder, file_schedules, declared, agents, fresh)
 
 
@@ -668,13 +679,20 @@ def untrust(owner, folder, file_schedules, declared, agents, fresh):
              'Untrusting stopped or kept managing the agents')
     print('PASS untrusting leaves agents running unmanaged and removes file schedules')
 
-    # A folder that is gone is untrusted by the path it was trusted at.
-    gone = Path(folder).parent / 'gone'
-    gone.mkdir()
-    owner.call('trust_project', {'folder': str(gone), 'trusted': True, 'hash': ''})
-    gone.rmdir()
-    assert owner.call('trust_project', {'folder': str(gone), 'trusted': False}) == {'folder': str(gone), 'trusted': False}
-    print('PASS a folder that no longer exists can be untrusted by its path')
+    # A folder in no repository has no project file to trust; a project whose
+    # checkouts are gone is untrusted by its id.
+    plain = Path(folder).parent / 'plain'
+    plain.mkdir()
+    refused = owner.call('trust_project', {'folder': str(plain), 'trusted': True, 'hash': ''}, error=True)
+    assert 'in no git repository' in refused, refused
+    gone = owned_worker.git_repo(Path(folder).parent / 'gone')
+    trusted = owner.call('trust_project', {'folder': str(gone), 'trusted': True, 'hash': ''})
+    assert trusted['trusted'] is True and trusted['id'].startswith('local:host:'), trusted
+    shutil.rmtree(gone)
+    assert owner.call('trust_project', {'project_id': trusted['id'], 'trusted': False}) == {
+        'id': trusted['id'], 'trusted': False}
+    print('PASS a folder in no repository cannot be trusted, and a project with no checkout left is '
+          'untrusted by its id')
 
 
 def bystander_pid(temp):

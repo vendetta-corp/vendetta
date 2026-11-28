@@ -75,7 +75,8 @@ fn backoff(quick: u32) -> Duration {
 
 /// The default branches of the projects whose files the reconciler read
 /// last, for the fetch thread.
-static FETCHED: std::sync::Mutex<Vec<crate::projects::branch::DefaultRef>> = std::sync::Mutex::new(Vec::new());
+static FETCHED: std::sync::Mutex<Vec<crate::projects::branch::DefaultRef>> =
+    std::sync::Mutex::new(Vec::new());
 /// Each project's default branch is fetched this often, so a push from
 /// elsewhere is read.
 const FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -95,7 +96,10 @@ fn fetch_loop() {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
             .filter(|at| at.remote.is_some())
-            .filter(|at| last.get(&at.common).is_none_or(|when| when.elapsed() >= every))
+            .filter(|at| {
+                last.get(&at.common)
+                    .is_none_or(|when| when.elapsed() >= every)
+            })
             .take(MAX_FETCHED)
             .cloned()
             .collect();
@@ -493,7 +497,10 @@ impl Reconciler {
             let Some(key) = file::project_key(root) else {
                 continue;
             };
-            if by_project.get(&key).is_none_or(|kept| rank(root) < rank(kept)) {
+            if by_project
+                .get(&key)
+                .is_none_or(|kept| rank(root) < rank(kept))
+            {
                 by_project.insert(key, root.clone());
             }
         }
@@ -532,12 +539,13 @@ impl Reconciler {
         for root in self.roots.clone() {
             // From the default branch, as last fetched: a container project's
             // from its repository on this computer.
-            let read = crate::projects::branch::read(&file::repository_of(&root)).map(|(at, read)| {
-                if let Some(at) = at {
-                    fetched.push(at);
-                }
-                read.text
-            });
+            let read =
+                crate::projects::branch::read(&file::repository_of(&root)).map(|(at, read)| {
+                    if let Some(at) = at {
+                        fetched.push(at);
+                    }
+                    read.text
+                });
             let text = match read {
                 Ok(text) => text,
                 Err(error) => {
@@ -590,7 +598,9 @@ impl Reconciler {
             }
             seen.text = Some(text);
         }
-        *FETCHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = fetched;
+        *FETCHED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = fetched;
         // Files gone: none.
         let roots = self.roots.clone();
         self.files.retain(|root, _| roots.contains(root));

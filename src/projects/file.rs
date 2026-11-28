@@ -848,13 +848,28 @@ fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<St
 
 pub(crate) fn set_trust(
     folder: &str,
+    project_id: Option<&str>,
     trusted: bool,
     shown: Option<&str>,
     master: Option<&str>,
 ) -> Result<Value> {
     refuse_inside()?;
+    // Untrusted by its id alone once no checkout of it is left.
+    if !trusted && folder.is_empty() {
+        let key = project_id.context("trust_project takes a folder or a project_id")?;
+        update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+            store.projects.remove(key);
+            Ok(())
+        })?;
+        return Ok(json!({"id": key, "trusted": false}));
+    }
     let folder = canonical(folder)?;
     let key = keyed(&folder)?;
+    ensure!(
+        project_id.is_none_or(|id| id == key),
+        "{folder} is not a checkout of {}",
+        project_id.unwrap_or_default()
+    );
     if !trusted {
         update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
             store.projects.remove(&key);
@@ -2131,7 +2146,14 @@ prompt = "Deps"
         let dir = temp.path().join("state");
         let git = |args: &[&str]| {
             let output = std::process::Command::new("git")
-                .args(["-c", "init.defaultBranch=main", "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args([
+                    "-c",
+                    "init.defaultBranch=main",
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                ])
                 .args(args)
                 .current_dir(&folder)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -2145,8 +2167,15 @@ prompt = "Deps"
         git(&["worktree", "add", "-q", "-b", "side", "../side"]);
         let name = folder.to_str().unwrap().to_owned();
         let side = folder.parent().unwrap().join("side");
-        assert_eq!(root_of(&side.join(".")).unwrap(), folder, "a worktree's root is its repository's");
-        assert!(root_of(temp.path()).is_none(), "a folder in no repository has no project file");
+        assert_eq!(
+            root_of(&side.join(".")).unwrap(),
+            folder,
+            "a worktree's root is its repository's"
+        );
+        assert!(
+            root_of(temp.path()).is_none(),
+            "a folder in no repository has no project file"
+        );
         update_in(&dir, TRUST, TRUST_LOCK, |trust: &mut Trust| {
             trust.projects.insert(
                 project_key(&name).unwrap(),
@@ -2161,7 +2190,10 @@ prompt = "Deps"
         .unwrap();
         let trust: Trust = load(&dir, TRUST).unwrap();
         assert!(trust.trusts(&name));
-        assert!(trust.trusts(side.to_str().unwrap()), "every checkout of the project");
+        assert!(
+            trust.trusts(side.to_str().unwrap()),
+            "every checkout of the project"
+        );
         assert!(trust.approves(&name, "agent", "a") && trust.approves(&name, "schedule", "s"));
         assert!(!trust.approves(&name, "agent", "s"), "kinds stay apart");
         assert!(items_in("not toml [").is_empty());
