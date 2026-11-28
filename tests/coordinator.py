@@ -369,6 +369,26 @@ def main():
         assert project['default_place'] == 'b', project
         print('PASS a project only B has lists from A with B as its default place')
 
+        # B leaves and joins again: the same worker, by its identity key, with its id and
+        # name back, and A lists each of B's agents once, as before.
+        def b_in_a():
+            return sorted(agent['process_key'] for agent in a['control'].call('list_agents')['agents']
+                          if (agent.get('worker') or {}).get('id') == b['id'])
+        before = waiting.wait(lambda: b_in_a() or None, 'A lists none of B\'s agents', 30)
+        left = cli(b['env'], b['config'], 'coordinator', 'leave')
+        assert left.returncode == 0, left
+        waiting.wait(lambda: 'b' not in listed(), 'B is still enrolled after leaving', 30)
+        invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                                 capture_output=True, text=True, timeout=30)
+        joined = cli(b['env'], b['config'], 'coordinator', 'join', url, invited.stdout.strip(),
+                     '--name', 'another')
+        assert joined.returncode == 0, joined
+        waiting.wait(lambda: linked('b'), 'B did not link again', 30)
+        assert listed()['b']['id'] == b['id'], listed()
+        assert json.loads((temp / 'b/state/vendetta/coordinator/enrollment.json').read_text())['worker_id'] == b['id']
+        waiting.wait(lambda: b_in_a() == before, lambda: f'A lists {b_in_a()}, not {before}', 30)
+        print('PASS a worker that leaves and joins again is the same worker: its id and name, its agents once')
+
         b['process'].kill()
         b['process'].wait(timeout=30)
         waiting.wait(lambda: listed()['b']['state'] == 'unreachable', lambda: f'B still linked: {listed()}', 30)

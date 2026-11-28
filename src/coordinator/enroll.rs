@@ -116,12 +116,13 @@ impl Invites {
             join.tags.len() <= 16 && join.tags.iter().all(|tag| valid_name(tag)),
             "Tags are at most 16 short names"
         );
+        // A new id, unless the coordinator knows this worker (`Registry::enroll`).
         let id: String = random::<8>()?
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let token = URL_SAFE_NO_PAD.encode(random::<32>()?);
-        registry.enroll(
+        let id = registry.enroll(
             Record {
                 id: id.clone(),
                 name,

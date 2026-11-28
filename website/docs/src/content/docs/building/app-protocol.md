@@ -351,6 +351,10 @@ While a client is direct to one worker, a chat whose `worker` is another is out 
 reach: clients mark it unreachable, show no state for it, and take no input there until
 the coordinator answers again; a prompt sent anyway is refused.
 
+A chat of a worker that left or was removed is no longer the fleet's, and snapshots list
+it no more. A worker that joins again with its identity is the same worker, with its id
+and name, and its chats are listed again.
+
 ## Progress
 
 An agent's todo list, from its harness's todo tool or `vendetta agent plan`, is its

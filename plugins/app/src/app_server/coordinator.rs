@@ -6,16 +6,19 @@
 use super::*;
 use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWorkers};
 
+/// What the coordinator's own app reads of its fleet.
+#[derive(Default)]
+struct Fleet {
+    workers: Vec<wire::WorkerAddress>,
+    relay: Option<wire::TopicWorker>,
+    names: Vec<String>,
+    ids: Vec<String>,
+}
+
 /// The coordinator's own app: the linked workers' app endpoints, the worker
-/// it is relayed through, as chats name it, and every worker's name; none
-/// when they cannot be read, as just after a restart.
-fn fleet(
-    connected: &vendetta_protocol::Client,
-) -> Option<(
-    Vec<wire::WorkerAddress>,
-    Option<wire::TopicWorker>,
-    Vec<String>,
-)> {
+/// it is relayed through, as chats name it, and every enrolled worker's name
+/// and id; none when they cannot be read, as just after a restart.
+fn fleet(connected: &vendetta_protocol::Client) -> Option<Fleet> {
     let listed = connected
         .request_timeout(&ListWorkers {}, CALL_TIMEOUT)
         .ok()?;
@@ -23,6 +26,11 @@ fn fleet(
         .workers
         .iter()
         .map(|worker| worker.name.clone())
+        .collect();
+    let ids = listed
+        .workers
+        .iter()
+        .map(|worker| worker.id.clone())
         .collect();
     let relay = connected
         .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
@@ -47,7 +55,12 @@ fn fleet(
             })
         })
         .collect();
-    Some((addresses, own, names))
+    Some(Fleet {
+        workers: addresses,
+        relay: own,
+        names,
+        ids,
+    })
 }
 
 /// Set for the coordinator's own plugins.
@@ -84,7 +97,7 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                     let fleet = if own {
                         fleet(connected)
                     } else {
-                        Some((Vec::new(), None, Vec::new()))
+                        Some(Fleet::default())
                     };
                     let mut state = shared.hub.lock();
                     state.quiet = quiet;
@@ -93,10 +106,11 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                     if let Some(status) = status {
                         state.set_worker_id(status.worker_id);
                     }
-                    if let Some((workers, relay, names)) = fleet {
-                        state.workers = workers;
-                        state.worker_names = names;
-                        state.set_own_worker(relay);
+                    if let Some(fleet) = fleet {
+                        state.workers = fleet.workers;
+                        state.worker_names = fleet.names;
+                        state.worker_ids = fleet.ids;
+                        state.set_own_worker(fleet.relay);
                     }
                 }
                 thread::sleep(every);
