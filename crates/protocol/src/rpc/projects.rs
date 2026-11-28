@@ -1,0 +1,190 @@
+//! Projects as records (docs/protocol.md, "Projects"): one repository, its
+//! checkouts on the places this worker can run agents, and the agents in it.
+//! A place is [`HOST`], this worker, or a project machine's name.
+
+use super::request;
+use serde::{Deserialize, Serialize};
+
+/// The place that is this worker itself.
+pub const HOST: &str = "host";
+/// The built-in project's id: every agent whose cwd is in no repository.
+pub const CHATS_ID: &str = "chats";
+
+/// Refusals a launch on a place gives before anything starts.
+pub mod refusals {
+    /// No record has this id.
+    pub const UNKNOWN: &str = "project_unknown";
+    /// The project has no checkout there and cannot be cloned there: it has
+    /// no remote (a `local:` id), or the person's machine gets no git.
+    pub const NO_CHECKOUT: &str = "project_no_checkout";
+    /// Its remote did not answer from there, or no proxy there serves its host.
+    pub const UNREACHABLE: &str = "project_unreachable";
+    /// No place has this name.
+    pub const PLACE_UNKNOWN: &str = "place_unknown";
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckoutState {
+    #[default]
+    Present,
+    /// Its folder is gone; kept a while for the history that points at it.
+    Gone,
+}
+
+/// One checkout or worktree of the project's repository on one place.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkout {
+    pub place: String,
+    /// Its root, as the place sees it.
+    pub path: String,
+    #[serde(default)]
+    pub seen_ms: i64,
+    #[serde(default)]
+    pub state: CheckoutState,
+}
+
+/// Where an agent runs: its place and the checkout its cwd is in, by which
+/// the surfaces group a project's agents.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckoutRef {
+    pub place: String,
+    pub path: String,
+}
+
+/// The project file as last read from the default branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    /// The default branch, read as `origin/BRANCH` (the local branch for a
+    /// `local:` project).
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub commit: String,
+    /// The file's blob id; empty when the branch has none.
+    #[serde(default)]
+    pub blob: String,
+    /// As `project_files` reads it: `untrusted`, `invalid`, `missing`, `trusted`.
+    #[serde(default)]
+    pub state: String,
+}
+
+/// A project's record.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRecord {
+    /// `git:` and its origin's normalized URL, `local:PLACE:DIGEST` for a
+    /// repository with no remote, or [`CHATS_ID`].
+    pub id: String,
+    /// Unique among this worker's projects.
+    pub name: String,
+    /// 0..11, as `project_colors` gave them.
+    #[serde(default)]
+    pub color: u32,
+    /// Where a launch with no place runs: [`HOST`] unless set.
+    #[serde(default = "host")]
+    pub default_place: String,
+    #[serde(default)]
+    pub created_ms: i64,
+    #[serde(default)]
+    pub checkouts: Vec<Checkout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileRef>,
+    /// The built-in Chats project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chats: bool,
+}
+
+fn host() -> String {
+    HOST.into()
+}
+
+/// A place a project's agent could start on, as `list_projects` offers it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceChoice {
+    pub place: String,
+    /// `linux` or `macos`.
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Its checkout there, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
+    /// With no checkout, whether a launch there would clone one.
+    #[serde(default)]
+    pub clonable: bool,
+    /// Why it cannot start there: one of [`refusals`] and its reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One `list_projects` entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedProject {
+    #[serde(flatten)]
+    pub record: ProjectRecord,
+    /// Its live agents.
+    #[serde(default)]
+    pub agents: u32,
+    #[serde(default)]
+    pub places: Vec<PlaceChoice>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Projects {
+    pub projects: Vec<ListedProject>,
+}
+
+/// Every project, the Chats project among them, with where each can start.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListProjects {}
+
+request!(ListProjects = "list_projects" => Projects);
+
+/// Changes a project's record; the owner only. Each field given is set.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectSet {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_place: Option<String>,
+}
+
+request!(ProjectSet = "project_set");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_listed_project_reads_flat_with_its_defaults() {
+        let listed: ListedProject = serde_json::from_value(json!({
+            "id": "git:https://git.example.dev/owner/repo", "name": "repo",
+            "checkouts": [{"place": "host", "path": "/home/u/repo"}],
+            "agents": 2,
+            "places": [{"place": "host", "os": "linux", "checkout": "/home/u/repo"},
+                       {"place": "lab", "os": "linux", "clonable": true}]
+        }))
+        .unwrap();
+        assert_eq!(listed.record.default_place, HOST);
+        assert_eq!(listed.record.checkouts[0].state, CheckoutState::Present);
+        assert!(listed.places[1].clonable && listed.places[1].checkout.is_none());
+        let back = serde_json::to_value(&listed).unwrap();
+        assert_eq!(back["name"], "repo");
+        assert!(back.get("record").is_none() && back.get("chats").is_none());
+    }
+
+    #[test]
+    fn project_set_takes_only_its_fields() {
+        assert!(serde_json::from_value::<ProjectSet>(json!({"id": "chats", "color": 3})).is_ok());
+        assert!(
+            serde_json::from_value::<ProjectSet>(json!({"id": "chats", "folder": "/x"})).is_err()
+        );
+    }
+}

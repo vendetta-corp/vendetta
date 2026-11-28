@@ -86,6 +86,14 @@ pub struct AgentInfo {
     pub process_key: String,
     #[serde(default)]
     pub project: String,
+    /// Its project's record id (`list_projects`); empty from a worker that
+    /// keeps no records.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_id: String,
+    /// The place and checkout its cwd is in, by which surfaces group a
+    /// project's agents; absent in Chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<crate::rpc::projects::CheckoutRef>,
     #[serde(default)]
     pub pane: String,
     #[serde(default)]

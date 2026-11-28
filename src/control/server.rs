@@ -229,6 +229,7 @@ impl Server {
         vendetta_plugins::services::install(server.publisher());
         crate::secrets::worker().install(server.publisher());
         crate::agents::harness_plugins::install(&server.path, server.publisher());
+        crate::projects::registry::install(server.publisher());
         Ok(server)
     }
 

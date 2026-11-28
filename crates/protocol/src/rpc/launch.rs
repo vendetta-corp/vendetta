@@ -49,6 +49,18 @@ pub struct CreateAgent {
     /// git root's, or Chats outside any repository.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project: String,
+    /// The project's record (`list_projects`): with it, `cwd` may be empty,
+    /// and the agent starts in its checkout on `place`, cloned there first
+    /// when it can be.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_id: String,
+    /// Where it runs: `host` or a machine; the project's `default_place`
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// A folder inside the checkout, relative, for a launch by `project_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_profile: Option<Profile>,
     #[serde(default)]

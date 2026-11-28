@@ -658,7 +658,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 97);
+    assert_eq!(seen.len(), 99);
 }
 
 #[test]

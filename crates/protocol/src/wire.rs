@@ -62,6 +62,9 @@ pub enum Event {
     Live,
     /// A project's colour changed.
     Canvas,
+    /// A project's record changed: its name, colour, default place, or
+    /// checkouts; reread `list_projects`.
+    Projects,
     /// A team changed: a manager, or who it manages; reread `teams`.
     Teams,
     /// The actions the worker and plugins offer for keys changed; read them through `actions`.
@@ -150,6 +153,7 @@ impl Event {
             Self::Alerts => Topic::Alerts,
             Self::Live => Topic::Live,
             Self::Canvas => Topic::Canvas,
+            Self::Projects => Topic::Projects,
             Self::Teams => Topic::Teams,
             Self::Actions => Topic::Actions,
             Self::Prompts => Topic::Prompts,
@@ -189,6 +193,7 @@ pub enum Topic {
     Alerts,
     Live,
     Canvas,
+    Projects,
     Teams,
     Actions,
     Prompts,

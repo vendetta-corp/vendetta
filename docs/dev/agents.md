@@ -12,7 +12,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/harness_plugins.rs`: what plugins declare (`set_harness`), checked against every other harness, kept in `$STATE/harnesses/ID.json` for enabled harness plugins, starting or down with the plugin. The worker configures it, never the supervisor, so unit tests keep off real state. Tests: unit; `tests/plugin_supervision.py`.
 - `src/agents/hooks.rs`: status records (`vendetta_harness::status`), each new hook record journaled to history by the worker, an exited agent's last ones by the cwd and terminal variables its hook recorded; `vendetta install ID` runs plugin `harness-ID`'s (`plugins::install_harness`).
 - `src/agents/harness_link.rs`: each harness as the worker calls it, a plugin's over its socket; in tests, the fixtures over loopback sockets of the test process. Scan and notification loops call none; `later`/`within` use the `harness-calls` thread. Launches wait 10 s for a starting plugin (`held`).
-- `src/control/methods.rs` and `src/agents/transcripts.rs`: exact agent control and completed replies, via `harness_link`. Each worker method's handler sits in `src/control/methods/<area>.rs` (agents, conversation, launch, deletions, overview, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
+- `src/control/methods.rs` and `src/agents/transcripts.rs`: exact agent control and completed replies, via `harness_link`. Each worker method's handler sits in `src/control/methods/<area>.rs` (agents, conversation, launch, deletions, overview, projects, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
 - `src/agents/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
 - `src/agents/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
@@ -48,7 +48,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   remain the owner's. Project headers open ordinary project sessions, not agents.
   Confirmed close scopes revalidate every logical member and preserve unrelated
   linked-window memberships and other projects.
-- Chats and the Master: `chats.md`.
+- Chats and the Master: `chats.md`. Projects as records across places: `projects.md`.
 - Launch approvals (owner, 2026-11-18): agents Vendetta starts on the host get no
   permission flags or environment by default (`src/agents/harnesses.rs`), so each
   provider asks as it normally does and Codex keeps its sandbox; YOLO is the owner's

@@ -174,6 +174,8 @@ mod tests {
             pid,
             process_key: String::new(),
             project: "project".into(),
+            project_id: String::new(),
+            checkout: None,
             pane: format!("%{pid}"),
             window: "@1".into(),
             updated_ms: 0,

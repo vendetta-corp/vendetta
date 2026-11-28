@@ -172,6 +172,7 @@ impl Router {
                 | Event::Notifications
                 | Event::Activity { .. }
                 | Event::Canvas
+                | Event::Projects
                 | Event::Teams
                 | Event::Actions
                 | Event::Machines
