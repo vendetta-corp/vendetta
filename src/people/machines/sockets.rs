@@ -203,11 +203,24 @@ struct Accepting {
     up: Arc<dyn Fn(&Up) + Send + Sync>,
 }
 
+/// Connections one served socket takes a second, at most: a client that
+/// reconnects at once whenever the host refuses it waits, never spins the link.
+const ACCEPTS_PER_SECOND: u32 = 256;
+
 impl Accepting {
     fn run(self) {
+        let (mut second, mut taken) = (std::time::Instant::now(), 0);
         for stream in self.listener.incoming() {
             if self.stop.load(Ordering::Acquire) {
                 return;
+            }
+            if second.elapsed() >= std::time::Duration::from_secs(1) {
+                (second, taken) = (std::time::Instant::now(), 0);
+            }
+            taken += 1;
+            if taken > ACCEPTS_PER_SECOND {
+                thread::sleep(std::time::Duration::from_secs(1).saturating_sub(second.elapsed()));
+                (second, taken) = (std::time::Instant::now(), 1);
             }
             let Ok(stream) = stream else {
                 // Out of descriptors, say: tried again shortly, never spun on.

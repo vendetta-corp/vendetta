@@ -73,6 +73,12 @@ within = "tests/rust-tests"
 note = "The link envelope's framing, windows and backpressure, and both ends opening channels and pipes; the machine tests run the link end to end."
 
 [[test]]
+run = "cargo nextest run -p vendetta --bin vendetta machines::link machines::sockets && cargo nextest run -p vendetta-claude-proxy mcp_bridge"
+paths = ["src/people/machines/link.rs", "src/people/machines/report.rs", "src/people/machines/sockets.rs", "crates/link/src/writer.rs", "plugins/claude-proxy/src/mcp_bridge.rs"]
+within = "tests/rust-tests"
+note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's range) against the host: refused at once with protocol mismatch naming machine update-all, its reporter ended, no relink before BACKOFF_MOST; a hello alone never resets the backoff; a bridge whose server ends every connection at once reconnects a handful of times, not thousands."
+
+[[test]]
 run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 

@@ -27,8 +27,9 @@ use std::{
 };
 use vendetta_link::{Channels, Line, Pipes, Side, read_line};
 
-/// The link's own protocol version; the host refuses a reporter that speaks another.
-pub const LINK_PROTOCOL: u32 = 2;
+/// The link's own protocol version; the host refuses a reporter that speaks
+/// another. 3: pipes numbered in each end's own range (`vendetta_link::Side`).
+pub const LINK_PROTOCOL: u32 = 3;
 
 /// A line host to reporter.
 pub type Down = Line<ToMachine>;
@@ -204,7 +205,9 @@ pub fn run() -> Result<()> {
             // The host is gone: end every connection with this process.
             std::process::exit(0);
         };
-        match Down::parse(&line).context("Invalid link line")? {
+        match Down::parse(&line).context(
+            "Invalid link line: the host runs another Vendetta; run vendetta machine update-all there",
+        )? {
             Down::Open { c } => {
                 let mut streams = channels.streams.lock().unwrap();
                 if let Err(error) = channels.numbers.accept(c) {
