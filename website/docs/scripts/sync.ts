@@ -43,6 +43,7 @@ const PAGES: Record<string, string> = {
   "secrets.md": "using/secrets",
   "people.md": "running/people",
   "machines.md": "running/machines",
+  "coordinator.md": "running/coordinator",
   "project-file.md": "running/project-file",
   "configuration.md": "running/configuration",
   "terminals.md": "running/terminals",
