@@ -261,10 +261,12 @@ fn app_chats_name_the_coordinator_worker_their_agent_runs_on() {
     );
     let cursor = hub.lock().seq;
     // A fleet entry names its worker, with that worker's pid and pane.
-    harness.lock().agents[0]["worker"] =
-        json!({"id": "8899aabbccddeeff", "name": "vm", "pid": 41, "pane": "%0", "window": "@1", "session": "$0"});
+    harness.lock().agents[0]["worker"] = json!({"id": "8899aabbccddeeff", "name": "vm", "pid": 41, "pane": "%0", "window": "@1", "session": "$0"});
     router.tick().unwrap();
-    assert_eq!(app_topic(&hub)["worker"], json!({"id": "8899aabbccddeeff", "name": "vm"}));
+    assert_eq!(
+        app_topic(&hub)["worker"],
+        json!({"id": "8899aabbccddeeff", "name": "vm"})
+    );
     assert!(
         hub.lock().recorded().iter().any(|(seq, event)| {
             let event: Value = serde_json::from_str(event).unwrap();
