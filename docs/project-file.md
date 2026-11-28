@@ -1,8 +1,8 @@
 # Project file
 
 A `vendetta.toml` at a project's root declares agents that always run, or run
-on demand, and schedules for that project. Nothing in it runs until you trust
-the folder.
+on demand, and schedules for that project. Vendetta reads it from the repository's
+default branch, and nothing in it runs until you trust the project.
 
 ```toml
 # vendetta.toml
@@ -168,15 +168,15 @@ again.
 An agent runs on one place its project has a checkout on: this computer, or a project
 [machine](machines.md) whose clone is of the same repository. With no `on`, that is the
 project's default place (its machine for a container project, else this computer). `on`
-picks a place by `os` (`linux` or `macos`), `tag` (an owner tag in the machine's
-settings), or `machine` (a name, `host` for this computer); every key given must match,
-and one of the matching places is picked at random.
+picks a place by `os` (`linux` or `macos`), `tag` (one of the place's
+[tags](projects.md#places)), or `machine` (a name, `host` for this computer); every key
+given must match, and one of the matching places is picked at random.
 
 The pick sticks: the agent keeps its place, conversation, and checkout across restarts
 until that place is gone or a changed `on` no longer matches it. Then it is placed again
 and starts a fresh conversation there; the old one runs on unmanaged. While no place
-matches, it shows as waiting for a machine and you are told once; it starts once one
-matches. `project_files` and `status` show where each agent runs.
+matches, it waits for a machine (`waiting_machine` in `vendetta project status`, with what
+it asks), you are told once, and it starts once one matches.
 
 ## Container projects
 

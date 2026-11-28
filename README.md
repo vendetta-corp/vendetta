@@ -148,13 +148,15 @@ The Master is an agent you trust to list the others, read their replies, give th
 and answer their questions, through `vendetta agent`. It has no shell and never answers
 an approval. It lives in Chats, the project Vendetta keeps for itself, where every agent
 you start without a project goes too, each in a folder of its own. A manager does the
-same for one project, with its team beneath it. A
-`vendetta.toml` in a project declares always-running agents, teams, and schedules, and
-nothing in it runs until you trust it.
+same for one project, with its team beneath it. A project is a repository, with its
+checkouts on this computer and your machines in one list; a new agent starts on the place
+you pick. A `vendetta.toml` on its default branch declares always-running agents, teams,
+and schedules, each on the place its `on` asks for, and nothing in it runs until you trust
+it.
 
 ![The overview of a company project: a chief of staff, three leads, and their agents](docs/images/readme/teams.png)
 
-[Master and agent control](https://docs.vendetta.sh/using/master/) · [Project file](https://docs.vendetta.sh/running/project-file/)
+[Master and agent control](https://docs.vendetta.sh/using/master/) · [Projects and places](https://docs.vendetta.sh/using/projects/) · [Project file](https://docs.vendetta.sh/running/project-file/)
 
 ### People and shared projects
 
