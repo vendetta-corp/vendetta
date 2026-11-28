@@ -11,8 +11,9 @@
 //! it), and on that worker the place is its own again (`Target::place`); a
 //! plugin's schedule, its plugin's lease holder, else the worker whose
 //! plugin last kept it; a project file's, the worker that has the file; one
-//! for an exact conversation, made with no place, the worker that made it;
-//! any other, the Master's worker.
+//! by folder (`cwd`, a folder on one computer), the worker that made it; a
+//! project schedule with no place, the Master's worker, on the project's
+//! default place there.
 
 use super::write_private;
 use anyhow::{Context, Result, bail, ensure};
@@ -39,7 +40,7 @@ struct Entry {
     /// A plugin's schedule: its plugin's lease job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     job: Option<String>,
-    /// It runs where it was made: one exact conversation's, made with no place.
+    /// It runs where it was made: a schedule by folder.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     here: bool,
 }
@@ -190,8 +191,8 @@ impl Schedules {
                 None => {
                     ensure!(entries.len() < MAX_ENTRIES, "Schedule limit reached");
                     entries.push(Entry {
-                        // One exact conversation lives on the worker it was made on.
-                        here: exact(&after),
+                        // A folder is on the computer it was made on.
+                        here: by_folder(&after),
                         record: Record {
                             target: None,
                             ..after
@@ -270,14 +271,11 @@ impl Schedules {
     }
 }
 
-/// A schedule of the owner's for one exact conversation, made with no
-/// place: it runs where that conversation is.
-fn exact(record: &Record) -> bool {
+/// A schedule of the owner's by folder, not by project: its `cwd` (and an
+/// exact conversation it names) is on the worker that made it.
+fn by_folder(record: &Record) -> bool {
     let schedule = &record.schedule;
-    schedule.placement.is_none()
-        && schedule.plugin.is_none()
-        && schedule.source.is_none()
-        && (schedule.session_id.is_some() || record.conversation.is_some())
+    schedule.placement.is_none() && schedule.plugin.is_none() && schedule.source.is_none()
 }
 
 /// `place` as the fleet names it: the worker it is on, if `WORKER` or
@@ -434,9 +432,14 @@ mod tests {
         assert_eq!(b_host.target, on(B, 1, Some("host")));
         let a_lab = put(&schedules, A, record("a-lab", Some("lab"), None), &both).unwrap();
         assert_eq!(a_lab.target, on(A, 1, Some("lab")));
-        // A folder's, with no place: the Master's worker.
-        let master = put(&schedules, B, record("master", None, None), &both).unwrap();
+        // A project's with no place: the Master's worker, on its default place.
+        let mut master = record("master", Some("x"), None);
+        master.schedule.placement.as_mut().unwrap().place = None;
+        let master = put(&schedules, B, master, &both).unwrap();
         assert_eq!(master.target, on(A, 1, None));
+        // One by folder: the worker that made it, the Master moving or not.
+        let folder = put(&schedules, B, record("folder", None, None), &both).unwrap();
+        assert_eq!(folder.target, on(B, 1, None));
         // A plugin's runs where its lease is held, else where it was kept.
         let hub = put(&schedules, B, record("hub-x", None, Some("hub")), &both).unwrap();
         assert_eq!(hub.target, on(B, 1, None));
@@ -454,21 +457,20 @@ mod tests {
                 .target
         };
         assert_eq!(target("hub-x"), on(A, 2, None));
-        // The Master moves: so does the folder's schedule, and only it.
+        // The Master moves: so does the project's with no place, and only it.
         let moved = fleet(Some(B), &[("personal-hub", A)]);
         assert!(schedules.retarget(&moved).unwrap());
         assert!(!schedules.retarget(&moved).unwrap());
         assert_eq!(target("master"), on(B, 2, None));
         assert_eq!(target("on-b"), on(B, 1, Some("lab")));
-        // One exact conversation runs where it was made, the Master moving or not.
+        assert_eq!(target("folder"), on(B, 1, None));
+        // An exact conversation's is by folder too.
         let mut exact = record("exact", None, None);
         exact.schedule.session_id = Some("s".into());
         assert_eq!(
             put(&schedules, A, exact, &moved).unwrap().target,
             on(A, 1, None)
         );
-        assert!(!schedules.retarget(&both).unwrap() || target("exact") == on(A, 1, None));
-        assert_eq!(target("exact"), on(A, 1, None));
         // A worker's place no worker has is refused.
         let refused = put(&schedules, A, record("x", Some("c/lab"), None), &moved).unwrap_err();
         assert!(
@@ -477,7 +479,7 @@ mod tests {
         );
         // The epochs survive a restart.
         let again = Schedules::open(dir.path().join("schedules.json")).unwrap();
-        assert_eq!(again.records().1.len(), 6);
+        assert_eq!(again.records().1.len(), 7);
         assert_eq!(again.version(), schedules.version());
     }
 
