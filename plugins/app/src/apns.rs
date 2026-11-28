@@ -109,6 +109,9 @@ pub(crate) struct Notice {
     /// Not an announcement but a clear: the delivered notices to remove, and
     /// `badge`, the unread count now. Nothing shows and nothing sounds.
     pub clear: Vec<Cleared>,
+    /// Sent while this worker is linked to a coordinator, whose app pushes:
+    /// only browser subscriptions the coordinator can't sign for get it.
+    pub quiet: bool,
 }
 
 /// Delivered notices a clear removes: a chat's up to a message, as a read
@@ -137,6 +140,7 @@ impl Notice {
             subtitle: None,
             message: None,
             clear,
+            quiet: false,
         }
     }
 
@@ -190,6 +194,10 @@ fn worker(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        // Linked: the coordinator's app pushes to every iPhone.
+        if notice.quiet {
+            continue;
+        }
         let Ok(devices) = store.read() else {
             continue;
         };
@@ -586,6 +594,7 @@ mod tests {
             subtitle: None,
             message: None,
             clear: Vec::new(),
+            quiet: false,
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["category"], "QUESTION");
@@ -634,6 +643,7 @@ mod tests {
                 subtitle: None,
                 message: None,
                 clear: Vec::new(),
+                quiet: false,
             };
             let value: serde_json::Value =
                 serde_json::from_str(&payload(&settings, &notice)).unwrap();
@@ -655,6 +665,7 @@ mod tests {
             subtitle: None,
             message: None,
             clear: Vec::new(),
+            quiet: false,
         };
         let value: serde_json::Value = serde_json::from_str(&payload(&settings, &notice)).unwrap();
         assert_eq!(value["aps"]["alert"]["body"], "Alert");

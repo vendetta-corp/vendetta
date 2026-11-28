@@ -1,8 +1,8 @@
 //! Paired app devices across the fleet (docs/dev/coordinator-apps.md,
 //! "Devices"). A linked worker tells the coordinator its own devices
-//! ([`own`]); the coordinator adopts the Master's worker's into its app, and
-//! sends every worker its list and the devices revoked through it, which a
-//! worker merges into its own ([`take`]). A merge never drops a device the
+//! ([`own`]); the coordinator adopts them into its app, and sends every
+//! worker its list, the devices revoked through it, and its web push key,
+//! which a worker merges into its own ([`take`]). A merge never drops a device the
 //! other side never saw: only a revoked one goes. Of one device both sides
 //! hold, the one seen later wins. The app plugin's lock is taken for every
 //! change, and a pairing pending here is kept.
@@ -78,11 +78,13 @@ pub(crate) fn merged(
 
 /// Merges `given` into the app's devices in `directory`, under its lock.
 /// Says whether they changed.
+/// With `coordinator` given, the coordinator's web push key is set too.
 pub(crate) fn merge_into(
     directory: &Path,
     given: &[Value],
     revoked: &[String],
     merge: Merge,
+    coordinator: Option<Option<&str>>,
 ) -> Result<bool> {
     ensure!(
         given.len() <= MAX_DEVICES && given.iter().all(|device| digest(device).is_some()),
@@ -100,7 +102,20 @@ pub(crate) fn merge_into(
     let mut file = read(directory);
     let mut devices = file["devices"].as_array().cloned().unwrap_or_default();
     let revoked: HashSet<&str> = revoked.iter().map(String::as_str).collect();
-    if !merged(&mut devices, given, &revoked, merge) {
+    let mut changed = merged(&mut devices, given, &revoked, merge);
+    if let Some(key) = coordinator
+        && file["web_push_coordinator"].as_str() != key
+    {
+        match key {
+            Some(key) => file["web_push_coordinator"] = json!(key),
+            None => {
+                file.as_object_mut()
+                    .map(|file| file.remove("web_push_coordinator"));
+            }
+        }
+        changed = true;
+    }
+    if !changed {
         return Ok(false);
     }
     file["devices"] = Value::Array(devices);
@@ -137,8 +152,9 @@ pub(crate) fn stamp(directory: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Takes the coordinator's devices and the ones revoked through it.
-pub(crate) fn take(devices: &Value, revoked: &[String]) -> Result<()> {
+/// Takes the coordinator's devices, the ones revoked through it, and the
+/// web push key its app pushes with.
+pub(crate) fn take(devices: &Value, revoked: &[String], key: Option<String>) -> Result<()> {
     let given = devices.as_array().map(Vec::as_slice).unwrap_or_default();
     merge_into(
         &vendetta_protocol::notifications_directory(),
@@ -148,8 +164,40 @@ pub(crate) fn take(devices: &Value, revoked: &[String]) -> Result<()> {
             add: true,
             ties: false,
         },
+        Some(key.as_deref()),
     )?;
     Ok(())
+}
+
+/// The public key of an app's web push key file (`{"vapid_pkcs8": …}`),
+/// as browsers subscribe with it.
+pub(crate) fn public_key(file: &Value) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+    let pkcs8 = URL_SAFE_NO_PAD.decode(file["vapid_pkcs8"].as_str()?).ok()?;
+    let key = EcdsaKeyPair::from_pkcs8(
+        &ECDSA_P256_SHA256_FIXED_SIGNING,
+        &pkcs8,
+        &ring::rand::SystemRandom::new(),
+    )
+    .ok()?;
+    Some(URL_SAFE_NO_PAD.encode(key.public_key().as_ref()))
+}
+
+/// `devices` as told by a worker whose app's web push key is `key`: a
+/// subscription that names no key was made with that one.
+pub(crate) fn keyed(devices: &[Value], key: Option<&str>) -> Vec<Value> {
+    let mut devices = devices.to_vec();
+    if let Some(key) = key {
+        for device in &mut devices {
+            if let Some(subscription) = device["web_push"].as_object_mut()
+                && !subscription.contains_key("key")
+            {
+                subscription.insert("key".into(), json!(key));
+            }
+        }
+    }
+    devices
 }
 
 /// This worker's own paired devices, and its app's web push key, to tell

@@ -282,9 +282,12 @@ pub enum Own {
         devices: serde_json::Value,
         #[serde(default)]
         revoked: Vec<String>,
+        /// The public web push key the coordinator's app pushes with.
+        #[serde(default)]
+        web_push_key: Option<String>,
     },
     /// A worker's own paired devices and its app's web push key, at link and
-    /// whenever they change: the coordinator adopts the Master's worker's.
+    /// whenever they change: the coordinator adopts them.
     Paired {
         devices: Vec<serde_json::Value>,
         #[serde(default)]

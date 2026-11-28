@@ -21,6 +21,7 @@ fn browser(endpoint: &str) -> Browser {
             endpoint: endpoint.into(),
             p256dh: URL_SAFE_NO_PAD.encode(public.as_ref()),
             auth: URL_SAFE_NO_PAD.encode(auth),
+            key: None,
         },
         private,
     }
@@ -68,6 +69,7 @@ fn notice(body: &str) -> Notice {
         subtitle: None,
         message: None,
         clear: Vec::new(),
+        quiet: false,
     }
 }
 
@@ -326,4 +328,19 @@ fn delivers_signed_encrypted_notices_and_forgets_gone_browsers() {
         thread::sleep(Duration::from_millis(20));
     }
     stop.store(true, Ordering::Release);
+}
+
+#[test]
+fn pushes_only_with_the_key_a_subscription_was_made_with_and_quiet_only_where_the_coordinator_cannot()
+ {
+    let mut subscription = browser("https://push.example/1").subscription;
+    // No key named: made with this app's.
+    assert!(signs("mine", &subscription, false, None));
+    subscription.key = Some("theirs".into());
+    assert!(!signs("mine", &subscription, false, None));
+    subscription.key = Some("mine".into());
+    // Linked: the coordinator's app pushes, unless it holds another key.
+    assert!(!signs("mine", &subscription, true, None));
+    assert!(!signs("mine", &subscription, true, Some("mine")));
+    assert!(signs("mine", &subscription, true, Some("coordinator")));
 }
