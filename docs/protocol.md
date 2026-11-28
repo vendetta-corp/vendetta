@@ -1768,24 +1768,38 @@ Any of them may be answered `{"refused": {error}}` instead, and the connection c
 an unknown or revoked token, another protocol, or a bad code. A linked worker and the
 coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 s ends,
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
-`refused`. Channels (`open`) are answered `closed` until routing serves them.
+`refused`. A worker opens channels for its calls ([leases](#leases)); a channel the
+coordinator does not serve is answered `closed`.
 
 ### Leases
 
 A job that must run once for all the workers runs on the one holding its lease:
-`chat:PLATFORM:ACCOUNT` (Telegram and Discord polling), `forges`, `personal-hub`, and
-`refresh:CREDENTIAL` (a synced credential's refresh). A grant is `{job, holder, epoch,
-expires_ms}`; `epoch` rises with each grant of a job, and every write the lease guards
-carries it: a stale one is refused `lease_stale`. On the link only, worker to coordinator:
+`chat:PLATFORM:ACCOUNT` (Telegram and Discord polling; `ACCOUNT` is the plugin's
+`owner_id`, never its token), `forges`, `personal-hub`, and `refresh:CREDENTIAL` (a
+synced credential's refresh). A grant is `{job, holder, epoch, expires_ms}`, for 60 s
+unless renewed; `holder` is a worker id, empty while none holds it. `epoch` rises with
+each grant of a job, restarts included. On the link only, worker to coordinator, as
+control frames on a channel the worker opens (`{"open":{"c":1}}`):
 
 | Method | Result |
 |---|---|
 | `lease_acquire {job}` | The grant: this worker's, or the current holder's. |
-| `lease_renew {job, epoch}` | The renewed grant. |
-| `lease_release {job, epoch}` | `{}`. |
+| `lease_renew {job, epoch}` | The renewed grant; `lease_stale` unless this worker holds `job` at `epoch`. |
+| `lease_release {job, epoch}` | `{}`; `lease_stale` as for a renewal. |
 
-While the coordinator cannot be reached, `chat:*` and `forges` run on with their holder;
-`personal-hub` and `refresh:*` stop when their grant expires.
+Every write a lease guards carries `lease: {job, epoch}` among its params, and the
+coordinator refuses it `lease_stale`, changing nothing, unless the caller holds that job
+at that epoch. The coordinator sends each linked worker `{"leases": {"grants": [...]}}`
+at welcome and whenever a grant is made or given up.
+
+A holder renews every 20 s. The coordinator grants a job to another worker only once its
+grant expired and its holder's link has been gone 60 s, and after it restarts it grants
+nothing new for 60 s, so holders renew first. It grants to the Master's worker
+(`[coordinator] master_worker`, else the first enrolled) while that worker is linked
+and asks for the job; otherwise to the first linked worker that asks. While the
+coordinator cannot be reached, `chat:*` and `forges` run on with their holder;
+`personal-hub` and `refresh:*` stop when their grant expires. Removing or leaving a
+worker drops its grants.
 
 ### Rollouts
 
