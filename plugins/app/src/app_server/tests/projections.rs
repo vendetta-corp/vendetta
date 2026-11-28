@@ -340,3 +340,32 @@ fn a_send_in_command_mode_takes_the_marker_only_to_the_master() {
     );
     assert_eq!(state.command_devices().len(), 1);
 }
+
+#[test]
+fn the_coordinators_app_names_every_place_by_its_worker() {
+    let mut projects = super::projections::projects(&json!({"projects": [
+        {"id": "chats", "name": "Chats", "color": 0, "default_place": "host", "chats": true,
+         "agents": 0, "checkouts": [], "places": [
+            {"place": "host", "os": "linux", "tags": [], "clonable": false},
+            {"place": "vm", "os": "linux", "tags": [], "clonable": false}]},
+        {"id": "git:x", "name": "proj", "color": 1, "default_place": "box", "chats": false,
+         "agents": 0, "checkouts": [], "places": [
+            {"place": "box", "os": "linux", "tags": [], "clonable": true},
+            {"place": "host", "os": "linux", "tags": [], "checkout": "/p", "clonable": false},
+            {"place": "vm", "os": "linux", "tags": [], "clonable": true},
+            {"place": "vm/gpu", "os": "linux", "tags": [], "clonable": true}]},
+    ]}));
+    assert_eq!(projects.projects.len(), 2, "{projects:?}");
+    super::projections::name_places(&mut projects, "desk", &["desk".into(), "vm".into()]);
+    let named = |at: usize| -> Vec<String> {
+        projects.projects[at]
+            .places
+            .iter()
+            .map(|p| p.place.clone())
+            .collect()
+    };
+    assert_eq!(projects.projects[0].default_place, "desk");
+    assert_eq!(named(0), ["desk", "vm"]);
+    assert_eq!(projects.projects[1].default_place, "desk/box");
+    assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu"]);
+}
