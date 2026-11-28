@@ -1071,6 +1071,14 @@ export interface ContainerProject {
 	unfetched?: string[];
 	shares?: ShareTo[];
 	error?: string;
+	/** The box it runs on (`[machines.boxes]`); none for this computer. */
+	box?: string;
+}
+
+/** A box a new container project can run on (`projects` `list`'s `boxes`). */
+export interface ContainerBox {
+	name: string;
+	tags?: string[];
 }
 
 /**

@@ -141,7 +141,7 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 "list" => Ok(("container_projects", picked(&["person"]))),
                 "create" => Ok((
                     "container_project_create",
-                    picked(&["person", "from", "make_git"]),
+                    picked(&["person", "from", "make_git", "box"]),
                 )),
                 "start" => machine("machine_start"),
                 "stop" => machine("machine_stop"),

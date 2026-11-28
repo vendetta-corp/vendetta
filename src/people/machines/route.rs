@@ -586,6 +586,7 @@ fn list_machines(links: &Links) -> Result<Value> {
                     None => built.id == known.image,
                 }),
                 "memory": link.machine.memory, "agents": agents, "error": known.error,
+                "box": link.machine.on_box.as_ref().map(|(on, _)| on),
                 // Every machine image is Linux; its runtime says, once asked.
                 "os": link.platform().map_or_else(|| "linux".to_owned(), |platform| platform.os),
                 "tags": machine_tags(&context.settings, &link.machine),

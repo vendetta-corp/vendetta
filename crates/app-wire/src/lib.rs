@@ -1701,6 +1701,18 @@ pub struct ContainerProject {
     pub shares: Vec<ShareTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The box it runs on (`[machines.boxes]`); none for this computer.
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub on_box: Option<String>,
+}
+
+/// A box a new container project can run on (`projects` `list`'s `boxes`).
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerBox {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[typeshare]
@@ -3190,7 +3202,7 @@ mod tests {
             ContainerOrigin::Clone,
             JobKind::PeopleAdd,
         );
-        let _: Option<(Connect, ContainerProject)> = None;
+        let _: Option<(Connect, ContainerProject, ContainerBox)> = None;
     }
 
     #[test]

@@ -177,8 +177,9 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         "container_project_create" => project_create(args),
         "container_project_finish" => {
             let name = machine_name(args)?;
-            let (source, memory) = crate::people::machines::container::recorded_source(name)?;
-            create_job(source, false, false, memory)
+            let (source, memory, on_box) =
+                crate::people::machines::container::recorded_source(name)?;
+            create_job(source, false, false, memory, on_box)
         }
         "container_project_remove_plan" => {
             require_owner(control, name)?;
@@ -430,7 +431,8 @@ fn project_create(args: &Value) -> Result<Value> {
     let make_git = args["make_git"].as_bool().unwrap_or(false);
     let remote = args["remote"].as_bool().unwrap_or(false);
     let memory = args["memory"].as_str().map(str::to_owned);
-    create_job(source, make_git, remote, memory)
+    let on_box = args["box"].as_str().map(str::to_owned);
+    create_job(source, make_git, remote, memory, on_box)
 }
 
 /// A recorded project whose machine was never made: its machine actions
@@ -456,7 +458,7 @@ fn resume_cut_off() {
             continue;
         }
         let resumed = crate::people::machines::container::recorded_source(&name)
-            .and_then(|(source, memory)| create_job(source, false, false, memory));
+            .and_then(|(source, memory, on_box)| create_job(source, false, false, memory, on_box));
         if let Err(error) = resumed {
             eprintln!("Could not finish creating {name}: {error:#}");
         }
@@ -502,8 +504,9 @@ fn create_job(
     make_git: bool,
     remote: bool,
     memory: Option<String>,
+    on_box: Option<String>,
 ) -> Result<Value> {
-    create_job_for(source, make_git, remote, memory, None, SLOW)
+    create_job_for(source, make_git, remote, memory, on_box, SLOW)
 }
 
 fn create_job_for(
@@ -514,7 +517,7 @@ fn create_job_for(
     on_box: Option<String>,
     limit: Duration,
 ) -> Result<Value> {
-    // Checked now, so the app hears `not_git` before any job.
+    // Checked now, so the app hears `not_git` or an unknown box before any job.
     let plan = crate::people::machines::container::resolve(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
         source.clone(),

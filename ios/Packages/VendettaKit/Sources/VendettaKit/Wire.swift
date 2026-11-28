@@ -1807,8 +1807,10 @@ public struct WireContainerProject: Codable, Equatable, Sendable {
 	public let unfetched: [String]?
 	public let shares: [WireShareTo]?
 	public let error: String?
+	/// The box it runs on (`[machines.boxes]`); none for this computer.
+	public let box: String?
 
-	public init(name: String, state: WireContainerState, repo: String, origin: WireContainerOrigin, image_current: Bool, memory: String, agents: UInt32, unfetched: [String]?, shares: [WireShareTo]?, error: String?) {
+	public init(name: String, state: WireContainerState, repo: String, origin: WireContainerOrigin, image_current: Bool, memory: String, agents: UInt32, unfetched: [String]?, shares: [WireShareTo]?, error: String?, box: String?) {
 		self.name = name
 		self.state = state
 		self.repo = repo
@@ -1819,6 +1821,18 @@ public struct WireContainerProject: Codable, Equatable, Sendable {
 		self.unfetched = unfetched
 		self.shares = shares
 		self.error = error
+		self.box = box
+	}
+}
+
+/// A box a new container project can run on (`projects` `list`'s `boxes`).
+public struct WireContainerBox: Codable, Equatable, Sendable {
+	public let name: String
+	public let tags: [String]?
+
+	public init(name: String, tags: [String]?) {
+		self.name = name
+		self.tags = tags
 	}
 }
 
