@@ -2,7 +2,8 @@ import VendettaKit
 import SwiftUI
 
 /// A new chat: mostly one big composer, its project and whether it is
-/// ephemeral at the top, the agent's choices as chips on a row of their own. Send
+/// ephemeral at the top, the agent's choices as chips on a row of their own,
+/// where a project's place leads: its default, or any other it lists. Send
 /// starts an agent there with the text as its first message; To Master sends
 /// the text to the Master's chat instead and opens it.
 struct NewChatScreen: View {
@@ -19,6 +20,8 @@ struct NewChatScreen: View {
     @State private var text = ""
     @State private var attachments: [OutgoingAttachment] = []
     @State private var chosen: String?
+    /// The place picked for the project; nil is its default.
+    @State private var chosenPlace: String?
     @State private var ephemeral = false
     @State private var kind: NewAgentSheet.Kind = .agent
     @State private var provider = ""
@@ -56,6 +59,16 @@ struct NewChatScreen: View {
         return projects.first(where: \.isChats) ?? projects.first
     }
 
+    /// Where the agent starts: the project's place picked, else its default;
+    /// nil for Chats and a project that lists no places.
+    private var place: WireProjectPlace? {
+        guard let session, !session.isChats else { return nil }
+        return session.place(chosenPlace)
+    }
+
+    /// Whether the place refuses the start, which then waits for another.
+    private var placeRefuses: Bool { place.map { !ProjectPlace.starts($0) } ?? false }
+
     /// The Master the chat list heads with: the most recently active, as an
     /// earlier, exited Master's chat may still be listed.
     private var master: Topic? { model.listing.tree(exited: true, starting: model.resumingTopics).master }
@@ -83,6 +96,7 @@ struct NewChatScreen: View {
             beside: { canSend in AnyView(toMasterButton(canSend)) }
         ) {
             topBar
+            placeNote
             if ephemeral {
                 Text("Deletes after \(model.ephemeralAfter) idle")
                     .font(.footnote)
@@ -126,7 +140,7 @@ struct NewChatScreen: View {
         } actions: { canSend in
             HStack(spacing: 6) {
                 SendArrow(
-                    enabled: canSend && session != nil, busy: starting,
+                    enabled: canSend && session != nil && !placeRefuses, busy: starting,
                     label: session.map { "Start \(managing ? "a manager" : "an agent") in \($0.name)" } ?? "Start",
                     id: managing ? "start-manager" : "start-agent"
                 ) { start(with: []) }
@@ -137,6 +151,9 @@ struct NewChatScreen: View {
         .background(Quiet.paper)
         .animation(.quietMotion, value: ephemeral)
         .animation(.quietMotion, value: failure)
+        .animation(.quietMotion, value: place?.place)
+        // Another project starts on its own default.
+        .onChange(of: session?.id) { chosenPlace = nil }
         .animation(.quietMotion, value: uploading == nil)
         .onChange(of: provider) { old, new in
             let options = model.launchOptions
@@ -273,6 +290,59 @@ struct NewChatScreen: View {
         .accessibilityIdentifier("new-chat-project")
     }
 
+    /// What starting on the place does when it is more than starting: a
+    /// clone first, or why it cannot start there.
+    @ViewBuilder
+    private var placeNote: some View {
+        if let place, let session, placeRefuses || place.checkout == nil {
+            let refused = placeRefuses
+            Label {
+                Text(refused
+                    ? "Can't start on \(ProjectPlace.title(place.place)): \(ProjectPlace.status(place))"
+                    : "Clones \(session.name) on \(ProjectPlace.title(place.place)) first")
+            } icon: {
+                Image(systemName: refused ? "exclamationmark.triangle" : "arrow.down.circle")
+            }
+            .font(.footnote)
+            .foregroundStyle(refused ? Quiet.alarm : Quiet.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("new-chat-place-note")
+            .transition(.opacity)
+        }
+    }
+
+    /// The project's places, its default first: each with its system, tags,
+    /// and checkout or clone; one that refuses says why and cannot be picked.
+    @ViewBuilder
+    private var placeChip: some View {
+        if let session, let place, session.places.count > 0 {
+            ChoiceChip(value: ProjectPlace.title(place.place), prefix: "On", id: "new-chat-place") {
+                ForEach(session.places, id: \.place) { option in
+                    let picked = option.place == place.place
+                    let detail = [
+                        option.place == session.defaultPlace ? "Default" : nil,
+                        ProjectPlace.detail(option), ProjectPlace.status(option),
+                    ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    Button {
+                        Haptics.select()
+                        chosenPlace = option.place == session.defaultPlace ? nil : option.place
+                    } label: {
+                        if picked {
+                            Label(ProjectPlace.title(option.place), systemImage: "checkmark")
+                        } else {
+                            Text(ProjectPlace.title(option.place))
+                        }
+                        Text(detail)
+                    }
+                    .disabled(!ProjectPlace.starts(option) && !picked)
+                }
+            }
+        }
+    }
+
     // MARK: Choices
 
     /// Provider · model · effort, and Agent or Manager, as chips: each opens its picker.
@@ -282,6 +352,7 @@ struct NewChatScreen: View {
         let current = options?.choices(for: machine ? effectiveProvider : provider)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                placeChip
                 ChoiceChip(value: kind.rawValue, id: "new-chat-kind") {
                     Picker("Type", selection: $kind) {
                         ForEach(NewAgentSheet.Kind.allCases) { Text($0.rawValue).tag($0) }
@@ -370,7 +441,7 @@ struct NewChatScreen: View {
             }
             // Vendetta answers at once with the new chat, which opens and shows the start.
             let ok = await model.startAgent(
-                in: session, provider: provider(for: session), pick: pick, manager: manager,
+                in: session, place: chosenPlace, provider: provider(for: session), pick: pick, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
                 attachments: manager ? notes : sent)
             starting = false

@@ -951,11 +951,38 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 agentChoice(frame)
                 return
             case "projects":
-                // As the worker ranks them: most recently used first. A fresh Vendetta with
-                // nothing in tmux (`-UITestNoProjects` or MUX_NO_PROJECTS) lists none.
+                // Every record, most recently used first. A fresh Vendetta with no
+                // project yet (`-UITestNoProjects` or MUX_NO_PROJECTS) lists only Chats.
                 let fresh = ProcessInfo.processInfo.arguments.contains("-UITestNoProjects")
                     || ProcessInfo.processInfo.environment["MUX_NO_PROJECTS"] != nil
-                value = ["sessions": .array(fresh ? [] : Self.sessions.map { ["name": .string($0.name), "cwd": .string($0.cwd)] })]
+                let all = Self.projectChoices["projects"].array ?? []
+                value = ["projects": .array(fresh ? Array(all.prefix(1)) : all)]
+            case "project_set":
+                let set = projectSet(frame["args"])
+                guard set.ok else {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": .string(set.message ?? "Refused")])
+                    return
+                }
+                if let renamed = set.renamed {
+                    Self.projectColors[renamed.to] = Self.projectColors[renamed.from]
+                    if let group = (snapshot()["groups"].array ?? []).first(where: { $0["name"].string == renamed.from }),
+                        let id = group["id"].string
+                    {
+                        Self.groupNames[id] = renamed.to
+                    }
+                }
+                if let color = frame["args"]["color"].int,
+                    let name = Self.records.first(where: { $0.id == frame["args"]["id"].string })?.name
+                {
+                    Self.projectColors[name] = UInt32(color)
+                }
+                push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true, "value": [:]])
+                event(["type": "projects"])
+                for group in snapshot()["groups"].array ?? [] where set.renamed.map({ group["name"].string == $0.to }) == true {
+                    event(["type": "group", "group": group])
+                }
+                return
             case "options":
                 value = Self.launchOptions
             case "info":
@@ -1419,8 +1446,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if members.contains("t-master") { return refuse("The Master never joins a team") }
         switch action {
         case "create":
-            // No project is a chat in Chats, as the worker starts it.
-            let project = args["project"].string ?? Kit.constants.chats
+            // No project is a chat in Chats, as the worker starts it; a record by its id, on a place.
+            let record = args["project_id"].string.flatMap { id in Self.records.first { $0.id == id } }
+            if args["project_id"].string != nil && record == nil { return refuse("project_unknown: no project has that id") }
+            if let record {
+                let named = args["place"].string ?? record.defaultPlace
+                guard let place = record.places.first(where: { $0.place == named }) else {
+                    return refuse("place_unknown: no place is named \(named)")
+                }
+                if place.refused != nil { return refuse(place.reason ?? "\(place.refused ?? "") on \(named)") }
+            }
+            let project = record?.name ?? args["project"].string ?? Kit.constants.chats
             let groups = ["vendetta": "g-mux", "shop": "g-shop", Kit.constants.chats: "g-master", "peak-coach": "g-coach"]
             let manager = args["manager"] == true
             Self.lastCreate = args

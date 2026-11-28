@@ -221,6 +221,7 @@ extension ChatState {
         case "people": return [.people(People(json: frame))]
         case "people_overview": return [.peopleOverview(frame["value"])]
         case "machines": return [.machinesChanged]
+        case "projects": return [.projectsChanged]
         case "push_registered": return [.pushRegistered]
         default: return []
         }

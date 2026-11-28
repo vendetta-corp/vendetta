@@ -219,6 +219,55 @@ extension AppModel {
         await options
     }
 
+    /// The record a project's screen shows: by its group's record, else by name.
+    func record(_ project: String) -> ProjectSession? {
+        let id = listing.groups.values.first { $0.name == project && $0.sharedBy == nil }?.projectId
+        return projects.first { $0.record != nil && ($0.record == id || $0.name == project) }
+    }
+
+    /// Sets a project record's name, colour, and default place, each given
+    /// one that differs (`project_set`), then reads the projects and colours
+    /// again; a refusal or an unknown outcome says so in a toast.
+    @discardableResult
+    func setProject(_ project: ProjectSession, name: String? = nil, color: UInt32? = nil, defaultPlace: String? = nil) async -> Bool {
+        guard let id = project.record else { return false }
+        var args: [String: JSON] = ["id": .string(id)]
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty, name != project.name {
+            args["name"] = .string(name)
+        }
+        if let color, color != project.color { args["color"] = .number(Double(color)) }
+        if let defaultPlace, defaultPlace != project.defaultPlace { args["default_place"] = .string(defaultPlace) }
+        guard args.count > 1 else { return true }
+        let outcome = await request("agents", "project_set", .object(args), timeout: 20)
+        switch outcome {
+        case .done:
+            Haptics.success()
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have changed.", isError: true)
+        }
+        async let colors: Void = refreshColors()
+        await refreshProjects()
+        await colors
+        if case .done = outcome { return true }
+        return false
+    }
+
+    /// The project's screen follows its new name.
+    func renamedProject(from old: String, to new: String) {
+        if pins.pinned(project: old) {
+            updatePins { $0.projects = $0.projects.map { $0 == old ? new : $0 } }
+        }
+        if wide {
+            if selection == .project(old) { selection = .project(new) }
+        } else if let last = path.indices.last, path[last] == .project(old) {
+            path[last] = .project(new)
+        }
+    }
+
     /// The `create` argument a new agent's photos and voice notes go in, as a send's attachments.
     static let createAttachmentsKey = "attachments"
 
@@ -239,19 +288,20 @@ extension AppModel {
     /// first message, shown in the chat at once and sent once it takes input,
     /// with `attachments`, photos and voice notes. An `ephemeral` one goes
     /// once idle for the server's `ephemeral_after_ms`. One in Chats sends
-    /// neither project nor folder.
+    /// neither project nor folder; one in a project record its id, and
+    /// `place` when not its default.
     @discardableResult
     func startAgent(
-        in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
+        in project: ProjectSession, place: String? = nil, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
         members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "",
         ephemeral: Bool = false, attachments: [OutgoingAttachment] = []
     ) async -> Bool {
         // Chats names no project: the worker makes the new chat a folder of its own there.
-        var args: [String: JSON] = project.isChats ? [:] : ["project": .string(project.name), "cwd": .string(project.cwd)]
+        var args = project.createArgs(place: place)
         // A received shared project starts it at its sharer's, by its group.
         if let group = project.group {
             args["group"] = .string(group)
-        } else if let shared = listing.groups.values.first(where: { $0.name == project.name && $0.sharedBy != nil }) {
+        } else if project.record == nil, !project.isChats, let shared = listing.groups.values.first(where: { $0.name == project.name && $0.sharedBy != nil }) {
             args["group"] = .string(shared.id)
         }
         if let provider { args["provider"] = .string(provider) }

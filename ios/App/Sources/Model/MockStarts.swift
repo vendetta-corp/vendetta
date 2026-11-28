@@ -207,3 +207,139 @@ extension MockSocket {
 }
 
 #endif
+
+#if DEBUG
+
+// MARK: Project records, as `agents projects` lists them
+
+/// The mock's project records: Chats, then each project new agents start in,
+/// most recently used first. vendetta runs on this computer, where it has a
+/// worktree, and could clone onto gpu-box; shop starts on gpu-box by default;
+/// peak-coach's default, mac-mini, cannot reach its remote. `project_set`
+/// changes them and sends `projects` and the group's `group` again.
+/// `MUX_CHECKOUTS=1` puts some of vendetta's chats in its worktree.
+extension MockSocket {
+    struct MockPlace {
+        var place: String
+        var os = "linux"
+        var tags: [String] = []
+        var checkout: String?
+        var clonable = false
+        var refused: String?
+        var reason: String?
+
+        var json: JSON {
+            var object: [String: JSON] = [
+                "place": .string(place), "os": .string(os), "tags": .array(tags.map(JSON.string)), "clonable": .bool(clonable),
+            ]
+            if let checkout { object["checkout"] = .string(checkout) }
+            if let refused { object["refused"] = .string(refused) }
+            if let reason { object["reason"] = .string(reason) }
+            return .object(object)
+        }
+    }
+
+    struct MockRecord {
+        var id: String
+        var name: String
+        var color: Int
+        var defaultPlace = "host"
+        var places: [MockPlace]
+        var checkouts: [(path: String, name: String)]
+    }
+
+    /// Groups renamed with their record, by group id.
+    nonisolated(unsafe) static var groupNames: [String: String] = [:]
+
+    static let worktree = (path: "/home/me/projects/vendetta-wt/places", name: "places")
+    /// Chats in vendetta's worktree under `MUX_CHECKOUTS=1`.
+    static let inWorktree: Set<String> = ["t-question", "t-starting"]
+
+    nonisolated(unsafe) static var records: [MockRecord] = {
+        let gpu = MockPlace(place: "gpu-box", tags: ["gpu", "big"], clonable: true)
+        let mac = MockPlace(
+            place: "mac-mini", os: "macos", refused: "project_unreachable",
+            reason: "forge.example does not answer from mac-mini")
+        var list = [
+            MockRecord(
+                id: "chats", name: Kit.constants.chats, color: 0,
+                places: [MockPlace(place: "host", checkout: "/home/me/.local/share/vendetta/chats")], checkouts: [])
+        ]
+        for (index, session) in sessions.enumerated() {
+            var record = MockRecord(
+                id: "git:https://forge.example/me/\(session.name)", name: session.name, color: (index * 5 + 2) % 12,
+                places: [MockPlace(place: "host", checkout: session.cwd), gpu, mac],
+                checkouts: [(session.cwd, (session.cwd as NSString).lastPathComponent)])
+            switch session.name {
+            case "vendetta": record.checkouts.append(worktree)
+            case "shop":
+                record.defaultPlace = "gpu-box"
+                record.places = [gpu, MockPlace(place: "host", checkout: session.cwd), mac]
+            case "peak-coach":
+                record.defaultPlace = "mac-mini"
+                record.places = [mac, MockPlace(place: "host", checkout: session.cwd), gpu]
+            default: break
+            }
+            list.append(record)
+        }
+        return list
+    }()
+
+    /// The record a group is, by its name.
+    static func record(named name: String) -> MockRecord? { records.first { $0.name == name } }
+
+    /// A chat's checkout, as the plugin gives it: its project's folder, or for
+    /// some of vendetta's under `MUX_CHECKOUTS=1` its worktree.
+    static func checkout(_ id: String, group: String) -> JSON? {
+        let names = ["g-mux": "vendetta", "g-shop": "shop", "g-coach": "peak-coach"]
+        guard let name = names[group], let record = record(named: name), let home = record.checkouts.first else { return nil }
+        let checkouts = ProcessInfo.processInfo.environment["MUX_CHECKOUTS"] == "1"
+        let checkout = checkouts && name == "vendetta" && inWorktree.contains(id) ? worktree : home
+        return ["place": "host", "path": .string(checkout.path), "name": .string(checkout.name)]
+    }
+
+    static var projectChoices: JSON {
+        [
+            "projects": .array(records.map { record in
+                [
+                    "id": .string(record.id), "name": .string(record.name),
+                    "color": .number(Double(projectColors[record.name].map(Int.init) ?? record.color)),
+                    "default_place": .string(record.defaultPlace), "chats": .bool(record.id == "chats"), "agents": 0,
+                    "places": .array(record.places.map(\.json)),
+                    "checkouts": .array(record.checkouts.map {
+                        ["place": "host", "path": .string($0.path), "name": .string($0.name), "gone": false]
+                    }),
+                ]
+            })
+        ]
+    }
+
+    /// `agents project_set`: each field given, as the worker checks it.
+    func projectSet(_ args: JSON) -> (ok: Bool, message: String?, renamed: (from: String, to: String)?) {
+        guard let index = Self.records.firstIndex(where: { $0.id == args["id"].string }) else {
+            return (false, "project_unknown: no project has that id", nil)
+        }
+        var record = Self.records[index]
+        let old = record.name
+        if let name = args["name"].string {
+            guard !Self.records.contains(where: { $0.name == name && $0.id != record.id }) else {
+                return (false, "A project is already named \(name)", nil)
+            }
+            record.name = name
+        }
+        if let color = args["color"].number { record.color = Int(color) }
+        if let place = args["default_place"].string {
+            guard let at = record.places.firstIndex(where: { $0.place == place }) else {
+                return (false, "place_unknown: no place is named \(place)", nil)
+            }
+            // The default leads the places.
+            let chosen = record.places.remove(at: at)
+            record.places.insert(chosen, at: 0)
+            record.defaultPlace = place
+        }
+        Self.records[index] = record
+        return (true, nil, old == record.name ? nil : (old, record.name))
+    }
+}
+
+#endif
