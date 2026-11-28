@@ -132,8 +132,8 @@ def main():
                                     sessions=str(sessions)))
         fake.chmod(0o755)
         shop = temp / 'shop'
-        (shop / '.git').mkdir(parents=True)
-        (shop / 'vendetta.toml').write_text(FILE)
+        owned_worker.git_repo(shop)
+        owned_worker.Committed(shop).write_text(FILE)
         other = temp / 'other'
         other.mkdir()
         (temp / 'relay.py').write_text(RELAY)
@@ -232,7 +232,7 @@ def run(temp, env, shop):
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'agent solo: stopped while idle' in status.stdout, status.stdout
     count = len(starts())
-    later_passes(shop / 'vendetta.toml', lambda: ours()['hash'], backoff=2.5)
+    later_passes(owned_worker.Committed(shop), lambda: ours()['hash'], backoff=2.5)
     assert declared('solo') is None and len(starts()) == count, 'An idle-stopped agent was restarted'
     print('PASS an agent its file lets stop is stopped once idle, shown idle-stopped, and not restarted')
 
@@ -291,7 +291,7 @@ def run(temp, env, shop):
     # The lead runs on: its member's question keeps its team at work.
     owner.call('close_agent', {'id': declared('lead')['id']}, timeout=60)
     wait_for(lambda: state('lead') == 'paused', lambda: f'Closing did not pause the lead: {states()}')
-    later_passes(shop / 'vendetta.toml', lambda: ours()['hash'], backoff=2.5)
+    later_passes(owned_worker.Committed(shop), lambda: ours()['hash'], backoff=2.5)
     assert declared('lead') is None, 'A paused agent was started again'
     print('PASS the owner\'s stop pauses an agent that may stop idle')
 

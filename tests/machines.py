@@ -255,12 +255,14 @@ def inner_key(key, name):
     return rest.split(':', 1)[1]
 
 
-def project_file_checks(owner, runtime, container, clone, name):
-    """A vendetta.toml in the machine's clone, trusted on the host, runs its
-    agents, team, and schedules in the machine."""
+def project_file_checks(owner, runtime, container, clone, name, repo):
+    """A vendetta.toml on the default branch of the repository the machine's
+    clone was made from, trusted on the host, runs its agents, team, and
+    schedules in the machine."""
     agent_exec = [runtime, 'exec', '-u', 'agent', '-i', container]
-    # The clone is the container's: the file is written inside, as an agent would.
-    run([*agent_exec, 'sh', '-c', f'cat > {clone}/vendetta.toml'], input=PROJECT_FILE)
+    # Read from the repository's main on the host, never the machine's working tree.
+    project_file = owned_worker.Committed(repo)
+    project_file.write_text(PROJECT_FILE)
     folder = str(Path(clone).resolve())
 
     def ours():
@@ -289,7 +291,8 @@ def project_file_checks(owner, runtime, container, clone, name):
     assert not declared('lead') and not declared('helper') and len(machine_agents(owner)) == 1 \
         and states() == {'lead': 'untrusted', 'helper': 'untrusted'}, \
         f'an untrusted file started agents: {states()} {machine_agents(owner)}'
-    print('PASS the host reads a container project\'s vendetta.toml through its machine; untrusted, it runs nothing')
+    print('PASS the host reads a container project\'s vendetta.toml from its repository\'s main; untrusted, '
+          'it runs nothing')
     adopted = owner.call('adopt_declared', {'folder': folder, 'id': 'lead', 'agent': manual['conversation_key'],
                                             'hash': found['hash']})
     assert adopted['conversation_key'] == manual['conversation_key'], adopted
@@ -392,7 +395,8 @@ def project_file_checks(owner, runtime, container, clone, name):
     for agent in machine_agents(owner):
         owner.call('close_agent', {'id': agent['id']}, timeout=120)
     wait(lambda: not machine_agents(owner), 'the machine\'s agents to stop', timeout=120)
-    run([*agent_exec, 'rm', '-f', f'{clone}/vendetta.toml', out])
+    run([*agent_exec, 'rm', '-f', out])
+    project_file.unlink()
     print('PASS untrusting it leaves its agents running as ordinary ones')
 
 
@@ -1164,7 +1168,7 @@ print(",".join(reached))
             assert 'machine_unsupported' in refused, refused
             print('PASS machine-unsupported launches are refused with their reason')
 
-            project_file_checks(owner, runtime, container, clone, name)
+            project_file_checks(owner, runtime, container, clone, name, repo)
 
         run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
              'switch', '-q', '-c', 'agent/work'], check=False)
@@ -1481,8 +1485,12 @@ listen = "{relay_socket}"
         # Her own container project's vendetta.toml: hers to trust, the admin never asked.
         her = f'vendetta.{ana}.demo'
         clone = run([runtime, 'exec', her, 'sh', '-c', 'echo $VENDETTA_PROJECT_DIR']).stdout.strip()
-        run([runtime, 'exec', '-u', 'agent', '-i', her, 'sh', '-c', f'cat > {clone}/vendetta.toml'],
-            input='[agents.solo]\nprovider = "claude"\nbrief = "SOLO BRIEF"\n')
+        # Read from her repository's main, never the machine's working tree.
+        listing = owned_worker.Control(envs[ana])
+        her_repo = next(p['repo'] for p in listing.call('container_projects')['projects'] if p['name'] == 'demo')
+        listing.close()
+        her_file = owned_worker.Committed(her_repo)
+        her_file.write_text('[agents.solo]\nprovider = "claude"\nbrief = "SOLO BRIEF"\n')
         folder = str(Path(clone).resolve())
         hers = Owner(ana_relay)
         file_of = lambda control: next((f for f in control.call('project_files')['files']
@@ -1500,7 +1508,7 @@ listen = "{relay_socket}"
         assert not file_of(owner), 'the admin was shown her project file'
         hers.call('trust_project', {'folder': folder, 'trusted': False})
         hers.call('close_agent', {'id': started['id']}, timeout=120)
-        run([runtime, 'exec', '-u', 'agent', her, 'rm', '-f', f'{clone}/vendetta.toml'])
+        her_file.unlink()
         hers.close()
         print('PASS her container project\'s file: untrusted runs nothing, she trusts it, its agent starts in '
               'her machine, and the admin is never asked')

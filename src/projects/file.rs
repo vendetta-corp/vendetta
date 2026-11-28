@@ -7,9 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs::{self, OpenOptions},
-    io::Read,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -17,7 +16,6 @@ use std::{
     },
 };
 
-pub(super) const FILE_NAME: &str = "vendetta.toml";
 pub(crate) const MAX_FILE: u64 = 64 * 1024;
 const MAX_AGENTS: usize = 32;
 const MAX_SCHEDULES: usize = 64;
@@ -28,7 +26,8 @@ const MAX_PROMPT: usize = 64 * 1024;
 const MAX_TRUSTED: usize = 256;
 pub(super) const MAX_DECLARED: usize = 1024;
 const MAX_STATE: u64 = 2 * 1024 * 1024;
-const TRUST: &str = "project-trust.json";
+/// By project id; a folder's trust of before is not read.
+const TRUST: &str = "projects-trust.json";
 const TRUST_LOCK: &str = "project-trust.lock";
 const AGENTS: &str = "project-agents.json";
 const AGENTS_LOCK: &str = "project-agents.lock";
@@ -549,54 +548,52 @@ pub(super) fn check(
     })
 }
 
-/// What a folder's `vendetta.toml` holds: `None` when there is none.
-/// Refuses a file that is a link, not ours, or too big.
+/// What a project's `vendetta.toml` holds on its default branch, as last
+/// fetched (`branch.rs`): `None` when the branch has none, or no branch was
+/// fetched yet. `folder` is a checkout of the repository.
 pub(super) fn read(folder: &Path) -> Result<Option<String>> {
-    let path = folder.join(FILE_NAME);
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            bail!("{FILE_NAME} is a symbolic link; Vendetta reads only a regular file")
-        }
-        Err(error) => return Err(error).context(format!("Open {}", path.display())),
-    };
-    let meta = file.metadata()?;
-    ensure!(meta.is_file(), "{FILE_NAME} is not a regular file");
-    ensure!(
-        meta.uid() == vendetta_protocol::process::uid(),
-        "{FILE_NAME} belongs to another user"
-    );
-    ensure!(meta.len() <= MAX_FILE, "{FILE_NAME} is over 64 KiB");
-    let mut text = String::new();
-    file.take(MAX_FILE + 1).read_to_string(&mut text)?;
-    ensure!(text.len() as u64 <= MAX_FILE, "{FILE_NAME} is over 64 KiB");
-    Ok(Some(text))
+    Ok(super::branch::read(folder)?.1.text)
 }
 
-/// A project folder's file: a container project's through its machine,
-/// whose clone the host never opens.
+/// A project root's file: a container project's from the repository its
+/// clone was made from, on this computer, whose default branch it shares;
+/// the host never opens the clone.
 pub(super) fn read_folder(folder: &str) -> Result<Option<String>> {
+    read(&repository_of(folder))
+}
+
+/// The repository a project root's file is read from: a container project's
+/// own repository on this computer, else the root itself.
+pub(super) fn repository_of(folder: &str) -> PathBuf {
     match crate::people::machines::project_file::machine_of(folder) {
-        Some(link) => crate::people::machines::project_file::read(&link),
-        None => read(Path::new(folder)),
+        Some(link) => link.machine.repo.clone(),
+        None => PathBuf::from(folder),
     }
 }
 
-/// Inside a machine, its clone's file, for the host's `read_project_file`:
-/// the host never opens a path of the machine's.
-pub(crate) fn read_in_machine() -> Result<Option<String>> {
-    ensure!(
-        crate::people::machines::inside::inside(),
-        "read_project_file is only answered inside a machine"
-    );
-    let clone =
-        std::env::var_os("VENDETTA_PROJECT_DIR").context("This machine names no project folder")?;
-    read(Path::new(&clone))
+/// How long a root's project id is reused before its repository is read again.
+const KEY_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
+/// Each root's project id, and when it was read.
+type Keys = HashMap<String, (Option<String>, std::time::Instant)>;
+static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
+
+/// The project id a root's trust is kept by: its repository's
+/// (`identity.rs`); `None` outside any repository.
+pub(super) fn project_key(folder: &str) -> Option<String> {
+    let mut keys = KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let keys = keys.get_or_insert_with(HashMap::new);
+    if let Some((key, at)) = keys.get(folder)
+        && at.elapsed() < KEY_FRESH
+    {
+        return key.clone();
+    }
+    let key = super::identity::root(&repository_of(folder))
+        .map(|root| super::identity::id(&root, vendetta_protocol::rpc::projects::HOST));
+    if keys.len() > 4096 {
+        keys.clear();
+    }
+    keys.insert(folder.to_owned(), (key.clone(), std::time::Instant::now()));
+    key
 }
 
 /// Inside a machine nothing of project files runs: its host reads the file,
@@ -609,13 +606,16 @@ fn refuse_inside() -> Result<()> {
     Ok(())
 }
 
-/// The folder whose project `cwd` is in: its git root, or itself.
+/// The root of the project `cwd` is in: its repository's main checkout,
+/// whichever worktree `cwd` is in. A folder in no repository has none.
 pub(super) fn root_of(cwd: &Path) -> Option<PathBuf> {
-    let found = cwd
-        .ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .unwrap_or(cwd);
-    fs::canonicalize(found).ok().filter(|path| path.is_dir())
+    let root = super::identity::root(cwd)?;
+    let main = root.main_top();
+    // A bare repository's worktrees have no main checkout to run in.
+    if !main.join(".git").exists() {
+        return None;
+    }
+    fs::canonicalize(main).ok().filter(|path| path.is_dir())
 }
 
 // ---------------------------------------------------------- private stores
@@ -671,17 +671,16 @@ where
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Trust {
+    /// By project id (`identity.rs`).
     #[serde(default)]
-    pub(super) folders: BTreeMap<String, Trusted>,
+    pub(super) projects: BTreeMap<String, Trusted>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Trusted {
-    pub(super) dev: u64,
-    pub(super) ino: u64,
     pub(super) trusted_ms: i64,
-    /// What the owner approved in the folder's file, as `agent:ID` and
+    /// What the owner approved in the project's file, as `agent:ID` and
     /// `schedule:ID`: everything in it when they trusted it, then each id
     /// added since. An id leaving the file leaves this too.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -693,36 +692,30 @@ pub(super) struct Trusted {
     pub(super) versions: BTreeMap<String, String>,
 }
 
-impl Trusted {
-    /// Whether this entry still names the folder at its path.
-    fn live(&self, folder: &str) -> bool {
-        fs::metadata(folder).is_ok_and(|meta| meta.dev() == self.dev && meta.ino() == self.ino)
-    }
-}
-
 /// An approval's key: `agent:ID` or `schedule:ID`.
 pub(super) fn item(kind: &str, id: &str) -> String {
     format!("{kind}:{id}")
 }
 
 impl Trust {
-    /// Whether `folder` (canonical) is trusted: the same folder, not one
-    /// made again at its path.
+    fn entry(&self, folder: &str) -> Option<&Trusted> {
+        self.projects.get(&project_key(folder)?)
+    }
+
+    /// Whether the project of root `folder` is trusted.
     pub(super) fn trusts(&self, folder: &str) -> bool {
-        self.folders
-            .get(folder)
-            .is_some_and(|trusted| trusted.live(folder))
+        self.entry(folder).is_some()
     }
 
-    /// Whether the owner approved `kind` `id` in a trusted `folder`.
+    /// Whether the owner approved `kind` `id` in the trusted project of `folder`.
     pub(super) fn approves(&self, folder: &str, kind: &str, id: &str) -> bool {
-        self.trusts(folder) && self.folders[folder].approved.contains(&item(kind, id))
+        self.entry(folder)
+            .is_some_and(|trusted| trusted.approved.contains(&item(kind, id)))
     }
 
-    /// The version of `item` last approved or applied in `folder`.
+    /// The version of `item` last approved or applied in `folder`'s project.
     pub(super) fn version(&self, folder: &str, item: &str) -> Option<&str> {
-        self.folders
-            .get(folder)
+        self.entry(folder)
             .and_then(|trusted| trusted.versions.get(item))
             .map(String::as_str)
     }
@@ -757,8 +750,11 @@ pub(super) fn approve_versions(
     versions: &BTreeMap<String, String>,
     items: impl Fn(&str) -> bool,
 ) -> Result<()> {
+    let Some(key) = project_key(folder) else {
+        return Ok(());
+    };
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
-        if let Some(entry) = store.folders.get_mut(folder) {
+        if let Some(entry) = store.projects.get_mut(&key) {
             for (item, version) in versions.iter().filter(|(item, _)| items(item)) {
                 entry.versions.insert(item.clone(), version.clone());
             }
@@ -840,47 +836,51 @@ fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<St
 
 pub(crate) fn set_trust(
     folder: &str,
+    project_id: Option<&str>,
     trusted: bool,
     shown: Option<&str>,
     master: Option<&str>,
 ) -> Result<Value> {
     refuse_inside()?;
-    if !trusted {
-        let stored = Path::new(folder).is_absolute().then(|| folder.to_owned());
-        let folder = match canonical(folder) {
-            Ok(folder) => folder,
-            Err(error) => stored
-                .filter(|path| trust().is_ok_and(|trust| trust.folders.contains_key(path)))
-                .ok_or(error)?,
-        };
+    // Untrusted by its id alone once no checkout of it is left.
+    if !trusted && folder.is_empty() {
+        let key = project_id.context("trust_project takes a folder or a project_id")?;
         update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
-            store.folders.remove(&folder);
+            store.projects.remove(key);
             Ok(())
         })?;
-        return Ok(json!({"folder": folder, "trusted": false}));
+        return Ok(json!({"id": key, "trusted": false}));
     }
     let folder = canonical(folder)?;
-    let meta = fs::metadata(&folder)?;
+    let key = keyed(&folder)?;
+    ensure!(
+        project_id.is_none_or(|id| id == key),
+        "{folder} is not a checkout of {}",
+        project_id.unwrap_or_default()
+    );
+    if !trusted {
+        update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+            store.projects.remove(&key);
+            Ok(())
+        })?;
+        return Ok(json!({"folder": folder, "id": key, "trusted": false}));
+    }
     // What trusting approves is the file the owner was shown.
-    let shown = shown.context("Trusting a folder takes the hash of the file you were shown")?;
+    let shown = shown.context("Trusting a project takes the hash of the file you were shown")?;
     let text = as_shown(&folder, shown, master)?;
     let approved = text.as_deref().map(items_in).unwrap_or_default();
     let versions = text.as_deref().map(versions_in).unwrap_or_default();
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
-        if store.trusts(&folder) {
+        if store.projects.contains_key(&key) {
             return Ok(());
         }
-        // Folders gone or made again count for nothing.
-        store.folders.retain(|path, trusted| trusted.live(path));
         ensure!(
-            store.folders.len() < MAX_TRUSTED,
-            "At most {MAX_TRUSTED} trusted folders"
+            store.projects.len() < MAX_TRUSTED,
+            "At most {MAX_TRUSTED} trusted projects"
         );
-        store.folders.insert(
-            folder.clone(),
+        store.projects.insert(
+            key.clone(),
             Trusted {
-                dev: meta.dev(),
-                ino: meta.ino(),
                 trusted_ms: chrono::Utc::now().timestamp_millis(),
                 approved: approved.clone(),
                 versions: versions.clone(),
@@ -888,7 +888,14 @@ pub(crate) fn set_trust(
         );
         Ok(())
     })?;
-    Ok(json!({"folder": folder, "trusted": true}))
+    Ok(json!({"folder": folder, "id": key, "trusted": true}))
+}
+
+/// The project id a root's trust is kept by, or why it has none.
+fn keyed(folder: &str) -> Result<String> {
+    project_key(folder).with_context(|| {
+        format!("{folder} is in no git repository: a project file is read from its default branch")
+    })
 }
 
 /// The owner approves an agent or schedule added to a trusted folder's file.
@@ -911,9 +918,12 @@ pub(crate) fn approve(
         items_in(&text).contains(&item(kind, id)),
         "{folder}'s vendetta.toml has no {kind} {id}"
     );
+    let key = keyed(&folder)?;
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
-        ensure!(store.trusts(&folder), "{folder} is not trusted");
-        let entry = store.folders.get_mut(&folder).expect("trusted");
+        let entry = store
+            .projects
+            .get_mut(&key)
+            .with_context(|| format!("{folder}'s project is not trusted"))?;
         ensure!(
             entry.approved.len() < 4 * (MAX_AGENTS + MAX_SCHEDULES),
             "Too many approvals"
@@ -933,8 +943,11 @@ pub(crate) fn approve(
 /// Keeps only the approvals `present` in a trusted folder's valid file: an id
 /// that left it needs approval again to come back.
 pub(super) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result<()> {
+    let Some(key) = project_key(folder) else {
+        return Ok(());
+    };
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
-        if let Some(entry) = store.folders.get_mut(folder) {
+        if let Some(entry) = store.projects.get_mut(&key) {
             entry.approved.retain(|item| present.contains(item));
             entry.versions.retain(|item, _| present.contains(item));
         }
@@ -2020,15 +2033,6 @@ prompt = "Deps"
     }
 
     #[test]
-    fn reading_refuses_links() {
-        let (_temp, folder) = folder();
-        assert!(read(&folder).unwrap().is_none());
-        fs::write(folder.join("real.toml"), "").unwrap();
-        std::os::unix::fs::symlink(folder.join("real.toml"), folder.join(FILE_NAME)).unwrap();
-        assert!(format!("{:#}", read(&folder).unwrap_err()).contains("symbolic link"));
-    }
-
-    #[test]
     fn idle_stop_is_off_unless_the_agent_or_the_files_defaults_turn_it_on() {
         let (_temp, folder) = folder();
         let stops = |text: &str| -> Vec<(String, Option<u64>)> {
@@ -2125,17 +2129,45 @@ prompt = "Deps"
     }
 
     #[test]
-    fn stores_are_private_and_trust_names_the_same_folder() {
+    fn stores_are_private_and_trust_names_the_project_of_every_checkout() {
         let (temp, folder) = folder();
         let dir = temp.path().join("state");
-        let meta = fs::metadata(&folder).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "init.defaultBranch=main",
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                ])
+                .args(args)
+                .current_dir(&folder)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["worktree", "add", "-q", "-b", "side", "../side"]);
         let name = folder.to_str().unwrap().to_owned();
+        let side = folder.parent().unwrap().join("side");
+        assert_eq!(
+            root_of(&side.join(".")).unwrap(),
+            folder,
+            "a worktree's root is its repository's"
+        );
+        assert!(
+            root_of(temp.path()).is_none(),
+            "a folder in no repository has no project file"
+        );
         update_in(&dir, TRUST, TRUST_LOCK, |trust: &mut Trust| {
-            trust.folders.insert(
-                name.clone(),
+            trust.projects.insert(
+                project_key(&name).unwrap(),
                 Trusted {
-                    dev: meta.dev(),
-                    ino: meta.ino(),
                     trusted_ms: 1,
                     approved: items_in("[agents.a]\n[schedules.s]\nprompt = \"x\"\n"),
                     versions: Default::default(),
@@ -2146,12 +2178,13 @@ prompt = "Deps"
         .unwrap();
         let trust: Trust = load(&dir, TRUST).unwrap();
         assert!(trust.trusts(&name));
+        assert!(
+            trust.trusts(side.to_str().unwrap()),
+            "every checkout of the project"
+        );
         assert!(trust.approves(&name, "agent", "a") && trust.approves(&name, "schedule", "s"));
         assert!(!trust.approves(&name, "agent", "s"), "kinds stay apart");
         assert!(items_in("not toml [").is_empty());
-        fs::remove_dir_all(&folder).unwrap();
-        fs::create_dir_all(&folder).unwrap();
-        assert!(!trust.trusts(&name), "a folder made again is not trusted");
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(dir.join(TRUST)).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0);

@@ -78,8 +78,8 @@ def main():
                                     sessions=str(sessions)))
         fake.chmod(0o755)
         shop = temp / 'shop'
-        (shop / '.git').mkdir(parents=True)
-        (shop / 'vendetta.toml').write_text(FILE)
+        owned_worker.git_repo(shop)
+        owned_worker.Committed(shop).write_text(FILE)
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                'PI_CODING_AGENT_DIR': str(temp / 'omp'),
