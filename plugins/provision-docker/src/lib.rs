@@ -316,8 +316,17 @@ impl Runtime {
                 binds,
                 volumes,
                 network,
+                user,
             } => json!(self.output(
-                &self.run_once_arguments(&image, &entrypoint, &args, &binds, &volumes, network),
+                &self.run_once_arguments(
+                    &image,
+                    &entrypoint,
+                    &args,
+                    &binds,
+                    &volumes,
+                    network,
+                    user.as_deref(),
+                ),
                 deadline
             )?),
             Request::Exec {
@@ -505,6 +514,7 @@ impl Runtime {
     }
 
     /// A throwaway container from `image`, removed after.
+    #[allow(clippy::too_many_arguments)]
     pub fn run_once_arguments(
         &self,
         image: &str,
@@ -513,6 +523,7 @@ impl Runtime {
         binds: &[Bind],
         volumes: &[vendetta_provision::Volume],
         network: bool,
+        user: Option<&str>,
     ) -> Vec<String> {
         let mut arguments = strings(&["run", "--rm"]);
         if !network {
@@ -525,6 +536,9 @@ impl Runtime {
                 .map(|volume| format!("--volume={}:{}", volume.volume, volume.path)),
         );
         self.user_namespace(&mut arguments);
+        if let Some(user) = user {
+            arguments.push(format!("--user={user}"));
+        }
         arguments.extend(["--entrypoint".into(), entrypoint.into(), image.into()]);
         arguments.extend(args.iter().cloned());
         arguments

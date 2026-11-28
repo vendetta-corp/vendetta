@@ -211,26 +211,20 @@ pub fn ensure_image(local: &Runtime, remote: &Runtime, machine: &Machine, tag: &
 }
 
 /// The image's user owns its volumes: a box's machine runs in its runtime's
-/// own user mapping, so a volume an earlier container wrote in another
-/// (Podman's keep-id) is given back to it, once.
-pub fn own_volumes(runtime: &Runtime, machine: &Machine) -> Result<()> {
-    let paths: Vec<String> = super::provisioner::spec(machine, "", "")
-        .volumes
-        .iter()
-        .map(|volume| volume.path.clone())
-        .collect();
-    let script = "for d in \"$@\"; do [ \"$(stat -c %U \"$d\")\" = agent ] \
+/// own user mapping, so what an earlier container wrote in another (Podman's
+/// keep-id) is given back to it. Done as root in a throwaway run of `image`
+/// before the machine's container is made: its entrypoint writes to them as
+/// it starts.
+pub fn own_volumes(runtime: &Runtime, machine: &Machine, image: &str) -> Result<()> {
+    let volumes = super::provisioner::spec(machine, "", "").volumes;
+    let script = "for d in \"$@\"; do [ -z \"$(find \"$d\" ! -user agent -print -quit)\" ] \
         || chown -R agent:agent \"$d\" || exit 1; done";
-    let mut arguments = vec!["/bin/sh", "-c", script, "sh"];
-    arguments.extend(paths.iter().map(String::as_str));
-    let command = runtime.pipe_command(&machine.container, true, &arguments)?;
-    run(
-        command,
-        Stdio::null(),
-        Stdio::null(),
-        BUNDLE_TIME,
-        "Giving the machine's volumes to the image's user",
-    )
+    let mut arguments = vec!["-c", script, "sh"];
+    arguments.extend(volumes.iter().map(|volume| volume.path.as_str()));
+    runtime
+        .run_once_root(image, &arguments, volumes.clone(), BUNDLE_TIME)?
+        .checked("Giving the machine's volumes to the image's user")
+        .map(|_| ())
 }
 
 /// The box's clone, made inside from a bundle of the owner's branches, its
