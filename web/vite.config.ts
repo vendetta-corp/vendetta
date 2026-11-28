@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 // The settings screen names the build: the client's version and the commit it came from.
 function commit(): string {
@@ -38,8 +39,24 @@ const preloadKit = {
   },
 };
 
+// `?policy=ORIGIN,…` serves the page with the app plugin's policy (policy.txt), naming those
+// origins as the workers it may reach, as a coordinator's page is (e2e/fleet.spec.ts).
+const policy = {
+  name: "policy",
+  configureServer(server: { middlewares: { use(fn: (req: { url?: string }, res: { setHeader(name: string, value: string): void }, next: () => void) => void): void } }) {
+    server.middlewares.use((req, res, next) => {
+      const workers = new URL(req.url ?? "/", "http://dev").searchParams.get("policy");
+      if (workers !== null) {
+        const sources = workers.split(",").filter(Boolean).map((origin) => ` ${origin}`).join("");
+        res.setHeader("Content-Security-Policy", readFileSync(new URL("./policy.txt", import.meta.url), "utf8").trim().replaceAll(" {workers}", sources));
+      }
+      next();
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), woff2Only, preloadKit],
+  plugins: [react(), woff2Only, preloadKit, policy],
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "0.1.0"),
     __APP_COMMIT__: JSON.stringify(commit()),

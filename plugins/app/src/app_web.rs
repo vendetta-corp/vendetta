@@ -2,6 +2,7 @@
 //! page and its WebSocket share an origin behind the private proxy. Only plain
 //! GET and HEAD requests for files inside the web folder are answered; anything
 //! asking to upgrade goes on to the WebSocket handshake.
+use crate::app_wire as wire;
 use anyhow::{Context, Result, bail};
 use std::{
     collections::HashMap,
@@ -26,9 +27,67 @@ const CHUNK: usize = 64 * 1024;
 /// one stylesheet, and a few small files.
 const COMPRESSED: usize = 16;
 
-const PAGE_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
-img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob:; \
-frame-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+/// The page's policy; `{workers}` is where the workers it may fall back to go.
+const PAGE_POLICY: &str = include_str!("../../../web/policy.txt");
+
+/// The page's policy, letting it reach the coordinator's `workers` and their media,
+/// and nothing else beyond its own origin.
+pub(crate) fn page_policy(workers: &[wire::WorkerAddress]) -> String {
+    let mut sources = String::new();
+    for worker in workers {
+        if let Some((socket, web)) = worker_origins(&worker.url)
+            && !sources.contains(&format!(" {socket} "))
+        {
+            sources.push_str(&format!(" {socket} {web} "));
+        }
+    }
+    let sources: Vec<&str> = sources.split_whitespace().collect();
+    let sources = if sources.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", sources.join(" "))
+    };
+    PAGE_POLICY.trim().replace(" {workers}", &sources)
+}
+
+/// A worker endpoint's socket and web origins, only for a plain `ws(s)://host[:port]/…`
+/// whose host is a DNS name or an address: nothing it holds can widen the policy.
+fn worker_origins(url: &str) -> Option<(String, String)> {
+    let (scheme, web, rest) = match url.strip_prefix("wss://") {
+        Some(rest) => ("wss", "https", rest),
+        None => ("ws", "http", url.strip_prefix("ws://")?),
+    };
+    let authority = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !host.starts_with('[') || host.ends_with(']') => (host, Some(port)),
+        _ => (authority.as_str(), None),
+    };
+    let address = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .is_some_and(|inner| inner.parse::<std::net::Ipv6Addr>().is_ok());
+    let name = host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    if !(address || name) {
+        return None;
+    }
+    let authority = match port {
+        Some(port) => {
+            let port: u16 = port.parse().ok().filter(|port| *port > 0)?;
+            format!("{host}:{port}")
+        }
+        None => host.to_string(),
+    };
+    Some((
+        format!("{scheme}://{authority}"),
+        format!("{web}://{authority}"),
+    ))
+}
 
 /// The folder to serve: the configured one, or the default install location
 /// when it holds a built client. Always canonical, so containment checks hold.
@@ -100,7 +159,12 @@ pub(crate) fn page_request(stream: &TcpStream) -> Result<Option<usize>> {
 }
 
 /// Answers one plain request for a file in `root`, then closes.
-pub(crate) fn serve(mut stream: TcpStream, root: &Path, head_length: usize) -> Result<()> {
+pub(crate) fn serve(
+    mut stream: TcpStream,
+    root: &Path,
+    head_length: usize,
+    policy: &str,
+) -> Result<()> {
     let mut head = vec![0; head_length];
     stream.read_exact(&mut head)?;
     let head = String::from_utf8_lossy(&head);
@@ -154,7 +218,7 @@ pub(crate) fn serve(mut stream: TcpStream, root: &Path, head_length: usize) -> R
         ),
     ];
     if extension == "html" {
-        headers.push(("Content-Security-Policy", PAGE_POLICY));
+        headers.push(("Content-Security-Policy", policy));
     }
     if compressible(extension) {
         headers.push(("Vary", "Accept-Encoding"));
@@ -316,6 +380,51 @@ mod tests {
         (dir, root)
     }
 
+    fn worker(url: &str) -> wire::WorkerAddress {
+        wire::WorkerAddress {
+            id: "1".into(),
+            name: "desk".into(),
+            url: url.into(),
+        }
+    }
+
+    #[test]
+    fn the_policy_lets_the_page_reach_each_worker_and_nothing_else() {
+        let alone = page_policy(&[]);
+        assert!(alone.contains("connect-src 'self' blob:; "), "{alone}");
+        assert!(!alone.contains("{workers}"));
+        let policy = page_policy(&[
+            worker("wss://Desk.tail1.ts.net/v1"),
+            worker("wss://desk.tail1.ts.net/v1"),
+            worker("ws://127.0.0.1:8754/v1?x=1"),
+            worker("wss://[::1]:9/v1"),
+        ]);
+        let sources = "wss://desk.tail1.ts.net https://desk.tail1.ts.net ws://127.0.0.1:8754 http://127.0.0.1:8754 wss://[::1]:9 https://[::1]:9";
+        assert!(
+            policy.contains(&format!("connect-src 'self' blob: {sources}; ")),
+            "{policy}"
+        );
+        assert!(policy.contains(&format!("img-src 'self' blob: data: {sources}; ")));
+        assert!(policy.contains(&format!("media-src 'self' blob: data: {sources}; ")));
+        assert!(policy.contains("frame-src 'self' blob: data:; "));
+        for widening in [
+            "wss://*/v1",
+            "wss://a.b; script-src *",
+            "wss://a b/v1",
+            "wss://a,b/v1",
+            "https://desk/v1",
+            "wss://user@desk/v1",
+            "wss://desk:0/v1",
+            "wss://desk:99999/v1",
+            "wss://desk:/v1",
+            "wss://[nope]/v1",
+            "wss:///v1",
+            "wss://desk..x/v1",
+        ] {
+            assert_eq!(page_policy(&[worker(widening)]), alone, "{widening}");
+        }
+    }
+
     #[test]
     fn resolves_files_inside_the_folder_only() {
         let (dir, root) = site();
@@ -367,7 +476,7 @@ mod tests {
         let (server, _) = listener.accept().unwrap();
         client.write_all(request.as_bytes()).unwrap();
         let length = page_request(&server).unwrap().expect("a page request");
-        serve(server, root, length).unwrap();
+        serve(server, root, length, &page_policy(&[])).unwrap();
         let mut response = Vec::new();
         client.read_to_end(&mut response).unwrap();
         response
