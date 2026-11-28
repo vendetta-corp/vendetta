@@ -886,6 +886,14 @@ final class AppModel {
         return WireTopicWorker(id: worker.id, name: Self.displayName(worker, names: knownWorkerNames))
     }
 
+    /// Whether a chat out of reach is so because the app is direct to another worker, as the
+    /// endpoints that judge it say; else the coordinator does not hear its worker. Read from them,
+    /// not `direct`, which follows a moment later, so the note never words the other cause.
+    var unreachableDirect: Bool {
+        _ = direct
+        return endpoints?.direct() != nil
+    }
+
     func workerNames(_ topics: [Topic]) -> [String] {
         guard onWorkers else { return [] }
         return Set(topics.compactMap { $0.worker.map { Self.displayName($0, names: knownWorkerNames) } }).sorted()
