@@ -37,6 +37,12 @@ These rules are the owner's (2026-11-28): change them only when asked.
   merges on relink. Only a first sync's trust counts. One worker runs a project file
   (the Master's if it has a checkout, else the first by name), and bindings move with
   the project, so a declared agent never starts twice (`docs/dev/projects.md`).
+- A joined worker's schedule runs on its one target only: a project place's worker
+  (`fleet_place`: a worker's name wins over a machine's), a plugin's lease holder, the
+  worker with the project file, a folder schedule's maker, else (a project schedule
+  with no place) the Master's. A claim is told at the target's epoch before the run; a
+  stale one never runs. Coordinator down: runs from the cache, claims told on relink,
+  changes refused `coordinator_unreachable`.
 - People and shares stay on the admin's worker.
 - Teams and mutes are the coordinator's while a worker is joined: one copy, keys wrapped
   as their worker's, changes refused while it is down, reads from the worker's copy. A
@@ -89,7 +95,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   about for 3 s is released. Held jobs run while held; strict ones until a TTL after the
   last renewal was sent, by this worker's clock. `enrolled` closes every gate before any
   plugin starts on a joined worker. Leases are in memory: a worker restarted while the
-  coordinator is down holds nothing.
+  coordinator is down holds nothing. `fence` answers a plugin's `lease_fence` (the Personal
+  Hub's reminder acks) before a write elsewhere that its lease guards.
 - `crates/plugins`: `Manifest::lease` and a table's `lease`, `Plugin::lease_job`, and the
   supervisor's `standby` while the gate is shut.
 - `src/coordinator/link.rs`: one link as either end runs it: leases on channels this end
@@ -107,6 +114,16 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `teams::update` and `mutes::update` made on the copy and sent with its version (made
   again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
   first link's merge (`coordinator/shared-merged`).
+- `src/coordinator/schedules.rs`: `schedules.json`, every schedule with its target
+  (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
+  each against the record it was made from), fenced `claim` (run fields only), and
+  `retarget` each pass of `serve.rs`'s main loop; links get `schedules` on each version.
+- `crates/scheduler` with a coordinator: `state.json` caches it; every change goes
+  through `store` (`Agents::commit`), `execute_with` fires only `fires_here` and claims
+  through `Agents::claim`, `cache` takes the coordinator's (an `unsynced` claim keeps its
+  run fields; the first time, this worker's own are recorded), `sync_claims` on relink,
+  `left` on leave. `src/scheduling.rs` gives it the link, from a scheduler or CLI through
+  `schedule_sync`; `run_schedule` of another worker's goes `fleet_schedule`.
 - `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.
@@ -124,6 +141,11 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/worker/identity.rs`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
   `seal.key` (X25519), 0600, made on first use: the one identity that join registers
   and releases are signed with.
+## Follow-ups
+
+- Schedules: each worker keeps its own runs' history; only claims reach the coordinator.
+- Schedules: every change, a claim too, sends each link the whole list; deltas would do.
+
 ## Validation
 
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
@@ -135,6 +157,10 @@ servers and the fixture Master: only the master worker starts one, start_master 
 other reaches it, the other's command feed reaches it as `master_feed` (refused from any
 caller but the coordinator's link), the coordinator down leaves the other with none, and
 `master_worker` moves it.
+`python3 tests/coordinator_schedules.py`: two owned workers with schedulers and a stand-in
+`omp`: a placed schedule fires once on its worker, the coordinator bounced too; a
+non-target's claim is refused; a project schedule with no place runs on the Master's
+worker, one by folder or for an exact conversation where it was made.
 `python3 tests/coordinator_teams.py`: an owned coordinator and two owned workers with fixture
 agents: the first link's merge, a manager on A starting a member on B, its turn reaching the
 manager as a team update, a mute on B showing on A, and changes refused while the
