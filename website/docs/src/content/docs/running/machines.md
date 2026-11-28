@@ -67,6 +67,13 @@ the machine's [Claude proxy](#your-claude-login) folder, in a person's by asking
 admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podman, `add` enables
 `podman-restart.service` for you, so machines come back after a reboot.
 
+## As a place
+
+Each machine is a [place](/using/projects/#places) for its project's agents, with its OS and
+its tags: its project's (`vendetta machine project set NAME --tags a,b`) and its box's.
+A new agent of the project can start there or on this computer, and a project file's `on`
+can ask for a machine by name or tag.
+
 ## Configuration
 
 | Key | Default | Meaning |
