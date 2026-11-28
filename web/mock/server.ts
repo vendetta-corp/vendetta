@@ -16,7 +16,7 @@ import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
-import { resetProjects, setWorktreeChats } from "./projects";
+import { projectSet, recordNamed, resetProjects, setWorktreeChats } from "./projects";
 import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
@@ -200,6 +200,12 @@ Bun.serve({
       groups.push(group);
       emit({ type: "group", group });
       return Response.json(group);
+    }
+    if (url.pathname === "/default-place") {
+      // A project's default place, as project_set sets it.
+      const record = recordNamed(url.searchParams.get("project") ?? "");
+      const set = record ? projectSet({ id: record.id, default_place: url.searchParams.get("place") }) : { error: "no such project" };
+      return set.error ? new Response(set.error, { status: 400 }) : new Response("set");
     }
     if (url.pathname === "/checkouts") {
       // Some of vendetta's chats work in its worktree: the next snapshot says so.
