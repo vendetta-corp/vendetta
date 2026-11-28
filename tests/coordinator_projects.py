@@ -277,7 +277,8 @@ def main():
         waiting.wait(lambda: len(agents(b)) == before + 3, lambda: f'The launches on b did not start: {agents(b)}',
                      60)
         cwds = [Path(agent['cwd']) for agent in agents(b)]
-        assert cwds.count(solo) == 2, cwds
+        # Its own agent there, then the two launches.
+        assert cwds.count(solo) == 3, cwds
         chats = [agent for agent in agents(b) if agent.get('project_id') == 'chats']
         assert chats, agents(b)
         assert all(Path(agent['cwd']) != solo for agent in agents(a)), agents(a)
