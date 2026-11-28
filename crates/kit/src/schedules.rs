@@ -101,10 +101,6 @@ pub struct Schedule {
     pub conversation: Option<Conversation>,
     /// From a project's vendetta.toml: read-only but for pause and run now.
     pub file: Option<Source>,
-    /// The project record it runs in, on `place`, when it names one
-    /// instead of a folder.
-    pub project_id: Option<String>,
-    pub place: Option<String>,
 }
 
 /// The conversation a reusing schedule's runs go to, once a run started one.
@@ -194,8 +190,6 @@ pub fn schedule(record: &Value) -> Option<Schedule> {
             })
         })(),
         file,
-        project_id: s(&schedule["project_id"]),
-        place: s(&schedule["place"]),
         id,
         cron,
         at,
