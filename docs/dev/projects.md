@@ -15,7 +15,9 @@ what joins agents, checkouts, and the project file to a record.
   `Local`, or `Coordinated` once joined (`docs/dev/coordinator.md`), where `projects.json`
   is the cache `sync` keeps from the coordinator's, the other workers' checkouts carrying
   `worker`, and `project_set` and `runs_declared` (which one worker runs a project's file)
-  differ.
+  differ. `reconcile.rs`'s `hand_over` moves bindings: the file's worker sends each
+  change; a worker that comes to run it, with none, takes them up under its own root;
+  one that no longer runs it drops its copy once the coordinator holds them.
   Colours stay `colors.rs`'s, by name.
 - `src/projects/branch.rs`: the project file from the default branch: refs read from the
   repository's files, the blob through `git ls-tree` and `cat-file` (bounded, no hooks),
