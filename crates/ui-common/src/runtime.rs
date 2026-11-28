@@ -10,10 +10,11 @@ use std::{
 /// tmux `socket`, shared by the chooser, the HUD, and the tab labels.
 pub fn runtime_file(socket: &Path, extension: &str) -> Result<PathBuf> {
     let base = vendetta_protocol::runtime_directory().unwrap_or_else(|| {
-        std::env::var_os("XDG_STATE_HOME")
+        vendetta_protocol::dirs::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
+                PathBuf::from(vendetta_protocol::dirs::var_os("HOME").unwrap_or_default())
+                    .join(".local/state")
             })
     });
     let dir = base.join("vendetta/hud");

@@ -17,3 +17,6 @@ serde.workspace = true
 serde_json.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

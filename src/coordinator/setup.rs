@@ -107,7 +107,7 @@ fn start() -> Result<Option<String>> {
 }
 
 fn launchd() -> Result<String> {
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+    let home = PathBuf::from(vendetta_protocol::dirs::var_os("HOME").context("HOME is not set")?);
     let plist = home
         .join("Library/LaunchAgents")
         .join(format!("{LABEL}.plist"));

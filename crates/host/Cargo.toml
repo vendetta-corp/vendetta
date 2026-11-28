@@ -12,4 +12,5 @@ serde_json.workspace = true
 vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true

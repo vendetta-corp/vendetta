@@ -5,6 +5,10 @@ edition = "2024"
 description = "Wire types and client for Vendetta's local control socket"
 license = "AGPL-3.0-only"
 
+[features]
+# Test builds: Vendetta's folders are each test process's own (`dirs`).
+isolated-dirs = []
+
 [dependencies]
 anyhow.workspace = true
 libc.workspace = true

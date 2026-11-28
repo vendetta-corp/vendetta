@@ -519,7 +519,8 @@ pub(super) fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
         Ok(rest) => match crate::people::person::current() {
             Some(person) => person.root.join("home").join(rest),
-            None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
+            None => PathBuf::from(vendetta_protocol::dirs::var_os("HOME").unwrap_or_default())
+                .join(rest),
         },
         Err(_) => path.to_path_buf(),
     }

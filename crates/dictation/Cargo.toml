@@ -15,6 +15,7 @@ vendetta-protocol = { path = "../protocol" }
 vendetta-transcription = { path = "../transcription" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

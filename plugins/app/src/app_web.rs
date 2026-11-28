@@ -114,14 +114,18 @@ pub(crate) fn root(configured: Option<&Path>) -> Result<Option<PathBuf>> {
 }
 
 fn default_folder() -> Option<PathBuf> {
-    if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+    if let Some(data) = vendetta_protocol::dirs::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(data).join("vendetta/web"));
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share/vendetta/web"))
+    vendetta_protocol::dirs::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/share/vendetta/web"))
 }
 
 fn expand(path: &Path) -> PathBuf {
-    match (path.strip_prefix("~"), std::env::var_os("HOME")) {
+    match (
+        path.strip_prefix("~"),
+        vendetta_protocol::dirs::var_os("HOME"),
+    ) {
         (Ok(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => path.to_path_buf(),
     }

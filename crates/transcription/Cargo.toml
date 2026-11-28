@@ -16,5 +16,6 @@ vendetta-http = { path = "../http" }
 vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true
 toml.workspace = true

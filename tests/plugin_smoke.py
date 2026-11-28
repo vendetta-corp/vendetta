@@ -64,7 +64,8 @@ class Smoke:
         runtime = root / 'runtime'
         runtime.mkdir(mode=0o700, exist_ok=True)
         self.binary = str(binary)
-        self.env = {**env, **(extra_env or {}), 'XDG_RUNTIME_DIR': str(runtime)}
+        # The unit-test executable it runs as a plugin uses these folders, not its own.
+        self.env = {**env, **(extra_env or {}), 'XDG_RUNTIME_DIR': str(runtime), 'VENDETTA_TEST_DIRS': 'inherit'}
         log.flush()
         self.path = log.name
         self.offset = log.tell()

@@ -355,9 +355,11 @@ pub(crate) fn store() -> &'static Store<Teams> {
 /// The manager's standing instructions: the owner's
 /// `~/.config/vendetta/manager-prompt.md`, or the one Vendetta ships.
 pub(super) fn instructions() -> String {
-    let owner = std::env::var_os("XDG_CONFIG_HOME")
+    let owner = vendetta_protocol::dirs::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .or_else(|| {
+            vendetta_protocol::dirs::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+        })
         .map(|dir| dir.join("vendetta/manager-prompt.md"))
         .and_then(|path| fs::read_to_string(path).ok())
         .filter(|text| !text.trim().is_empty());

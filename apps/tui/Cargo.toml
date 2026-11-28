@@ -33,5 +33,6 @@ vendetta-schedule = { path = "../../crates/schedule" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
 vendetta-tmux = { path = "../../crates/tmux" }
 tempfile.workspace = true

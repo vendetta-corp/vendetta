@@ -11,4 +11,5 @@ vendetta-protocol = { path = "../protocol" }
 zeroize = "1"
 
 [dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true

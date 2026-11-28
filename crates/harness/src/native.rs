@@ -283,11 +283,11 @@ pub fn record_failure(state: &Path, id: &str, error: &str) {
 
 /// The directory of the native bridges' private sockets.
 pub fn directory() -> Result<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
+    let state = vendetta_protocol::dirs::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME")
+            vendetta_protocol::dirs::var_os("HOME")
                 .filter(|value| !value.is_empty())
                 .map(|home| PathBuf::from(home).join(".local/state"))
         })

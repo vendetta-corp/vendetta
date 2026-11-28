@@ -18,5 +18,6 @@ vendetta-credentials = { path = "../credentials" }
 vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 toml.workspace = true
 tempfile.workspace = true

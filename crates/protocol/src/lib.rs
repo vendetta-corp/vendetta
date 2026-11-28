@@ -6,6 +6,7 @@ mod client;
 mod config;
 pub mod deletion;
 mod dictation;
+pub mod dirs;
 mod harness;
 pub mod history;
 mod host_tmux;

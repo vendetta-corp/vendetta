@@ -51,7 +51,7 @@ fn home() -> Result<PathBuf> {
         return Ok(person.root.join("home"));
     }
     Ok(PathBuf::from(
-        std::env::var_os("HOME").context("HOME is not set")?,
+        vendetta_protocol::dirs::var_os("HOME").context("HOME is not set")?,
     ))
 }
 

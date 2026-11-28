@@ -19,3 +19,6 @@ vendetta-host = { path = "../../crates/host" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-tmux = { path = "../../crates/tmux" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

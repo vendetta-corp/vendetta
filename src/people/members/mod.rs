@@ -333,10 +333,11 @@ fn unit_texts() -> Result<Vec<(String, String)>> {
 
 /// The admin's user units folder.
 fn units_folder() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
+    vendetta_protocol::dirs::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+            PathBuf::from(vendetta_protocol::dirs::var_os("HOME").unwrap_or_default())
+                .join(".config")
         })
         .join("systemd/user")
 }

@@ -2374,7 +2374,7 @@ fn run(
 /// pane, including detached children. Run the worker as its own transient user
 /// unit when a user manager is available; otherwise detach a process group.
 fn user_manager() -> bool {
-    std::env::var_os("XDG_RUNTIME_DIR")
+    vendetta_protocol::dirs::var_os("XDG_RUNTIME_DIR")
         .is_some_and(|runtime| Path::new(&runtime).join("systemd/private").exists())
         && std::env::var_os("PATH").is_some_and(|path| {
             std::env::split_paths(&path).any(|directory| directory.join("systemd-run").is_file())
