@@ -185,7 +185,9 @@ and a project file's `on = { machine = "a" }` places an agent on worker `a`.
 
 One worker runs a project file's agents: the Master's worker when it has a checkout,
 else the first by name among those that do. It starts them on whichever worker their
-`on` picks, and keeps them there.
+`on` picks, and keeps them there. Which agent is which conversation is kept with the
+project, so when another worker comes to run the file (the Master moved, say), it takes
+over the running agents instead of starting them again.
 
 Trust is the coordinator's too: trusting a project file on one worker trusts it on all.
 While the coordinator is down, a renamed project or new trust is refused

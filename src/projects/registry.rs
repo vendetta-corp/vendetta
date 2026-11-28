@@ -51,6 +51,10 @@ struct Saved {
     /// Coordinated: the other workers' places, as last synced.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     places: Vec<WorkerPlace>,
+    /// Coordinated: each project's declared agents' bindings, as the
+    /// coordinator holds them (`reconcile.rs` hands them over).
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    bindings: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Where a folder is: its project, and the checkout it is in (none in Chats).
@@ -400,8 +404,9 @@ fn records_in(
             });
             changed |= record.checkouts.len() != before;
         }
-        if !coordinated && !saved.places.is_empty() {
+        if !coordinated && !(saved.places.is_empty() && saved.bindings.is_empty()) {
             saved.places.clear();
+            saved.bindings.clear();
             changed = true;
         }
         changed
@@ -799,6 +804,43 @@ pub(crate) fn fleet_places() -> Vec<WorkerPlace> {
         .unwrap_or_default()
 }
 
+/// Each project's bindings as the coordinator holds them, by id: none while alone.
+pub(crate) fn bindings() -> serde_json::Map<String, serde_json::Value> {
+    if !coordinated() {
+        return serde_json::Map::new();
+    }
+    read(&vendetta_protocol::state_directory())
+        .map(|saved| saved.bindings)
+        .unwrap_or_default()
+}
+
+/// This worker's name, as the coordinator last said: empty before then.
+pub(crate) fn me() -> String {
+    read(&vendetta_protocol::state_directory())
+        .map(|saved| saved.me)
+        .unwrap_or_default()
+}
+
+/// Sends project `id`'s bindings to the coordinator, and keeps them as sent.
+pub(crate) fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
+    let request = vendetta_protocol::rpc::coordinator::ProjectsBindings {
+        id: id.into(),
+        agents: agents.clone(),
+    };
+    crate::worker::fleet::coordinator_call("projects_bindings", serde_json::to_value(request)?)?;
+    update_in(&vendetta_protocol::state_directory(), |saved| {
+        if agents.is_empty() {
+            saved.bindings.remove(id);
+        } else {
+            saved
+                .bindings
+                .insert(id.into(), serde_json::Value::Array(agents));
+        }
+        true
+    })?;
+    Ok(())
+}
+
 static WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Asks for a sync at the link's next pass: this worker's records changed,
@@ -911,6 +953,7 @@ fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
         }
         saved.me = reply.me;
         saved.places = reply.places;
+        saved.bindings = reply.bindings;
         changed = *saved != before;
         changed
     })?;
@@ -1162,6 +1205,7 @@ mod tests {
                 tags: Vec::new(),
             }],
             trust: Default::default(),
+            bindings: Default::default(),
         };
         assert!(adopt_in(&state, reply.clone()).unwrap());
         assert!(!adopt_in(&state, reply).unwrap());

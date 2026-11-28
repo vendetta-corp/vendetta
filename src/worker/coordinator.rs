@@ -64,6 +64,11 @@ pub fn enrolled() -> bool {
     directory().join("enrollment.json").is_file()
 }
 
+/// This worker's id at its coordinator, once joined.
+pub fn worker_id() -> Option<String> {
+    enrollment().map(|enrolled| enrolled.worker_id)
+}
+
 /// Where the Master runs, as this worker knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MasterPlace {
