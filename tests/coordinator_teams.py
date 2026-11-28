@@ -16,27 +16,10 @@ import time
 import coordinator as coordinated
 import owned_worker
 import team_relay
+import teams
 from fixtures import build, waiting
 
 BINARY = build.BIN / 'vendetta'
-
-# Run in the manager's own process tree: create_agent as the manager calls it.
-CREATE = r'''
-import json, socket, sys
-path, cwd, place = sys.argv[1:]
-control = socket.socket(socket.AF_UNIX)
-control.connect(path)
-stream = control.makefile()
-def call(number, method, params):
-    control.sendall((json.dumps({"type": "request", "id": number, "method": method,
-                                 "params": params}) + "\n").encode())
-    while True:
-        frame = json.loads(stream.readline())
-        if frame.get("id") == number:
-            return frame
-call(1, "hello", {"plugin": "manager-create", "protocol": 1})
-print(json.dumps(call(2, "create_agent", {"provider": "omp", "cwd": cwd, "place": place})))
-'''
 
 
 def main():
@@ -188,18 +171,22 @@ def main():
         changed(a, 'assign_agents', {'manager': lead_key, 'members': [helper['conversation_key']]})
         waiting.wait(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(), 'The manager was not briefed', 30)
 
-        # The manager on A starts a member on B.
-        create = temp / 'create.py'
-        create.write_text(CREATE)
+        # The places a manager can name, and its team's model and effort for omp.
+        options = a['control'].call('launch_options')
+        assert 'b' in options['places'] and 'host' in options['places'], options
+        print('PASS vendetta agent options lists the other worker among the places')
+        a['control'].call('set_team_choice', {'manager': lead_key, 'provider': 'omp',
+                                              'model': 'team-model', 'effort': 'high'})
+
+        # The manager on A starts a member on B, as its CLI does.
         project = temp / 'b-project'
         (project / '.git').mkdir(parents=True)
         (fixtures / f'run-{lead_pid}').write_text(json.dumps(
-            [sys.executable, str(create), str(owned_worker.control_socket(a['env'])), str(project), 'b']))
+            [str(BINARY), 'agent', 'create', '--provider', 'omp', '--cwd', str(project), '--place', 'b']))
         ran = json.loads(waiting.wait(lambda: (fixtures / f'ran-{lead_pid}').exists()
                                       and (fixtures / f'ran-{lead_pid}').read_text(), 'The create did not run', 90))
-        answer = json.loads(ran['stdout'])
-        assert answer.get('error') is None, answer
-        created = answer['result']
+        assert ran['code'] == 0, ran
+        created = json.loads(ran['stdout'])
         assert created['team'] is True and created['muted'] is True, created
         member_pid = int(waiting.wait(lambda: next((path.read_text() for path in
                                                     (temp / 'b/fixture').glob('pid-*')), None),
@@ -214,7 +201,10 @@ def main():
                                           if agent['pid'] == member_pid), None), 'B does not list its member', 30)
         assert on_b.get('muted') is True, on_b
         assert any(manager.startswith('vendetta:worker:') for manager in on_b.get('managers', [])), on_b
-        print('PASS a manager on A starts a member on B: it joins the team, muted, and A\'s team lists it')
+        print('PASS a manager on A starts a member on B with agent create --place: it joins the team, '
+              'muted, and A\'s team lists it')
+        assert {'--model=team-model', '--thinking=high'} <= set(teams.argv(member_pid)), teams.argv(member_pid)
+        print('PASS the member on B runs with the team\'s model and effort')
 
         # The member's turn on B ends: the manager on A hears it.
         def member_state():

@@ -184,7 +184,9 @@ own Master again.
 ## Teams and mutes
 
 While a worker is joined, the coordinator holds every team and mute, so a manager on one
-computer can lead members on another: a member it starts there joins its team, muted;
+computer can lead members on another: a member it starts there (`vendetta agent create --place
+WORKER`, or `WORKER/MACHINE`; `vendetta agent options` lists the places) joins its team,
+muted, and runs with the team's model and effort;
 `vendetta agent team` lists them all; and their finished turns, questions, and approvals
 reach it as team updates. A mute made on any worker counts on every worker.
 

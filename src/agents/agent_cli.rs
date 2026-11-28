@@ -202,6 +202,13 @@ pub(crate) enum Command {
         project: Option<String>,
         #[arg(long, value_parser = ["tmux", "terminal"])]
         placement: Option<String>,
+        /// Where it runs: `host` (this worker), a project machine, or, with a
+        /// coordinator, another worker or one of its machines (WORKER,
+        /// WORKER/MACHINE); `vendetta agent options` lists them (default: the
+        /// project's default place). On another worker, --cwd is that worker's
+        /// folder, and a manager's agent joins its team, muted, as here.
+        #[arg(long)]
+        place: Option<String>,
         /// The terminal host, such as tmux or kitty (default: [launch] host).
         #[arg(long)]
         host: Option<String>,
@@ -640,6 +647,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             provider,
             project,
             placement,
+            place,
             host,
             name,
             model,
@@ -683,6 +691,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("provider", json!(provider)),
                     ("project", json!(project)),
                     ("placement", json!(placement)),
+                    ("place", json!(place)),
                     ("host", json!(host)),
                     ("name", json!(name)),
                     ("model", json!(model)),
