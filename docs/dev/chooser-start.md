@@ -33,7 +33,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
   or none, in both views and in search, with the machine badge and its state when it is
   not running. Enter on one with no host pane opens New agent in it, as `n` does: there
   is no session here to open until an agent starts in its machine. The launch review
-  names the machine and its box, or this computer.
+  names the place picked and, when that is a machine, the machine and its box or this computer.
 
 - Project headers are records (owner, 2026-11-28; [projects.md](projects.md)): a pane is
   listed under its agent's record, else the record whose checkout here holds its folder,

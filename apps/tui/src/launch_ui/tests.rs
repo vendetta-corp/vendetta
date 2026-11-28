@@ -827,3 +827,35 @@ fn the_review_names_a_container_projects_machine_and_its_box() {
     let screen = rendered(|frame| shown.draw(frame, &Keys::default()));
     assert!(screen.contains("the machine groceries"), "{screen}");
 }
+
+#[test]
+fn the_review_names_the_place_and_the_machine_and_box_it_is() {
+    let projects: Vec<ListedProject> = serde_json::from_value(serde_json::json!([
+        {"id": "git:https://git.example.dev/u/shop", "name": "shop", "default_place": "shop",
+         "checkouts": [{"place": "host", "path": "/tmp"}],
+         "places": [
+            {"place": "host", "os": "linux", "checkout": "/tmp"},
+            {"place": "shop", "os": "linux", "checkout": "/home/agent/projects/shop"},
+            {"place": "lab", "os": "linux", "clonable": true}]}
+    ]))
+    .unwrap();
+    let machines = vec![crate::machines_ui::Project {
+        name: "shop".into(),
+        state: "running".into(),
+        on_box: Some("pi".into()),
+        repo: String::new(),
+    }];
+    let mut dialog = Dialog::new("shop".into(), "/tmp".into(), vec![])
+        .with_projects(projects)
+        .with_machines(machines);
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in its checkout on the place shop, the machine shop on the box pi, shown in the project's Agents window. Enter confirms."
+    );
+    // A place that is no machine reads as before.
+    dialog.place = Some("lab".into());
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in a new clone on lab, made first. Enter confirms."
+    );
+}
