@@ -191,7 +191,17 @@ def main():
         assert not moved.get('master') and moved['pid'] == on_a['pid'], moved
         started = b['control'].call('start_master', timeout=120)
         assert started.get('created') is True and owned_worker.CHATS in sessions(b), (started, sessions(b))
-        reached = a['control'].call('start_master', timeout=60)
+        # B's own start finishes confirming first: until then a second is refused, not replayed.
+        teams.wait_for(lambda: any(not agent.get('worker') for agent in masters(b)),
+                       'B does not list its own Master', 60)
+
+        def reach():
+            frame = a['control'].receive(a['control'].send('start_master', {}), 60)
+            if 'already in progress' in str(frame.get('error')):
+                return None
+            assert frame.get('error') is None, frame
+            return frame['result']
+        reached = waiting.wait(reach, 'A\'s start_master did not reach B\'s Master', 60, every=.5)
         assert reached.get('created') is False, reached
         teams.wait_for(lambda: any(agent.get('worker') == b['id'] for agent in masters(a)),
                        'A does not list B\'s Master as the Master', 30)
