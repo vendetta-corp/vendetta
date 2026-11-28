@@ -6,6 +6,7 @@ mod chooser;
 mod claude_proxy;
 mod config;
 mod control;
+mod coordinator;
 mod git_proxy;
 mod hosts;
 mod listing;
@@ -219,6 +220,11 @@ enum Action {
         #[command(subcommand)]
         command: worker::live::Command,
     },
+    /// A coordinator: what one owner's workers share, and the link between them.
+    Coordinator {
+        #[command(subcommand)]
+        command: coordinator::Command,
+    },
     /// Inside a machine: the host worker's link to this machine's worker.
     #[command(hide = true)]
     MachineReport,
@@ -391,6 +397,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::People { command }) = cli.command {
         return people::members::command(cli.config, command);
+    }
+    if let Some(Action::Coordinator { command }) = cli.command {
+        return coordinator::command(cli.config, command);
     }
     if let Some(Action::Machine { command }) = cli.command {
         return people::machines::cli::command(cli.config, command);

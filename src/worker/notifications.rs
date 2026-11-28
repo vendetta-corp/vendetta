@@ -447,6 +447,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 crate::people::peers::start(server.peer_context(config.tmux_socket()));
                 // Jobs the apps start: instances and container projects.
                 crate::people::admin::start(server.publisher());
+                // The coordinator this worker joined, if any.
+                crate::worker::coordinator::start(config_path.clone(), server.publisher());
             }
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());

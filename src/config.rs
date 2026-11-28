@@ -52,6 +52,8 @@ pub struct Config {
     pub secrets: vendetta_protocol::secrets::Policy,
     /// This worker as a place agents run (#40): its owner's tags.
     pub worker: Worker,
+    /// The coordinator this worker joined (`vendetta coordinator join`); none: it works alone.
+    pub coordinator: Option<crate::worker::coordinator::Settings>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -101,6 +103,7 @@ impl Default for Config {
             person: None,
             people: crate::people::person::Limits::default(),
             secrets: vendetta_protocol::secrets::Policy::default(),
+            coordinator: None,
             worker: Worker::default(),
         }
     }
@@ -173,6 +176,7 @@ impl Config {
         crate::agents::relay::validate(&config.teams)?;
         crate::people::machines::validate(&config.machines)?;
         crate::people::machines::validate_tags("worker.tags", &config.worker.tags)?;
+        crate::worker::coordinator::validate(&config.coordinator)?;
         Ok(config)
     }
 }

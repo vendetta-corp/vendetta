@@ -23,6 +23,7 @@ percent-encoding = "2"
 png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
 ring = "0.17"
+curve25519-dalek = "4.1"
 regex = "1"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 serde = { version = "1", features = ["derive"] }
@@ -75,6 +76,9 @@ resvg = { version = "0.50", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+curve25519-dalek.workspace = true
+ring.workspace = true
+tungstenite.workspace = true
 toml.workspace = true
 vt100.workspace = true
 
