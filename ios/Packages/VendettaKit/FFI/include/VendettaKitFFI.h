@@ -417,6 +417,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_direct(void*_Nonnull ptr, 
 void uniffi_vendetta_kit_fn_method_kitendpoints_failed(void*_Nonnull ptr, int64_t now_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_HAS_WORKERS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_HAS_WORKERS
+int8_t uniffi_vendetta_kit_fn_method_kitendpoints_has_workers(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_LOAD
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_LOAD
 int8_t uniffi_vendetta_kit_fn_method_kitendpoints_load(void*_Nonnull ptr, RustBuffer json, RustCallStatus *_Nonnull out_status
@@ -2603,6 +2608,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_direct(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_FAILED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_FAILED
 uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_failed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_HAS_WORKERS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_HAS_WORKERS
+uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_has_workers(void
     
 );
 #endif
