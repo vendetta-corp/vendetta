@@ -208,8 +208,11 @@ fn hold<T>(
 ) -> Result<T> {
     let deadline = std::time::Instant::now() + wait;
     loop {
+        // Asked before the attempt: a declaration landing between the two
+        // gets one more try instead of ending the wait with a stale failure.
+        let starting = starting();
         match attempt() {
-            Err(_) if starting() && std::time::Instant::now() < deadline => {
+            Err(_) if starting && std::time::Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(50));
             }
             answered => return answered,
@@ -384,6 +387,19 @@ mod tests {
             || false,
         );
         assert!(answer.is_err() && began.elapsed() < Duration::from_secs(1));
+        // It declares during a failing try: it stops starting, and the next try answers.
+        let declared = Cell::new(false);
+        let answer = hold(
+            Duration::from_secs(5),
+            || {
+                if declared.replace(true) {
+                    return Ok(7);
+                }
+                bail!("harness_unavailable: no harness plugin has declared a harness")
+            },
+            || !declared.get(),
+        );
+        assert_eq!(answer.unwrap(), 7);
     }
 
     fn link_error(id: &str) -> String {
