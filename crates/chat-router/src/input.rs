@@ -1528,13 +1528,33 @@ impl Router {
     // Only use before dispatching this owner input. A failed read/download is
     // not evidence about earlier mutations; their durable checkpoints stay intact.
     #[track_caller]
+    /// A check before anything is sent: its failure refuses the input, settled,
+    /// and marks the error so the update ends there, never blocking the router.
     pub(super) fn input_preflight<T>(&mut self, update: &Incoming, result: Result<T>) -> Result<T> {
-        if let Err(error) = &result {
-            delivery_event(DeliveryEvent::PreflightFailed, update, Some(error));
-            self.refuse_input(update, Refusal::Preflight)?;
-        }
-        result
+        let Err(error) = result else {
+            return result;
+        };
+        delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
+        self.refuse_input(update, Refusal::Preflight)?;
+        Err(error.context(PreflightRefused))
     }
+}
+
+/// An input refused by a check before anything was sent: nothing is uncertain.
+#[derive(Debug)]
+pub(crate) struct PreflightRefused;
+
+impl std::fmt::Display for PreflightRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Nothing was sent: the agent could not be checked first")
+    }
+}
+
+impl std::error::Error for PreflightRefused {}
+
+/// Whether `error` is an input's refusal before anything was sent.
+pub(crate) fn preflight_refused(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<PreflightRefused>().is_some()
 }
 
 /// One document as a prompt names it: its quoted metadata and private path.

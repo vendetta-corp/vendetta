@@ -493,8 +493,10 @@ fn root_master_requires_a_unique_master_on_both_sides_of_read() {
     make_master(&mut master);
     harness.lock().after_read = Some(vec![master, another]);
     update(&mut router, &harness, 2, "racing root input", true);
-    assert!(router.tick().is_err());
+    // Refused before anything was sent: settled, the router goes on.
+    router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
+    assert!(router.state.update.is_none());
 }
 
 #[test]
@@ -556,4 +558,35 @@ fn external_state_repair_is_not_overwritten_and_blocks_future_mutations() {
     assert!(mutations(&harness).is_empty());
     assert_eq!(fs::read(&path).unwrap(), b"external repair in progress");
     assert!(router.tick().is_err());
+}
+
+#[test]
+fn a_prompt_refused_before_anything_was_sent_never_stops_the_router() {
+    let (_directory, harness, mut router) = fixture("idle");
+    // Its transcript cannot be read, as another worker's agent through the coordinator.
+    harness.lock().fail_messages = true;
+    let _ = router.tick();
+    assert!(router.state.topics[0].cursor.is_none());
+    update(&mut router, &harness, 1, "from the phone", false);
+    router
+        .tick()
+        .expect("one agent that cannot be checked stops nothing");
+    assert!(mutations(&harness).is_empty(), "nothing was sent");
+    assert!(router.state.update.is_none(), "the update is settled");
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text.starts_with("Nothing was sent: ")
+                && !text.contains("uncertain")
+                && !text.contains(".rs")),
+        "{:?}",
+        sent_texts(&harness)
+    );
+    // Readable again, the next prompt goes, once.
+    harness.lock().fail_messages = false;
+    update(&mut router, &harness, 2, "again", false);
+    router.tick().unwrap();
+    let sent = mutations(&harness);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].1["text"], "again");
 }
