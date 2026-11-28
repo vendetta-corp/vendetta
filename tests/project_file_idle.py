@@ -207,9 +207,18 @@ def run(temp, env, shop):
     found = wait_for(lambda: (lambda file: file and file['agents'] and file)(ours()),
                      lambda: f'The project file was not found: {ours()}', timeout=90)
     owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
-    wait_for(lambda: (lambda s: len(s) == 4 and all(a['state'] == 'running' for a in s.values()))(states()),
-             lambda: f'The declared agents did not start: {states()}', timeout=120)
-    lead, member, solo, always = (declared(id) for id in ('lead', 'member', 'solo', 'always'))
+    # Each as first listed: solo, idle after its brief, stops 3 s later, which a loaded
+    # computer can take to read four listings.
+    seen = {}
+
+    def started():
+        for id in ('lead', 'member', 'solo', 'always'):
+            if id not in seen and (found := declared(id)):
+                seen[id] = found
+        return len(seen) == 4 and all(state(id) in ('running', 'idle_stopped') for id in seen)
+    wait_for(started, lambda: f'The declared agents did not start: {states()}, listed {sorted(seen)}',
+             timeout=120)
+    lead, member, solo, always = (seen[id] for id in ('lead', 'member', 'solo', 'always'))
     wait_for(lambda: 'SOLO BRIEF' in typed(solo['session_id']), 'solo got no brief')
     wait_for(lambda: 'MEMBER BRIEF' in typed(member['session_id']), 'The member got no brief')
     wait_for(lambda: (declared('member') or {}).get('managers') == [lead['conversation_key']],
