@@ -782,7 +782,8 @@ pub(super) fn new_agent(
     }
     let mut dialog =
         crate::launch_ui::Dialog::new(project, cwd, app.config.master.sessions.profiles.clone())
-            .on_server(app.server.clone());
+            .on_server(app.server.clone())
+            .with_projects(app.teams.projects.clone());
     // Started from a plain terminal, new agents open beside it.
     match &launch_host {
         Some(host) => dialog = dialog.in_host(host.clone()),
