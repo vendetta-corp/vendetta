@@ -686,6 +686,17 @@ pub fn project_key(agent: &crate::router::Agent) -> &str {
     }
 }
 
+/// The name a record-keyed group is titled with: its record's, never a
+/// terminal session's, which two sessions of one project differ in; from a
+/// worker that names no record, its project.
+pub fn project_title(agent: &crate::router::Agent) -> &str {
+    if agent.project_name.is_empty() {
+        &agent.project
+    } else {
+        &agent.project_name
+    }
+}
+
 /// One bound agent chat, as the router last read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chat {

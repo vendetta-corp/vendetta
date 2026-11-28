@@ -496,3 +496,66 @@ fn chats_keeps_its_name_whatever_session_a_chat_runs_in() {
         vendetta_protocol::CHATS
     );
 }
+
+fn named_agent(id: &str, session: &str, name: &str, identity: &str) -> Value {
+    let mut value = record_agent(id, session, identity);
+    value["project_name"] = json!(name);
+    value
+}
+
+/// A group and its chats are titled with the record's name, never a terminal
+/// session's: two sessions of one project leave the group's name alone. A
+/// record renamed retitles its group, its live chats, and its ended ones.
+#[test]
+fn groups_and_chats_take_the_records_name_not_a_sessions() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    let api = "git:https://git.example.dev/a/api";
+    harness.lock().agents = vec![
+        named_agent(api, "api", "api", "a"),
+        named_agent(api, "api-2", "api", "b"),
+        named_agent(api, "api", "api", "c"),
+    ];
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(router.state.projects[0].shown(), "api");
+    assert!(
+        harness
+            .lock()
+            .arranged_groups
+            .iter()
+            .all(|(_, name, _, _)| name == "api"),
+        "{:?}",
+        harness.lock().arranged_groups
+    );
+    let names = |router: &Router| -> Vec<String> {
+        router
+            .state
+            .topics
+            .iter()
+            .map(|topic| topic.name.split_once(' ').unwrap().1.to_owned())
+            .collect()
+    };
+    assert!(
+        names(&router).iter().all(|name| name.starts_with("api / ")),
+        "{:?}",
+        names(&router)
+    );
+    // c ends; then the record is renamed.
+    harness.lock().agents.pop();
+    router.tick().unwrap();
+    for agent in &mut harness.lock().agents {
+        agent["project_name"] = json!("service");
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(router.state.projects[0].shown(), "service");
+    assert!(
+        names(&router)
+            .iter()
+            .all(|name| name.starts_with("service / ")),
+        "{:?}",
+        names(&router)
+    );
+}

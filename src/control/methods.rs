@@ -2328,6 +2328,9 @@ impl Control {
         }
         let located = crate::projects::registry::locate(&agent.cwd);
         described["project_id"] = json!(located.id);
+        if let Some(name) = crate::projects::registry::name_of(&located.id) {
+            described["project_name"] = json!(name);
+        }
         if let Some(checkout) = located.checkout {
             described["checkout"] = json!(checkout);
         }

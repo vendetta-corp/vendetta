@@ -205,6 +205,7 @@ mod tests {
             process_key: format!("boot:claude:{pid}:1"),
             project: "vendetta".into(),
             project_id: String::new(),
+            project_name: String::new(),
             checkout: None,
             pane: format!("%{pid}"),
             window: format!("@{pid}"),

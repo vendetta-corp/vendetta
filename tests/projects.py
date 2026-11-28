@@ -124,6 +124,9 @@ def main():
                 main_agent, side_agent = listed[panes['main']], listed[panes['side']]
                 api_id = 'git:git.example.dev/team/api'
                 assert main_agent['project_id'] == side_agent['project_id'] == api_id, (main_agent, side_agent)
+                # Surfaces title a project with its record's name, whatever session or folder an agent is in.
+                assert main_agent.get('project_name') == side_agent.get('project_name') == 'api', (main_agent, side_agent)
+                assert listed[panes['plain']].get('project_name') == 'Chats', listed[panes['plain']]
                 assert main_agent['checkout'] == {'place': 'host', 'path': str(api)}, main_agent['checkout']
                 assert side_agent['checkout'] == {'place': 'host', 'path': str(temp / 'a/api-side')}, side_agent
                 assert listed[panes['namesake']]['project_id'] == 'git:github.com/else/api'
@@ -183,6 +186,9 @@ def main():
                 events.expect('projects')
                 again = {p['id']: p for p in rpc.call('list_projects')['projects']}[api_id]
                 assert again['name'] == 'service' and again['color'] == 5, again
+                teams.wait_for(lambda: agents()[panes['main']].get('project_name') == 'service' or None,
+                               "The agents' project_name did not follow the rename")
+                print('PASS agent entries carry their record name, and follow its rename')
                 assert 'Another project' in rpc.call('project_set', {'id': 'git:github.com/else/api',
                                                                      'name': 'Service'}, error=True)
                 assert rpc.call('project_set', {'id': 'git:nowhere/x', 'name': 'y'}, error=True) \

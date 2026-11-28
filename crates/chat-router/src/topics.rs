@@ -89,10 +89,11 @@ impl Router {
         }
         let project = crate::project_key(agent);
         // Chats is one group, named Chats, whatever session a chat runs in.
-        let name = if project == agent.project || project == vendetta_protocol::CHATS {
+        let title = crate::project_title(agent);
+        let name = if project == title || project == vendetta_protocol::CHATS {
             ""
         } else {
-            agent.project.as_str()
+            title
         };
         ensure!(
             bounded(project, 8192) && name.len() <= 8192,
@@ -148,7 +149,7 @@ impl Router {
         if !self.transport.capabilities().groups_projects {
             return Ok(());
         }
-        // A record renamed: its group is named again, as its agents now report it.
+        // A record renamed: its group is named again, as its agents now report its record's name.
         let mut renamed = false;
         // Chats keeps its own name; one a chat's session gave it goes.
         if let Some(group) = self
@@ -166,10 +167,11 @@ impl Router {
         }
         for agent in agents {
             let project = crate::project_key(agent);
-            if project == agent.project
+            let title = crate::project_title(agent);
+            if project == title
                 || project == vendetta_protocol::CHATS
-                || agent.project.is_empty()
-                || agent.project.len() > 8192
+                || title.is_empty()
+                || title.len() > 8192
             {
                 continue;
             }
@@ -177,9 +179,9 @@ impl Router {
                 .state
                 .projects
                 .iter_mut()
-                .find(|group| group.project == project && group.name != agent.project)
+                .find(|group| group.project == project && group.name != title)
             {
-                group.name = agent.project.clone();
+                group.name = title.to_owned();
                 group.named = false;
                 if let Some(id) = &group.id {
                     self.arranged.remove(id);
@@ -191,6 +193,42 @@ impl Router {
             self.save()?;
         }
         let mut budget = TOPICS_PER_TICK;
+        // Ended chats follow their project's name: no live agent retitles them.
+        let titles: std::collections::HashMap<String, String> = self
+            .state
+            .projects
+            .iter()
+            .filter_map(|group| {
+                Some((
+                    group.id.clone()?,
+                    crate::project_label(group.shown()).into_owned(),
+                ))
+            })
+            .collect();
+        let retitles: Vec<(usize, String)> = self
+            .state
+            .topics
+            .iter()
+            .enumerate()
+            .filter(|(_, topic)| {
+                !topic.deleted
+                    && !topic.superseded
+                    && topic.pending.is_none()
+                    && !agents
+                        .iter()
+                        .any(|agent| agent.conversation_key == topic.conversation_key)
+            })
+            .filter_map(|(index, topic)| {
+                let group = topic.destination.as_ref()?.group.as_ref()?;
+                Some((index, retitled_topic_name(&topic.name, titles.get(group)?)?))
+            })
+            .take(budget)
+            .collect();
+        for (index, name) in retitles {
+            budget -= 1;
+            // A failed rename is tried again on a later tick.
+            let _ = self.rename_topic(index, name);
+        }
         for index in 0..self.state.projects.len() {
             let group = &self.state.projects[index];
             let Some(id) = group.id.clone() else {
