@@ -501,6 +501,11 @@ impl Machine {
     }
 }
 
+/// Where new and cloned projects are made: `[machines] checkouts`.
+pub(crate) fn checkouts_folder(settings: &Settings) -> PathBuf {
+    expand_home(&settings.checkouts)
+}
+
 /// `~` is this person's home: a person's own folder under the admin's.
 pub(super) fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {

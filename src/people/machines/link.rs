@@ -339,6 +339,8 @@ pub struct Link {
     /// A box's machine: the fingerprint of the folders last copied in on
     /// this link, copied again when they change or it relinks.
     copied: Mutex<Option<String>>,
+    /// What its reports are read as (`places`), worked out once.
+    own: std::sync::OnceLock<super::places::Own>,
     /// What its runtime says it runs (`describe`), and when it was last asked.
     platform: Mutex<(Option<vendetta_provision::Description>, Option<Instant>)>,
 }
@@ -394,7 +396,14 @@ impl Link {
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
             copied: Mutex::new(None),
             platform: Mutex::new((None, None)),
+            own: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The machine as its reports are read: its clone, of its repository's project.
+    pub fn own(&self) -> &super::places::Own {
+        self.own
+            .get_or_init(|| super::places::Own::of(&self.machine))
     }
 
     /// Its OS and architecture, once its runtime has said.
@@ -524,17 +533,12 @@ impl Link {
         if dirty.projects
             && let Ok(listed) = self.call("list_projects", json!({}), REFRESH_CALL)
         {
-            let records = super::places::records(&self.machine.name, &listed);
-            let changed = {
-                let mut snapshot = self.snapshot.lock().unwrap();
-                let changed = snapshot.projects != records;
-                snapshot.projects = records.clone();
-                changed
-            };
-            // The host's records keep its checkouts, as this machine's place.
-            if changed
-                && let Err(error) =
-                    crate::projects::registry::merge_place(&self.machine.name, &records)
+            let records = super::places::records(self.own(), &listed);
+            self.snapshot.lock().unwrap().projects = records.clone();
+            // The host's records keep its checkouts, as this machine's place: filed
+            // on each read, since the host's sweep may have dropped them meanwhile;
+            // written only when they differ.
+            if let Err(error) = crate::projects::registry::merge_place(&self.machine.name, &records)
             {
                 eprintln!("Machine {}: its projects: {error:#}", self.machine.name);
             }

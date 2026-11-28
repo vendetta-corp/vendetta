@@ -6,6 +6,7 @@
 //! another place, or an id the machine could not have made, is dropped.
 
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use vendetta_protocol::rpc::projects::{CHATS_ID, HOST, ProjectRecord};
 
 /// The most records one machine reports.
@@ -36,9 +37,45 @@ fn path_ok(path: &str) -> bool {
     path.starts_with('/') && path.len() <= MAX_PATH && !path.chars().any(char::is_control)
 }
 
+/// A machine as its reports are read: its name, its clone, and the id of the
+/// repository it is a clone of, as this computer reads it. The clone is that
+/// repository's checkout, whatever its own origin says (a clone made from the
+/// repository's folder names that folder, which reads as a `local:` id there).
+pub struct Own {
+    pub name: String,
+    pub clone: PathBuf,
+    pub repo_id: Option<String>,
+}
+
+impl Own {
+    pub fn of(machine: &super::Machine) -> Self {
+        let repo_id = crate::projects::identity::root(&machine.repo)
+            .map(|root| crate::projects::identity::id(&root, HOST));
+        Self {
+            name: machine.name.clone(),
+            clone: machine.clone.clone(),
+            repo_id,
+        }
+    }
+
+    /// The id the host keys `id` by, for something in checkout `path`.
+    fn id(&self, id: &str, path: Option<&str>) -> Option<String> {
+        let id = project_id(&self.name, id)?;
+        match (&self.repo_id, path) {
+            (Some(repo), Some(path))
+                if id != CHATS_ID && Path::new(path).starts_with(&self.clone) =>
+            {
+                Some(repo.clone())
+            }
+            _ => Some(id),
+        }
+    }
+}
+
 /// The machine's records, as checkouts on this machine: each record's id
 /// keyed as the host keys it, its checkouts its own (`host` there) only.
-pub fn records(machine: &str, listed: &Value) -> Vec<ProjectRecord> {
+pub fn records(own: &Own, listed: &Value) -> Vec<ProjectRecord> {
+    let machine = own.name.as_str();
     let mut records = Vec::new();
     for item in listed["projects"].as_array().into_iter().flatten() {
         if records.len() >= MAX_RECORDS {
@@ -47,13 +84,18 @@ pub fn records(machine: &str, listed: &Value) -> Vec<ProjectRecord> {
         let Ok(mut record) = serde_json::from_value::<ProjectRecord>(item.clone()) else {
             continue;
         };
-        let Some(id) = project_id(machine, &record.id) else {
-            continue;
-        };
-        record.id = id;
         record
             .checkouts
             .retain(|checkout| checkout.place == HOST && path_ok(&checkout.path));
+        let clone = record
+            .checkouts
+            .iter()
+            .find(|checkout| Path::new(&checkout.path).starts_with(&own.clone))
+            .map(|checkout| checkout.path.clone());
+        let Some(id) = own.id(&record.id, clone.as_deref()) else {
+            continue;
+        };
+        record.id = id;
         record.checkouts.truncate(MAX_CHECKOUTS);
         for checkout in &mut record.checkouts {
             checkout.place = machine.to_owned();
@@ -71,14 +113,19 @@ pub fn records(machine: &str, listed: &Value) -> Vec<ProjectRecord> {
 /// A wrapped agent or history entry of `machine`: its `project_id` as the
 /// host keys it, and its `checkout` this machine's; either dropped when the
 /// machine's could not be its own.
-pub fn place_entry(machine: &str, entry: &mut Value) {
+pub fn place_entry(own: &Own, entry: &mut Value) {
+    let machine = own.name.as_str();
     let Some(map) = entry.as_object_mut() else {
         return;
     };
+    let path = map
+        .get("checkout")
+        .and_then(|checkout| checkout["path"].as_str())
+        .map(str::to_owned);
     match map
         .get("project_id")
         .and_then(Value::as_str)
-        .and_then(|id| project_id(machine, id))
+        .and_then(|id| own.id(id, path.as_deref()))
     {
         Some(id) => {
             // Shown by its record's name, once the host files it.
@@ -114,6 +161,29 @@ mod tests {
     use serde_json::json;
     use vendetta_protocol::rpc::projects::Checkout;
 
+    fn lab(repo_id: Option<&str>) -> Own {
+        Own {
+            name: "lab".into(),
+            clone: "/s/m/lab".into(),
+            repo_id: repo_id.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_machines_clone_is_its_repositorys_checkout_whatever_its_origin_says() {
+        let listed = json!({"projects": [
+            {"id": "local:host:ab", "name": "lab", "checkouts": [{"place": "host", "path": "/s/m/lab"}]},
+            {"id": "local:host:cd", "name": "other", "checkouts": [{"place": "host", "path": "/s/m/x"}]}]});
+        let repo = "git:h.dev/o/lab";
+        let records = records(&lab(Some(repo)), &listed);
+        assert_eq!(records[0].id, repo);
+        assert_eq!(records[1].id, "local:lab:cd");
+        let mut entry = json!({"project_id": "local:host:ab",
+                               "checkout": {"place": "host", "path": "/s/m/lab"}});
+        place_entry(&lab(Some(repo)), &mut entry);
+        assert_eq!(entry["project_id"], repo);
+    }
+
     #[test]
     fn a_machines_ids_are_keyed_as_the_host_keys_them() {
         let git = "git:https://git.example.dev/o/r";
@@ -144,7 +214,7 @@ mod tests {
              "file": {"branch": "main", "commit": "c", "blob": "b", "state": "trusted"}},
             {"id": "local:elsewhere:ab", "name": "bad"},
             {"id": "chats", "name": "Chats", "chats": true}]});
-        let records = records("lab", &listed);
+        let records = records(&lab(None), &listed);
         assert_eq!(records.len(), 2);
         assert_eq!(
             records[0].checkouts,
@@ -163,12 +233,12 @@ mod tests {
     fn an_entry_carries_its_project_and_checkout_on_this_machine() {
         let mut entry = json!({"project_id": "local:host:ab",
                                "checkout": {"place": "host", "path": "/s/m/r"}});
-        place_entry("lab", &mut entry);
+        place_entry(&lab(None), &mut entry);
         assert_eq!(entry["project_id"], "local:lab:ab");
         assert_eq!(entry["checkout"], json!({"place": "lab", "path": "/s/m/r"}));
         let mut foreign =
             json!({"project_id": "x", "checkout": {"place": "elsewhere", "path": "/x"}});
-        place_entry("lab", &mut foreign);
+        place_entry(&lab(None), &mut foreign);
         assert!(foreign.get("project_id").is_none() && foreign.get("checkout").is_none());
     }
 }

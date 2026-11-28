@@ -447,11 +447,31 @@ fn create_running(name: &str) -> bool {
     })
 }
 
+/// A project's own container, cloned from `url` and named `name`, as a job:
+/// what a launch on a container place it has none on starts.
+pub(crate) fn clone_container(url: &str, name: &str, limit: Duration) -> Result<Value> {
+    let source = Source::Clone {
+        url: url.into(),
+        name: Some(name.into()),
+    };
+    Ok(create_job_for(source, false, false, None, limit)?["job"].clone())
+}
+
 fn create_job(
     source: Source,
     make_git: bool,
     remote: bool,
     memory: Option<String>,
+) -> Result<Value> {
+    create_job_for(source, make_git, remote, memory, SLOW)
+}
+
+fn create_job_for(
+    source: Source,
+    make_git: bool,
+    remote: bool,
+    memory: Option<String>,
+    limit: Duration,
 ) -> Result<Value> {
     // Checked now, so the app hears `not_git` before any job.
     let plan = crate::people::machines::container::resolve(
@@ -498,7 +518,7 @@ fn create_job(
     }
     let job = jobs::begin(Kind::ProjectCreate, None, &plan.name, &CREATE_STEPS)?;
     let name = plan.name.clone();
-    jobs::run(&job.id, argv, SLOW, move |ok| {
+    jobs::run(&job.id, argv, limit, move |ok| {
         publish(Event::Machines);
         publish(Event::Agents);
         ok.then(|| json!({"name": name}))

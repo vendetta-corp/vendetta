@@ -1,0 +1,510 @@
+//! Where a project's agent starts (#40, docs/dev/projects.md): a launch by
+//! record and place becomes a launch in that place's checkout, or a clone
+//! there first, or a refusal before anything starts. A place is `host` or a
+//! project machine. A machine holds its own project's clone: a project with
+//! none yet gets a container of its own, named after it, made from its
+//! origin. Clones run as jobs the apps follow; the launch is asked again
+//! once one is done.
+
+use super::identity;
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use vendetta_protocol::rpc::projects::{CheckoutState, HOST, PlaceChoice, ProjectRecord, refusals};
+
+/// How long a remote has to answer `ls-remote` before a clone.
+const REACH: Duration = Duration::from_secs(10);
+/// How long a host clone may take.
+const CLONE: Duration = Duration::from_secs(600);
+/// How long a new container project may take: its image, clone, and container.
+const CONTAINER: Duration = Duration::from_secs(1800);
+const MAX_SUBDIR: usize = 512;
+
+/// What a launch of a project on a place does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
+    /// Starts in this checkout: on the host under the project's name, in a
+    /// machine under the machine's.
+    Run {
+        place: String,
+        label: String,
+        path: String,
+    },
+    /// Clones the origin into this folder on the host first.
+    CloneHost { url: String, into: PathBuf },
+    /// Makes the project's own container, cloned from its origin, first.
+    CreateContainer { url: String, name: String },
+}
+
+/// The machines a project could run on: those configured now, as the
+/// records' sweep reads them, whether or not linked yet.
+fn machines() -> Vec<String> {
+    crate::people::machines::settings(
+        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+    )
+    .map(|settings| settings.projects.keys().cloned().collect())
+    .unwrap_or_default()
+}
+
+/// The place a project's own container would be: its name, folded as a
+/// container project's is.
+fn own_container(record: &ProjectRecord) -> Option<String> {
+    vendetta_protocol::machine_name(&record.name)
+}
+
+fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
+    record
+        .checkouts
+        .iter()
+        .filter(|checkout| checkout.place == place && checkout.state == CheckoutState::Present)
+        .max_by_key(|checkout| checkout.seen_ms)
+        .map(|checkout| checkout.path.as_str())
+}
+
+/// The URL a clone of the project comes from: a host checkout's origin as it
+/// is written, else the id's, over https.
+pub(crate) fn clone_url(record: &ProjectRecord) -> Option<String> {
+    let normalized = record.id.strip_prefix("git:")?;
+    let written = record
+        .checkouts
+        .iter()
+        .filter(|checkout| checkout.place == HOST && checkout.state == CheckoutState::Present)
+        .find_map(|checkout| {
+            let root = identity::root(Path::new(&checkout.path))?;
+            let url = identity::remote_url(&root.common)?;
+            (identity::normalize(&url).as_deref() == Some(normalized)).then_some(url)
+        });
+    Some(written.unwrap_or_else(|| format!("https://{normalized}")))
+}
+
+fn host_of(url: &str) -> Option<String> {
+    identity::normalize(url)
+        .and_then(|normalized| normalized.split_once('/').map(|(host, _)| host.to_owned()))
+}
+
+/// The git hosts a machine reaches: the admin's git proxy's and the
+/// providers' (GitHub and the like).
+fn served_hosts() -> Vec<String> {
+    let mut hosts: Vec<String> = crate::git_proxy::status()["source"]["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|host| host.as_str().map(str::to_ascii_lowercase))
+        .collect();
+    hosts.extend(
+        crate::people::connections::git_hosts()
+            .into_iter()
+            .flat_map(|(_, hosts)| hosts)
+            .map(|host| host.to_ascii_lowercase()),
+    );
+    hosts
+}
+
+fn refused(code: &str, why: impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!("{code}: {why}")
+}
+
+/// What launching `record` on `place` does, from what is known now: nothing
+/// is run, so it serves listings as well as launches.
+pub(crate) fn decide(record: &ProjectRecord, place: &str, machines: &[String]) -> Result<Decision> {
+    ensure!(
+        !record.chats,
+        "Chats has no checkouts: start a chat without a project"
+    );
+    if let Some(path) = present(record, place) {
+        let label = if place == HOST {
+            record.name.clone()
+        } else {
+            place.to_owned()
+        };
+        return Ok(Decision::Run {
+            place: place.into(),
+            label,
+            path: path.into(),
+        });
+    }
+    let machine = machines.iter().any(|name| name == place);
+    let own = own_container(record).is_some_and(|name| name == place);
+    if place != HOST && !machine && !own {
+        return Err(refused(
+            refusals::PLACE_UNKNOWN,
+            format!("no place is named {place}"),
+        ));
+    }
+    let Some(url) = clone_url(record) else {
+        return Err(refused(
+            refusals::NO_CHECKOUT,
+            format!(
+                "{} has no remote to clone, and no checkout on {place}",
+                record.name
+            ),
+        ));
+    };
+    if place == HOST {
+        let checkouts = crate::people::machines::settings(
+            crate::agents::master_start::config_path().map(ToOwned::to_owned),
+        )
+        .map(|settings| crate::people::machines::checkouts_folder(&settings))
+        .context("Reading [machines] checkouts")?;
+        return Ok(Decision::CloneHost {
+            url,
+            into: checkouts.join(&record.name),
+        });
+    }
+    if machine {
+        // A machine holds its own project's clone, never another's.
+        return Err(refused(
+            refusals::NO_CHECKOUT,
+            format!(
+                "{place} runs another project; {} gets a container of its own",
+                record.name
+            ),
+        ));
+    }
+    let host = host_of(&url).unwrap_or_default();
+    if !served_hosts().contains(&host) {
+        return Err(refused(
+            refusals::UNREACHABLE,
+            format!("no git proxy or provider serves {host} for a container"),
+        ));
+    }
+    Ok(Decision::CreateContainer {
+        url,
+        name: place.into(),
+    })
+}
+
+/// Every place `record` could start on, as `list_projects` offers them.
+pub(crate) fn places(record: &ProjectRecord) -> Vec<PlaceChoice> {
+    let machines = machines();
+    let worker_tags = crate::config::load_current()
+        .map(|config| config.worker.tags)
+        .unwrap_or_default();
+    let listed = crate::people::machines::link::links()
+        .map(|links| links.all())
+        .unwrap_or_default();
+    let mut names: Vec<String> = vec![HOST.into()];
+    names.extend(machines.iter().cloned());
+    if !record.chats
+        && let Some(own) = own_container(record).filter(|own| !names.contains(own))
+        && record.id.starts_with("git:")
+    {
+        names.push(own);
+    }
+    names
+        .into_iter()
+        .map(|place| {
+            let (os, tags) = if place == HOST {
+                (std::env::consts::OS.to_owned(), worker_tags.clone())
+            } else {
+                let link = listed.iter().find(|link| link.machine.name == place);
+                (
+                    link.and_then(|link| link.platform())
+                        .map_or_else(|| "linux".to_owned(), |platform| platform.os),
+                    link.map(|link| crate::people::machines::route::tags_of(&link.machine))
+                        .unwrap_or_default(),
+                )
+            };
+            let mut choice = PlaceChoice {
+                place: place.clone(),
+                os,
+                tags,
+                ..PlaceChoice::default()
+            };
+            if record.chats {
+                choice.clonable = false;
+                if place != HOST {
+                    choice.reason = Some(format!("{}: Chats runs here", refusals::NO_CHECKOUT));
+                }
+                return choice;
+            }
+            match decide(record, &place, &machines) {
+                Ok(Decision::Run { path, .. }) => choice.checkout = Some(path),
+                Ok(Decision::CloneHost { .. } | Decision::CreateContainer { .. }) => {
+                    choice.clonable = true;
+                }
+                Err(error) => choice.reason = Some(format!("{error:#}")),
+            }
+            choice
+        })
+        .collect()
+}
+
+/// A relative folder inside a checkout: no `..`, no root, plain text.
+fn subdir(given: Option<&str>) -> Result<Option<&str>> {
+    let Some(subdir) = given
+        .map(|subdir| subdir.trim_matches('/'))
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    ensure!(
+        subdir.len() <= MAX_SUBDIR
+            && !subdir.chars().any(char::is_control)
+            && Path::new(subdir)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))),
+        "subdir must be a folder inside the checkout"
+    );
+    Ok(Some(subdir))
+}
+
+/// Whether the remote answers from here, with the owner's own git.
+fn reachable(url: &str) -> Result<()> {
+    let mut command = std::process::Command::new("git");
+    command
+        .args(["ls-remote", "--heads", "--", url])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    let ran = crate::people::machines::provisioner::bounded(command, REACH)
+        .map_err(|error| refused(refusals::UNREACHABLE, format!("{url}: {error:#}")))?;
+    if !ran.success() {
+        return Err(refused(
+            refusals::UNREACHABLE,
+            format!(
+                "{url}: {}",
+                ran.stderr
+                    .trim()
+                    .lines()
+                    .last()
+                    .unwrap_or("it did not answer")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// What a launch by record became.
+pub(crate) enum Placed {
+    /// The launch, now naming its checkout: `cwd`, and `project` as its
+    /// session; `extra` goes into a check's answer.
+    Launch { args: Value, extra: Value },
+    /// The answer: a check's, or the clone job started, nothing launched.
+    Answer(Value),
+}
+
+/// A `create_agent` with `project_id` or `place`, made a launch in a
+/// checkout, a clone job, or a refusal. One with neither is left as it is.
+pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
+    let id = args["project_id"].as_str().unwrap_or_default().to_owned();
+    let place = args["place"].as_str().map(str::to_owned);
+    let sub = subdir(args["subdir"].as_str())?.map(str::to_owned);
+    let check = args["check_only"] == true;
+    if let Some(map) = args.as_object_mut() {
+        for field in ["project_id", "place", "subdir"] {
+            map.remove(field);
+        }
+    }
+    if id.is_empty() {
+        ensure!(sub.is_none(), "subdir is for a launch by project_id");
+        match place.as_deref() {
+            None | Some(HOST) => {
+                return Ok(Placed::Launch {
+                    args,
+                    extra: json!({}),
+                });
+            }
+            Some(other) => bail!(
+                "{}: a launch on {other} names its project_id",
+                refusals::PLACE_UNKNOWN
+            ),
+        }
+    }
+    let record = super::registry::records()?
+        .into_iter()
+        .find(|record| record.id == id)
+        .ok_or_else(|| refused(refusals::UNKNOWN, format!("no project has the id {id}")))?;
+    if record.chats {
+        ensure!(
+            place.as_deref().is_none_or(|place| place == HOST),
+            "{}: Chats runs on this worker",
+            refusals::PLACE_UNKNOWN
+        );
+        ensure!(sub.is_none(), "A chat has no checkout for subdir");
+        return Ok(Placed::Launch {
+            args,
+            extra: json!({"place": HOST}),
+        });
+    }
+    let place = place.unwrap_or_else(|| record.default_place.clone());
+    let decision = match decide(&record, &place, &machines()) {
+        Ok(decision) => decision,
+        Err(error) if check => {
+            return Ok(Placed::Answer(
+                json!({"checked": true, "place": place, "refused": format!("{error:#}")}),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    match decision {
+        Decision::Run { place, label, path } => {
+            // Of several checkouts here, one that has the folder asked for.
+            let path = match &sub {
+                Some(sub) if place == HOST => {
+                    let mut here: Vec<_> = record
+                        .checkouts
+                        .iter()
+                        .filter(|c| c.place == HOST && c.state == CheckoutState::Present)
+                        .collect();
+                    here.sort_by_key(|c| std::cmp::Reverse(c.seen_ms));
+                    here.into_iter()
+                        .map(|c| c.path.clone())
+                        .find(|path| Path::new(path).join(sub).is_dir())
+                        .unwrap_or(path)
+                }
+                _ => path,
+            };
+            let cwd = match &sub {
+                Some(sub) => Path::new(&path).join(sub).display().to_string(),
+                None => path.clone(),
+            };
+            args["cwd"] = json!(cwd);
+            args["project"] = json!(label);
+            Ok(Placed::Launch {
+                args,
+                extra: json!({"place": place, "checkout": path}),
+            })
+        }
+        Decision::CloneHost { url, into } => {
+            ensure!(
+                !into.exists(),
+                "{}: {} is already there and is no checkout of {}",
+                refusals::NO_CHECKOUT,
+                into.display(),
+                record.name
+            );
+            if check {
+                return Ok(Placed::Answer(json!({"checked": true, "place": place,
+                    "clone": {"url": url, "into": into}})));
+            }
+            reachable(&url)?;
+            let job = clone_on_host(&record, &url, &into)?;
+            Ok(Placed::Answer(
+                json!({"job": job, "place": place, "clone": {"url": url, "into": into}}),
+            ))
+        }
+        Decision::CreateContainer { url, name } => {
+            if check {
+                return Ok(Placed::Answer(
+                    json!({"checked": true, "place": place, "clone": {"url": url}}),
+                ));
+            }
+            reachable(&url)?;
+            let job = crate::people::admin::clone_container(&url, &name, CONTAINER)?;
+            Ok(Placed::Answer(
+                json!({"job": job, "place": place, "clone": {"url": url}}),
+            ))
+        }
+    }
+}
+
+/// `git clone URL INTO` with the owner's own credentials, as a job; the
+/// folder filed as the project's checkout once it is there, and nothing left
+/// of a clone that failed.
+fn clone_on_host(record: &ProjectRecord, url: &str, into: &Path) -> Result<Value> {
+    use crate::people::admin::jobs;
+    if let Some(parent) = into.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("Making {}", parent.display()))?;
+    }
+    let argv: Vec<OsString> = vec![
+        "git".into(),
+        "clone".into(),
+        "--quiet".into(),
+        "--".into(),
+        url.into(),
+        into.into(),
+    ];
+    let job = jobs::begin(jobs::Kind::ProjectClone, None, &record.name, &["clone"])?;
+    let folder = into.to_path_buf();
+    let expected = record.id.clone();
+    jobs::run(&job.id, argv, CLONE, move |ok| {
+        if !ok {
+            let _ = std::fs::remove_dir_all(&folder);
+            return None;
+        }
+        let located = super::registry::locate(&folder.display().to_string());
+        (located.id == expected).then(|| json!({"checkout": folder}))
+    })?;
+    Ok(serde_json::to_value(job)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::rpc::projects::Checkout;
+
+    fn record(id: &str, checkouts: &[(&str, &str)]) -> ProjectRecord {
+        ProjectRecord {
+            id: id.into(),
+            name: "api".into(),
+            default_place: HOST.into(),
+            checkouts: checkouts
+                .iter()
+                .map(|(place, path)| Checkout {
+                    place: (*place).into(),
+                    path: (*path).into(),
+                    seen_ms: 1,
+                    state: CheckoutState::Present,
+                })
+                .collect(),
+            ..ProjectRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_checkout_there_runs_there_under_its_name() {
+        let api = record(
+            "git:h.dev/o/api",
+            &[("host", "/h/api"), ("lab", "/s/lab/lab")],
+        );
+        let machines = vec!["lab".to_owned()];
+        assert_eq!(
+            decide(&api, HOST, &machines).unwrap(),
+            Decision::Run {
+                place: HOST.into(),
+                label: "api".into(),
+                path: "/h/api".into()
+            }
+        );
+        assert_eq!(
+            decide(&api, "lab", &machines).unwrap(),
+            Decision::Run {
+                place: "lab".into(),
+                label: "lab".into(),
+                path: "/s/lab/lab".into()
+            }
+        );
+    }
+
+    #[test]
+    fn with_no_checkout_it_clones_or_is_refused_before_anything_runs() {
+        let machines = vec!["lab".to_owned()];
+        let local = record("local:host:ab", &[]);
+        let error = decide(&local, HOST, &machines).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
+        let api = record("git:h.dev/o/api", &[]);
+        let error = decide(&api, "nowhere", &machines).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::PLACE_UNKNOWN), "{error}");
+        // Another project's machine never takes it.
+        let error = decide(&api, "lab", &machines).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
+        // Its own container, when no proxy serves its host, is unreachable.
+        let error = decide(&api, "api", &machines).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::UNREACHABLE), "{error}");
+        assert_eq!(clone_url(&api).as_deref(), Some("https://h.dev/o/api"));
+    }
+
+    #[test]
+    fn a_subdir_stays_inside_its_checkout() {
+        assert_eq!(subdir(Some("src/ui/")).unwrap(), Some("src/ui"));
+        assert_eq!(subdir(Some("")).unwrap(), None);
+        for bad in ["../x", "a/../../b", "a\nb", "./a"] {
+            assert!(subdir(Some(bad)).is_err(), "{bad}");
+        }
+    }
+}
