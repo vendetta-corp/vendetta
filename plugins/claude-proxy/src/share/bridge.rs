@@ -207,11 +207,38 @@ fn address(url: &str) -> Result<Address> {
 }
 
 /// How long a server's `headersHelper` may run, and the most it may print.
-const HELPER_TIME: Duration = Duration::from_secs(10);
+/// A password manager under load can take half a minute.
+const HELPER_TIME: Duration = Duration::from_secs(30);
 const HELPER_OUTPUT: usize = 64 * 1024;
+/// After a helper fails, connections within this wait (doubling with each
+/// failure in a row, up to [`HELPER_PAUSE_MAX`]) are told the server would
+/// not start without running it again.
+const HELPER_PAUSE: Duration = Duration::from_secs(15);
+const HELPER_PAUSE_MAX: Duration = Duration::from_secs(5 * 60);
+
+/// A helper's failures in a row, and until when it is not run again.
+struct Pause {
+    failures: u32,
+    /// When the last failure was counted.
+    at: Instant,
+    until: Instant,
+}
+
+/// Paused helpers, by command.
+static PAUSED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Pause>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn pause_after(failures: u32) -> Duration {
+    HELPER_PAUSE
+        .saturating_mul(1 << failures.saturating_sub(1).min(16))
+        .min(HELPER_PAUSE_MAX)
+}
 
 /// The admin's headers for the server: its `headers`, then what its
-/// `headersHelper` prints, run as the admin within [`HELPER_TIME`].
+/// `headersHelper` prints, run as the admin within [`HELPER_TIME`]. Every
+/// connection that starts while it runs shares that one run (the
+/// credentials crate's one load per command), and after a failure it is
+/// not run again until its pause ends.
 fn headers(definition: &Value) -> Result<Vec<(String, String)>> {
     headers_within(definition, HELPER_TIME)
 }
@@ -224,13 +251,48 @@ fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, St
         .filter_map(|(name, value)| Some((name.clone(), string(value)?)))
         .collect();
     if let Some(helper) = definition["headersHelper"].as_str() {
-        static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let command = vendetta_credentials::TokenSource::Command {
-            command: vec!["/bin/sh".into(), "-c".into(), helper.into()],
+        if let Some(pause) = PAUSED.lock().unwrap().get(helper)
+            && Instant::now() < pause.until
+        {
+            bail!("The server's headers helper failed; it runs again later");
+        }
+        let ran = Instant::now();
+        let output = helper_output(helper, limit);
+        let mut paused = PAUSED.lock().unwrap();
+        let output = match output {
+            Ok(output) => {
+                if paused.remove(helper).is_some() {
+                    eprintln!("vendetta-claude-proxy: a headers helper works again");
+                }
+                output
+            }
+            Err(error) => {
+                let pause = paused.entry(helper.to_owned()).or_insert(Pause {
+                    failures: 0,
+                    at: ran,
+                    until: ran,
+                });
+                // Connections that shared this run count it once.
+                if pause.failures > 0 && pause.at >= ran {
+                    return Err(error);
+                }
+                pause.failures += 1;
+                pause.at = Instant::now();
+                let wait = pause_after(pause.failures);
+                pause.until = Instant::now() + wait;
+                if pause.failures == 1 {
+                    // Once per run of failures; the helper's text is never logged.
+                    eprintln!(
+                        "vendetta-claude-proxy: a headers helper failed ({error:#}); \
+                         its server is told it couldn't start, and the helper runs \
+                         again in {} s, waiting longer after each failure",
+                        wait.as_secs()
+                    );
+                }
+                return Err(error);
+            }
         };
-        let output = command
-            .load_with_limits(&STOP, Instant::now() + limit, HELPER_OUTPUT)
-            .context("The server's headers helper")?;
+        drop(paused);
         let printed: Value =
             serde_json::from_str(&output).context("The headers helper's output")?;
         for (name, value) in printed.as_object().into_iter().flatten() {
@@ -247,6 +309,18 @@ fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, St
         );
     }
     Ok(headers)
+}
+
+/// Runs the helper as the admin, bounded, its whole process group ended
+/// with it.
+fn helper_output(helper: &str, limit: Duration) -> Result<String> {
+    static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let command = vendetta_credentials::TokenSource::Command {
+        command: vec!["/bin/sh".into(), "-c".into(), helper.into()],
+    };
+    command
+        .load_with_limits(&STOP, Instant::now() + limit, HELPER_OUTPUT)
+        .context("The server's headers helper")
 }
 
 struct Session {
@@ -461,7 +535,16 @@ fn http(
         .context("An HTTP server names a url")?;
     let address = address(url)?;
     let upstream = Upstream::parse(&address.origin)?;
-    let headers = headers(&server.definition)?;
+    let headers = match headers(&server.definition) {
+        Ok(headers) => headers,
+        Err(error) => {
+            // Told as would not start, so the target's bridge waits before
+            // it connects again instead of at once.
+            started(Outcome::Failed);
+            start_failed(&stream, &server.name);
+            return Err(error);
+        }
+    };
     // Claude uses its own sign-in only when the headers carry none.
     let oauth = (!headers
         .iter()
@@ -620,6 +703,57 @@ mod tests {
         );
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(headers(&json!({"headersHelper": "exit 1"})).is_err());
+    }
+
+    #[test]
+    fn a_failed_headers_helper_pauses_and_its_server_is_told_would_not_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let runs = directory.path().join("runs");
+        let helper = format!("echo run >> '{}'; exit 1", runs.display());
+        let definition =
+            json!({"type": "http", "url": "http://127.0.0.1:9/mcp", "headersHelper": helper});
+        let ran = || std::fs::read_to_string(&runs).map_or(0, |text| text.lines().count());
+        assert!(headers(&definition).is_err());
+        assert_eq!(ran(), 1);
+        // Within its pause the helper is not run again, and the target hears
+        // only that the server would not start.
+        let store = Arc::new(Store::new(directory.path().join(".credentials.json")));
+        let stand = server(Transport::Http, definition.clone());
+        let (client, served) = UnixStream::pair().unwrap();
+        let said = Mutex::new(Vec::new());
+        assert!(
+            serve(served, &stand, Path::new("/"), &store, &|outcome| {
+                said.lock().unwrap().push(outcome)
+            })
+            .is_err()
+        );
+        assert_eq!(ran(), 1);
+        assert_eq!(*said.lock().unwrap(), [Outcome::Failed]);
+        let mut line = String::new();
+        BufReader::new(client).read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["method"], vendetta_protocol::MCP_START_FAILED);
+        // Once the pause ends it runs again, and fails into a longer one.
+        PAUSED
+            .lock()
+            .unwrap()
+            .get_mut(helper.as_str())
+            .unwrap()
+            .until = Instant::now();
+        assert!(headers(&definition).is_err());
+        assert_eq!(ran(), 2);
+        let pause = PAUSED.lock().unwrap();
+        let pause = pause.get(helper.as_str()).unwrap();
+        assert_eq!(pause.failures, 2);
+        assert!(pause.until > Instant::now() + HELPER_PAUSE);
+    }
+
+    #[test]
+    fn a_helpers_pause_doubles_up_to_its_limit() {
+        assert_eq!(pause_after(1), HELPER_PAUSE);
+        assert_eq!(pause_after(2), HELPER_PAUSE * 2);
+        assert_eq!(pause_after(3), HELPER_PAUSE * 4);
+        assert_eq!(pause_after(40), HELPER_PAUSE_MAX);
     }
 
     fn server(transport: Transport, definition: Value) -> Server {
