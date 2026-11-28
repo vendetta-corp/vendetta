@@ -163,8 +163,24 @@ impl Router {
             "fleet_call" => self.call(params),
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
+            "fleet_final" => self.final_text(params),
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
+    }
+
+    /// The full text of a reply on worker `worker`, its reference that
+    /// worker's own again; the answer wrapped as its.
+    fn final_text(&self, params: Value) -> Result<Value> {
+        let worker = params["worker"]
+            .as_str()
+            .context("fleet_final names a worker")?;
+        let mut result = self.link(worker)?.lease()?.call(
+            "read_final",
+            params.get("params").cloned().unwrap_or_else(|| json!({})),
+            Duration::from_secs(60),
+        )?;
+        WRAPPING.wrap(worker, &mut result);
+        Ok(result)
     }
 
     fn list(&self, caller: &str, params: Value) -> Result<Value> {

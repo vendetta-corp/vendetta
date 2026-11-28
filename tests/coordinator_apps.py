@@ -235,6 +235,26 @@ def main():
         print('PASS an alert from B\'s agent is pushed exactly once')
         client.close()
 
+        # The coordinator lists and revokes its devices; the workers' copies follow.
+        listed = subprocess.run([str(BINARY), 'coordinator', 'devices'], env=coordinator_env,
+                                capture_output=True, text=True, timeout=60)
+        assert listed.returncode == 0, listed
+        [device] = json.loads(listed.stdout)
+        revoked = subprocess.run([str(BINARY), 'coordinator', 'revoke', device['id']], env=coordinator_env,
+                                 capture_output=True, text=True, timeout=60)
+        assert revoked.returncode == 0, revoked
+        assert json.loads(subprocess.run([str(BINARY), 'coordinator', 'devices'], env=coordinator_env,
+                                         capture_output=True, text=True, timeout=60).stdout) == []
+        for name in ('a', 'b'):
+            copy = temp / name / 's/vendetta/notifications/app-devices.json'
+            waiting.wait(lambda: json.loads(copy.read_text()).get('devices') == [],
+                         f'The revoked device stayed on {name}', 30)
+        gone = waiting.wait(lambda: connect(app_port), 'reconnect', 30)
+        gone.send({'type': 'hello', 'token': token})
+        refused = gone.until(lambda f: f['type'] in ('error', 'closed', 'snapshot', 'welcome'), 'the refusal')
+        assert refused['type'] != 'snapshot' and refused['type'] != 'welcome', refused
+        print('PASS coordinator devices lists the paired device; revoke ends it here and on every worker')
+
 
 if __name__ == '__main__':
     sys.exit(main())

@@ -91,18 +91,40 @@ pub fn start(
 
 /// `vendetta coordinator pair`: the coordinator's app's pairing code.
 pub fn pair(json: bool) -> Result<()> {
+    let mut words = vec!["pair"];
+    if json {
+        words.push("--json");
+    }
+    app(&words)
+}
+
+/// `vendetta coordinator devices` and `revoke ID`: the devices paired with
+/// the coordinator's app, as `vendetta app` manages a worker's.
+pub fn devices() -> Result<()> {
+    app(&["devices"])
+}
+
+pub fn revoke(id: &str) -> Result<()> {
+    app(&["revoke", id])
+}
+
+/// Runs the coordinator's app plugin's command `words` on its state.
+fn app(words: &[&str]) -> Result<()> {
     let config = super::Config::load(&super::config_path())?;
     let plugins = plugins(&config)?;
-    let argv = vendetta_plugins::pairing(&plugins, Some(&super::config_path()), json)
+    let mut argv = vendetta_plugins::pairing(&plugins, Some(&super::config_path()), false)
         .context("Turn the app on in coordinator.toml: [plugins.app]")?;
+    // The pairing argv ends with its own command: the plugin's argv and config before it.
+    argv.pop();
     let (program, arguments) = argv.split_first().context("An empty plugin command")?;
     let status = std::process::Command::new(program)
         .args(arguments)
+        .args(words)
         .envs(env())
         .env(vendetta_protocol::SOCKET_ENV, super::socket_path()?)
         .status()
         .with_context(|| format!("Run {program}"))?;
-    ensure!(status.success(), "Pairing failed");
+    ensure!(status.success(), "vendetta coordinator {} failed", words[0]);
     Ok(())
 }
 
@@ -237,7 +259,7 @@ fn devices_file() -> PathBuf {
 
 /// The devices to copy: every paired device, its token's digest and push
 /// tokens with it; never a pending pairing.
-fn devices() -> Option<Value> {
+fn paired() -> Option<Value> {
     let bytes = std::fs::read(devices_file()).ok()?;
     let file: Value = serde_json::from_slice(&bytes).ok()?;
     Some(file.get("devices").cloned().unwrap_or_else(|| json!([])))
@@ -263,7 +285,7 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
                     .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
                 if now != stamp {
                     stamp = now;
-                    current = devices();
+                    current = paired();
                 }
                 if let Some(devices) = &current {
                     for (id, _, link) in coordinator.router.all() {

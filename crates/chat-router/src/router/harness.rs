@@ -2048,6 +2048,7 @@ pub fn final_reference(directory: &Path, name: &str) -> vendetta_protocol::Final
         inode: 0,
         machine: None,
         peer: None,
+        worker: None,
     }
 }
 pub fn reference_to(text: &str) -> String {

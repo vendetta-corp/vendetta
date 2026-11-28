@@ -135,7 +135,7 @@ impl Wrapping {
 
     /// For a `read_final` whose reference this kind marked: the remote's name
     /// and the arguments with the marker removed, as the remote wrote them.
-    pub(super) fn final_reference(&self, args: &Value) -> Option<(String, Value)> {
+    pub(crate) fn final_reference(&self, args: &Value) -> Option<(String, Value)> {
         let name = args["reference"][self.marker].as_str()?.to_owned();
         let mut args = args.clone();
         if let Some(reference) = args["reference"].as_object_mut() {
