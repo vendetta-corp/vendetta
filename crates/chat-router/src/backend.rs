@@ -69,6 +69,13 @@ impl Backend {
             .unwrap_or((false, false))
     }
 
+    /// Whether this worker is linked to its coordinator now: another
+    /// worker's conversations are in its listings only then. Any failure is "no".
+    pub(crate) fn linked(&self) -> bool {
+        self.call("coordinator_status", json!({}))
+            .is_ok_and(|reply| reply["state"] == "linked")
+    }
+
     /// Whether the core proves the earlier process exited and the later one is
     /// its live replacement. Any failure is "no proof".
     pub(crate) fn process_replaced(&self, previous: &str, current: &str) -> bool {
