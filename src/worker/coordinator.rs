@@ -351,12 +351,12 @@ fn host_name() -> String {
     let mut buffer = [0u8; 256];
     // SAFETY: gethostname writes at most the buffer's length.
     let ok = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
-    let name = ok
-        .then(|| {
-            let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
-            String::from_utf8_lossy(&buffer[..end]).into_owned()
-        })
-        .unwrap_or_default();
+    let name = if ok {
+        let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+        String::from_utf8_lossy(&buffer[..end]).into_owned()
+    } else {
+        String::new()
+    };
     let name = name.split('.').next().unwrap_or_default().trim().to_owned();
     if name.is_empty() {
         "worker".into()
