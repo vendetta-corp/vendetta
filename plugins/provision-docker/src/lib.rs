@@ -175,13 +175,17 @@ impl Runtime {
 
     /// Runs one runtime call, killing it past `deadline`.
     pub fn output(&self, arguments: &[String], deadline: Duration) -> Result<Ran> {
-        bounded(self.command(arguments), deadline).with_context(|| {
+        let ran = bounded(self.command(arguments), deadline).with_context(|| {
             format!(
                 "{} {}",
                 self.kind.program(),
                 arguments.first().map(String::as_str).unwrap_or("")
             )
-        })
+        })?;
+        if let Some(ssh) = &self.ssh {
+            ssh::reached(ssh, &ran)?;
+        }
+        Ok(ran)
     }
 
     fn checked(&self, arguments: &[String], what: &str, deadline: Duration) -> Result<String> {
