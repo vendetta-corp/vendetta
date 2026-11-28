@@ -136,6 +136,9 @@ impl Row {
     }
 }
 
+/// A listed agent's or entry's project id and checkout.
+type Located = (String, Option<CheckoutRef>);
+
 /// Who manages whom, as the worker lists its agents and their history.
 #[derive(Clone, Debug, Default)]
 struct Teams {
@@ -178,10 +181,10 @@ struct Teams {
     host_checkouts: Vec<(String, usize)>,
     /// Each live agent's project id and checkout, by provider and PID; the
     /// wire's agent does not read them.
-    agent_projects: HashMap<(String, u32), (String, Option<CheckoutRef>)>,
+    agent_projects: HashMap<(String, u32), Located>,
     /// Each history entry's project id and checkout, by its agent key, as
     /// `agent_projects`.
-    entry_projects: HashMap<(String, String, u32, String), (String, Option<CheckoutRef>)>,
+    entry_projects: HashMap<(String, String, u32, String), Located>,
 }
 
 impl Teams {

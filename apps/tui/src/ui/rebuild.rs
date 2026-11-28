@@ -822,7 +822,7 @@ impl App {
                     windows.entry((*index, String::new())).or_default();
                 }
                 for ((index, window_id), window) in windows {
-                    if let Some(entries) = Some(&entries).filter(|_| window_id.is_empty()) {
+                    if window_id.is_empty() {
                         for (_, archive) in
                             entries.iter().filter(|(location, _)| *location == index)
                         {

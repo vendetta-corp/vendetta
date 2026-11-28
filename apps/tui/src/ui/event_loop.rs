@@ -818,6 +818,14 @@ fn start_icons(
     Some(receiver)
 }
 
+/// `list_agents`, `list_history`, `project_files`, and `list_projects`, as read.
+type Replies = (
+    Vec<serde_json::Value>,
+    Vec<serde_json::Value>,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+);
+
 /// What the worker last said of its agents and history, and the teams in them.
 #[derive(Clone, Default)]
 struct WorkerRead {
@@ -825,12 +833,7 @@ struct WorkerRead {
     history: Vec<vendetta_protocol::history::Entry>,
     teams: Teams,
     /// The replies it came from: agents, history, project files, and projects.
-    raw: std::sync::Arc<(
-        Vec<serde_json::Value>,
-        Vec<serde_json::Value>,
-        Option<serde_json::Value>,
-        Option<serde_json::Value>,
-    )>,
+    raw: std::sync::Arc<Replies>,
 }
 
 impl WorkerRead {
