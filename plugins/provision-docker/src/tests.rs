@@ -42,7 +42,7 @@ fn spec() -> Spec {
 }
 
 #[test]
-fn run_arguments_differ_only_in_the_user_namespace() {
+fn run_arguments_differ_only_in_the_user_namespace_and_restart() {
     let docker = runtime(Kind::Docker).run_arguments(&spec());
     assert_eq!(
         docker,
@@ -72,6 +72,12 @@ fn run_arguments_differ_only_in_the_user_namespace() {
         expected.len() - 1,
         "--userns=keep-id:uid=1000,gid=1000".into(),
     );
+    // Podman's restart unit starts only these at boot.
+    let restart = expected
+        .iter()
+        .position(|argument| argument == "--restart=unless-stopped")
+        .unwrap();
+    expected[restart] = "--restart=always".into();
     assert_eq!(podman, expected);
     assert!(
         !docker
