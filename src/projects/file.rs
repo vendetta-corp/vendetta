@@ -573,8 +573,9 @@ pub(super) fn repository_of(folder: &str) -> PathBuf {
 
 /// How long a root's project id is reused before its repository is read again.
 const KEY_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
-static KEYS: Mutex<Option<HashMap<String, (Option<String>, std::time::Instant)>>> =
-    Mutex::new(None);
+/// Each root's project id, and when it was read.
+type Keys = HashMap<String, (Option<String>, std::time::Instant)>;
+static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
 
 /// The project id a root's trust is kept by: its repository's
 /// (`identity.rs`); `None` outside any repository.
