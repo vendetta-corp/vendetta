@@ -50,11 +50,22 @@ unreachable() {
   until_has unreachable-composer-note; to "tapid chat-actions"; until_has "menu-Search in Chat"
   look unreach-menu; to "shot $out/unreach-menu.png"
 }
+# QA: a coordinator whose snapshot lists no workers, its chats on two: the marks show all the same.
+unlisted() {
+  until_says Master; until_has worker-mark-vm; look unlisted; to "shot $out/unlisted.png"
+}
+# QA: direct to desk, which names vm's chats' worker by its id: the marks say vm, never the id.
+id_names() {
+  until_says Master; until_has worker-mark-vm; to "openurl vendetta://mock-fleet/down"
+  until_says "Direct to desk"; until_has worker-mark-vm-unreachable; look idnames; to "shot $out/idnames.png"
+}
 timers=(MUX_FLEET=1 VENDETTA_TEST_FALLBACK_MS=3000 VENDETTA_TEST_RETRY_MS=5000)
 drive light fleet "${timers[@]}"
 ISIM_DARK=1 drive dark fleet "${timers[@]}"
 drive chats chats_place MUX_FLEET=1
 drive unreach unreachable "${timers[@]}"
+drive unlisted unlisted MUX_FLEET=1 MUX_FLEET_UNLISTED=1
+drive idnames id_names "${timers[@]}" MUX_FLEET_ID_NAMES=1
 cases_done
 
 for c in light dark; do
@@ -90,6 +101,14 @@ check not has unreach-back chat-unreachable
 check has unreach-menu "menu-Search in Chat"
 check not has unreach-menu "menu-View Terminal"
 check not has unreach-menu "menu-Stop agent"
+
+# The marks count the chats' workers, not the snapshot's list; the Master's says desk.
+check has unlisted worker-mark-vm
+check has unlisted worker-mark-desk
+check grep -q "id=topic-master" "$out/unlisted.txt"
+# A worker named by its id reads by the name the coordinator gave it.
+check has idnames worker-mark-vm-unreachable
+check not grep -q "8899aabbccddeeff" "$out/idnames.txt"
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
 exit $failed

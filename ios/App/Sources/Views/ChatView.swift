@@ -269,7 +269,7 @@ struct ChatView: View {
                         // Before the first sync, an empty chat is one not loaded yet.
                         ProgressView("Loading messages")
                             .padding(.top, 120)
-                    } else if messages.isEmpty, let away {
+                    } else if messages.isEmpty, let away, !model.hasOlder(topic) {
                         ContentUnavailableView(
                             "\(away.name) can't be reached", systemImage: "server.rack",
                             description: Text(model.direct != nil ? "Its messages show once the coordinator is back." : "Its messages show once it links again."))

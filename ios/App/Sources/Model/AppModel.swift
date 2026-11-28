@@ -247,9 +247,11 @@ final class AppModel {
     private(set) var link: LinkState = .idle
     /// The worker serving directly while the coordinator does not answer; nil on the paired server.
     private(set) var direct: KitWorker?
-    /// How many workers the paired coordinator has, as its snapshot or welcome lists
-    /// them; chats name their worker only while there is more than one.
-    private(set) var fleetWorkers = 0
+    /// The chats run on more than one worker (one naming none counts as one), as the web
+    /// counts them: only then do chats name their worker.
+    private(set) var onWorkers = false
+    /// Each worker's name by id, as the coordinator's latest list gives it.
+    private var knownWorkerNames: [String: String] = [:]
     /// Whether the coordinator hears each of its workers, by id, as its latest list says;
     /// a chat on one it does not hear is out of reach.
     private(set) var workerLinks: [String: Bool] = [:]
@@ -661,8 +663,10 @@ final class AppModel {
                 if !history.isEmpty && next.historyMoved(since: listing) { historySoon() }
                 listing = next
             }
-            let spread = Self.groupWorkers(chat.topics.values)
+            let spread = Self.groupWorkers(chat.topics.values, names: knownWorkerNames)
             if spread != groupWorkers { groupWorkers = spread }
+            let many = Self.onWorkers(chat.topics.values)
+            if many != onWorkers { onWorkers = many }
         }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         // A pushed list replaces the one shown; a read sets it directly.
@@ -838,16 +842,35 @@ final class AppModel {
     /// The worker a chat's agent runs on, by name, while the coordinator has more than one;
     /// in a project whose chats all run on one, its header says it instead.
     func workerName(_ topic: Topic) -> String? {
-        guard fleetWorkers > 1, let name = topic.worker?.name else { return nil }
+        guard onWorkers, let worker = topic.worker else { return nil }
         // Master heads the list, outside its project's section.
         if !topic.master, let group = topic.group, groupWorkers[group]?.count ?? 0 < 2 { return nil }
-        return name
+        return Self.displayName(worker, names: knownWorkerNames)
     }
 
-    static func groupWorkers(_ topics: some Sequence<Topic>) -> [String: Set<String>] {
+    /// A worker's name as a person reads it: never its id, which a server names a worker
+    /// by when it has no name for it yet; the coordinator's list's name, else none known.
+    static func displayName(_ worker: WireTopicWorker, names: [String: String]) -> String {
+        if worker.name != worker.id && !worker.name.isEmpty { return worker.name }
+        return names[worker.id] ?? "another worker"
+    }
+
+    /// Whether the chats run on more than one worker, one naming none counting as one.
+    static func onWorkers(_ topics: some Sequence<Topic>) -> Bool {
+        var workers = Set<String>()
+        for topic in topics {
+            workers.insert(topic.worker?.id ?? "")
+            if workers.count > 1 { return true }
+        }
+        return false
+    }
+
+    static func groupWorkers(_ topics: some Sequence<Topic>, names: [String: String] = [:]) -> [String: Set<String>] {
         var spread: [String: Set<String>] = [:]
         for topic in topics {
-            if let group = topic.group, let name = topic.worker?.name { spread[group, default: []].insert(name) }
+            if let group = topic.group, let worker = topic.worker {
+                spread[group, default: []].insert(displayName(worker, names: names))
+            }
         }
         return spread
     }
@@ -859,12 +882,13 @@ final class AppModel {
         guard let worker = topic?.worker else { return nil }
         // Read so a view redraws as the app goes direct or the worker drops off.
         _ = (direct, workerLinks[worker.id])
-        return endpoints?.workerUnreachable(worker: worker.id) == true ? worker : nil
+        guard endpoints?.workerUnreachable(worker: worker.id) == true else { return nil }
+        return WireTopicWorker(id: worker.id, name: Self.displayName(worker, names: knownWorkerNames))
     }
 
     func workerNames(_ topics: [Topic]) -> [String] {
-        guard fleetWorkers > 1 else { return [] }
-        return Set(topics.compactMap { $0.worker?.name }).sorted()
+        guard onWorkers else { return [] }
+        return Set(topics.compactMap { $0.worker.map { Self.displayName($0, names: knownWorkerNames) } }).sorted()
     }
 
     private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
@@ -1007,12 +1031,11 @@ final class AppModel {
             logos.list(harnesses)
         }
         if let latest = events.last(where: { ["snapshot", "welcome", "workers"].contains($0["type"].string ?? "") }) {
-            // A worker serving directly lists none: its chats name no worker either.
-            let count = latest["workers"].array?.count ?? 0
-            if count != fleetWorkers { fleetWorkers = count }
             // An empty list keeps the workers known, as the session's endpoints do.
-            let links = Dictionary(Session.workers(latest["workers"]).map { ($0.id, $0.linked) }, uniquingKeysWith: { a, _ in a })
+            let listed = Session.workers(latest["workers"])
+            let links = Dictionary(listed.map { ($0.id, $0.linked) }, uniquingKeysWith: { a, _ in a })
             if !links.isEmpty, links != workerLinks { workerLinks = links }
+            for worker in listed where worker.name != worker.id { knownWorkerNames[worker.id] = worker.name }
         }
         // A snapshot, a resumed connection's welcome, and a features event each
         // say whether the server takes the `live` frame.

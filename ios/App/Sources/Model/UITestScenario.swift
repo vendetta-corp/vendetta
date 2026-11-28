@@ -54,6 +54,8 @@ struct UITestScenario {
 /// A coordinator and one of its workers, for the fallback scenarios: the mock's one world served
 /// at two endpoints, the paired server (the coordinator) and `wss://desk.mock.invalid/v1`.
 ///   MUX_FLEET=1             the coordinator names worker desk in welcome and snapshot
+///   MUX_FLEET_UNLISTED=1    its welcome and snapshot list no workers, though its chats run on two
+///   MUX_FLEET_ID_NAMES=1    desk, served directly, names vm's chats' worker by its id alone
 ///   vendetta://mock-fleet/down   it stops answering: its sockets close, new ones fail
 ///   vendetta://mock-fleet/up     it answers again
 enum MockFleet {
@@ -97,7 +99,7 @@ enum MockFleet {
         let direct = socket.worker
         switch frame["type"].string {
         case "welcome", "snapshot":
-            if !direct { fields["workers"] = [worker, other] }
+            if !direct && ProcessInfo.processInfo.environment["MUX_FLEET_UNLISTED"] != "1" { fields["workers"] = [worker, other] }
             if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map { named($0, direct: direct) }) }
         case "topic":
             if let topic = fields["topic"] { fields["topic"] = named(topic, direct: direct) }
@@ -108,7 +110,11 @@ enum MockFleet {
 
     private static func named(_ topic: JSON, direct: Bool) -> JSON {
         guard case .object(var object) = topic else { return topic }
-        let on = worker(of: topic)
+        var on = worker(of: topic)
+        if direct, ProcessInfo.processInfo.environment["MUX_FLEET_ID_NAMES"] == "1", case .object(var named) = on {
+            named["name"] = named["id"]
+            on = .object(named)
+        }
         if !direct || on["id"] != worker["id"] { object["worker"] = on }
         // The same chat on every endpoint: an endpoint switch keeps it open.
         if let id = topic["id"].string { object["fleet_key"] = .string("fleet-\(id)") }
