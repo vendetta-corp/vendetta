@@ -2304,3 +2304,5 @@ fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() 
     built_in.provider = "fixture".into();
     request_at(&Fake, &paths, &socket, update_command(&built_in), None).unwrap();
 }
+
+mod coordinated;
