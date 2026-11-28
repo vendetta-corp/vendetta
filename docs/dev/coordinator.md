@@ -50,6 +50,19 @@ These rules are the owner's (2026-11-28): change them only when asked.
   workers are linked; a newer link of one worker replaces the older.
 - `src/coordinator/enroll.rs`: invites (one pending, 10 minutes, 5 tries, as the app's
   pairing) and the owner's commands through the control socket.
+- `src/coordinator/leases.rs`: grants and `leases.json` (each job's last epoch kept, so
+  epochs only rise), the restart quiet TTL, the holder's link gone a TTL before a job
+  moves, the Master's worker first, `fence` for any link call carrying `lease: {job,
+  epoch}`, and `serve`, the `lease_*` calls on a worker-opened channel. `serve.rs`
+  pushes `leases` to each link when the grants' version rises.
+- `src/worker/leases.rs`: what this worker holds and wants. The supervisor's gate
+  (`src/plugins.rs`) asks it per job; asking marks the job wanted, and a job not asked
+  about for 3 s is released. Held jobs run while held; strict ones until a TTL after the
+  last renewal was sent, by this worker's clock. `enrolled` closes every gate before any
+  plugin starts on a joined worker. Leases are in memory: a worker restarted while the
+  coordinator is down holds nothing.
+- `crates/plugins`: `Manifest::lease` and a table's `lease`, `Plugin::lease_job`, and the
+  supervisor's `standby` while the gate is shut.
 - `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`, its
   keys (`coordinator/identity.pk8` Ed25519 and `seal.key` X25519, 0600) and
   `enrollment.json`, and the link thread `notifications.rs` starts: it rereads the
@@ -58,3 +71,4 @@ These rules are the owner's (2026-11-28): change them only when asked.
 ## Validation
 
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
+`python3 tests/coordinator_leases.py` (scripted leased plugins; `VENDETTA_TEST_LEASE_TTL_MS`).

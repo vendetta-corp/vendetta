@@ -457,6 +457,25 @@ call the owner's secrets methods (`secret_requests`, `secret_decide`, and the ot
 [Secrets](protocol.md#secrets) lists) for a paired device, and delete a conversation the
 owner keeps. No table grants it.
 
+### Leases
+
+On a worker that joined a [coordinator](coordinator.md), a plugin that must run once for
+all your workers runs only on the worker that holds its lease. Vendetta's `telegram`
+and `discord` (job `chat:NAME:OWNER_ID`), `forges`, and `personal-hub` have one. Your
+own plugin takes `lease` in its table:
+
+```toml
+[plugins.pager]
+command = ["pager"]
+lease = "chat"        # chat (needs owner_id), personal-hub, or forges
+owner_id = "me"
+```
+
+Elsewhere the plugin reads `standby` and is not started; it starts when its worker gets
+the lease and stops when it loses it. `chat` and `forges` keep running while the
+coordinator is unreachable; `personal-hub` stops within a minute. Without a
+`[coordinator]` table, `lease` is ignored and the plugin runs as any other.
+
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed
 ([Configuration](configuration.md#configuration)). Check the plugin's state:
@@ -470,6 +489,7 @@ vendetta notify status
 | `starting` | It has not reported yet. |
 | `running` | It reported that it is ready. |
 | `unavailable` | It exited and is waiting to restart, could not start, or reported this itself. |
+| `standby` | Another worker holds its [lease](#leases). |
 
 A plugin's stderr goes to the worker's log,
 `~/.local/state/vendetta/notifications/worker.log`, which each `notify start` empties,
