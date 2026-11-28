@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Schedules on the coordinator, on owned processes only: one owned coordinator and two
 owned workers, A (enrolled first, so the Master's) and B, each with its own tmux server and
-scheduler. A run here is one history entry on the worker that fired it: each schedule starts
-`omp`, which on these workers is a stand-in that exits at once, so no provider ever runs.
+scheduler. A run here is one history entry on the worker that fired it, and starts nothing:
+a placed schedule names a project no worker has, so it fails `project_unknown` on its worker,
+as that worker names the place (`b` there is its `host`); one by folder starts `omp`, which on
+these workers is a stand-in that exits at once, so no provider ever runs.
 
 A schedule placed on B fires once, on B. With the coordinator stopped before it is due, B
 fires it from its cache and tells the claim on relink, still once, while changes are refused
 coordinator_unreachable. A claim from a worker that is not the target is refused lease_stale.
-A schedule with no place fires on the Master's worker."""
+A schedule by folder fires on the Master's worker, and one for an exact conversation on the
+worker that made it."""
 import base64
 import contextlib
 from datetime import datetime, timedelta, timezone
@@ -112,12 +115,17 @@ def main():
         def runs(worker, id):
             return worker['control'].call('schedule_history', {'id': id})['history']
 
-        def schedule(id, seconds, place=None):
+        def schedule(id, seconds, place=None, session=None):
             due = datetime.fromtimestamp(int(time.time()) + seconds, timezone.utc)
-            config = dict(id=id, at=due.isoformat(), provider='omp', new=True, cwd=str(temp),
-                          tmux_session='Work', prompt=f'PROMPT {id}')
+            config = dict(id=id, at=due.isoformat(), provider='omp', prompt=f'PROMPT {id}')
+            if session:
+                config['session_id'] = session
+            else:
+                config['new'] = True
             if place:
-                config['place'] = place
+                config.update(project_id='git:example.org/nowhere', place=place)
+            else:
+                config.update(cwd=str(temp), tmux_session='Work')
             return due, config
 
         def targeted(id, worker_id):
@@ -138,6 +146,10 @@ def main():
             assert len(events) == 1 and events[0]['started_ms'] >= int(due.timestamp()) * 1000, events
             return events
 
+        def unknown_here(events):
+            """A placed run failed as its worker's own place: no such project there."""
+            assert 'project_unknown' in (events[0].get('error') or ''), events
+
         def told(id, due):
             """The coordinator has the target's claim: both caches say it ran."""
             def heard():
@@ -153,8 +165,9 @@ def main():
         created = a['control'].call('create_schedule', config)
         assert created['place'] == 'b', created
         record = targeted('on-b', b['id'])
-        assert record['target']['epoch'] >= 1, record
-        fired(b, 'on-b', due)
+        assert record['target']['epoch'] >= 1 and record['target']['place'] == 'host', record
+        assert record['schedule']['place'] == 'b', record
+        unknown_here(fired(b, 'on-b', due))
         told('on-b', due)
         assert runs(a, 'on-b') == [], runs(a, 'on-b')
         # Each worker's view lists it: the same schedules everywhere.
@@ -175,7 +188,7 @@ def main():
         assert 'coordinator_unreachable' in refused, refused
         refused = b['control'].call('disable_schedule', {'id': 'bounce'}, error=True)
         assert 'coordinator_unreachable' in refused, refused
-        fired(b, 'bounce', due)
+        unknown_here(fired(b, 'bounce', due))
         assert 'bounce' in json.loads(b['state'].read_text()).get('unsynced', []), 'The offline claim was not kept'
         assert listed(a, 'bounce').get('last_claimed_at') is None, 'A heard a claim with the coordinator down'
         coordinator = start_coordinator()
@@ -213,14 +226,23 @@ def main():
         assert listed(a, 'on-b')['last_claimed_minute'] == record['last_claimed_minute']
         print('PASS a claim from a worker that is not the target is refused lease_stale')
 
-        # No place: the Master's worker, A, fires it, though B made it.
+        # By folder: the Master's worker, A, fires it, though B made it.
         due, config = schedule('no-place', 5)
         b['control'].call('create_schedule', config)
         targeted('no-place', a['id'])
         fired(a, 'no-place', due)
         told('no-place', due)
         assert runs(b, 'no-place') == [], runs(b, 'no-place')
-        print('PASS a schedule with no place fires on the Master\'s worker')
+        print('PASS a schedule by folder fires on the Master\'s worker')
+
+        # One exact conversation, made on B with no place: B, where that conversation is.
+        due, config = schedule('follow-up', 5, session='conversation-on-b')
+        b['control'].call('create_schedule', config)
+        targeted('follow-up', b['id'])
+        fired(b, 'follow-up', due)
+        told('follow-up', due)
+        assert runs(a, 'follow-up') == [], runs(a, 'follow-up')
+        print('PASS a schedule for an exact conversation fires on the worker that made it')
 
 
 if __name__ == '__main__':

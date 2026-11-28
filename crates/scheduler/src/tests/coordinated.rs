@@ -27,6 +27,7 @@ fn on(worker: &str, epoch: u64) -> Option<Target> {
     Some(Target {
         worker: worker.into(),
         epoch,
+        place: None,
     })
 }
 

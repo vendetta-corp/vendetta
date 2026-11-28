@@ -634,9 +634,8 @@ in its folder. A reusing schedule's record carries `conversation:
 taken this way; a
 run that found it deleted or missing started another, and its receipt has
 `replaced: {session_id, reason}`, `reason` `deleted` or `missing`.
-With a [coordinator](#schedules), `place` (`WORKER` or `WORKER/MACHINE`) says which
-worker runs it; `update_schedule` without `place` keeps it. Alone, a worker keeps
-`place` and runs every schedule itself.
+With a [coordinator](#schedules), a project schedule's `place` may also name another
+worker's: `WORKER` (its host) or `WORKER/MACHINE`.
 
 Additional methods, for any client:
 
@@ -1947,16 +1946,21 @@ reminder only after it.
 
 With a coordinator, the schedules are the coordinator's (`schedules.json` in its
 state), and each worker's `schedules/state.json` is its cache of every worker's, so
-the schedule tools list them all. Each record carries `target: {worker, epoch}`, the
-one worker that fires it, or none while no worker can:
+the schedule tools list them all. Each record carries `target: {worker, epoch, place?}`,
+the one worker that fires it, or none while no worker can:
 
-- `place` (`WORKER` or `WORKER/MACHINE`, by worker name; any schedule but a plugin's
-  or a project file's) names its worker;
+- a project schedule's `place` names it as `list_projects.places` does: `WORKER` or
+  `WORKER/MACHINE` is that worker's, `host` or `MACHINE` the one that made it. The
+  target's `place` is the place as that worker names it (`host` or its machine), which
+  it runs the schedule on as any project schedule; with no `place`, the Master's worker
+  runs it on the project's default place there. A worker's name wins over a machine of
+  the same name;
 - a plugin's schedule runs on the holder of its plugin's lease, else on the worker
   whose plugin last kept it;
 - a project file's, on the worker that has the file;
-- any other, on the Master's worker; one for an exact conversation (`session_id`, or
-  `reuse_from`), made with no place, is given its maker's, where that conversation is.
+- one by folder for an exact conversation (`session_id`, or `reuse_from`), on the worker
+  that made it, where that conversation is;
+- any other by folder, on the Master's worker.
 
 `epoch` rises whenever the target moves. The coordinator sends each linked worker
 `{"schedules": {version, records}}` at welcome and whenever they change; `version`
@@ -1964,7 +1968,7 @@ only rises. On the link, worker to coordinator:
 
 | Method | Result |
 |---|---|
-| `schedules_commit {changes: [{id, before, after, job?}]}` | Each record as the worker last saw it and as it should be (`null` for none): all applied, or none, refused `schedule_conflict` if any changed meanwhile, `place_unknown` for a place no enrolled worker has. `job`: a plugin's schedule's lease job. `{version, records}`, the changed records with their targets. |
+| `schedules_commit {changes: [{id, before, after, job?}]}` | Each record as the worker last saw it and as it should be (`null` for none): all applied, or none, refused `schedule_conflict` if any changed meanwhile, `place_unknown` for `WORKER/MACHINE` whose worker is not enrolled. `job`: a plugin's schedule's lease job. `{version, records}`, the changed records with their targets. |
 | `schedules_claim {record}` | The target's claim of a run, or its outcome: only the run's fields (`last_claimed_minute`, `last_claimed_at`, `last_outcome`, `recovery_needed`, `conversation`, and turning `enabled` off) are kept. `{version}`; `lease_stale` unless the caller is the record's target at its `epoch`, or once the schedule is gone. |
 
 A worker changes a schedule there first, and is refused `coordinator_unreachable`

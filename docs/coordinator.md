@@ -196,16 +196,17 @@ The coordinator keeps the schedules of all your workers (`schedules.json` in its
 state); `vendetta schedule list` and the apps on any worker show them all. Each runs on
 one worker:
 
-- `--place NAME` names the worker; `NAME/MACHINE` one of its machines;
+- a project schedule's `--place NAME` names a worker, `NAME/MACHINE` one of its
+  machines; `host` or a machine, the worker you made it on; none, the Master's;
 - the Personal Hub's reminders run where the Personal Hub does;
 - a project file's schedules, on the worker that has the file;
 - one that resumes an exact conversation, on the worker where you made it;
 - any other, on the Master's worker.
 
 ```sh
-vendetta schedule add --id review --cron '30 9 * * 1-5' --place studio \
-  --new --provider claude --cwd /abs/project --tmux-session project \
-  --prompt 'Review this project without changing files.'
+vendetta schedule add --id review --cron '30 9 * * 1-5' \
+  --project git:git.example.dev/team/api --place studio \
+  --new --provider claude --prompt 'Review this project without changing files.'
 ```
 
 `run-now` runs it on its worker. While the coordinator is down, each worker still

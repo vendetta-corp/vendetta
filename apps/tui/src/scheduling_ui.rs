@@ -1338,6 +1338,7 @@ impl Manager {
                         last_outcome: None,
                         recovery_needed: false,
                         conversation: None,
+                        target: None,
                     };
                     match scheduling::next_run(&draft, Utc::now()) {
                         Some(next) => Ok(format!(

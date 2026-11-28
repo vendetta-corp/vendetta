@@ -322,8 +322,8 @@ pub enum Command {
 }
 
 pub use vendetta_schedule::{
-    Conversation, Cron, Outcome, Placement, Record, Run, Schedule, Snapshot, Source, Target, describe_cron,
-    finished, next_run, parse_at, preview, zone,
+    Conversation, Cron, Outcome, Placement, Record, Run, Schedule, Snapshot, Source, Target,
+    describe_cron, finished, next_run, parse_at, preview, zone,
 };
 
 /// The conversation a run's receipt says it started, if any.
@@ -2080,6 +2080,12 @@ fn execute_with(
         }
         // A reusing schedule's run goes to the conversation it remembers.
         let mut schedule = record.schedule.clone();
+        // On its target, a project schedule's place is that worker's own.
+        if me.is_some()
+            && let (Some(placement), Some(target)) = (&mut schedule.placement, &record.target)
+        {
+            placement.place = target.place.clone();
+        }
         if schedule.reuse {
             schedule.session_id = record.target().map(str::to_owned);
             schedule.session_file = record
