@@ -4,8 +4,8 @@
 //! [`Endpoints`] and tell it what each connection did; it says where to
 //! connect, when to try the coordinator again, and which endpoint serves now.
 //!
-//! - A pairing whose server names no `workers` (an ordinary worker) never
-//!   leaves it.
+//! - A pairing whose server never named `workers` (an ordinary worker) never
+//!   leaves it; once named, an empty list keeps them.
 //! - Once the coordinator has not answered for [`Timers::fallback_ms`], the
 //!   app connects to a worker: the one that served last, else each in the
 //!   list's order until one answers. A move takes a fresh snapshot.
@@ -101,11 +101,13 @@ impl Endpoints {
         self.workers.iter().find(|worker| worker.id == id)
     }
 
-    /// The workers a `welcome` or `snapshot` named. From the coordinator, an
-    /// empty list means it has none (an ordinary worker); from a worker, the
-    /// list known is kept.
+    /// The workers a `welcome` or `snapshot` named. An empty list keeps the
+    /// one known: a worker names none, and a coordinator names none only while
+    /// its app cannot read them, as just after it restarts, when it may also
+    /// not answer at all and a worker must still serve. A pairing that never
+    /// named any is an ordinary worker's.
     pub fn workers(&mut self, workers: Vec<Worker>) {
-        if workers.is_empty() && self.current.is_some() {
+        if workers.is_empty() {
             return;
         }
         self.workers = workers;
@@ -280,6 +282,18 @@ mod tests {
                 url: format!("wss://{name}/v1"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_coordinator_naming_no_workers_keeps_the_known_ones() {
+        let mut endpoints = Endpoints::new("wss://c/v1", Timers::default());
+        endpoints.workers(workers());
+        endpoints.answered(0);
+        // Just restarted, its app could not read them yet.
+        endpoints.workers(Vec::new());
+        assert!(endpoints.has_workers());
+        endpoints.failed(1_000);
+        assert_eq!(endpoints.target(11_000).url, "wss://a/v1");
     }
 
     #[test]
