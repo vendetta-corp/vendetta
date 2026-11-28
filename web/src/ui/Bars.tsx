@@ -1,6 +1,6 @@
 // Lines around the chat: connection, approval, find, working state and Progress,
 // the queue, and the listening player.
-import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, TriangleAlert, WifiOff, X } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, Server, SkipBack, Trash2, TriangleAlert, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
 import { queuedEdited, queuedShown } from "../kit/mentions";
@@ -17,6 +17,7 @@ import { ProgressList, ProgressMark, progressFocus } from "./Progress";
 export function ConnectionBanner() {
   const link = useApp((s) => s.link);
   const refreshing = useApp((s) => s.isRefreshing);
+  const direct = useApp((s) => s.direct);
   // A quick reconnect, as after a refresh or coming back to the page, shows nothing.
   const connecting = link.kind === "connecting";
   const [slow, setSlow] = useState(false);
@@ -31,6 +32,13 @@ export function ConnectionBanner() {
     return (
       <div className="banner" role="status">
         <Spinner size={14} label="Refreshing" /> Refreshing
+      </div>
+    );
+  // The coordinator is not answering: a worker serves directly, until it is back.
+  if (link.kind === "online" && direct)
+    return (
+      <div className="banner" role="status">
+        <Server size={14} aria-hidden /> Direct to {direct.name}
       </div>
     );
   if (link.kind === "online" || link.kind === "idle") return null;

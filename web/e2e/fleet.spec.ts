@@ -1,0 +1,70 @@
+// A coordinator that stops answering: the app connects to one of its workers
+// directly with the same token, says so quietly, and moves back once the
+// coordinator answers again (docs/app-protocol.md, "Workers").
+import { type Page, expect } from "@playwright/test";
+import { MOCK, online, row, test } from "./helpers";
+
+/** Drives the mock's coordinator: `on&url=…`, `down`, `up`; answers how many sockets each endpoint has open. */
+const fleet = async (...what: string[]): Promise<{ coordinator: number; worker: number }> =>
+  (await fetch(`${MOCK}/fleet?${what.join("&")}`)).json();
+
+/** Moves the page's clock a second at a time, letting real connections run between, until `done`. */
+async function advanceUntil(page: Page, done: () => Promise<boolean>, what: string, seconds = 60) {
+  for (let second = 0; second < seconds; second++) {
+    if (await done()) return;
+    await page.clock.runFor(1000);
+    await page.waitForTimeout(100);
+  }
+  if (!(await done())) throw new Error(`Not within ${seconds} s of the page's clock: ${what}`);
+}
+
+test.setTimeout(90_000);
+
+test("a silent coordinator hands over to its worker, shown as Direct to desk, and the app moves back once it answers", async ({ page }) => {
+  await page.clock.install();
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  const host = await page.evaluate(() => location.host);
+  await fleet("on", `url=${encodeURIComponent(`ws://${host}/v1?worker=desk`)}`);
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await online(page);
+  const direct = page.getByRole("status").filter({ hasText: "Direct to desk" });
+  await expect(direct).toHaveCount(0);
+  expect(await fleet()).toEqual({ coordinator: 1, worker: 0 });
+
+  // Silent for a few seconds, it is still the coordinator the app waits for.
+  await fleet("down");
+  await page.clock.runFor(4000);
+  expect((await fleet()).worker).toBe(0);
+  // Past 10 s, the worker serves: the same chats, from a fresh snapshot.
+  await advanceUntil(page, async () => (await direct.count()) > 0, "the worker to serve");
+  await online(page);
+  expect(await fleet()).toEqual({ coordinator: 0, worker: 1 });
+  await expect(row(page, "Release notes").first()).toBeVisible();
+
+  // Back, it is tried within 30 s and the app moves to it again.
+  await fleet("up");
+  await advanceUntil(page, async () => (await direct.count()) === 0 && (await fleet()).coordinator === 1, "the move back", 45);
+  await online(page);
+  await expect.poll(async () => (await fleet()).worker).toBe(0);
+});
+
+test("a pairing whose server names no workers stays with it, however long it is silent", async ({ page }) => {
+  await page.clock.install();
+  await fetch(`${MOCK}/reset`);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await online(page);
+  await fleet("down");
+  for (let second = 0; second < 15; second++) {
+    await page.clock.runFor(1000);
+    await page.waitForTimeout(50);
+  }
+  expect((await fleet()).worker).toBe(0);
+  await expect(page.getByRole("status").filter({ hasText: "Direct to" })).toHaveCount(0);
+  await fleet("up");
+  await advanceUntil(page, async () => (await page.locator(".link-dot.link-online").count()) > 0, "the reconnect");
+  expect(await fleet()).toEqual({ coordinator: 1, worker: 0 });
+});

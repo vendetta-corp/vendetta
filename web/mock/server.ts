@@ -13,6 +13,7 @@ const CODE = "MOCKMOCKMOCKMOCKMOCK";
 import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
+import { coordinatorDown, fleetFields, fleetRequest, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
@@ -185,6 +186,7 @@ Bun.serve({
       sharing.off();
       reset();
       resetLink();
+      resetFleet();
       return new Response("reset");
     }
     const url = new URL(request.url);
@@ -607,8 +609,10 @@ Bun.serve({
     }
     const link = linkRequest(url, sockets);
     if (link) return link;
-    if (url.pathname === "/v1" && refused()) return new Response("Unavailable", { status: 503 });
-    if (new URL(request.url).pathname === "/v1" && server.upgrade(request, { data: { authed: false } })) return undefined;
+    const fleetAnswer = fleetRequest(url, sockets);
+    if (fleetAnswer) return fleetAnswer;
+    if (url.pathname === "/v1" && (refused() || coordinatorDown(url))) return new Response("Unavailable", { status: 503 });
+    if (url.pathname === "/v1" && server.upgrade(request, { data: { authed: false, worker: workerOf(url) } })) return undefined;
     return new Response("Not found", { status: 404 });
   },
   websocket: {
@@ -636,21 +640,21 @@ Bun.serve({
           }
           ws.data.authed = true;
           out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
-          out(ws, JSON.stringify(snapshot()));
+          out(ws, JSON.stringify({ ...snapshot(), ...fleetFields(ws) }));
           return sendUi(ws);
         }
         if (frame.type === "hello" && frame.token === TOKEN) {
           ws.data.authed = true;
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
-            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features, harnesses: HARNESSES }));
+            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features, harnesses: HARNESSES, ...fleetFields(ws) }));
             // Missed events come as one batch, like the server's.
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);
             else if (missed.length) out(ws, `{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
             return sendUi(ws);
           }
-          out(ws, JSON.stringify(snapshot(new Set(Array.isArray(frame.known) ? frame.known : []))));
+          out(ws, JSON.stringify({ ...snapshot(new Set(Array.isArray(frame.known) ? frame.known : [])), ...fleetFields(ws) }));
           return sendUi(ws);
         }
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));

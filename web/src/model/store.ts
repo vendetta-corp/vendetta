@@ -34,6 +34,7 @@ import { MediaGrants } from "./media";
 import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
+import { Endpoints, type WorkerAddress } from "../kit/connect";
 import { Speaker, VoiceMode } from "./speech";
 import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { CommandLine } from "./commandLine";
@@ -318,6 +319,8 @@ export const PROJECT_LIMITS = [1, 2, 3, 5, 8, 10, 15, 20, 0];
 export class AppStore {
   state: chat.ChatState = chat.emptyState();
   link: LinkState = { kind: "idle" };
+  /** The worker serving directly while the coordinator does not answer; null on the paired server. */
+  direct: WorkerAddress | null = null;
   server?: string;
   hasCredentials = false;
   loaded = false;
@@ -840,8 +843,20 @@ export class AppStore {
   }
 
   private connect(url: string, creds: Credentials) {
+    // A coordinator's workers, kept from the last run, for when it does not answer.
+    const endpoints = new Endpoints(url);
+    const saved = readLocal<string | null>("endpoints", null);
+    if (saved) endpoints.load(saved);
+    this.direct = null;
     const session = new Session({
       url,
+      endpoints,
+      onEndpoint: (direct) => {
+        writeLocal("endpoints", endpoints.save());
+        if (direct?.id === this.direct?.id) return;
+        this.direct = direct;
+        this.changed();
+      },
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
       known: () => chat.knownKeys(this.state),
