@@ -2,7 +2,7 @@
 title: "Master and agent control"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/master.md"
-lastUpdated: 2026-11-25
+lastUpdated: 2026-11-28
 lead: false
 ---
 
