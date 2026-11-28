@@ -28,6 +28,8 @@ website-docs = "cd website/docs && bun install --frozen-lockfile"
 files = [
   "tests/owned_worker.py",
   "tests/coordinator.py",
+  "tests/command_feed.py",
+  "tests/teams.py",
   "tests/interactive-helper.ts",
   "tests/fixtures/omp_extension.py",
   "tests/tmux_control.py",

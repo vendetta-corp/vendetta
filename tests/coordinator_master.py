@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The Master on one worker, on owned processes only: an owned coordinator and two owned
 workers, A and B, each with its own tmux server and the fixture Master (never a real
-provider). A, enrolled first, runs the Master: B's start_master starts it on A, and B's
-autostart starts none, the coordinator down too. Naming B in master_worker moves it: B
+provider). A, enrolled first, runs the Master: B's start_master starts it on A, B's command feed
+reaches A's Master, and B's autostart starts none, the coordinator down too. Naming B in master_worker moves it: B
 starts its own, A's is left running and marked master_moved, and A's start_master
 reaches B."""
 import contextlib
@@ -13,8 +13,10 @@ import subprocess
 import sys
 import tempfile
 
+import command_feed
 import coordinator as coordinated
 import owned_worker
+import team_relay
 import teams
 from fixtures import build, waiting
 
@@ -32,7 +34,8 @@ def main():
                    'XDG_CONFIG_HOME': str(temp / name / 'c'), 'XDG_DATA_HOME': str(temp / name / 'd'),
                    'CLAUDE_CONFIG_DIR': str(temp / name / 'claude'),
                    'PI_CODING_AGENT_DIR': str(temp / name / 'omp'),
-                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
+                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200',
+                   'VENDETTA_TEST_COMMAND_URGENT_MS': '500', 'VENDETTA_TEST_AGENT_SCAN_MS': '250'}
             (temp / name / 'c/vendetta').mkdir(parents=True)
             return env
 
@@ -74,6 +77,13 @@ def main():
             socket = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'
             config.write_text(owned_worker.tmux_table(socket) + owned_worker.master_start([fake]))
+            if name == 'b':
+                # B's command mode, set by a scripted plugin as the apps' does.
+                (temp / 'commander.py').write_text(command_feed.COMMANDER)
+                config.write_text(config.read_text() + '\n[plugins.commander]\ncommand = '
+                                  + json.dumps([sys.executable, str(temp / 'commander.py'),
+                                                str(temp / 'commander.log'), str(temp / 'commander.request')])
+                                  + '\n')
             env['VENDETTA_CONFIG'] = str(config)
             tmux = ['tmux', '-S', socket]
             subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],
@@ -128,6 +138,34 @@ def main():
         again = b['control'].call('start_master', timeout=60)
         assert again.get('created') is False, again
         print('PASS B starts no Master of its own; its start_master starts the one on A, once')
+
+        # B in command mode: its agent's question reaches the Master on A.
+        agent = temp / 'b/agent'
+        agent.write_text(team_relay.FAKE.format(python=sys.executable, temp=str(temp / 'b/fixture'),
+                                                hooks=str(temp / 'b/s/vendetta')))
+        agent.chmod(0o755)
+        pane = subprocess.check_output([*b['tmux'], 'new-window', '-d', '-t', 'Work:', '-P', '-F', '#{pane_id}',
+                                        '-c', str(temp), str(agent)], env=b['env'], text=True).strip()
+        agent_pid = int(waiting.wait(lambda: (temp / f'b/fixture/pid-{pane}').exists()
+                                     and (temp / f'b/fixture/pid-{pane}').read_text(), 'B\'s agent did not start', 30))
+        waiting.wait(lambda: any(agent['pid'] == agent_pid and agent['session_id']
+                                 for agent in b['control'].call('list_agents')['agents']),
+                     'B does not list its agent', 30)
+        waiting.wait(lambda: (temp / 'commander.log').exists() and 'ready' in (temp / 'commander.log').read_text(),
+                     'B\'s commander plugin did not start', 30)
+        (temp / 'commander.request').write_text('on')
+        waiting.wait(lambda: '"on": true' in (temp / 'commander.log').read_text(), 'B is not in command mode', 30)
+        master_input = temp / f'a/fixture/input-{on_a["pane"]}'
+        read_input = lambda: master_input.read_bytes().decode(errors='replace') if master_input.exists() else ''
+        before = read_input()
+        (temp / f'b/fixture/state-{agent_pid}').write_text(json.dumps(
+            dict(state='input', question_pending=True, detail='FEED_FROM_B?')))
+        fed = waiting.wait(lambda: (lambda new: command_feed.FEED in new and 'FEED_FROM_B?' in new and new)(
+            read_input()[len(before):]), 'A\'s Master got no command feed prompt from B', 40)
+        assert 'master_feed' not in fed, fed
+        refused = a['control'].call('master_feed', {'text': 'x', 'name': 'Command feed'}, error=True)
+        assert "coordinator's link" in refused, refused
+        print('PASS B\'s command feed reaches the Master on A as master_feed; a direct master_feed is refused')
 
         # The coordinator down: B still starts none.
         coordinator[0].terminate()
