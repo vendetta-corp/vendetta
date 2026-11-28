@@ -1865,7 +1865,10 @@ worker's first link adds what it held alone with `shared_merge {store, value}`. 
 coordinator is down, a change is refused `coordinator_unreachable`. A team update for a
 manager on another worker goes there as `team_update {manager, text, update, name,
 request?}`, which only the coordinator's link may call; a manager's `create_agent {place}`
-on another worker adds the agent to its team, muted, and answers `team` and `muted`.
+on another worker adds the agent to its team, muted, and answers `team` and `muted`; it
+runs with the team's model and effort for its provider, named in the call there.
+`launch_options` lists `places`: `host`, this worker's machines, then each other linked
+worker and `WORKER/MACHINE` for its machines.
 
 ### The Master
 
