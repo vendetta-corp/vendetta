@@ -56,6 +56,11 @@ fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
         None => program,
     };
     let mut command = std::process::Command::new(program);
+    // This test process's own state folder, as a process of this worker has.
+    command.env(
+        "XDG_STATE_HOME",
+        vendetta_protocol::dirs::var_os("XDG_STATE_HOME").unwrap(),
+    );
     if cfg!(target_os = "macos") {
         command
             .args(["--exact", "codex::tests::idle_until_killed", "--ignored"])
