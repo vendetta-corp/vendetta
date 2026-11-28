@@ -155,6 +155,10 @@ def main():
             second_scheduler = scheduler_pid(env, live)
             assert second_worker and second_worker != first_worker, (first_worker, second_worker)
             assert second_scheduler and second_scheduler != first_scheduler
+            # The restarted worker keeps the flags it was started with.
+            words = Path(f'/proc/{second_worker}/cmdline').read_bytes().split(b'\0')
+            assert [b'--socket', str(live['socket']).encode()] in [words[i:i + 2] for i in range(len(words))], words
+            assert [b'--config', str(config).encode()] in [words[i:i + 2] for i in range(len(words))], words
             control = owned_worker.Control(env)
             control.call('list_agents')
             print('PASS apply places the release, runs harness installs, and restarts both workers healthy')
