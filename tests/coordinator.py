@@ -198,10 +198,27 @@ def main():
         stand_in.listen()
         stand_in.setblocking(False)
         workers = {}
+        # B launches into a stand-in terminal that starts the fixture agent where it is told.
+        fake_bin = temp / 'bin'
+        fake_bin.mkdir()
+        (fake_bin / 'codex').write_text('#!/bin/sh\nexit 0\n')
+        (fake_bin / 'codex').chmod(0o755)
+        launcher = temp / 'agent.py'
+        launcher.write_text(AGENT)
+        launched_ready = temp / 'b-launched'
+        terminal = temp / 'terminal'
+        terminal.write_text(f'#!{sys.executable}\nimport subprocess, sys\n'
+                            f'subprocess.run([sys.executable, {str(launcher)!r}, {str(temp / "b/state/vendetta")!r}, '
+                            f'{str(launched_ready)!r}], cwd=sys.argv[2], check=True)\n')
+        terminal.chmod(0o755)
         for name in ('a', 'b', 'n'):
             env = environment(name, COORDINATOR_POLL=200)
             config = temp / name / 'worker.toml'
             config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n')
+            if name == 'b':
+                env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
+                config.write_text(config.read_text() + '[harnesses]\ndefault = "codex"\n[launch]\n'
+                                  f'terminal = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n')
             process = stack.enter_context(owned_worker.worker(
                 BINARY, str(temp / name / 'tmux.sock'), config, env, temp / f'{name}.log'))
             workers[name] = dict(env=env, config=config, process=process,
@@ -263,8 +280,6 @@ def main():
         project = temp / 'b-project'
         (project / '.git').mkdir(parents=True)
         ready = temp / 'b-agent-ready'
-        launcher = temp / 'agent.py'
-        launcher.write_text(AGENT)
         subprocess.run([sys.executable, str(launcher), str(temp / 'b/state/vendetta'), str(ready)],
                        cwd=project, env=b['env'], check=True, timeout=10)
         pid = int(waiting.wait(lambda: ready.exists() and ready.read_text(), 'The agent on B did not start'))
@@ -306,6 +321,23 @@ def main():
         assert stopped['id'] == target['id'] and stopped['terminated'] is True, stopped
         waiting.wait(lambda: not Path(f'/proc/{other}').exists(), 'The stop did not reach B\'s agent', 30)
         print('PASS stopping B\'s agent from A ends it on B')
+
+        # Started on B from A, by naming B's place.
+        launched = a['control'].call('create_agent', {'provider': 'codex', 'cwd': str(project),
+                                                       'placement': 'terminal', 'place': 'b'})
+        assert launched['placement'] == 'terminal' and launched['project'] == 'b-project', launched
+        started = int(waiting.wait(lambda: launched_ready.exists() and launched_ready.read_text(),
+                                   'Nothing started on B', 30))
+        stack.callback(lambda: kill(started))
+        made = waiting.wait(lambda: next((agent for agent in a['control'].call('list_agents')['agents']
+                                          if agent.get('worker') == b['id'] and agent['pid'] == started), None),
+                            'A does not list the agent it started on B', 30)
+        assert made['process_key'].startswith('vendetta:worker:') and made['worker_name'] == 'b', made
+        assert any(agent['pid'] == started and not agent['process_key'].startswith('vendetta:worker:')
+                   for agent in b['control'].call('list_agents')['agents']), 'B does not list it as its own'
+        assert not any(agent['pid'] == started for agent in a['control'].call('list_agents')['agents']
+                       if agent.get('worker') is None), 'A lists B\'s agent as its own'
+        print('PASS create_agent {place: "b"} from A starts it on B, and A lists it under a worker: key')
 
         b['process'].kill()
         b['process'].wait(timeout=30)
