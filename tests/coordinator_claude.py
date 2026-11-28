@@ -6,8 +6,10 @@ runs the real `vendetta-claude-proxy` with a fixture container project as its
 one target. Unsynced, B has no login. Once the owner syncs `claude` on A, B
 forwards with A's token; A, holding `refresh:claude`, refreshes an expiring
 token and pushes it back sealed, and B forwards with the new one, never
-running a refresh of its own. No synthetic token reaches the coordinator's
-state, a worker's link copy, or any log."""
+running a refresh of its own. Both then join a fresh coordinator: B, keeping
+a later version sealed to its old id, takes the fresh one's version 1. No
+synthetic token reaches the coordinator's state, a worker's link copy, or any
+log."""
 import contextlib
 import http.server
 import json
@@ -26,7 +28,8 @@ from fixtures import build, waiting  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 PLUGIN = build.BIN / 'vendetta-claude-proxy'
-TOKENS = ['sk-ant-oat01-SYNTHETIC-synced-' + 'a' * 40, 'sk-ant-oat01-SYNTHETIC-rotated-' + 'b' * 40]
+TOKENS = ['sk-ant-oat01-SYNTHETIC-synced-' + 'a' * 40, 'sk-ant-oat01-SYNTHETIC-rotated-' + 'b' * 40,
+          'sk-ant-oat01-SYNTHETIC-rejoined-' + 'c' * 40]
 TTL_MS = int(os.environ.get('VENDETTA_TEST_LEASE_TTL_MS', '4000'))
 
 
@@ -66,14 +69,26 @@ def main():
             (temp / name / 'config/vendetta').mkdir(parents=True)
             return env
 
-        coordinator_env = environment('coordinator')
-        port = waiting.free_port()
-        (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
-        log = open(temp / 'coordinator.log', 'ab')
-        process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env, stdout=log, stderr=log)
-        stack.callback(lambda: (process.terminate(), process.wait(timeout=30)))
-        base.Coordinator(coordinator_env, 'claude-sync-test')
-        url = f'http://127.0.0.1:{port}'
+        def coordinator(name):
+            env = environment(name)
+            port = waiting.free_port()
+            (temp / name / 'config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+            log = open(temp / f'{name}.log', 'ab')
+            process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=env, stdout=log, stderr=log)
+            stack.callback(lambda: (process.terminate(), process.wait(timeout=30)))
+            base.Coordinator(env, f'claude-sync-test-{name}')
+            return env, f'http://127.0.0.1:{port}'
+
+        def join(worker, env, url, name):
+            invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=env,
+                                     capture_output=True, text=True, timeout=30)
+            joined = base.cli(worker['env'], worker['config'], 'coordinator', 'join', url, invited.stdout.strip(),
+                              '--name', name)
+            assert joined.returncode == 0, joined
+            waiting.wait(lambda: worker['control'].call('coordinator_status')['state'] == 'linked',
+                         f'{name} did not link', 30)
+
+        coordinator_env, url = coordinator('coordinator')
 
         def start(name, credentials):
             env = environment(name)
@@ -105,12 +120,7 @@ prefix = "vendetta-test-claude-sync-{name}-"
             worker['control'] = owned_worker.Control(env, f'test-{name}')
             waiting.wait(worker['socket'].exists, lambda: f'{name}: no proxy socket\n'
                          + worker['log'].read_text(errors='replace')[-2000:], 30)
-            invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
-                                     capture_output=True, text=True, timeout=30)
-            joined = base.cli(env, config, 'coordinator', 'join', url, invited.stdout.strip(), '--name', name)
-            assert joined.returncode == 0, joined
-            waiting.wait(lambda: worker['control'].call('coordinator_status')['state'] == 'linked',
-                         f'{name} did not link', 30)
+            join(worker, coordinator_env, url, name)
             return worker
 
         a_login = temp / 'a/claude/.credentials.json'
@@ -151,11 +161,46 @@ prefix = "vendetta-test-claude-sync-{name}-"
         assert not b['refreshes'].exists(), 'B ran a refresh of its own'
         print('PASS A, holding refresh:claude, refreshes and pushes it back; B takes it and never refreshes')
 
+        # Both join a fresh coordinator. B keeps a later version than its version 1,
+        # sealed to its old id: the fresh one's must still reach it.
+        def kept(worker):
+            path = temp / worker['name'] / 'state/vendetta/coordinator/credentials/claude.json'
+            return json.loads(path.read_text()) if path.exists() else None
+        a['name'], b['name'] = 'a', 'b'
+        old = kept(b)
+        assert old and old['version'] >= 2, old
+        fresh_env, fresh_url = coordinator('fresh')
+        for worker in (a, b):
+            left = base.cli(worker['env'], worker['config'], 'coordinator', 'leave')
+            assert left.returncode == 0, left
+            # The old link gone first: a call right after joining must reach the fresh one.
+            waiting.wait(lambda: worker['control'].call('coordinator_status')['state'] == 'off',
+                         f'{worker["name"]} is still linked after leaving', 30)
+            join(worker, fresh_env, fresh_url, worker['name'])
+            waiting.wait(lambda: worker['control'].call('coordinator_status').get('url') == fresh_url,
+                         f'{worker["name"]} did not link to the fresh coordinator', 30)
+        b_id = json.loads((temp / 'b/state/vendetta/coordinator/enrollment.json').read_text())['worker_id']
+        assert b_id not in old['keys'], 'the fresh coordinator gave B its old id'
+        proxy.credentials(a_login, TOKENS[2], int(time.time() * 1000) + 8 * 3600 * 1000)
+        synced = subprocess.run([str(BINARY), 'secret', 'sync', 'add', 'claude'], env=a['env'],
+                                stdin=open(a_login), capture_output=True, text=True, timeout=60)
+        assert synced.returncode == 0, synced
+        waiting.wait(lambda: (kept(b) or {}).get('version') == 1 and b_id in kept(b)['keys'],
+                     lambda: f'B kept {kept(b) and (kept(b)["version"], sorted(kept(b)["keys"]))}, '
+                     'not the fresh coordinator\'s version 1', 30)
+        waiting.wait(lambda: count_tokens(b['socket'])[0] == 200 and bearer() == f'Bearer {TOKENS[2]}',
+                     'B did not take the fresh coordinator\'s login', 30)
+        listed = json.loads(base.cli(b['env'], b['config'], 'secret', 'sync', 'list', '--json').stdout)
+        entry = listed['credentials'][0]
+        assert entry['version'] == 1 and entry['here'] and b_id in entry['holders'], entry
+        print('PASS joined to a fresh coordinator, B takes its version 1 over a later one sealed to its old id')
+
         def holding(root, token):
             return [str(path) for path in root.rglob('*') if path.is_file() and not path.is_symlink()
                     and path.name != '.credentials.json' and token.encode() in path.read_bytes()]
         for token in TOKENS:
-            assert holding(temp / 'coordinator', token) == [], holding(temp / 'coordinator', token)
+            for name in ('coordinator', 'fresh'):
+                assert holding(temp / name, token) == [], holding(temp / name, token)
             for name in ('a', 'b'):
                 assert holding(temp / name / 'state', token) == [], holding(temp / name / 'state', token)
             for path in temp.glob('*.log'):

@@ -34,6 +34,15 @@ fn kept(name: &str) -> Option<Sealed> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The copy kept here of `name` when it is sealed to this worker's id now.
+/// One sealed to another id, of an earlier enrollment or another
+/// coordinator, says nothing of this one's versions and opens nothing: a
+/// worker joining a fresh coordinator gets a new id and takes its version 1.
+fn mine(name: &str) -> Option<Sealed> {
+    let me = me().ok()?;
+    kept(name).filter(|sealed| sealed.keys.contains_key(&me))
+}
+
 fn keep(sealed: &Sealed) -> Result<()> {
     crate::coordinator::write_private(
         &dir().join(format!("{}.json", sealed.name)),
@@ -65,7 +74,7 @@ pub struct Page;
 
 impl vendetta_secrets::Synced for Page {
     fn list(&self) -> Option<Vec<vendetta_secrets::SyncedRow>> {
-        let me = me().ok()?;
+        me().ok()?;
         let rows = match list() {
             Ok(answer) => answer["credentials"]
                 .as_array()
@@ -91,9 +100,9 @@ impl vendetta_secrets::Synced for Page {
                 .collect(),
             Err(_) => held()
                 .into_iter()
-                .filter_map(|name| kept(&name))
+                .filter_map(|name| mine(&name))
                 .map(|sealed| vendetta_secrets::SyncedRow {
-                    here: sealed.keys.contains_key(&me),
+                    here: true,
                     holders: sealed.keys.len(),
                     version: sealed.version,
                     name: sealed.name,
@@ -123,14 +132,14 @@ fn ask(method: &str, params: Value) -> Result<Value> {
 }
 
 /// The coordinator said each credential's version: fetch those newer than
-/// the copy kept here and sealed to this worker.
+/// the copy kept here sealed to this worker's id, or with none.
 pub fn told(versions: Vec<(String, u64)>) {
     // Who holds each, and who waits, may have changed with them.
     vendetta_secrets::page::synced_changed();
     let stale: Vec<String> = versions
         .into_iter()
         .filter(|(name, version)| {
-            valid_name(name) && kept(name).is_none_or(|sealed| sealed.version < *version)
+            valid_name(name) && mine(name).is_none_or(|sealed| sealed.version < *version)
         })
         .map(|(name, _)| name)
         .collect();
@@ -166,7 +175,7 @@ fn fetch(name: &str) -> Result<bool> {
         // Not sealed to this worker (yet, or any more): nothing new to keep.
         return Ok(false);
     }
-    if kept(name).is_some_and(|kept| kept.version >= sealed.version) {
+    if mine(name).is_some_and(|kept| kept.version >= sealed.version) {
         return Ok(false);
     }
     // Kept only once it opens: a record this worker cannot read is no update.
@@ -177,9 +186,6 @@ fn fetch(name: &str) -> Result<bool> {
 
 /// The synced credentials sealed to this worker, by name.
 pub fn held() -> Vec<String> {
-    let Ok(me) = me() else {
-        return Vec::new();
-    };
     let mut names: Vec<String> = std::fs::read_dir(dir())
         .into_iter()
         .flatten()
@@ -190,7 +196,7 @@ pub fn held() -> Vec<String> {
                 .to_str()?
                 .strip_suffix(".json")?
                 .to_owned();
-            kept(&name).filter(|sealed| sealed.keys.contains_key(&me))?;
+            mine(&name)?;
             Some(name)
         })
         .collect();
@@ -201,7 +207,7 @@ pub fn held() -> Vec<String> {
 /// The value of synced credential `name`, opened here; `None` when it is not
 /// synced to this worker. For the worker's providers and the Claude proxy only.
 pub fn value(name: &str) -> Result<Option<Vec<u8>>> {
-    let Some(sealed) = kept(name) else {
+    let Some(sealed) = mine(name) else {
         return Ok(None);
     };
     Ok(Some(
@@ -307,14 +313,22 @@ pub fn approve(name: &str, worker: &str) -> Result<Value> {
     push(&next, None)
 }
 
-/// `credential_list`: each synced credential, who holds it, and who waits for approval.
+/// `credential_list`: each synced credential, who holds it, and who waits
+/// for approval; `here` when this worker keeps its current version, sealed
+/// to its id now. Until then this worker is not among its holders, whatever
+/// the coordinator's record is sealed to.
 pub fn list() -> Result<Value> {
     let mut answer = ask("credential_list", json!({}))?;
     let me = me()?;
     if let Some(list) = answer["credentials"].as_array_mut() {
         for entry in list {
             let name = entry["name"].as_str().unwrap_or_default().to_owned();
-            entry["here"] = json!(kept(&name).is_some_and(|sealed| sealed.keys.contains_key(&me)));
+            let version = entry["version"].as_u64().unwrap_or(u64::MAX);
+            let here = mine(&name).is_some_and(|sealed| sealed.version >= version);
+            entry["here"] = json!(here);
+            if !here && let Some(holders) = entry["holders"].as_array_mut() {
+                holders.retain(|holder| holder.as_str() != Some(me.as_str()));
+            }
         }
     }
     Ok(answer)
@@ -349,10 +363,7 @@ fn claude_value(bytes: &[u8]) -> Result<Vec<u8>> {
 /// synced the `claude` credential here, and then whether this worker, with
 /// its own login, holds `refresh:claude`. Any other gets the synced token.
 pub fn claude_sync(params: &Value) -> Result<Value> {
-    let Ok(me) = me() else {
-        return Ok(json!({"synced": false}));
-    };
-    if kept(CLAUDE).is_none_or(|sealed| !sealed.keys.contains_key(&me)) {
+    if mine(CLAUDE).is_none() {
         return Ok(json!({"synced": false}));
     }
     // Only a worker with Claude's own login asks for the lease, and so refreshes.
@@ -371,9 +382,8 @@ pub fn claude_sync(params: &Value) -> Result<Value> {
 /// `claude_push {access, expires_ms}`, the Claude proxy's only: the
 /// holder's refreshed token, pushed back sealed under its epoch.
 pub fn claude_push(params: &Value) -> Result<Value> {
-    let me = me()?;
     ensure!(
-        kept(CLAUDE).is_some_and(|sealed| sealed.keys.contains_key(&me)),
+        mine(CLAUDE).is_some(),
         "The claude credential is not synced here"
     );
     let epoch = crate::worker::leases::held()
