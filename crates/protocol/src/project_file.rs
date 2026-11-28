@@ -17,7 +17,13 @@ pub struct FileStatus {
     /// branch of a repository with no remote.
     #[serde(default)]
     pub branch: String,
+    /// Its project's name: its record's, which follows a rename; a
+    /// container project's is its record's too, not its machine's.
     pub project: String,
+    /// The project the worker checked the file as, which approving checks
+    /// it as again: never on the wire.
+    #[serde(skip)]
+    pub checked_as: String,
     /// `untrusted`, `invalid`, `missing`, or `trusted`.
     #[serde(deserialize_with = "file_state")]
     pub state: Known,

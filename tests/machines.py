@@ -292,6 +292,14 @@ def project_file_checks(owner, runtime, container, clone, name, repo):
         f'an untrusted file started agents: {states()} {machine_agents(owner)}'
     print('PASS the host reads a container project\'s vendetta.toml from its repository\'s main; untrusted, '
           'it runs nothing')
+    # Listed under its project's record, which a rename moves it with.
+    owner.call('project_set', {'id': found['id'], 'name': 'Renamed shop'})
+    wait(lambda: (ours() or {}).get('project') == 'Renamed shop',
+         lambda: f'the file under the renamed record: {ours()}', timeout=90)
+    owner.call('project_set', {'id': found['id'], 'name': name})
+    wait(lambda: (ours() or {}).get('project') == name, lambda: f'the file under its name again: {ours()}',
+         timeout=90)
+    print('PASS a container project\'s file lists under its record\'s name, renamed with it')
     adopted = owner.call('adopt_declared', {'folder': folder, 'id': 'lead', 'agent': manual['conversation_key'],
                                             'hash': found['hash']})
     assert adopted['conversation_key'] == manual['conversation_key'], adopted
