@@ -39,10 +39,10 @@ def main():
         (root / 'c/vendetta').mkdir()
         claude = root / 'claude'
         claude.mkdir()
-        master = root / 'd/vendetta/master'
+        workspace = root / 'd/vendetta/master'
         (claude / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark',
-            'projects': {str(master): {'hasTrustDialogAccepted': True}},
+            'projects': {str(workspace): {'hasTrustDialogAccepted': True}},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         socket = str(root / 'tmux.sock')
         config = root / 'worker.toml'
@@ -70,7 +70,7 @@ def main():
                 screen = lambda: subprocess.run([*tmux, 'capture-pane', '-p', '-t', started['pane']], env=env,
                                                 capture_output=True, text=True).stdout
                 found = waiting.wait(master, lambda: f'The Master is not listed; its pane:\n{screen()}', 60)
-                assert found['provider'] == 'claude' and Path(found['cwd']) == master, found
+                assert found['provider'] == 'claude' and Path(found['cwd']) == workspace, found
                 kept = root / 's/vendetta/launchers/master-prompt.md'
                 assert kept.read_text() == (build.ROOT / 'integrations/master-prompt.md').read_text()
                 command = Path(f'/proc/{found["pid"]}/cmdline').read_bytes().split(b'\0')
