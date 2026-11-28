@@ -2911,17 +2911,29 @@ fn unique(agents: &[Agent], agent: &Agent) -> bool {
         && agents.iter().filter(|other| other.id == agent.id).count() == 1
 }
 
+/// The project part of a chat's title: its record's name (a terminal
+/// session's differs between two sessions of one project), a shared one's
+/// with its sharer, else its provider.
+fn topic_project(agent: &Agent) -> std::borrow::Cow<'_, str> {
+    let project = if agent.shared.is_some() {
+        agent.project.as_str()
+    } else {
+        crate::project_title(agent)
+    };
+    if project.is_empty() {
+        agent.provider.as_str().into()
+    } else {
+        crate::project_label(project)
+    }
+}
+
 pub(crate) fn stable_topic_name(agent: &Agent, master: bool) -> String {
     if master {
         return "Master".into();
     }
     bounded_topic_name(&format!(
         "{} / {}",
-        if agent.project.is_empty() {
-            agent.provider.as_str().into()
-        } else {
-            crate::project_label(&agent.project)
-        },
+        topic_project(agent),
         if agent.title.is_empty() {
             agent.provider.as_str()
         } else {
@@ -2949,11 +2961,7 @@ pub(crate) fn topic_name(agent: &Agent, master: bool) -> String {
     }
     let name = format!(
         "{symbol} {} / {}",
-        if agent.project.is_empty() {
-            agent.provider.as_str().into()
-        } else {
-            crate::project_label(&agent.project)
-        },
+        topic_project(agent),
         if agent.title.is_empty() {
             agent.provider.as_str()
         } else {
@@ -2961,6 +2969,23 @@ pub(crate) fn topic_name(agent: &Agent, master: bool) -> String {
         }
     );
     bounded_topic_name(&name)
+}
+
+/// A topic name's leading status symbol, when it has one.
+fn topic_symbol(name: &str) -> Option<&str> {
+    name.split_once(' ')
+        .map(|(prefix, _)| prefix)
+        .filter(|prefix| is_status_symbol(prefix))
+}
+
+/// An ended chat's name with `project` as its project part, or `None` when it
+/// already has it or names none (the Master's).
+pub(crate) fn retitled_topic_name(name: &str, project: &str) -> Option<String> {
+    let (current, title) = topic_body(name).split_once(" / ")?;
+    (current != project).then(|| {
+        let symbol = topic_symbol(name).map_or(String::new(), |symbol| format!("{symbol} "));
+        bounded_topic_name(&format!("{symbol}{project} / {title}"))
+    })
 }
 
 /// A topic name without its leading status symbol.

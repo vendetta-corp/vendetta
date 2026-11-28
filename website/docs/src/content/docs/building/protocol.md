@@ -517,10 +517,10 @@ worker's name, `WORKER/MACHINE` for one of its machines; a `default_place` is na
 same way. While the coordinator is down, a worker keeps its copy and files new projects and
 checkouts there; they reach the coordinator, and every other worker, once it is back.
 
-Agent and history entries carry `project_id` and `checkout: {place, path}`, the checkout
-or worktree their cwd is in, by which surfaces group a project's agents (absent in Chats);
-`project` is still the name of their terminal session or folder, and `list_projects` the
-record's.
+Agent and history entries carry `project_id`, `project_name` (the record's name, which
+surfaces title the project with), and `checkout: {place, path}`, the checkout or worktree
+their cwd is in, by which surfaces group a project's agents (absent in Chats); `project` is
+still the name of their terminal session or folder, which two sessions of one project differ in.
 
 `create_agent` also takes `project_id`, `place`, `subdir`, and `box`. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when

@@ -90,6 +90,11 @@ pub struct AgentInfo {
     /// keeps no records.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_id: String,
+    /// Its project record's name, which surfaces title the project with;
+    /// empty from a worker that keeps no records. `project` is its terminal
+    /// session or folder, which differs between two sessions of one project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_name: String,
     /// The place and checkout its cwd is in, by which surfaces group a
     /// project's agents; absent in Chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]

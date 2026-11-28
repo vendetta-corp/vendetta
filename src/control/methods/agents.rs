@@ -509,7 +509,7 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
     // detached tmux window, setsid, or a timer an agent starts does not.
     control.owner_check().map_err(|why| {
         anyhow::anyhow!(
-            "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Vendetta app: {why}"
+            "owner_only: only the owner trusts a project, approves what its file adds, or starts its agents, from the chooser or the Vendetta app: {why}"
         )
     })?;
     let args: ProjectItem = serde_json::from_value(arguments)?;
@@ -725,6 +725,9 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         value["id"] = json!(id);
         let located = crate::projects::registry::locate(&entry.cwd);
         value["project_id"] = json!(located.id);
+        if let Some(name) = crate::projects::registry::name_of(&located.id) {
+            value["project_name"] = json!(name);
+        }
         if let Some(checkout) = located.checkout {
             value["checkout"] = json!(checkout);
         }

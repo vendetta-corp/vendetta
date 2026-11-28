@@ -137,12 +137,14 @@ pub fn place_entry(own: &Own, entry: &mut Value) {
         Some(id) => {
             // Shown by its record's name, once the host files it.
             if let Some(name) = crate::projects::registry::name_of(&id) {
-                map.insert("project".into(), Value::String(name));
+                map.insert("project".into(), Value::String(name.clone()));
+                map.insert("project_name".into(), Value::String(name));
             }
             map.insert("project_id".into(), Value::String(id));
         }
         None => {
             map.remove("project_id");
+            map.remove("project_name");
         }
     }
     let checkout = map.get("checkout").and_then(|checkout| {

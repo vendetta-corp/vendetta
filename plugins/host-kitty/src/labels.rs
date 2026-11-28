@@ -127,6 +127,7 @@ mod tests {
             process_key: String::new(),
             project: "p".into(),
             project_id: String::new(),
+            project_name: String::new(),
             checkout: None,
             pane: pane.into(),
             window: window.into(),
