@@ -401,17 +401,26 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             place
         }
     };
-    let place = place.as_str();
-    let (worker, rest) = match place.split_once('/') {
-        Some((worker, rest)) => (worker, Some(rest)),
-        None => (place, None),
+    // Another worker's place goes there; this worker's own, and its
+    // machines', stay here (`coordinator/places.rs`).
+    let workers = crate::coordinator::places::worker_names(
+        crate::projects::registry::fleet_places()
+            .iter()
+            .map(|place| place.place.as_str()),
+    );
+    let (worker, rest) = match crate::coordinator::places::parse(&place, |name| {
+        workers.contains(name)
+    }) {
+        crate::coordinator::places::Place::Worker { worker, place } => (worker, place),
+        crate::coordinator::places::Place::Own(own)
+            if own == vendetta_protocol::rpc::projects::HOST
+                || crate::people::machines::link::links()
+                    .is_some_and(|links| links.get(own).is_some()) =>
+        {
+            return Ok(None);
+        }
+        crate::coordinator::places::Place::Own(other) => crate::coordinator::places::split(other),
     };
-    // This worker's own places, and its machines', stay here.
-    if worker == vendetta_protocol::rpc::projects::HOST
-        || crate::people::machines::link::links().is_some_and(|links| links.get(worker).is_some())
-    {
-        return Ok(None);
-    }
     // The owner's, or a manager's for its team: the agent joins it, muted,
     // as one the manager starts on its own worker does.
     let manager = control.team_creator();
@@ -439,7 +448,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         forwarded["model"] = json!(choice.model);
         forwarded["effort"] = json!(choice.effort);
     }
-    forwarded["place"] = json!(rest.unwrap_or(vendetta_protocol::rpc::projects::HOST));
+    forwarded["place"] = json!(rest);
     let mut result = ask(
         link,
         "fleet_create",

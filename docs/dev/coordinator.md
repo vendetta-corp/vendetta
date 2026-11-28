@@ -38,7 +38,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   (the Master's if it has a checkout, else the first by name), and bindings move with
   the project, so a declared agent never starts twice (`docs/dev/projects.md`).
 - A joined worker's schedule runs on its one target only: a project place's worker
-  (`fleet_place`: a worker's name wins over a machine's), a plugin's lease holder, the
+  (`places.rs`), a plugin's lease holder, the
   worker with the project file, a folder schedule's maker, else (a project schedule
   with no place) the Master's. A claim is told at the target's epoch before the run; a
   stale one never runs. Coordinator down: runs from the cache, claims told on relink,
@@ -114,6 +114,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `teams::update` and `mutes::update` made on the copy and sent with its version (made
   again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
   first link's merge (`coordinator/shared-merged`).
+- `src/coordinator/places.rs`: the one reading of a place across workers (`host` and
+  `MACHINE` a worker's own, `WORKER[/MACHINE]` another's; a worker's name wins over a
+  machine's), for projects, `create_agent`, bindings, and schedules.
 - `src/coordinator/schedules.rs`: `schedules.json`, every schedule with its target
   (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
   each against the record it was made from), fenced `claim` (run fields only), and

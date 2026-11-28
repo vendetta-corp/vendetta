@@ -74,41 +74,33 @@ impl View<'_> {
 
     /// A stored place (`ID` or `ID/MACHINE`) as the caller names it.
     fn shown(&self, stored: &str) -> Option<String> {
-        let (id, rest) = match stored.split_once('/') {
-            Some((id, rest)) => (id, Some(rest)),
-            None => (stored, None),
-        };
+        let (id, rest) = super::places::split(stored);
         if id == self.caller {
-            return Some(rest.unwrap_or(HOST).to_owned());
+            return Some(rest.to_owned());
         }
-        let name = self.name(id)?;
-        Some(match rest {
-            Some(rest) => format!("{name}/{rest}"),
-            None => name.to_owned(),
-        })
+        Some(super::places::join(self.name(id)?, rest))
     }
 
     /// A place as the caller names it, stored: its own `host` and machines,
     /// another worker by name. `None` names nothing known.
     fn stored(&self, place: &str) -> Option<String> {
-        if place == HOST {
-            return Some(self.caller.to_owned());
-        }
-        if self.machines.iter().any(|machine| machine == place) {
-            return Some(format!("{}/{place}", self.caller));
-        }
-        let (name, rest) = match place.split_once('/') {
-            Some((name, rest)) => (name, Some(rest)),
-            None => (place, None),
+        let other = |name: &str| {
+            self.workers
+                .iter()
+                .find(|worker| worker.name == name && worker.id != self.caller)
         };
-        let worker = self
-            .workers
-            .iter()
-            .find(|worker| worker.name == name && worker.id != self.caller)?;
-        Some(match rest {
-            Some(rest) => format!("{}/{rest}", worker.id),
-            None => worker.id.clone(),
-        })
+        match super::places::parse(place, |name| other(name).is_some()) {
+            super::places::Place::Worker { worker, place } => {
+                Some(super::places::join(&other(worker)?.id, place))
+            }
+            super::places::Place::Own(HOST) => Some(self.caller.to_owned()),
+            super::places::Place::Own(machine)
+                if self.machines.iter().any(|known| known == machine) =>
+            {
+                Some(super::places::join(&self.caller, machine))
+            }
+            super::places::Place::Own(_) => None,
+        }
     }
 
     fn checkout(&self, checkout: &Checkout) -> Option<Checkout> {
@@ -401,6 +393,25 @@ mod tests {
             "places": [{"place": "host", "os": "linux", "tags": ["gpu"]}],
             "trust": {"git:git.example.dev/o/api": {"trusted_ms": 1}}
         })
+    }
+
+    #[test]
+    fn a_place_naming_another_worker_is_that_workers_though_a_machine_shares_its_name() {
+        let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
+        let view = View {
+            caller: "aaaa",
+            workers: &workers,
+            machines: vec!["beta".into(), "lab".into()],
+        };
+        assert_eq!(view.stored("beta").as_deref(), Some("bbbb"));
+        assert_eq!(view.stored("beta/gpu").as_deref(), Some("bbbb/gpu"));
+        assert_eq!(view.stored("lab").as_deref(), Some("aaaa/lab"));
+        assert_eq!(view.stored("host").as_deref(), Some("aaaa"));
+        assert_eq!(view.stored("alpha"), None);
+        assert_eq!(view.stored("gamma/gpu"), None);
+        assert_eq!(view.shown("bbbb/gpu").as_deref(), Some("beta/gpu"));
+        assert_eq!(view.shown("aaaa/lab").as_deref(), Some("lab"));
+        assert_eq!(view.shown("aaaa").as_deref(), Some("host"));
     }
 
     #[test]
