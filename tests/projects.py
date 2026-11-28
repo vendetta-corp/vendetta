@@ -101,163 +101,167 @@ def main():
         env['GIT_CONFIG_NOSYSTEM'] = '1'
         tmux = ['tmux', '-S', socket]
         log = temp / 'worker.log'
-        with owned_worker.worker(BINARY, socket, config, env, log):
-            rpc = owned_worker.Control(env, 'projects-test')
-            watcher = owned_worker.Control(env, 'projects-events')
-            watcher.call('subscribe', {'topics': ['projects']})
-            events = teams.Events(watcher)
+        try:
+            with owned_worker.worker(BINARY, socket, config, env, log):
+                rpc = owned_worker.Control(env, 'projects-test')
+                watcher = owned_worker.Control(env, 'projects-events')
+                watcher.call('subscribe', {'topics': ['projects']})
+                events = teams.Events(watcher)
 
-            def agents():
-                return {agent['pane']: agent for agent in rpc.call('list_agents')['agents']}
+                def agents():
+                    return {agent['pane']: agent for agent in rpc.call('list_agents')['agents']}
 
-            panes = {}
-            for label, cwd, project in [('main', api / 'src', 'api'), ('side', temp / 'a/api-side', 'api'),
-                                        ('namesake', namesake, 'api2'), ('plain', plain, 'plain'),
-                                        ('pushed', pushed, 'pushed')]:
-                receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(cwd), 'project': project},
-                                   timeout=90)
-                panes[label] = receipt['pane']
-            listed = teams.wait_for(lambda: (lambda a: a if all(p in a for p in panes.values()) else None)(agents()),
-                                    'The agents were not listed')
-            main_agent, side_agent = listed[panes['main']], listed[panes['side']]
-            api_id = 'git:git.example.dev/team/api'
-            assert main_agent['project_id'] == side_agent['project_id'] == api_id, (main_agent, side_agent)
-            assert main_agent['checkout'] == {'place': 'host', 'path': str(api)}, main_agent['checkout']
-            assert side_agent['checkout'] == {'place': 'host', 'path': str(temp / 'a/api-side')}, side_agent
-            assert listed[panes['namesake']]['project_id'] == 'git:github.com/else/api'
-            assert listed[panes['plain']]['project_id'] == 'chats', listed[panes['plain']]
-            assert 'checkout' not in listed[panes['plain']]
-            print('PASS two worktrees are one project, each agent in its own checkout; a namesake is another; '
-                  'a folder in no repository is in Chats')
-            events.expect('projects')
+                panes = {}
+                for label, cwd, project in [('main', api / 'src', 'api'), ('side', temp / 'a/api-side', 'api'),
+                                            ('namesake', namesake, 'api2'), ('plain', plain, 'plain'),
+                                            ('pushed', pushed, 'pushed')]:
+                    receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(cwd), 'project': project},
+                                       timeout=90)
+                    panes[label] = receipt['pane']
+                listed = teams.wait_for(lambda: (lambda a: a if all(p in a for p in panes.values()) else None)(agents()),
+                                        'The agents were not listed')
+                main_agent, side_agent = listed[panes['main']], listed[panes['side']]
+                api_id = 'git:git.example.dev/team/api'
+                assert main_agent['project_id'] == side_agent['project_id'] == api_id, (main_agent, side_agent)
+                assert main_agent['checkout'] == {'place': 'host', 'path': str(api)}, main_agent['checkout']
+                assert side_agent['checkout'] == {'place': 'host', 'path': str(temp / 'a/api-side')}, side_agent
+                assert listed[panes['namesake']]['project_id'] == 'git:github.com/else/api'
+                assert listed[panes['plain']]['project_id'] == 'chats', listed[panes['plain']]
+                assert 'checkout' not in listed[panes['plain']]
+                print('PASS two worktrees are one project, each agent in its own checkout; a namesake is another; '
+                      'a folder in no repository is in Chats')
+                events.expect('projects')
 
-            projects = rpc.call('list_projects')['projects']
-            assert projects[0]['id'] == 'chats' and projects[0]['chats'] is True, projects[0]
-            by_id = {project['id']: project for project in projects}
-            mine = by_id[api_id]
-            assert mine['name'] == 'api' and mine['agents'] == 2, mine
-            assert sorted(c['path'] for c in mine['checkouts']) == [str(api), str(temp / 'a/api-side')], mine
-            assert mine['places'][0]['place'] == 'host' and mine['places'][0]['checkout'], mine['places']
-            assert by_id['git:github.com/else/api']['name'] == 'else/api', by_id
-            assert by_id['chats']['agents'] == 1, by_id['chats']
-            print('PASS list_projects lists Chats first, each project with its checkouts, agents, and host place')
+                projects = rpc.call('list_projects')['projects']
+                assert projects[0]['id'] == 'chats' and projects[0]['chats'] is True, projects[0]
+                by_id = {project['id']: project for project in projects}
+                mine = by_id[api_id]
+                assert mine['name'] == 'api' and mine['agents'] == 2, mine
+                assert sorted(c['path'] for c in mine['checkouts']) == [str(api), str(temp / 'a/api-side')], mine
+                assert mine['places'][0]['place'] == 'host' and mine['places'][0]['checkout'], mine['places']
+                assert by_id['git:github.com/else/api']['name'] == 'else/api', by_id
+                assert by_id['chats']['agents'] == 1, by_id['chats']
+                print('PASS list_projects lists Chats first, each project with its checkouts, agents, and host place')
 
-            history = rpc.call('list_history', {'limit': 50})['entries']
-            assert any(entry.get('project_id') == api_id and entry.get('checkout', {}).get('path') == str(api)
-                       for entry in history), history
-            print('PASS history entries carry their project and checkout')
+                history = rpc.call('list_history', {'limit': 50})['entries']
+                assert any(entry.get('project_id') == api_id and entry.get('checkout', {}).get('path') == str(api)
+                           for entry in history), history
+                print('PASS history entries carry their project and checkout')
 
-            events.drain()
-            renamed = rpc.call('project_set', {'id': api_id, 'name': 'service', 'color': 5})
-            assert renamed['name'] == 'service', renamed
-            events.expect('projects')
-            again = {p['id']: p for p in rpc.call('list_projects')['projects']}[api_id]
-            assert again['name'] == 'service' and again['color'] == 5, again
-            assert 'Another project' in rpc.call('project_set', {'id': 'git:github.com/else/api',
-                                                                 'name': 'Service'}, error=True)
-            assert rpc.call('project_set', {'id': 'git:nowhere/x', 'name': 'y'}, error=True) \
-                .startswith('project_unknown')
-            assert rpc.call('project_set', {'id': api_id, 'default_place': 'lab'}, error=True) \
-                .startswith('place_unknown')
-            print('PASS project_set renames and recolours, announced as projects, and refuses clashes and '
-                  'unknown ids and places')
+                events.drain()
+                renamed = rpc.call('project_set', {'id': api_id, 'name': 'service', 'color': 5})
+                assert renamed['name'] == 'service', renamed
+                events.expect('projects')
+                again = {p['id']: p for p in rpc.call('list_projects')['projects']}[api_id]
+                assert again['name'] == 'service' and again['color'] == 5, again
+                assert 'Another project' in rpc.call('project_set', {'id': 'git:github.com/else/api',
+                                                                     'name': 'Service'}, error=True)
+                assert rpc.call('project_set', {'id': 'git:nowhere/x', 'name': 'y'}, error=True) \
+                    .startswith('project_unknown')
+                assert rpc.call('project_set', {'id': api_id, 'default_place': 'lab'}, error=True) \
+                    .startswith('place_unknown')
+                print('PASS project_set renames and recolours, announced as projects, and refuses clashes and '
+                      'unknown ids and places')
 
-            def file_of(folder):
-                files = rpc.call('project_files')['files']
-                return next((f for f in files if f['folder'] == str(folder)), None)
-            first = teams.wait_for(lambda: file_of(pushed), 'The pushed file was not listed', timeout=60)
-            assert first['branch'] == 'origin/main' and first['schedules'][0]['id'] == 'one', first
-            (elsewhere / 'vendetta.toml').write_text('[schedules.two]\ncron = "0 9 * * 1"\nprompt = "Two"\n')
-            git(elsewhere, 'add', 'vendetta.toml')
-            git(elsewhere, 'commit', '-q', '-m', 'two')
-            git(elsewhere, 'push', '-q', 'origin', 'main')
-            teams.wait_for(lambda: [s['id'] for s in file_of(pushed)['schedules']] == ['two'],
-                           lambda: f'The push from elsewhere was never fetched: {file_of(pushed)}', timeout=30)
-            print('PASS the file is read from origin\'s default branch, and a push from elsewhere arrives by '
-                  'the periodic fetch')
+                def file_of(folder):
+                    files = rpc.call('project_files')['files']
+                    return next((f for f in files if f['folder'] == str(folder)), None)
+                first = teams.wait_for(lambda: file_of(pushed), 'The pushed file was not listed', timeout=60)
+                assert first['branch'] == 'origin/main' and first['schedules'][0]['id'] == 'one', first
+                (elsewhere / 'vendetta.toml').write_text('[schedules.two]\ncron = "0 9 * * 1"\nprompt = "Two"\n')
+                git(elsewhere, 'add', 'vendetta.toml')
+                git(elsewhere, 'commit', '-q', '-m', 'two')
+                git(elsewhere, 'push', '-q', 'origin', 'main')
+                teams.wait_for(lambda: [s['id'] for s in file_of(pushed)['schedules']] == ['two'],
+                               lambda: f'The push from elsewhere was never fetched: {file_of(pushed)}', timeout=30)
+                print('PASS the file is read from origin\'s default branch, and a push from elsewhere arrives by '
+                      'the periodic fetch')
 
-            # By record: its checkout on the host, in subdir.
-            receipt = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id, 'place': 'host',
-                                                'subdir': 'src'}, timeout=90)
-            placed = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent by record was not listed')
-            assert placed['project_id'] == api_id and placed['checkout']['path'] in (str(api), str(temp / 'a/api-side')), placed
-            assert receipt['project'] == 'service', receipt
-            checked = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id, 'check_only': True})
-            assert checked['place'] == 'host' and checked['checkout'], checked
-            print('PASS a launch by record starts in its checkout on its default place, in subdir, '
-                  'under its record\'s name; check_only says where')
+                # By record: its checkout on the host, in subdir.
+                receipt = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id, 'place': 'host',
+                                                    'subdir': 'src'}, timeout=90)
+                placed = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent by record was not listed')
+                assert placed['project_id'] == api_id and placed['checkout']['path'] in (str(api), str(temp / 'a/api-side')), placed
+                assert receipt['project'] == 'service', receipt
+                checked = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id, 'check_only': True})
+                assert checked['place'] == 'host' and checked['checkout'], checked
+                print('PASS a launch by record starts in its checkout on its default place, in subdir, '
+                      'under its record\'s name; check_only says where')
 
-            # Projects whose checkout here is gone: one clones, one is local-only, one is unreachable.
-            ids = {}
-            for folder in (tool, gone, solo):
-                receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(folder)}, timeout=90)
-                agent = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent was not listed')
-                ids[folder.name] = agent['project_id']
-                rpc.call('close_agent', {'id': agent['id']}, timeout=60)
-                subprocess.run(['rm', '-rf', str(folder)], check=True)
-            assert ids['tool'] == 'git:git.example.dev/team/tool' and ids['solo'].startswith('local:host:'), ids
-            into = str(temp / 'projects/tool')
-            checked = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool'], 'check_only': True})
-            assert checked['clone'] == {'url': 'https://git.example.dev/team/tool', 'into': into}, checked
-            started = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool']}, timeout=60)
-            job = started['job']['id']
+                # Projects whose checkout here is gone: one clones, one is local-only, one is unreachable.
+                ids = {}
+                for folder in (tool, gone, solo):
+                    receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(folder)}, timeout=90)
+                    agent = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent was not listed')
+                    ids[folder.name] = agent['project_id']
+                    rpc.call('close_agent', {'id': agent['id']}, timeout=60)
+                    subprocess.run(['rm', '-rf', str(folder)], check=True)
+                assert ids['tool'] == 'git:git.example.dev/team/tool' and ids['solo'].startswith('local:host:'), ids
+                into = str(temp / 'projects/tool')
+                checked = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool'], 'check_only': True})
+                assert checked['clone'] == {'url': 'https://git.example.dev/team/tool', 'into': into}, checked
+                started = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool']}, timeout=60)
+                job = started['job']['id']
 
-            def finished():
-                found = next((j for j in rpc.call('jobs')['jobs'] if j['id'] == job), None)
-                return found if found and found['state'] != 'running' else None
-            done = teams.wait_for(finished, 'The clone job did not end', timeout=120)
-            assert done['state'] == 'done' and done['kind'] == 'project_clone', done
-            assert (Path(into) / '.git').is_dir()
-            record = {p['id']: p for p in rpc.call('list_projects')['projects']}[ids['tool']]
-            assert any(c['path'] == into and c['state'] == 'present' for c in record['checkouts']), record
-            receipt = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool']}, timeout=90)
-            cloned = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent in the clone was not listed')
-            assert cloned['checkout']['path'] == into, cloned
-            print('PASS a launch by record with no checkout here clones its origin as a job, then starts there')
+                def finished():
+                    found = next((j for j in rpc.call('jobs')['jobs'] if j['id'] == job), None)
+                    return found if found and found['state'] != 'running' else None
+                done = teams.wait_for(finished, 'The clone job did not end', timeout=120)
+                assert done['state'] == 'done' and done['kind'] == 'project_clone', done
+                assert (Path(into) / '.git').is_dir()
+                record = {p['id']: p for p in rpc.call('list_projects')['projects']}[ids['tool']]
+                assert any(c['path'] == into and c['state'] == 'present' for c in record['checkouts']), record
+                receipt = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['tool']}, timeout=90)
+                cloned = teams.wait_for(lambda: agents().get(receipt['pane']), 'The agent in the clone was not listed')
+                assert cloned['checkout']['path'] == into, cloned
+                print('PASS a launch by record with no checkout here clones its origin as a job, then starts there')
 
-            for args, code in [({'project_id': 'git:nowhere.dev/x'}, 'project_unknown'),
-                               ({'project_id': api_id, 'place': 'lab'}, 'place_unknown'),
-                               ({'project_id': ids['solo']}, 'project_no_checkout'),
-                               ({'project_id': ids['gone']}, 'project_unreachable'),
-                               ({'project_id': api_id, 'subdir': '../out'}, 'subdir')]:
-                refused = rpc.call('create_agent', {'provider': 'omp', **args}, error=True)
-                assert code in refused, (args, refused)
-            assert not (temp / 'projects/gone').exists() and not (temp / 'projects/solo').exists()
-            refused = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['solo'], 'check_only': True})
-            assert refused['refused'].startswith('project_no_checkout'), refused
-            print('PASS a launch it cannot place is refused before anything starts: unknown, no place, '
-                  'local-only, unreachable, a subdir outside')
+                for args, code in [({'project_id': 'git:nowhere.dev/x'}, 'project_unknown'),
+                                   ({'project_id': api_id, 'place': 'lab'}, 'place_unknown'),
+                                   ({'project_id': ids['solo']}, 'project_no_checkout'),
+                                   ({'project_id': ids['gone']}, 'project_unreachable'),
+                                   ({'project_id': api_id, 'subdir': '../out'}, 'subdir')]:
+                    refused = rpc.call('create_agent', {'provider': 'omp', **args}, error=True)
+                    assert code in refused, (args, refused)
+                assert not (temp / 'projects/gone').exists() and not (temp / 'projects/solo').exists()
+                refused = rpc.call('create_agent', {'provider': 'omp', 'project_id': ids['solo'], 'check_only': True})
+                assert refused['refused'].startswith('project_no_checkout'), refused
+                print('PASS a launch it cannot place is refused before anything starts: unknown, no place, '
+                      'local-only, unreachable, a subdir outside')
 
-            # Schedules by record: placed as a launch is, as each runs.
-            rpc.call('create_schedule', {'id': 'by-record', 'on_demand': True, 'new': True, 'provider': 'omp',
-                                         'project_id': api_id, 'subdir': 'src', 'prompt': 'scheduled by record'})
-            before = set(agents())
-            outcomes = rpc.call('run_schedule', {'id': 'by-record'}, timeout=180)['outcomes']
-            assert outcomes and outcomes[0]['status'] == 'succeeded', outcomes
-            pane, ran = teams.wait_for(lambda: next(((p, a) for p, a in agents().items() if p not in before), None),
-                                       'The scheduled agent was not listed')
-            assert ran['project_id'] == api_id, ran
-            pid = (temp / f'pid-{pane}').read_text()
-            assert os.readlink(f'/proc/{pid}/cwd') in (str(api / 'src'), str(temp / 'a/api-side/src')), pid
-            teams.wait_for(lambda: b'scheduled by record' in (temp / f'input-{pane}').read_bytes(),
-                           'The scheduled prompt never arrived')
-            row = next(r for r in rpc.call('schedule_snapshot')['records'] if r['schedule']['id'] == 'by-record')
-            assert row['schedule']['project_id'] == api_id and row['schedule']['subdir'] == 'src', row
-            assert not row['schedule'].get('cwd'), row
-            rpc.call('create_schedule', {'id': 'nowhere', 'on_demand': True, 'new': True, 'provider': 'omp',
-                                         'project_id': ids['gone'], 'prompt': 'never'})
-            before = set(agents())
-            outcomes = rpc.call('run_schedule', {'id': 'nowhere'}, timeout=120)['outcomes']
-            assert outcomes and outcomes[0]['status'] == 'failed', outcomes
-            runs = rpc.call('schedule_history', {'id': 'nowhere'})
-            runs = runs.get('history', runs) if isinstance(runs, dict) else runs
-            assert any('project_unreachable' in (run.get('error') or '') for run in runs), runs
-            assert set(agents()) == before
-            print('PASS a schedule by record runs in its checkout\'s subdir on its default place, and one it '
-                  'cannot place fails before anything starts')
-            watcher.close()
-            rpc.close()
-        subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
+                # Schedules by record: placed as a launch is, as each runs.
+                rpc.call('create_schedule', {'id': 'by-record', 'on_demand': True, 'new': True, 'provider': 'omp',
+                                             'project_id': api_id, 'subdir': 'src', 'prompt': 'scheduled by record'})
+                before = set(agents())
+                outcomes = rpc.call('run_schedule', {'id': 'by-record'}, timeout=180)['outcomes']
+                assert outcomes and outcomes[0]['status'] == 'succeeded', outcomes
+                pane, ran = teams.wait_for(lambda: next(((p, a) for p, a in agents().items() if p not in before), None),
+                                           'The scheduled agent was not listed')
+                assert ran['project_id'] == api_id, ran
+                pid = (temp / f'pid-{pane}').read_text()
+                assert os.readlink(f'/proc/{pid}/cwd') in (str(api / 'src'), str(temp / 'a/api-side/src')), pid
+                teams.wait_for(lambda: b'scheduled by record' in (temp / f'input-{pane}').read_bytes(),
+                               'The scheduled prompt never arrived')
+                row = next(r for r in rpc.call('schedule_snapshot')['records'] if r['schedule']['id'] == 'by-record')
+                assert row['schedule']['project_id'] == api_id and row['schedule']['subdir'] == 'src', row
+                assert not row['schedule'].get('cwd'), row
+                rpc.call('create_schedule', {'id': 'nowhere', 'on_demand': True, 'new': True, 'provider': 'omp',
+                                             'project_id': ids['gone'], 'prompt': 'never'})
+                before = set(agents())
+                outcomes = rpc.call('run_schedule', {'id': 'nowhere'}, timeout=120)['outcomes']
+                assert outcomes and outcomes[0]['status'] == 'failed', outcomes
+                runs = rpc.call('schedule_history', {'id': 'nowhere'})
+                runs = runs.get('history', runs) if isinstance(runs, dict) else runs
+                assert any('project_unreachable' in (run.get('error') or '') for run in runs), runs
+                assert set(agents()) == before
+                print('PASS a schedule by record runs in its checkout\'s subdir on its default place, and one it '
+                      'cannot place fails before anything starts')
+                watcher.close()
+                rpc.close()
+        finally:
+            # Even when a step fails: no tmux server of this test outlives it.
+            subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
+            tmux_control.cleanup_servers(socket, env)
     return 0
 
 
