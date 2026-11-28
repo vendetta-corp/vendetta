@@ -4719,6 +4719,15 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
     assert_eq!(parent(&app, "Feature work"), "feature");
     assert_eq!(parent(&app, "1: Agent task"), "main");
     assert_eq!(parent(&app, "Dotfiles"), "Chats");
+    // A checkout's row shows its folder, never "exited".
+    let screen = rendered(&mut app, 120, 40);
+    assert!(!screen.contains("exited"), "{screen}");
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains(" feature ") && line.contains("/r/wt/feature")),
+        "{screen}"
+    );
     // A new agent from the worktree's pane starts in its record.
     app.selected = row_of(&app, "Feature work");
     assert_eq!(
