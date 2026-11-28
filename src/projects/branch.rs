@@ -216,7 +216,19 @@ pub fn fetch(at: &DefaultRef) -> Result<()> {
         return Ok(());
     };
     let mut fetch = git(&at.common);
-    fetch.args(["fetch", "--no-tags", "--quiet", remote, &at.branch]);
+    // A background fetch runs no credential helper: the owner's could start a
+    // password manager's client every few minutes per project. A remote
+    // that needs a login is fetched by the owner's own git, never here.
+    fetch
+        .args([
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.interactive=false",
+        ])
+        .env("GIT_ASKPASS", "false")
+        .env_remove("SSH_ASKPASS")
+        .args(["fetch", "--no-tags", "--quiet", remote, &at.branch]);
     let fetched = vendetta_provision::bounded(fetch, FETCH)?;
     ensure!(
         fetched.success(),
