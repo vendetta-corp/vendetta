@@ -213,7 +213,16 @@ fn read(dir: &Path) -> Result<Names> {
 }
 
 fn read_file(dir: &Path, name: &str) -> Result<Names> {
-    vendetta_protocol::load_state(
+    static REQUESTED_NAMES: vendetta_protocol::StateCache<Names> =
+        vendetta_protocol::StateCache::new();
+    static OWNER_NAMES: vendetta_protocol::StateCache<Names> = vendetta_protocol::StateCache::new();
+    // Parsed again only when the file changes: each scan asks.
+    let cache = if name == REQUESTED {
+        &REQUESTED_NAMES
+    } else {
+        &OWNER_NAMES
+    };
+    cache.load(
         dir,
         name,
         MAX_BYTES,

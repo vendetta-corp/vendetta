@@ -1011,8 +1011,11 @@ fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Save
     Ok(saved)
 }
 
+/// The saved projects, parsed again only when the file changes: listings
+/// locate every cwd they show here.
 fn read(dir: &Path) -> Result<Saved> {
-    vendetta_protocol::load_state(
+    static SAVED: vendetta_protocol::StateCache<Saved> = vendetta_protocol::StateCache::new();
+    SAVED.load(
         dir,
         FILE,
         MAX_BYTES,
