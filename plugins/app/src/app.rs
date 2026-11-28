@@ -259,6 +259,12 @@ pub(crate) struct State {
     pub harnesses: Vec<wire::Harness>,
     /// Harness logos read from the worker, by blob ID.
     pub logos: HashMap<String, Arc<Vec<u8>>>,
+    /// This worker is linked to a coordinator, whose own app pushes for the
+    /// fleet: this one sends no push (`app_server/coordinator.rs`).
+    pub quiet: bool,
+    /// The coordinator's workers and their app endpoints, for snapshots and
+    /// welcomes; empty on a worker.
+    pub workers: Vec<wire::WorkerAddress>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -378,6 +384,8 @@ impl Hub {
                 wakers: Arc::default(),
                 harnesses: Vec::new(),
                 logos: HashMap::new(),
+                quiet: false,
+                workers: Vec::new(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),

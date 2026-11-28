@@ -1306,13 +1306,30 @@ fn serve_as(
                         },
                     )?)
                 })(),
-                "notifications" => Ok(
-                    json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
-                ),
+                "notifications" => {
+                    let local = json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()});
+                    // The coordinator's ntfy delivers the fleet's; this worker's plugins its own.
+                    let relayed = supervision
+                        .plugin(peer_pid)
+                        .is_some_and(|plugin| plugin.starts_with("coordinator-"));
+                    Ok(if relayed {
+                        crate::worker::fleet::notifications(local)
+                    } else {
+                        local
+                    })
+                }
                 "alert" => alert(hub, &mut control, supervision, peer_pid, params),
                 "agent_key" => agent_key(&mut control, peer_pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
-                "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
+                "alerts" => {
+                    let local = json!({"alerts": hub.lock().unwrap().alerts.list()});
+                    // The coordinator's link asks for this worker's own alone.
+                    Ok(if coordinator {
+                        local
+                    } else {
+                        crate::worker::fleet::alerts(local)
+                    })
+                }
                 "activity" => (|| -> Result<Value> {
                     supervised("activity")?;
                     let read: vendetta_protocol::rpc::activity::ActivityRead =
@@ -1323,7 +1340,14 @@ fn serve_as(
                 })(),
                 "live_set" => live_set(hub, &mut control, supervision, peer_pid, params),
                 "live_end" => live_end(hub, &mut control, supervision, peer_pid, params),
-                "live" => Ok(json!({"activities": hub.lock().unwrap().live.list()})),
+                "live" => {
+                    let local = json!({"activities": hub.lock().unwrap().live.list()});
+                    Ok(if coordinator {
+                        local
+                    } else {
+                        crate::worker::fleet::live(local)
+                    })
+                }
                 "prompts" => {
                     let prompts = hub.lock().unwrap().prompts.clone();
                     let conversation = params["conversation_key"].as_str();

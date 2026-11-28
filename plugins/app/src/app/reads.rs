@@ -117,7 +117,7 @@ pub(super) fn notify(state: &mut State, message: &wire::Message) {
 
 /// [`notify`], `alerting` for an approval, which sounds even in a muted chat.
 pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerting: bool) {
-    if state.push.is_empty() || !pushes(message) {
+    if state.push.is_empty() || state.quiet || !pushes(message) {
         return;
     }
     let topic = message.topic.clone();
@@ -217,7 +217,7 @@ fn secret_notice(card: &wire::SecretCard) -> String {
 /// Push a note that mentions this person to their devices, unless the chat
 /// is muted or a device shows it: the chat's title, the author, and the text.
 pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
-    if state.push.is_empty() {
+    if state.push.is_empty() || state.quiet {
         return;
     }
     let topic = message.topic.clone();

@@ -416,8 +416,19 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("ntfy", Duration::from_secs(120));
     let mut warned = false;
     let mut dirty = true;
+    // A worker linked to a coordinator sends nothing: the coordinator's ntfy
+    // delivers for every worker. Unlinked, it delivers its own again.
+    let own = std::env::var_os("VENDETTA_COORDINATOR_PLUGIN").is_some();
+    let poll = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
+    let (mut quiet, mut checked) = (false, None::<std::time::Instant>);
     while !terminating() {
         heartbeat.beat();
+        if !own && checked.is_none_or(|at| at.elapsed() >= poll) {
+            checked = Some(std::time::Instant::now());
+            quiet = client
+                .call("coordinator_status", json!({}))
+                .is_ok_and(|status| status["state"] == "linked");
+        }
         ensure!(!client.closed(), "Control connection closed");
         // Short, so the worker's SIGTERM ends it within a quarter second.
         if client.next_event(Duration::from_millis(250))?.is_some() {
@@ -433,7 +444,7 @@ fn run() -> Result<()> {
         // Oldest first, each once.
         for notice in notices.into_iter().rev() {
             let Some(push) = notice.push else { continue };
-            if !sent.insert(notice.id) {
+            if !sent.insert(notice.id) || quiet {
                 continue;
             }
             match jobs.try_send((notice.id, push)) {

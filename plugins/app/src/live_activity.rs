@@ -480,6 +480,10 @@ fn run(
         }
         let wanted = {
             let state = hub.lock();
+            // Linked to a coordinator, whose own app shows them.
+            if state.quiet {
+                continue;
+            }
             // Until the router has read the overview, nothing is planned:
             // a status activity already showing is neither changed nor ended.
             let Some(status) = state.live_status(settings.preview) else {

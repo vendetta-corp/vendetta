@@ -41,6 +41,9 @@ pub fn passed_on(event: &Event) -> bool {
             | Event::History
             | Event::Machines
             | Event::Projects
+            | Event::Alerts
+            | Event::Live
+            | Event::Notifications
             | Event::Transcript { .. }
     )
 }
@@ -118,6 +121,72 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
         _ => Ok(None),
     }
+}
+
+/// This worker's alerts with every other linked worker's: theirs keyed to
+/// their agents' wrapped conversations, each id made this listing's own so
+/// none meets another worker's. Without the coordinator, this worker's alone.
+pub fn alerts(local: Value) -> Value {
+    numbered(local, "alerts", "alerts")
+}
+
+/// This worker's notifications with every other linked worker's, numbered
+/// as [`alerts`]: for the coordinator's relayed ntfy, which delivers them
+/// all. A worker's own plugins and HUD read only its own.
+pub fn notifications(local: Value) -> Value {
+    numbered(local, "notifications", "notifications")
+}
+
+fn numbered(mut local: Value, method: &str, list: &str) -> Value {
+    let Some(link) = link() else {
+        return local;
+    };
+    let mut added = Vec::new();
+    for (id, _, result) in fleet(&link, method, &json!({})) {
+        for mut entry in result[list].as_array().cloned().unwrap_or_default() {
+            let Some(own) = entry["id"].as_u64() else {
+                continue;
+            };
+            entry["id"] = json!(alert_id(&id, own));
+            entry["worker"] = json!(id);
+            added.push(entry);
+        }
+    }
+    extend(&mut local, list, added);
+    local
+}
+
+/// This worker's Live Activities with every other linked worker's: an
+/// agent's named by its wrapped conversation, any other's by its worker too.
+pub fn live(mut local: Value) -> Value {
+    let Some(link) = link() else {
+        return local;
+    };
+    let mut added = Vec::new();
+    for (id, _, result) in fleet(&link, "live", &json!({})) {
+        for mut activity in result["activities"].as_array().cloned().unwrap_or_default() {
+            let own = text(&activity, "id").to_owned();
+            activity["id"] = json!(match activity["conversation_key"].as_str() {
+                Some(key) if own.starts_with("agent:") => format!("agent:{key}"),
+                _ => format!("{own}:{id}"),
+            });
+            activity["worker"] = json!(id);
+            added.push(activity);
+        }
+    }
+    extend(&mut local, "activities", added);
+    local
+}
+
+/// Another worker's alert `id` in this worker's listing: its own numbers
+/// stay below 2^40, and each worker's land in their own range above, as
+/// apps read ids as numbers (below 2^53).
+fn alert_id(worker: &str, id: u64) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in worker.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    ((hash % 0x1fff) + 1) << 40 | (id & ((1 << 40) - 1))
 }
 
 /// Asks the coordinator, on a channel of this worker's.
