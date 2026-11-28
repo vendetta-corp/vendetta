@@ -12,6 +12,10 @@ struct VendettaApp: App {
     @AppStorage(Appearance.key) private var appearance = Appearance.system
 
     init() {
+        #if DEBUG
+            // A simulator pairs with a worker on the same computer over plain ws://.
+            PairingLink.loopbackPlainText = true
+        #endif
         let model: AppModel
         if let testing = Self.testModel() {
             model = testing

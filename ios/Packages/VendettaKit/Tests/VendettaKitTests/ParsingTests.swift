@@ -118,6 +118,23 @@ final class ParsingTests: XCTestCase {
         XCTAssertEqual(manual.code, "ABCDEFGHJKLMNPQRSTUV")
     }
 
+    func testPlainWebSocketsOnlyToLoopbackAndOnlyWhenADebugAppAllowsIt() throws {
+        defer { PairingLink.loopbackPlainText = false }
+        let code = "ABCDEFGHJKLMNPQRSTUV"
+        PairingLink.loopbackPlainText = false
+        XCTAssertNil(PairingLink(server: "ws://127.0.0.1:8851/v1", code: code))
+        PairingLink.loopbackPlainText = true
+        for server in ["ws://127.0.0.1:8851/v1", "ws://[::1]:8851", "ws://localhost:8851", "ws://LOCALHOST:8851"] {
+            XCTAssertNotNil(PairingLink(server: server, code: code), server)
+        }
+        XCTAssertEqual(PairingLink(server: "ws://127.0.0.1:8851", code: code)?.url.absoluteString, "ws://127.0.0.1:8851/v1")
+        for server in ["ws://arch.example.ts.net:8743", "ws://127.0.0.2:8851", "ws://192.168.1.5", "http://127.0.0.1:8851"] {
+            XCTAssertNil(PairingLink(server: server, code: code), server)
+        }
+        XCTAssertNotNil(PairingLink("vendetta://pair?url=ws%3A%2F%2F127.0.0.1%3A8851%2Fv1&code=\(code)"))
+        XCTAssertEqual(PairingLink(server: "arch.example.ts.net", code: code)?.url.scheme, "wss")
+    }
+
     func testAPairingCodeAloneNeedsAServerFromSomewhere() throws {
         let last = URL(string: "wss://vendetta-ana.example.ts.net/v1")
         let pasted = "vendetta://pair?url=wss%3A%2F%2Fvendetta.example.ts.net%2Fv1&code=ABCDEFGHJKLMNPQRSTUV"
