@@ -561,10 +561,18 @@ impl Link {
             && let Ok(listed) = self.call("list_projects", json!({}), REFRESH_CALL)
         {
             let records = super::places::records(&self.machine.name, &listed);
-            let mut snapshot = self.snapshot.lock().unwrap();
-            if snapshot.projects != records {
-                snapshot.projects = records;
-                events.push(Event::Projects);
+            let changed = {
+                let mut snapshot = self.snapshot.lock().unwrap();
+                let changed = snapshot.projects != records;
+                snapshot.projects = records.clone();
+                changed
+            };
+            // The host's records keep its checkouts, as this machine's place.
+            if changed
+                && let Err(error) =
+                    crate::projects::registry::merge_place(&self.machine.name, &records)
+            {
+                eprintln!("Machine {}: its projects: {error:#}", self.machine.name);
             }
         }
         for key in dirty.transcripts {

@@ -338,13 +338,33 @@ fn sweep(saved: &mut Saved, now: i64) -> bool {
 
 /// Every record, Chats first, after a sweep of gone checkouts.
 pub(crate) fn records() -> Result<Vec<ProjectRecord>> {
-    records_in(&vendetta_protocol::state_directory(), now_ms())
+    // The places a checkout can be on: this worker and its configured machines.
+    let places = crate::people::machines::settings(
+        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+    )
+    .ok()
+    .map(|settings| settings.projects.keys().cloned().collect::<Vec<_>>());
+    records_in(
+        &vendetta_protocol::state_directory(),
+        now_ms(),
+        places.as_deref(),
+    )
 }
 
-fn records_in(dir: &Path, now: i64) -> Result<Vec<ProjectRecord>> {
+fn records_in(dir: &Path, now: i64, places: Option<&[String]>) -> Result<Vec<ProjectRecord>> {
     let mut changed = false;
     let saved = update_in(dir, |saved| {
         changed = sweep(saved, now);
+        // A machine no longer configured has no checkouts.
+        if let Some(places) = places {
+            for record in &mut saved.projects {
+                let before = record.checkouts.len();
+                record
+                    .checkouts
+                    .retain(|checkout| checkout.place == HOST || places.contains(&checkout.place));
+                changed |= record.checkouts.len() != before;
+            }
+        }
         changed
     })?;
     if changed {
@@ -429,6 +449,114 @@ fn set_in(dir: &Path, id: &str, change: &Change) -> Result<ProjectRecord> {
         true
     })?;
     result
+}
+
+/// Files what machine `place` reports of its projects (its own worker's
+/// records, made this place's by `machines::places`): each checkout of it on
+/// `place`, a record made for a project new here (by default on `place`),
+/// and every other checkout on `place` forgotten, since the machine says
+/// what it has.
+pub(crate) fn merge_place(place: &str, reported: &[ProjectRecord]) -> Result<()> {
+    if merge_in(
+        &vendetta_protocol::state_directory(),
+        place,
+        reported,
+        now_ms(),
+    )? {
+        forget_cached();
+        publish();
+    }
+    Ok(())
+}
+
+fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Result<bool> {
+    ensure!(place != HOST, "A machine's checkouts are on its own place");
+    let mut changed = false;
+    update_in(dir, |saved| {
+        for record in reported.iter().filter(|record| !record.chats) {
+            let checkouts: Vec<Checkout> = record
+                .checkouts
+                .iter()
+                .filter(|checkout| checkout.place == place)
+                .take(MAX_CHECKOUTS)
+                .cloned()
+                .collect();
+            if checkouts.is_empty() {
+                continue;
+            }
+            if !saved.projects.iter().any(|known| known.id == record.id) {
+                let name = free_name(saved, &record.id, &record.name);
+                saved.projects.push(ProjectRecord {
+                    id: record.id.clone(),
+                    name,
+                    default_place: place.into(),
+                    created_ms: now,
+                    ..ProjectRecord::default()
+                });
+                make_room(saved);
+                changed = true;
+            }
+            let Some(known) = saved
+                .projects
+                .iter_mut()
+                .find(|known| known.id == record.id)
+            else {
+                continue;
+            };
+            let mut mine: Vec<Checkout> = known
+                .checkouts
+                .iter()
+                .filter(|checkout| checkout.place != place)
+                .cloned()
+                .collect();
+            mine.extend(checkouts);
+            mine.truncate(MAX_CHECKOUTS);
+            if known.checkouts != mine {
+                known.checkouts = mine;
+                changed = true;
+            }
+        }
+        // What it no longer reports, it no longer has.
+        let ids: Vec<&str> = reported.iter().map(|record| record.id.as_str()).collect();
+        for known in &mut saved.projects {
+            if ids.contains(&known.id.as_str()) {
+                continue;
+            }
+            let before = known.checkouts.len();
+            known.checkouts.retain(|checkout| checkout.place != place);
+            changed |= known.checkouts.len() != before;
+        }
+        changed
+    })?;
+    Ok(changed)
+}
+
+/// Each record's name by its id, read again at most every two seconds: what
+/// a machine's wrapped entries show as their `project`.
+pub(crate) fn name_of(id: &str) -> Option<String> {
+    static NAMES: Mutex<Option<(HashMap<String, String>, Instant)>> = Mutex::new(None);
+    let mut names = NAMES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if names
+        .as_ref()
+        .is_none_or(|(_, at)| at.elapsed() > Duration::from_secs(2))
+    {
+        let read = read(&vendetta_protocol::state_directory())
+            .map(|saved| {
+                saved
+                    .projects
+                    .into_iter()
+                    .map(|record| (record.id, record.name))
+                    .collect()
+            })
+            .unwrap_or_default();
+        *names = Some((read, Instant::now()));
+    }
+    if id == CHATS_ID {
+        return Some(vendetta_protocol::CHATS.into());
+    }
+    names.as_ref().and_then(|(names, _)| names.get(id).cloned())
 }
 
 /// Checks a place `project_set` may name: this worker, or one of its machines.
@@ -532,7 +660,7 @@ mod tests {
             &["remote", "add", "origin", "git@github.com:else/api.git"],
         );
         observe_in(&state, other.to_str().unwrap(), 4).unwrap();
-        let records = records_in(&state, 5).unwrap();
+        let records = records_in(&state, 5, None).unwrap();
         assert_eq!(records[0].id, CHATS_ID);
         let names: Vec<_> = records
             .iter()
@@ -548,7 +676,7 @@ mod tests {
         );
         // A worktree removed reads gone, and a folder in it still finds its project.
         std::fs::remove_dir_all(base.join("a/api-side")).unwrap();
-        let records = records_in(&state, 7).unwrap();
+        let records = records_in(&state, 7, None).unwrap();
         let api = records.iter().find(|r| r.name == "api").unwrap();
         assert_eq!(
             api.checkouts
@@ -561,7 +689,7 @@ mod tests {
             observe_in(&state, base.join("a/api-side/src").to_str().unwrap(), 8).unwrap();
         assert_eq!(gone.id, here.id);
         // A week later it is forgotten.
-        let records = records_in(&state, 8 + GONE_FOR_MS).unwrap();
+        let records = records_in(&state, 8 + GONE_FOR_MS, None).unwrap();
         assert_eq!(
             records
                 .iter()
@@ -571,6 +699,83 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_machine_files_its_checkouts_on_its_place_and_nothing_else() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().canonicalize().unwrap().join("state");
+        let repo = temp.path().canonicalize().unwrap().join("api");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://git.example.dev/o/api.git",
+            ],
+        );
+        let (host, _) = observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
+        let on = |place: &str, path: &str| Checkout {
+            place: place.into(),
+            path: path.into(),
+            seen_ms: 5,
+            state: CheckoutState::Present,
+        };
+        let reported = |id: &str, name: &str, checkouts: Vec<Checkout>| ProjectRecord {
+            id: id.into(),
+            name: name.into(),
+            checkouts,
+            ..ProjectRecord::default()
+        };
+        let reports = vec![
+            // The host's project, cloned in the machine too.
+            reported(
+                &host.id,
+                "api",
+                vec![on("lab", "/s/lab/api"), on("host", "/x")],
+            ),
+            // One only the machine has: named apart from the host's api.
+            reported(
+                "git:https://other.dev/o/api",
+                "api",
+                vec![on("lab", "/s/lab/other")],
+            ),
+            reported(CHATS_ID, "Chats", Vec::new()),
+        ];
+        assert!(merge_in(&state, "lab", &reports, 6).unwrap());
+        assert!(!merge_in(&state, "lab", &reports, 7).unwrap());
+        let records = records_in(&state, 8, None).unwrap();
+        let api = records.iter().find(|r| r.id == host.id).unwrap();
+        let places: Vec<&str> = api.checkouts.iter().map(|c| c.place.as_str()).collect();
+        assert_eq!(places, ["host", "lab"]);
+        assert_eq!(api.default_place, HOST);
+        let other = records
+            .iter()
+            .find(|r| r.id == "git:https://other.dev/o/api")
+            .unwrap();
+        assert_eq!(
+            (other.name.as_str(), other.default_place.as_str()),
+            ("o/api", "lab")
+        );
+        // What it stops reporting goes; the host's own stay.
+        assert!(merge_in(&state, "lab", &reports[..1], 9).unwrap());
+        let records = records_in(&state, 10, None).unwrap();
+        let other = records
+            .iter()
+            .find(|r| r.id == "git:https://other.dev/o/api")
+            .unwrap();
+        assert!(other.checkouts.is_empty());
+        // A machine no longer configured keeps nothing.
+        let records = records_in(&state, 12, Some(&[])).unwrap();
+        assert!(
+            records
+                .iter()
+                .all(|r| r.checkouts.iter().all(|c| c.place == HOST))
+        );
+        assert!(merge_in(&state, HOST, &reports, 11).is_err());
     }
 
     #[test]
@@ -584,7 +789,7 @@ mod tests {
             git(&repo, &["init", "-q"]);
             observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
         }
-        let records = records_in(&state, 2).unwrap();
+        let records = records_in(&state, 2, None).unwrap();
         let one = records.iter().find(|r| r.name == "one").unwrap().id.clone();
         let rename = |name| Change {
             name: Some(name),

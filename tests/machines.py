@@ -561,6 +561,23 @@ listen = "{relay_socket}"
             assert all(a.get('machine') for a in owner.call('list_agents')['agents']
                        if a['provider'] == 'claude'), 'a container process was listed as a host agent'
             print('PASS create_agent in a machine project starts the agent inside, listed with machine')
+            # The machine's worker files its clone as a record; the host keeps it on the machine's place.
+            clone_path = str(scratch / 'state/vendetta/machines' / name / name)
+            agent = wait(lambda: next((a for a in machine_agents(owner) if a.get('project_id')), None),
+                         'the machine agent\'s project_id', timeout=30)
+            # Its clone has no remote: an id of the machine's place, never the host's.
+            assert agent['project_id'].startswith(f'local:{name}:'), agent
+            assert agent['checkout'] == {'place': name, 'path': clone_path}, agent
+
+            def filed():
+                record = next((p for p in owner.call('list_projects')['projects'] if p['id'] == agent['project_id']),
+                              None)
+                return record if record and any(c['place'] == name for c in record['checkouts']) else None
+            record = wait(filed, 'the machine\'s record among the host\'s projects', timeout=30)
+            assert record['name'] == agent['project'] and record['default_place'] == name, record
+            assert [c['path'] for c in record['checkouts'] if c['place'] == name] == [clone_path], record
+            print('PASS the machine reports its checkout: the host files it on the machine\'s place, and the agent '
+                  'shows its record\'s name')
             # The host asks for approval by default; a machine's agents still run without prompts.
             argv = run([runtime, 'exec', container, 'cat', f'/proc/{agent["machine"]["pid"]}/cmdline']
                        ).stdout.split('\0')
