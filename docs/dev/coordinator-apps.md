@@ -71,12 +71,18 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
 ## Devices
 
 - Adopt: a linked worker tells its own paired devices and web push key (`paired`) at
-  link and whenever they change. The coordinator adopts the devices of the Master's
-  worker (`master.rs`), so the owner's existing pairings carry over and are pushed to;
-  of another worker's it takes only newer sightings of devices it knows. Its app waits
-  up to 10 s at its first start for the Master's worker's, and takes that worker's web
-  push key while it has no browser subscription of its own, since a subscription is
-  bound to the key it was made with.
+  link and whenever they change, and the coordinator adopts every linked worker's (all
+  of an owner's workers' devices are the owner's), so existing pairings carry over and
+  are pushed to. Its app waits up to 10 s at its first start for the Master's worker's
+  (`master.rs`), and takes that worker's web push key while no browser is subscribed to
+  its own.
+- Web push keys: a subscription is bound to the key it was made with, which it names
+  (`key`; the app fills its own into older ones at start, the coordinator the reporting
+  worker's). An app pushes only to subscriptions of its own key (`web_push.rs` `signs`).
+  A linked worker's app, otherwise quiet, still pushes to subscriptions of its own key
+  when the coordinator's app holds another (`devices` carries that key), so a browser
+  subscribed on a worker whose key differs from the Master's worker's gets one push,
+  from that worker. APNs needs no such key: the coordinator pushes to every iPhone.
 - Never drop: the coordinator's devices go to every worker (`devices`) and are merged,
   never replacing; of a device both hold, the one seen later wins (ties: the worker's on
   the coordinator, the worker's own on the worker), so push tokens a device registers

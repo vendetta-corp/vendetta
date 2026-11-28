@@ -321,54 +321,76 @@ pub fn wait_adopted(within: Duration) {
     STARTED.store(true, Ordering::Release);
 }
 
-/// A linked worker's own devices. The Master's worker's join the
-/// coordinator's app (adopted); any worker's newer sighting of a device the
-/// coordinator knows replaces its copy, push tokens with it. The Master's
-/// worker's web push key becomes the app's while the app has not started
-/// and holds no browser subscription of its own, as on a first start.
+/// A linked worker's own devices, adopted into the coordinator's app: all of
+/// an owner's workers' devices are the owner's. A newer sighting of a device
+/// the coordinator knows replaces its copy, push tokens with it. Each
+/// browser subscription keeps the key it was made with, the worker's; the
+/// Master's worker's key becomes the app's while the app has not started
+/// and holds no browser subscription of its own, as on a first start. A
+/// subscription made with another key is pushed by the worker that holds it
+/// (`web_push.rs` `signs`).
 pub fn adopt(
     coordinator: &Coordinator,
     worker: &str,
     devices: &[Value],
     web_push: Option<&Value>,
 ) -> Result<()> {
-    use crate::worker::app_devices::{Merge, WEB_PUSH_KEY, merge_into};
+    use crate::worker::app_devices::{Merge, WEB_PUSH_KEY, keyed, merge_into, public_key};
     let master = coordinator
         .master
         .resolve(&coordinator.registry)
         .is_some_and(|master| master.id == worker);
     let directory = notifications();
+    let theirs = web_push.and_then(public_key);
+    let devices = keyed(devices, theirs.as_deref());
     let added = merge_into(
         &directory,
-        devices,
+        &devices,
         &revoked(),
         Merge {
-            add: master,
+            add: true,
             ties: true,
         },
+        None,
     )?;
-    if added && master {
-        eprintln!("Coordinator: the app's devices took the Master's worker's own");
+    if added {
+        eprintln!("Coordinator: the app's devices took a linked worker's own");
+    }
+    let path = directory.join(WEB_PUSH_KEY);
+    let ours = || {
+        std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|file| public_key(&file))
+    };
+    if master
+        && !STARTED.load(Ordering::Acquire)
+        && let (Some(file), Some(theirs)) = (web_push, &theirs)
+    {
+        // Taken only while no browser is subscribed to the app's own key.
+        let current = ours();
+        let bound = paired().is_some_and(|devices| {
+            devices.as_array().is_some_and(|list| {
+                list.iter().any(|device| {
+                    device["web_push"]["key"].as_str().is_some()
+                        && device["web_push"]["key"].as_str() == current.as_deref()
+                })
+            })
+        });
+        if current.as_ref() != Some(theirs) && !bound {
+            super::write_private(&path, &serde_json::to_vec(file)?)?;
+            eprintln!("Coordinator: the app's web push key is the Master's worker's");
+        }
+    }
+    if let (Some(theirs), Some(ours)) = (&theirs, ours())
+        && *theirs != ours
+        && devices.iter().any(|device| device["web_push"].is_object())
+    {
+        eprintln!(
+            "Coordinator: browsers subscribed on worker {worker} use its own web push key, not the app's: it pushes to them itself"
+        );
     }
     if master {
-        let subscribed = paired()
-            .and_then(|devices| {
-                devices
-                    .as_array()
-                    .map(|list| list.iter().any(|device| device["web_push"].is_object()))
-            })
-            .unwrap_or(false);
-        let ours = devices.iter().any(|device| device["web_push"].is_object());
-        if let Some(key) = web_push.filter(|_| !STARTED.load(Ordering::Acquire))
-            && (ours || !subscribed)
-        {
-            let path = directory.join(WEB_PUSH_KEY);
-            let bytes = serde_json::to_vec(key)?;
-            if std::fs::read(&path).ok().as_deref() != Some(&bytes[..]) {
-                super::write_private(&path, &bytes)?;
-                eprintln!("Coordinator: the app's web push key is the Master's worker's");
-            }
-        }
         ADOPTED.store(true, Ordering::Release);
     }
     Ok(())
@@ -384,20 +406,30 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Coordinator devices", Duration::from_secs(120));
             let mut stamp = None;
-            let mut current: Option<(Value, Vec<String>)> = None;
+            let mut current: Option<(Value, Vec<String>, Option<String>)> = None;
             // What each link was sent last, by the link it was sent on.
-            let mut sent: HashMap<String, (usize, (Value, Vec<String>))> = HashMap::new();
+            let mut sent: HashMap<String, (usize, (Value, Vec<String>, Option<String>))> =
+                HashMap::new();
             loop {
                 heartbeat.beat();
+                let file = |path: PathBuf| {
+                    std::fs::metadata(path)
+                        .ok()
+                        .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
+                };
+                let key = notifications().join(crate::worker::app_devices::WEB_PUSH_KEY);
                 let now = (
                     crate::worker::app_devices::stamp(&notifications()),
-                    std::fs::metadata(revoked_file())
-                        .ok()
-                        .and_then(|meta| Some((meta.modified().ok()?, meta.len()))),
+                    file(revoked_file()),
+                    file(key.clone()),
                 );
                 if Some(now) != stamp {
                     stamp = Some(now);
-                    current = paired().map(|devices| (devices, revoked()));
+                    let public = std::fs::read(&key)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                        .and_then(|file| crate::worker::app_devices::public_key(&file));
+                    current = paired().map(|devices| (devices, revoked(), public));
                 }
                 if let Some(devices) = &current {
                     for (id, _, link) in coordinator.router.all() {
@@ -412,6 +444,7 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
                             .send(&Line::Other(Own::Devices {
                                 devices: devices.0.clone(),
                                 revoked: devices.1.clone(),
+                                web_push_key: devices.2.clone(),
                             }))
                             .is_ok()
                         {

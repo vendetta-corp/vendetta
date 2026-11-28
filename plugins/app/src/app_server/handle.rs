@@ -393,7 +393,9 @@ pub(super) fn handle(
                     value["key"].as_str() == Some(key),
                     "The subscription is for another server key"
                 );
-                let subscription = crate::web_push::Subscription::parse(&value["subscription"])?;
+                let mut subscription =
+                    crate::web_push::Subscription::parse(&value["subscription"])?;
+                subscription.key = Some(key.to_owned());
                 shared.store.update(|devices| {
                     // A subscription belongs to exactly one paired device.
                     for record in devices.devices.iter_mut() {

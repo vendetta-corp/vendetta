@@ -438,8 +438,14 @@ fn linked(
                     detached(path, &["update", "rollback", "--report", &revision])
                 }
                 Own::Master(master) => remember_master(master, &deliver),
-                Own::Devices { devices, revoked } => {
-                    if let Err(error) = crate::worker::app_devices::take(&devices, &revoked) {
+                Own::Devices {
+                    devices,
+                    revoked,
+                    web_push_key,
+                } => {
+                    if let Err(error) =
+                        crate::worker::app_devices::take(&devices, &revoked, web_push_key)
+                    {
                         eprintln!("Coordinator: the app's devices: {error:#}");
                     }
                 }
@@ -486,7 +492,7 @@ fn linked(
                 link.event(event);
             }
             // This worker's own devices, whenever they change: the
-            // coordinator adopts the Master's worker's.
+            // coordinator adopts them.
             let now =
                 crate::worker::app_devices::stamp(&vendetta_protocol::notifications_directory());
             if now != devices_told {

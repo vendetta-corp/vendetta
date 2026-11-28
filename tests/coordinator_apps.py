@@ -6,10 +6,11 @@ coordinator and sees both workers' agents; a prompt through it reaches B's
 agent; the same token works directly on A; and an alert from B's agent is
 pushed exactly once, to a stand-in push service, while both workers are linked.
 
-Devices each worker paired before it joined carry over: A's (the Master's
-worker, as the first enrolled) are adopted by the coordinator, its browser's
-subscription pushed with A's key; B's stay B's, never dropped. Only
-`coordinator revoke` removes a device, everywhere."""
+Devices each worker paired before it joined carry over: the coordinator adopts
+both workers' and pushes to them. The coordinator's app takes the web push key
+of A (the Master's worker, as the first enrolled), so it pushes to A's browser
+itself; B's browser, subscribed to B's own key, is pushed once by B, linked or
+not. Only `coordinator revoke` removes a device, everywhere."""
 import contextlib
 import json
 import os
@@ -236,18 +237,19 @@ def main():
             direct.close()
             return first['type'] in ('snapshot', 'welcome')
 
-        # A's own device joined the coordinator's; the coordinator's joined both workers; B's stays B's.
-        waiting.wait(lambda: names('a') == ['Coordinator test', 'a phone'],
-                     lambda: f'A holds {names("a")}: {log("a")} {log("coordinator")}', 30)
-        waiting.wait(lambda: names('b') == ['Coordinator test', 'a phone', 'b phone'],
-                     lambda: f'B holds {names("b")}: {log("b")}', 30)
-        assert sorted(listed()) == ['Coordinator test', 'a phone'], listed()
+        # Each worker's own devices joined the coordinator's, and every device reached every worker.
+        every = ['Coordinator test', 'a phone', 'b phone']
+        for name in ('a', 'b'):
+            waiting.wait(lambda: names(name) == every,
+                         lambda: f'{name} holds {names(name)}: {log(name)} {log("coordinator")}', 30)
+        assert sorted(listed()) == every, listed()
         for name, port_of, device_token in (('the coordinator\'s device', workers['a']['port'], token),
                                            ('A\'s own device', workers['a']['port'], own['a']['token']),
                                            ('A\'s own device', app_port, own['a']['token']),
-                                           ('B\'s own device', workers['b']['port'], own['b']['token'])):
+                                           ('B\'s own device', workers['b']['port'], own['b']['token']),
+                                           ('B\'s own device', app_port, own['b']['token'])):
             assert works(port_of, device_token), f'{name} does not work on {port_of}'
-        print('PASS A\'s own device carries over: both work on A, both in coordinator devices; B keeps its own')
+        print('PASS each worker\'s own device carries over: in coordinator devices, working on the coordinator and its worker')
 
         # An alert from B's agent, pushed once: by the coordinator's app, never A's or B's own.
         key = fresh['features']['web_push_key'] if 'features' in fresh else snapshot['features']['web_push_key']
@@ -271,17 +273,21 @@ def main():
                      and f['message']['text'] == 'Kettle boiled', 'the alert in B\'s chat', timeout=60)
         def pushed(endpoint):
             return [headers for path, headers, _ in service.requests if path == f'/push/{endpoint}']
-        for endpoint in ('coordinator', 'a-phone'):
-            waiting.wait(lambda: pushed(endpoint), lambda: f'No push to {endpoint}: {service.requests}', 30)
+        endpoints = ('coordinator', 'a-phone', 'b-phone')
+        for endpoint in endpoints:
+            waiting.wait(lambda: pushed(endpoint), lambda: f'No push to {endpoint}: {service.requests} '
+                         f'{log("coordinator")} {log("b")}', 30)
         deadline = time.monotonic() + 20 * POLL_MS / 1000
         while time.monotonic() < deadline:
-            for endpoint in ('coordinator', 'a-phone'):
+            for endpoint in endpoints:
                 assert len(pushed(endpoint)) == 1, f'{len(pushed(endpoint))} pushes to {endpoint} for one alert'
             time.sleep(.1)
-        # Signed with the key A's device subscribed with, as a push service demands.
-        assert f'k={own["a"]["key"]}' in pushed('a-phone')[0]['authorization'], pushed('a-phone')[0]
-        print('PASS an alert from B\'s agent is pushed exactly once to each device, A\'s own with A\'s key;'
-              f' B\'s own got {len(pushed("b-phone"))}')
+        # Each signed with the key its browser subscribed with, as a push service demands:
+        # A's by the coordinator, which took A's key, and B's by B, which holds its own.
+        for name in ('a', 'b'):
+            assert f'k={own[name]["key"]}' in pushed(f'{name}-phone')[0]['authorization'], pushed(f'{name}-phone')
+        assert own['a']['key'] != own['b']['key']
+        print('PASS an alert from B\'s agent is pushed exactly once to each device, each with its subscription\'s key')
         client.close()
 
         # The coordinator lists and revokes its devices; the workers' copies follow.
@@ -291,17 +297,17 @@ def main():
             assert revoked.returncode == 0, revoked
         assert listed() == {}
         waiting.wait(lambda: names('a') == [], lambda: f'The revoked devices stayed on A: {names("a")}', 30)
-        waiting.wait(lambda: names('b') == ['b phone'], lambda: f'B holds {names("b")}', 30)
-        assert not works(workers['a']['port'], own['a']['token']), 'A\'s revoked device still works on A'
-        assert works(workers['b']['port'], own['b']['token']), 'B\'s own device was revoked with the others'
-        # A, still linked, does not hand them back.
+        waiting.wait(lambda: names('b') == [], lambda: f'The revoked devices stayed on B: {names("b")}', 30)
+        for name in ('a', 'b'):
+            assert not works(workers[name]['port'], own[name]['token']), f'{name}\'s revoked device still works there'
+        # The workers, still linked, do not hand them back.
         time.sleep(5 * POLL_MS / 1000)
         assert listed() == {}
         gone = waiting.wait(lambda: connect(app_port), 'reconnect', 30)
         gone.send({'type': 'hello', 'token': token})
         refused = gone.until(lambda f: f['type'] in ('error', 'closed', 'snapshot', 'welcome'), 'the refusal')
         assert refused['type'] != 'snapshot' and refused['type'] != 'welcome', refused
-        print('PASS coordinator revoke ends a device here and on every worker; nothing else goes')
+        print('PASS coordinator revoke ends a device here and on every worker, and no worker hands it back')
 
 
 if __name__ == '__main__':
