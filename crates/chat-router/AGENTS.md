@@ -48,6 +48,7 @@ Text, voice, and photo prompts use normal submission while idle, ready, or
 running, never a separate automatic interrupt. Preserve question, approval,
 identity, ambiguity, and uncertain-delivery guards through final submission.
 Refusals for an open question show its card; state changes sync at once.
+A check failing before anything is sent refuses the input, settled, and never stops the router.
 
 ### Deletion and stop
 

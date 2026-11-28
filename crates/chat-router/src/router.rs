@@ -2360,6 +2360,21 @@ impl Router {
                     self.save()?;
                     continue;
                 }
+                // Refused before anything was sent: settled, and the owner reads
+                // why; one agent that cannot be checked never stops the others.
+                if input::preflight_refused(&error) {
+                    let cause = error.chain().nth(1).map(ToString::to_string);
+                    let _ = self.notice(
+                        &update.destination,
+                        &match cause {
+                            Some(cause) => format!("Nothing was sent: {cause}. Try again."),
+                            None => "Nothing was sent. Try again.".to_owned(),
+                        },
+                    );
+                    self.state.update = None;
+                    self.save()?;
+                    continue;
+                }
                 if !blocked.iter().any(|reason| reason.starts_with("an update")) {
                     blocked.push(say("an update", &error));
                 }

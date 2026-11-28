@@ -177,6 +177,8 @@ pub struct Harness {
     pub after_read: Option<Vec<Value>>,
     pub fail_discovery: bool,
     pub fail_input: bool,
+    /// `read_agent_messages` fails, as for an agent another worker cannot read.
+    pub fail_messages: bool,
     pub reject_input: bool,
     pub input_receipt: Option<Value>,
     pub reset_state_path: Option<PathBuf>,
@@ -1362,6 +1364,9 @@ pub fn open_with(
                     snapshot["input_blocked_reason"] = json!(block);
                 }
                 Ok(snapshot)
+            }
+            "read_agent_messages" if harness.fail_messages => {
+                anyhow::bail!("Agent control operation failed; inspect the provider terminal")
             }
             "read_agent_messages" | "prepare_agent_messages" => {
                 if name == "prepare_agent_messages"
