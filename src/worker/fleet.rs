@@ -118,6 +118,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "overview" => overview(control, &link, args).map(Some),
         "list_projects" => projects(control, &link, args).map(Some),
         "create_agent" => create(control, &link, args),
+        "launch_options" => options(control, &link, args).map(Some),
         _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
         _ => Ok(None),
     }
@@ -187,6 +188,12 @@ fn alert_id(worker: &str, id: u64) -> u64 {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     ((hash % 0x1fff) + 1) << 40 | (id & ((1 << 40) - 1))
+}
+
+/// Asks the coordinator `method`, while this worker is linked.
+pub fn ask_coordinator(method: &str, params: Value, timeout: Duration) -> Result<Value> {
+    let link = link().ok_or_else(|| anyhow::anyhow!("The coordinator is not linked"))?;
+    ask(&link, method, params, timeout)
 }
 
 /// Asks the coordinator, on a channel of this worker's.
@@ -323,6 +330,38 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
     Ok(listing)
 }
 
+/// What a launch takes, with every place it can name: this worker's own
+/// (`host` and its machines), then each other linked worker and its machines.
+fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    let mut options = control.call_inner("launch_options", args.clone())?;
+    let mut places = vec![json!(vendetta_protocol::rpc::projects::HOST)];
+    let own = control
+        .call_inner("list_machines", json!({}))
+        .unwrap_or_default();
+    places.extend(machine_names(&own).into_iter().map(|name| json!(name)));
+    for (_, name, result) in fleet(link, "list_machines", &json!({})) {
+        places.push(json!(name));
+        places.extend(
+            machine_names(&result)
+                .into_iter()
+                .map(|machine| json!(format!("{name}/{machine}"))),
+        );
+    }
+    options["places"] = json!(places);
+    Ok(options)
+}
+
+fn machine_names(listing: &Value) -> Vec<String> {
+    listing["machines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|machine| machine["name"].as_str())
+        .filter(|name| *name != vendetta_protocol::rpc::projects::HOST)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A launch at another worker's place, `WORKER` or `WORKER/PLACE`.
 fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
     let Some(place) = args["place"].as_str() else {
@@ -338,8 +377,32 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     {
         return Ok(None);
     }
-    control.require_owner("create_agent")?;
+    // The owner's, or a manager's for its team: the agent joins it, muted,
+    // as one the manager starts on its own worker does.
+    let manager = control.team_creator();
+    if manager.is_none() {
+        control.require_owner("create_agent")?;
+    }
     let mut forwarded = args.clone();
+    // A manager's agent runs with its team's model and effort, as one it
+    // starts here does: decided here, where the team is, and named there.
+    if let Some(manager) = &manager {
+        let provider =
+            crate::agents::harnesses::launchable(forwarded["provider"].as_str())?.to_string();
+        let chosen = crate::agents::harnesses::Choice {
+            model: forwarded["model"].as_str().map(str::to_owned),
+            effort: forwarded["effort"].as_str().map(str::to_owned),
+        };
+        let teams = crate::agents::teams::current();
+        let choice = crate::agents::harnesses::team_choice(
+            &provider,
+            chosen,
+            teams.choice(manager, &provider),
+        );
+        forwarded["provider"] = json!(provider);
+        forwarded["model"] = json!(choice.model);
+        forwarded["effort"] = json!(choice.effort);
+    }
     match rest {
         Some(rest) => forwarded["place"] = json!(rest),
         None => {
@@ -348,12 +411,24 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             }
         }
     }
-    let result = ask(
+    let mut result = ask(
         link,
         "fleet_create",
         json!({"worker": worker, "params": forwarded}),
         CALL_TIME,
     )?;
+    if let (Some(manager), Some(key)) = (manager, result["process_key"].as_str()) {
+        let key = [key.to_owned()];
+        let joined = crate::agents::teams::update(|teams| teams.assign(&manager, &key));
+        let muted = joined.is_ok()
+            && crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &key, true))
+                .is_ok();
+        result["team"] = json!(joined.is_ok());
+        result["muted"] = json!(muted);
+        if let Err(error) = joined {
+            result["team_error"] = json!(format!("{error:#}"));
+        }
+    }
     Ok(Some(result))
 }
 
