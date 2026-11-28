@@ -1720,9 +1720,9 @@ approves every current name at once.
 A coordinator (`vendetta coordinator run`, Forgejo #39) holds what the workers of one
 owner share, and routes between them; the workers run the agents. A worker joins one
 with a single-use code and links to it; without a `[coordinator]` table it works alone,
-exactly as without one. Until a worker serves the link (stage 2 of #39), every worker is
-alone: `coordinator_status` reads `off`, and a coordinator's methods are refused
-`not_coordinator:`.
+exactly as without one, and `coordinator_status` reads `off`. A worker refuses a
+coordinator's methods `not_coordinator:`; a coordinator serves `hello`, `subscribe`,
+and its own methods below, and refuses the rest.
 
 | Method | Callers | Result |
 |---|---|---|
@@ -1755,6 +1755,21 @@ the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket o
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
 Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 1); another is
 refused.
+
+Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
+first line is the worker's:
+
+| First line | Answer |
+|---|---|
+| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}}}`, and the link stays open. |
+| `{"join": {code, name, …}}` (`join`) | `{"joined": {worker_id, token}}`, then the connection closes. |
+| `{"leave": {worker_id, token}}` (`leave`) | `"left"`, then the connection closes. |
+
+Any of them may be answered `{"refused": {error}}` instead, and the connection closes:
+an unknown or revoked token, another protocol, or a bad code. A linked worker and the
+coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 s ends,
+and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
+`refused`. Channels (`open`) are answered `closed` until routing serves them.
 
 ### Leases
 
