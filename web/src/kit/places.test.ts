@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TreeRow } from "./chatState";
 import { launchProjects, launchWhere } from "./launch";
 import type { Topic } from "./models";
-import { checkoutGroups, createArgs, placeDetail, placeOf, placeStarts, placeStatus, placeTitle } from "./places";
+import { checkoutGroups, createArgs, offersPlaces, placeDetail, placeOf, placeStarts, placeStatus, placeTitle } from "./places";
 import { parseProjects } from "./support";
 
 /** `agents projects` as a worker with records answers it: Chats, a project on this computer and a machine, and one with no remote. */
@@ -46,6 +46,7 @@ describe("project records", () => {
   it("reads each with its places, the default first, and its checkout as its folder", () => {
     const [chats, shop, notes] = parseProjects(records);
     expect(chats.chats).toBe(true);
+    expect(chats.cwd).toBe("");
     expect(launchProjects([shop, chats], [])[0]).toMatchObject({ name: "Chats", chats: true });
     expect(shop).toMatchObject({ id: "git:https://forge.test/me/shop", color: 4, defaultPlace: "gpu", cwd: "/home/me/work/shop" });
     expect(placeOf(shop)?.place).toBe("gpu");
@@ -57,6 +58,10 @@ describe("project records", () => {
     expect(shop.places!.map(placeStatus)).toEqual(["Clones it there first", "In ~/work/shop", "forge.test does not answer from mac"]);
     expect(placeStatus(notes.places![1])).toBe("No checkout there, and it cannot be cloned");
     expect(shop.places!.map(placeStarts)).toEqual([true, true, false]);
+    // Only one's own record with more than one place asks where.
+    expect([chats, shop, notes].map(offersPlaces)).toEqual([false, true, true]);
+    expect(offersPlaces({ name: "soup", cwd: "/p/soup" })).toBe(false);
+    expect(offersPlaces({ ...shop, group: "g1" })).toBe(false);
     expect(parseProjects({ sessions: [{ name: "x", cwd: "/x" }] })).toEqual([]);
   });
 
