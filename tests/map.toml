@@ -196,7 +196,7 @@ note = "`coordinator setup` on owned config and state with a stand-in systemctl:
 run = "python3 tests/coordinator_schedules.py"
 paths = ["src/coordinator/schedules.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/leases.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/scheduling.rs", "src/control/methods/schedules.rs", "crates/scheduler/src/lib.rs", "crates/schedule/src/lib.rs", "tests/coordinator_schedules.py"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers with their own schedulers and a stand-in omp: a schedule placed on B fires once on B, again with the coordinator bounced before it is due (fired from B's cache, its claim told on relink, changes refused meanwhile), a claim from a non-target is refused lease_stale, and a schedule with no place fires on the Master's worker."
+note = "An owned coordinator and two owned workers with their own schedulers and a stand-in omp: a project schedule placed on b fires once on B as its own host, again with the coordinator bounced before it is due (fired from B's cache, its claim told on relink, changes refused meanwhile), a claim from a non-target is refused lease_stale, one by folder fires on the Master's worker, and one for an exact conversation on the worker that made it."
 
 [[test]]
 run = "python3 tests/coordinator_leases.py"

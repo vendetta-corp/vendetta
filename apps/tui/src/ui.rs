@@ -2194,7 +2194,6 @@ impl App {
             cwd: String::new(),
             tmux_session: String::new(),
             prompt: String::new(),
-            place: None,
         };
         if let Some(entry) = self.selected_entry() {
             seed.provider.clone_from(&entry.provider);

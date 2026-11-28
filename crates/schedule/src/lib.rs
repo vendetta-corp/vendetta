@@ -162,6 +162,10 @@ pub struct Record {
 pub struct Target {
     pub worker: String,
     pub epoch: u64,
+    /// A project schedule's place as that worker names it (`host` or one
+    /// of its machines): its `place` without the worker. None: its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// Names the schedule only: a prompt never reaches a log.

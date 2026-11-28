@@ -108,9 +108,11 @@ History keeps the latest 1,000 runs. A successful run means the prompt was
 submitted, not that the task is done.
 
 **With a [coordinator](/running/coordinator/#schedules):** every worker lists every worker's
-schedules, and each runs on one worker. `--place WORKER` (or `WORKER/MACHINE`) picks
-it; with none, the Master's worker runs it, or, for one exact conversation, the
-worker you made it on. Its `--cwd` is a folder on that worker.
+schedules, and each runs on one worker. A project schedule's `--place` may name
+another worker, `WORKER` or `WORKER/MACHINE`; `host` or a machine is this worker's, and
+with none the Master's worker runs it on the project's default place. One by folder
+runs on the Master's worker, or, for one exact conversation, on the worker you made
+it on; its `--cwd` is a folder there.
 Changes need the coordinator. While it is down, each schedule still runs where it
 runs.
 

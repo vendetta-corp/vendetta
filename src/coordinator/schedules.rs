@@ -6,11 +6,13 @@
 //! (`schedules_claim`) at its epoch, which rises whenever the target moves,
 //! so a worker that is no longer the target is refused `lease_stale`.
 //!
-//! The target: a place's worker; a plugin's schedule, its plugin's lease
-//! holder, else the worker whose plugin last kept it; a project file's, the
-//! worker that has the file; any other, the Master's worker. A schedule for
-//! one exact conversation made with no place is placed on the worker that
-//! made it, where that conversation is.
+//! The target: a project schedule's place names it (`WORKER` or
+//! `WORKER/MACHINE`; `host` or `MACHINE` is the place of the worker that made
+//! it), and on that worker the place is its own again (`Target::place`); a
+//! plugin's schedule, its plugin's lease holder, else the worker whose
+//! plugin last kept it; a project file's, the worker that has the file; one
+//! for an exact conversation, made with no place, the worker that made it;
+//! any other, the Master's worker.
 
 use super::write_private;
 use anyhow::{Context, Result, bail, ensure};
@@ -37,6 +39,9 @@ struct Entry {
     /// A plugin's schedule: its plugin's lease job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     job: Option<String>,
+    /// It runs where it was made: one exact conversation's, made with no place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    here: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -156,8 +161,12 @@ impl Schedules {
                 "A change names its own schedule"
             );
             vendetta_scheduler::validate(&after.schedule)?;
-            if let Some(place) = &after.schedule.place {
-                let worker = place.split('/').next().unwrap_or_default();
+            if let Some((worker, _)) = after
+                .schedule
+                .placement
+                .as_ref()
+                .and_then(|placement| placement.place.as_deref()?.split_once('/'))
+            {
                 ensure!(
                     fleet.names.contains_key(worker),
                     "place_unknown: no worker {worker} is enrolled"
@@ -180,16 +189,9 @@ impl Schedules {
                 }
                 None => {
                     ensure!(entries.len() < MAX_ENTRIES, "Schedule limit reached");
-                    let mut after = after;
-                    // One exact conversation lives on the worker it was made on.
-                    if exact(&after) {
-                        after.schedule.place = fleet
-                            .names
-                            .iter()
-                            .find(|(_, id)| id.as_str() == caller)
-                            .map(|(name, _)| name.clone());
-                    }
                     entries.push(Entry {
+                        // One exact conversation lives on the worker it was made on.
+                        here: exact(&after),
                         record: Record {
                             target: None,
                             ..after
@@ -272,34 +274,56 @@ impl Schedules {
 /// place: it runs where that conversation is.
 fn exact(record: &Record) -> bool {
     let schedule = &record.schedule;
-    schedule.place.is_none()
+    schedule.placement.is_none()
         && schedule.plugin.is_none()
         && schedule.source.is_none()
         && (schedule.session_id.is_some() || record.conversation.is_some())
 }
 
-/// The worker `entry` runs on now.
-fn target_of(entry: &Entry, fleet: &Fleet) -> Option<String> {
+/// `place` as the fleet names it: the worker it is on, if `WORKER` or
+/// `WORKER/MACHINE` names an enrolled one, and the place as that worker
+/// names it (`host`, or its machine). `host` and `MACHINE` name no worker.
+/// A worker's name wins over a machine of the same name.
+pub fn fleet_place<'a>(
+    place: &'a str,
+    names: &'a HashMap<String, String>,
+) -> Option<(&'a str, &'a str)> {
+    let (worker, rest) = place.split_once('/').unwrap_or((place, HOST));
+    names.get(worker).map(|id| (id.as_str(), rest))
+}
+
+const HOST: &str = vendetta_protocol::rpc::projects::HOST;
+
+/// The worker `entry` runs on now, and a project schedule's place there.
+fn target_of(entry: &Entry, fleet: &Fleet) -> Option<(String, Option<String>)> {
     let schedule = &entry.record.schedule;
     let known = |id: &str| fleet.names.values().any(|known| known == id);
-    if schedule.plugin.is_some() {
-        return entry
+    let origin = || known(&entry.origin).then(|| entry.origin.clone());
+    let worker = if schedule.plugin.is_some() {
+        entry
             .job
             .as_ref()
             .and_then(|job| fleet.holders.get(job))
             .cloned()
-            .or_else(|| known(&entry.origin).then(|| entry.origin.clone()));
-    }
-    if schedule.source.is_some() {
-        return known(&entry.origin).then(|| entry.origin.clone());
-    }
-    match &schedule.place {
-        Some(place) => fleet
-            .names
-            .get(place.split('/').next().unwrap_or_default())
-            .cloned(),
-        None => fleet.master.clone(),
-    }
+            .or_else(origin)
+    } else if schedule.source.is_some() || entry.here {
+        origin()
+    } else {
+        match schedule
+            .placement
+            .as_ref()
+            .and_then(|placement| placement.place.as_deref())
+        {
+            Some(place) => {
+                return match fleet_place(place, &fleet.names) {
+                    Some((id, there)) => Some((id.to_owned(), Some(there.to_owned()))),
+                    None => origin().map(|id| (id, Some(place.to_owned()))),
+                };
+            }
+            None => fleet.master.clone(),
+        }
+    };
+    worker.map(|worker| (worker, None))
 }
 
 /// Moves each schedule whose target changed, at a higher epoch. Whether any moved.
@@ -310,16 +334,26 @@ fn retarget(file: &mut File, fleet: &Fleet) -> bool {
     } = file;
     for entry in entries.iter_mut() {
         let now = target_of(entry, fleet);
-        if entry.record.target.as_ref().map(|t| &t.worker) == now.as_ref() {
+        let current = entry
+            .record
+            .target
+            .as_ref()
+            .map(|t| (t.worker.clone(), t.place.clone()));
+        if current == now {
             continue;
         }
         moved = true;
-        entry.record.target = now.map(|worker| {
+        let same_worker = current.as_ref().map(|c| &c.0) == now.as_ref().map(|n| &n.0);
+        entry.record.target = now.map(|(worker, place)| {
             let epoch = epochs.entry(entry.record.schedule.id.clone()).or_default();
-            *epoch += 1;
+            // Its place there changed only: the same worker at the same epoch.
+            if !same_worker || *epoch == 0 {
+                *epoch += 1;
+            }
             Target {
                 worker,
                 epoch: *epoch,
+                place,
             }
         });
     }
@@ -347,11 +381,17 @@ mod tests {
         }
     }
 
+    /// With a place, a project schedule on it; with none, one by folder.
     fn record(id: &str, place: Option<&str>, plugin: Option<&str>) -> Record {
+        let mut schedule = json!({"id": id, "cron": "* * * * *", "enabled": true,
+            "provider": "fixture", "session_id": null, "session_file": null, "cwd": "/tmp",
+            "tmux_session": "t", "prompt": "p", "plugin": plugin});
+        if let Some(place) = place {
+            schedule["project_id"] = json!("git:example.org/p");
+            schedule["place"] = json!(place);
+        }
         serde_json::from_value(json!({
-            "schedule": {"id": id, "cron": "* * * * *", "enabled": true, "provider": "fixture",
-                "session_id": null, "session_file": null, "cwd": "/tmp", "tmux_session": "t",
-                "prompt": "p", "place": place, "plugin": plugin},
+            "schedule": schedule,
             "created_minute": 0, "last_claimed_minute": null, "last_outcome": null,
         }))
         .unwrap()
@@ -373,74 +413,71 @@ mod tests {
         Ok(schedules.commit(caller, changes, fleet)?.records.remove(0))
     }
 
+    fn on(worker: &str, epoch: u64, place: Option<&str>) -> Option<Target> {
+        Some(Target {
+            worker: worker.into(),
+            epoch,
+            place: place.map(str::to_owned),
+        })
+    }
+
     #[test]
     fn each_schedule_has_one_target_and_its_epoch_rises_when_it_moves() {
         let dir = tempfile::tempdir().unwrap();
         let schedules = Schedules::open(dir.path().join("schedules.json")).unwrap();
         let both = fleet(Some(A), &[]);
+        // A place on a worker runs there as that worker's own place; a place
+        // of no worker's, on the worker that made it.
         let on_b = put(&schedules, A, record("on-b", Some("b/lab"), None), &both).unwrap();
-        assert_eq!(
-            on_b.target,
-            Some(Target {
-                worker: B.into(),
-                epoch: 1
-            })
-        );
+        assert_eq!(on_b.target, on(B, 1, Some("lab")));
+        let b_host = put(&schedules, A, record("b-host", Some("b"), None), &both).unwrap();
+        assert_eq!(b_host.target, on(B, 1, Some("host")));
+        let a_lab = put(&schedules, A, record("a-lab", Some("lab"), None), &both).unwrap();
+        assert_eq!(a_lab.target, on(A, 1, Some("lab")));
+        // A folder's, with no place: the Master's worker.
         let master = put(&schedules, B, record("master", None, None), &both).unwrap();
-        assert_eq!(master.target.unwrap().worker, A);
+        assert_eq!(master.target, on(A, 1, None));
         // A plugin's runs where its lease is held, else where it was kept.
         let hub = put(&schedules, B, record("hub-x", None, Some("hub")), &both).unwrap();
-        assert_eq!(hub.target.unwrap().worker, B);
+        assert_eq!(hub.target, on(B, 1, None));
         assert!(
             schedules
                 .retarget(&fleet(Some(A), &[("personal-hub", A)]))
                 .unwrap()
         );
-        let (_, records) = schedules.records();
-        let hub = records.iter().find(|r| r.schedule.id == "hub-x").unwrap();
-        assert_eq!(
-            hub.target,
-            Some(Target {
-                worker: A.into(),
-                epoch: 2
-            })
-        );
-        // The Master moves: so does the schedule with no place, and only it.
-        let moved = fleet(Some(B), &[("personal-hub", A)]);
-        assert!(schedules.retarget(&moved).unwrap());
-        assert!(!schedules.retarget(&moved).unwrap());
-        let (_, records) = schedules.records();
         let target = |id: &str| {
+            let (_, records) = schedules.records();
             records
-                .iter()
+                .into_iter()
                 .find(|r| r.schedule.id == id)
                 .unwrap()
                 .target
-                .clone()
         };
-        assert_eq!(
-            target("master"),
-            Some(Target {
-                worker: B.into(),
-                epoch: 2
-            })
-        );
-        assert_eq!(target("on-b").unwrap().epoch, 1);
-        // One exact conversation runs where it was made.
+        assert_eq!(target("hub-x"), on(A, 2, None));
+        // The Master moves: so does the folder's schedule, and only it.
+        let moved = fleet(Some(B), &[("personal-hub", A)]);
+        assert!(schedules.retarget(&moved).unwrap());
+        assert!(!schedules.retarget(&moved).unwrap());
+        assert_eq!(target("master"), on(B, 2, None));
+        assert_eq!(target("on-b"), on(B, 1, Some("lab")));
+        // One exact conversation runs where it was made, the Master moving or not.
         let mut exact = record("exact", None, None);
         exact.schedule.session_id = Some("s".into());
-        let exact = put(&schedules, B, exact, &moved).unwrap();
-        assert_eq!(exact.schedule.place.as_deref(), Some("b"));
-        assert_eq!(exact.target.unwrap().worker, B);
-        // An unknown place is refused.
-        let refused = put(&schedules, A, record("x", Some("c"), None), &moved).unwrap_err();
+        assert_eq!(
+            put(&schedules, A, exact, &moved).unwrap().target,
+            on(A, 1, None)
+        );
+        assert!(!schedules.retarget(&both).unwrap() || target("exact") == on(A, 1, None));
+        assert_eq!(target("exact"), on(A, 1, None));
+        // A worker's place no worker has is refused.
+        let refused = put(&schedules, A, record("x", Some("c/lab"), None), &moved).unwrap_err();
         assert!(
             format!("{refused:#}").starts_with("place_unknown"),
             "{refused:#}"
         );
         // The epochs survive a restart.
         let again = Schedules::open(dir.path().join("schedules.json")).unwrap();
-        assert_eq!(again.records().1.len(), 4);
+        assert_eq!(again.records().1.len(), 6);
         assert_eq!(again.version(), schedules.version());
     }
 
@@ -465,6 +502,7 @@ mod tests {
             stale.target = Some(Target {
                 worker: worker.into(),
                 epoch,
+                place: None,
             });
             let error = schedules
                 .claim(worker, json!({"record": stale}))
@@ -487,6 +525,7 @@ mod tests {
         late.target = Some(Target {
             worker: B.into(),
             epoch: 1,
+            place: None,
         });
         let error = schedules.claim(B, json!({"record": late})).unwrap_err();
         assert!(format!("{error:#}").starts_with(LEASE_STALE), "{error:#}");
