@@ -97,6 +97,8 @@ export class Session {
   private retrier?: ReturnType<typeof setInterval>;
   /** A connection that tries the coordinator, while a worker serves. */
   private trial?: WebSocket;
+  /** Connections this session closed on purpose, to replace them: their end says nothing of their endpoint. */
+  private replaced = new WeakSet<WebSocket>();
   state: LinkState = { kind: "idle" };
   private credentials: Credentials;
 
@@ -116,6 +118,7 @@ export class Session {
     clearInterval(this.retrier);
     this.trial?.close();
     this.trial = undefined;
+    if (this.socket) this.replaced.add(this.socket);
     clearTimeout(this.timer);
     clearTimeout(this.connectTimer);
     clearInterval(this.pinger);
@@ -150,6 +153,7 @@ export class Session {
     if (this.stopped || this.state.kind === "refused" || this.state.kind === "waiting") return;
     const old = this.socket;
     if (old) {
+      this.replaced.add(old);
       old.onclose = old.onmessage = old.onerror = null;
       old.close();
       this.socket = undefined;
@@ -166,7 +170,8 @@ export class Session {
     this.backoff.reset();
     const old = this.socket;
     if (!old) return this.nudge();
-    // The old socket's close must not schedule a retry of its own.
+    // The old socket's close must not schedule a retry of its own, nor count against its endpoint.
+    this.replaced.add(old);
     old.onclose = old.onmessage = old.onerror = null;
     clearInterval(this.pinger);
     old.close();
@@ -436,11 +441,13 @@ export class Session {
       }
     };
     socket.onclose = () => {
+      // Only a connection's own end counts against its endpoint: one this session replaced does not.
+      const own = this.socket === socket && !this.replaced.has(socket);
       clearInterval(this.pinger);
       if (this.socket === socket) clearTimeout(this.connectTimer);
       if (this.socket === socket) this.socket = undefined;
       if (refused || this.stopped) return;
-      this.options.endpoints?.failed(Date.now());
+      if (own) this.options.endpoints?.failed(Date.now());
       this.retry();
     };
     socket.onerror = () => socket.close();

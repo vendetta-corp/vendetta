@@ -42,6 +42,12 @@ test("a silent coordinator hands over to its worker, shown as Direct to desk, an
   await online(page);
   expect(await fleet()).toEqual({ coordinator: 0, worker: 1 });
   await expect(row(page, "Release notes").first()).toBeVisible();
+  // Tapped, it says why.
+  await direct.click();
+  await expect(page.getByRole("dialog", { name: "Direct to desk" })).toContainText(
+    "Your coordinator isn’t answering, so this browser talks to desk directly. It moves back once the coordinator answers.",
+  );
+  await page.keyboard.press("Escape");
 
   // Back, it is tried within 30 s and the app moves to it again.
   await fleet("up");

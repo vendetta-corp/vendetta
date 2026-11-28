@@ -35,12 +35,7 @@ export function ConnectionBanner() {
       </div>
     );
   // The coordinator is not answering: a worker serves directly, until it is back.
-  if (link.kind === "online" && direct)
-    return (
-      <div className="banner" role="status">
-        <Server size={14} aria-hidden /> Direct to {direct.name}
-      </div>
-    );
+  if (link.kind === "online" && direct) return <DirectBanner name={direct.name} />;
   if (link.kind === "online" || link.kind === "idle") return null;
   if (link.kind === "connecting")
     return slow ? (
@@ -58,6 +53,25 @@ export function ConnectionBanner() {
     <div className="banner banner--error" role="alert">
       <Lock size={14} aria-hidden /> {link.message}
     </div>
+  );
+}
+
+/** "Direct to NAME", which says why when tapped, as iOS does. */
+function DirectBanner({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="banner banner--button" role="status" onClick={() => setOpen(true)}>
+        <Server size={14} aria-hidden /> Direct to {name}
+      </button>
+      {open && (
+        <Dialog title={`Direct to ${name}`} onClose={() => setOpen(false)}>
+          <p>
+            Your coordinator isn’t answering, so this browser talks to {name} directly. It moves back once the coordinator answers.
+          </p>
+        </Dialog>
+      )}
+    </>
   );
 }
 
