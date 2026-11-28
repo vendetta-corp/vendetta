@@ -201,6 +201,18 @@ it. A worker that joins later gets it once you approve it on a worker that holds
 removed worker gets no later version, but what it already had is not rotated: change
 the credential at its source if that matters.
 
+Syncing `claude` shares your Claude login with every worker's Claude proxy, so machines
+everywhere use it:
+
+```sh
+vendetta secret sync add claude < ~/.claude/.credentials.json
+```
+
+Only the access token and its expiry are synced, never Claude's refresh token. One
+worker that has your login refreshes it, and every other worker takes the new token from
+it: none of them needs a login of its own. Without this, each worker's Claude proxy uses
+only its own login, as before.
+
 On each worker a synced credential is `synced://synced/NAME`, read like any password
 manager's item: agents and machines take it with `vendetta secret exec`, under the same
 grants and approvals, never as a file.

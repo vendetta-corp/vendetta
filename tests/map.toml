@@ -181,6 +181,12 @@ before = ["itest"]
 note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { machine = \"b\" } placed on B and kept there across A's restart, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
+run = "python3 tests/coordinator_claude.py"
+paths = ["plugins/claude-proxy/src/token.rs", "plugins/claude-proxy/src/main.rs", "src/claude_proxy.rs", "src/worker/credentials.rs", "src/control/server.rs", "src/coordinator/credentials.rs", "tests/coordinator_claude.py", "tests/claude_proxy.py", "tests/coordinator.py"]
+before = ["itest"]
+note = "The Claude login synced through an owned coordinator to two owned workers, synthetic credentials and stand-in claudes only: unsynced nothing changes; synced, B forwards with A's token; A holding refresh:claude refreshes and pushes it back, B takes it and never refreshes; no token in any state or log."
+
+[[test]]
 run = "python3 tests/coordinator_credentials.py"
 paths = ["src/coordinator/credentials.rs", "src/coordinator/serve.rs", "src/coordinator/registry.rs", "src/worker/credentials.rs", "src/worker/identity.rs", "src/control/methods/credentials.rs", "crates/secrets/src/sealed.rs", "crates/secrets/src/cli.rs", "tests/coordinator_credentials.py", "tests/coordinator.py"]
 before = ["itest"]
