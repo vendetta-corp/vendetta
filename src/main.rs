@@ -487,7 +487,7 @@ fn main() -> Result<()> {
         return vendetta_scheduler::command(&scheduling::Worker, Some(socket), *command);
     }
     if let Some(Action::Notify { command }) = cli.command {
-        return worker::notifications::command(cli.config, command);
+        return worker::notifications::command(cli.config, cli.socket, command);
     }
     // Outside tmux, the worker's own tmux socket, whether or not it runs.
     let socket = cli.socket.clone().or_else(|| {

@@ -29,6 +29,8 @@ pub(crate) enum Refusal {
     AgentTerminal { pid: u32 },
     /// Nothing that draws its terminal was found.
     UnknownTerminal,
+    /// Over ssh from this machine, from an `ssh` process not found.
+    LocalSsh,
     /// An in-process control: the worker acting for itself.
     Worker,
 }
@@ -71,6 +73,10 @@ impl fmt::Display for Refusal {
             Self::UnknownTerminal => write!(
                 f,
                 "no terminal or multiplexer could be found drawing its terminal; run it from a terminal you can see, or use {ELSEWHERE}"
+            ),
+            Self::LocalSsh => write!(
+                f,
+                "it runs over ssh from this machine, and the ssh process that connected cannot be found; run it from a terminal you can see, or use {ELSEWHERE}"
             ),
             Self::Worker => write!(f, "Vendetta acts here for itself, not for the owner"),
         }
@@ -217,30 +223,69 @@ impl Gate {
         if self.granted.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.not_agent()?;
-        let tty = vendetta_protocol::process::controlling_terminal(self.pid)
-            .ok_or(Refusal::NoTerminal)?;
-        let processes = crate::agents::discovery::processes();
-        let panes: Vec<PaneTerminal> = hosts
-            .panes::<()>()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|pane| PaneTerminal {
-                tty: vendetta_protocol::process::controlling_terminal(pane.pid),
-                server: processes.get(&pane.pid).map_or(0, |(parent, _)| *parent),
-                id: pane.id,
-                window: pane.window,
-            })
-            .collect();
-        shown(
-            tty,
-            &panes,
-            &hosts.viewports(),
-            || vendetta_protocol::process::terminal_holders(self.pid),
-            |pid| pid > 1 && agent_among(pid, &processes).is_none(),
-        )?;
+        if !self.alive() {
+            return Err(Refusal::Gone);
+        }
+        owner_of(self.pid, hosts, 0)?;
         self.granted.store(true, Ordering::Release);
         Ok(())
+    }
+}
+
+/// How many local ssh hops back rule 2 follows to a terminal it can judge.
+const SSH_HOPS: usize = 3;
+
+/// Rules 1 and 2 for `pid`. A terminal an ssh session draws, whose holder
+/// root's sshd hides, is the owner's when its connection comes from another
+/// machine; from this one, the `ssh` process that made it is judged instead,
+/// so an agent's `ssh localhost` is still an agent's.
+fn owner_of(pid: u32, hosts: &Hosts, hops: usize) -> Result<(), Refusal> {
+    let processes = crate::agents::discovery::processes();
+    if let Some((pid, provider)) = agent_among(pid, &processes) {
+        return Err(Refusal::Agent { pid, provider });
+    }
+    let tty = vendetta_protocol::process::controlling_terminal(pid).ok_or(Refusal::NoTerminal)?;
+    let panes: Vec<PaneTerminal> = hosts
+        .panes::<()>()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|pane| PaneTerminal {
+            tty: vendetta_protocol::process::controlling_terminal(pane.pid),
+            server: processes.get(&pane.pid).map_or(0, |(parent, _)| *parent),
+            id: pane.id,
+            window: pane.window,
+        })
+        .collect();
+    match shown(
+        tty,
+        &panes,
+        &hosts.viewports(),
+        || vendetta_protocol::process::terminal_holders(pid),
+        |pid| pid > 1 && agent_among(pid, &processes).is_none(),
+    ) {
+        Err(Refusal::UnknownTerminal) => over_ssh(
+            vendetta_protocol::process::ssh_client(pid),
+            hops,
+            |client| owner_of(client, hosts, hops + 1),
+        ),
+        other => other,
+    }
+}
+
+/// Rule 2 for a terminal whose holder is hidden, by the ssh session that
+/// made it, if any; `local` judges the `ssh` process of a connection from
+/// this machine.
+fn over_ssh(
+    client: Option<vendetta_protocol::process::SshClient>,
+    hops: usize,
+    local: impl FnOnce(u32) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    use vendetta_protocol::process::SshClient;
+    match client {
+        None => Err(Refusal::UnknownTerminal),
+        Some(SshClient::Remote) => Ok(()),
+        Some(SshClient::Local(Some(pid))) if hops < SSH_HOPS => local(pid),
+        Some(SshClient::Local(_)) => Err(Refusal::LocalSsh),
     }
 }
 
@@ -347,6 +392,44 @@ mod tests {
             Err(Refusal::AgentTerminal { pid: AGENT })
         );
         assert_eq!(check(300, &[], vec![]), Err(Refusal::UnknownTerminal));
+    }
+
+    #[test]
+    fn an_ssh_terminal_is_judged_by_where_its_connection_comes_from() {
+        use vendetta_protocol::process::SshClient;
+        let never = |_| -> Result<(), Refusal> { panic!("no local client") };
+        assert_eq!(over_ssh(None, 0, never), Err(Refusal::UnknownTerminal));
+        assert_eq!(over_ssh(Some(SshClient::Remote), 0, never), Ok(()));
+        assert_eq!(
+            over_ssh(Some(SshClient::Local(None)), 0, never),
+            Err(Refusal::LocalSsh)
+        );
+        // From this machine, the ssh process's own standing decides.
+        let agent = |pid| {
+            Err(Refusal::Agent {
+                pid,
+                provider: "claude".into(),
+            })
+        };
+        assert_eq!(
+            over_ssh(Some(SshClient::Local(Some(AGENT))), 0, agent),
+            Err(Refusal::Agent {
+                pid: AGENT,
+                provider: "claude".into()
+            })
+        );
+        assert_eq!(
+            over_ssh(Some(SshClient::Local(Some(OWNER_CLIENT))), 0, |_| Ok(())),
+            Ok(())
+        );
+        assert_eq!(
+            over_ssh(
+                Some(SshClient::Local(Some(OWNER_CLIENT))),
+                SSH_HOPS,
+                |_| Ok(())
+            ),
+            Err(Refusal::LocalSsh)
+        );
     }
 
     #[test]
