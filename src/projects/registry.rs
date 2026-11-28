@@ -585,6 +585,17 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
             else {
                 continue;
             };
+            // A machine holds only its own project's clone: once it first
+            // reports one, the project is a container project, which runs
+            // on its machine unless the owner picked another place since.
+            let new_here = !known
+                .checkouts
+                .iter()
+                .any(|checkout| checkout.place == place && checkout.worker.is_empty());
+            if new_here && known.default_place == HOST {
+                known.default_place = place.into();
+                changed = true;
+            }
             let mut mine: Vec<Checkout> = known
                 .checkouts
                 .iter()
@@ -1150,7 +1161,7 @@ mod tests {
             ..ProjectRecord::default()
         };
         let reports = vec![
-            // The host's project, cloned in the machine too.
+            // The host's project, cloned in its machine: a container project now.
             reported(
                 &host.id,
                 "api",
@@ -1170,6 +1181,20 @@ mod tests {
         let api = records.iter().find(|r| r.id == host.id).unwrap();
         let places: Vec<&str> = api.checkouts.iter().map(|c| c.place.as_str()).collect();
         assert_eq!(places, ["host", "lab"]);
+        assert_eq!(api.default_place, "lab");
+        // The owner's pick after that stays, as the machine reports again.
+        set_in(
+            &state,
+            &host.id,
+            &Change {
+                name: None,
+                default_place: Some(HOST),
+            },
+        )
+        .unwrap();
+        merge_in(&state, "lab", &reports, 7).unwrap();
+        let records = records_in(&state, 8, None, false, None).unwrap();
+        let api = records.iter().find(|r| r.id == host.id).unwrap();
         assert_eq!(api.default_place, HOST);
         let other = records
             .iter()
