@@ -30,6 +30,10 @@ pub(crate) struct Devices {
     pub devices: Vec<Device>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairing: Option<Pairing>,
+    /// The web push key the coordinator's app pushes with, while this
+    /// worker is joined to one (docs/dev/coordinator-apps.md, "Devices").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_push_coordinator: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -22,7 +22,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 - `src/coordinator/plugins.rs`: the coordinator's `[plugins.app|ntfy]`, their
   state under `plugins/vendetta`, started once a first worker links; `pair`; the relay
-  of the app's and ntfy's control connections; and the copies of the app's devices.
+  of the app's and ntfy's control connections; the app's devices: adopting a worker's,
+  copying the coordinator's out, and the revoked list (`app-devices-revoked.json`).
 - `src/plugins/tailnet.rs`: the coordinator runs no tailscale plugin; the worker's on
   the same computer serves its `listen` port (target `coordinator`) and its app's
   (`coordinator-app`) from `coordinator.toml`, while `[plugins.tailscale] coordinator`
@@ -30,7 +31,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` hands a coordinator
   channel whose hello is `relay:NAME` to a `vendetta coordinator relay` helper the worker
   trusts as `coordinator-NAME` (the shipped manifest), so the plugin's calls carry its
-  rights and see the fleet. `src/worker/app_devices.rs`: the devices the coordinator copies.
+  rights and see the fleet. `src/worker/app_devices.rs`: the merge of devices both ways, and a worker's own it tells.
 - `plugins/app/src/app_server/coordinator.rs`: `quiet` while the worker is linked (no
   push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
   coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`). ntfy keeps quiet the same way.
@@ -66,6 +67,29 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   and a socket held a frame back until more came, stalling the plugin's hello.
 - A worker's newer link closes its older one at once (`Router::add`), and a channel
   number used again belongs to the newest stream alone (`Link::open_stream`).
+
+## Devices
+
+- Adopt: a linked worker tells its own paired devices and web push key (`paired`) at
+  link and whenever they change, and the coordinator adopts every linked worker's (all
+  of an owner's workers' devices are the owner's), so existing pairings carry over and
+  are pushed to. Its app waits up to 10 s at its first start for the Master's worker's
+  (`master.rs`), and takes that worker's web push key while no browser is subscribed to
+  its own.
+- Web push keys: a subscription is bound to the key it was made with, which it names
+  (`key`; the app fills its own into older ones at start, the coordinator the reporting
+  worker's). An app pushes only to subscriptions of its own key (`web_push.rs` `signs`).
+  A linked worker's app, otherwise quiet, still pushes to subscriptions of its own key
+  when the coordinator's app holds another (`devices` carries that key), so a browser
+  subscribed on a worker whose key differs from the Master's worker's gets one push,
+  from that worker. APNs needs no such key: the coordinator pushes to every iPhone.
+- Never drop: the coordinator's devices go to every worker (`devices`) and are merged,
+  never replacing; of a device both hold, the one seen later wins (ties: the worker's on
+  the coordinator, the worker's own on the worker), so push tokens a device registers
+  directly on a worker reach the coordinator. A device registering a push token, a web
+  push subscription, or Live Activities counts as seen then (`last_seen_ms`, in the app's
+  `handle.rs`), so its new tokens win on the other side too. Only `coordinator revoke` removes a device:
+  its digest joins the revoked list each `devices` line carries, and every worker drops it.
 
 ## Validation
 

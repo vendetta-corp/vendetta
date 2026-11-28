@@ -152,7 +152,16 @@ listen = "127.0.0.1:8743"
 public_url = "wss://coordinator.example.ts.net:8743/v1"
 ```
 
-It starts once a first worker links. Pair a device with it:
+Copy the push settings of the worker's app too (`[plugins.app.apns]`, `[plugins.app.web_push]`):
+while a worker is linked, the coordinator's app pushes for it.
+
+It starts once a first worker links. Devices already paired with a worker carry over:
+the coordinator takes each linked worker's, with their push tokens, and pushes to them;
+they need no new pairing and keep connecting to their worker. On a first start the
+coordinator's app also takes the Master's worker's web push key, so browsers subscribed
+there still get pushes from it. A browser subscribed on another worker, with that
+worker's own key, gets its pushes from that worker, which alone can sign them. Pair a
+new device with the coordinator:
 
 ```sh
 vendetta coordinator pair
@@ -161,11 +170,13 @@ vendetta coordinator revoke ID         # here and on every worker
 ```
 
 The device sees every worker's agents, and gets each push once, from the coordinator.
-Every worker gets a copy of the paired devices, so the same device also connects to a
-worker directly while the coordinator is down: give each worker's `[plugins.app]` its
-`public_url`, which the snapshot names. While a worker is linked, its own app and ntfy
-stay quiet; once it is not, they push again. `[plugins.ntfy]` on the coordinator
-delivers every worker's alerts the same way.
+Every worker gets the coordinator's devices beside its own, so the same device also
+connects to a worker directly while the coordinator is down: give each worker's
+`[plugins.app]` its `public_url`, which the snapshot names. A worker never loses a
+device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
+While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
+it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
+worker's alerts the same way.
 
 ## See and remove workers
 

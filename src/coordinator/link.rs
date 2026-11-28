@@ -531,6 +531,8 @@ mod tests {
         let line = || {
             Line::Other(Own::Devices {
                 devices: json!("x".repeat(size)),
+                revoked: Vec::new(),
+                web_push_key: None,
             })
         };
         let errors = Arc::new(Mutex::new(Vec::new()));

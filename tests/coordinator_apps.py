@@ -4,7 +4,13 @@ coordinator running its own app plugin, and two owned workers A and B, each
 with its own app plugin and a fixture agent. A test device pairs with the
 coordinator and sees both workers' agents; a prompt through it reaches B's
 agent; the same token works directly on A; and an alert from B's agent is
-pushed exactly once, to a stand-in push service, while both workers are linked."""
+pushed exactly once, to a stand-in push service, while both workers are linked.
+
+Devices each worker paired before it joined carry over: the coordinator adopts
+both workers' and pushes to them. The coordinator's app takes the web push key
+of A (the Master's worker, as the first enrolled), so it pushes to A's browser
+itself; B's browser, subscribed to B's own key, is pushed once by B, linked or
+not. Only `coordinator revoke` removes a device, everywhere."""
 import contextlib
 import json
 import os
@@ -74,7 +80,27 @@ def main():
             workers[name] = dict(env=env, config=config, process=process, port=worker_port,
                                  control=owned_worker.Control(env, f'capps-{name}'))
 
-        # A joins first: the coordinator's app is relayed to it.
+        # Before either joins, a device of each worker's own, paired with its app.
+        service = PushService()
+        stack.callback(service.server.shutdown)
+        browser = bun('keys')
+        own = {}
+        for name in ('a', 'b'):
+            pairing = cli(workers[name]['env'], workers[name]['config'], 'app', 'pair', '--json')
+            assert pairing.returncode == 0, (pairing, log(name))
+            device = waiting.wait(lambda: connect(workers[name]['port']), f'{name}\'s app did not listen', 60)
+            device.send({'type': 'pair', 'code': json.loads(pairing.stdout)['code'], 'device_name': f'{name} phone'})
+            own[name] = dict(token=device.until(lambda f: f['type'] == 'paired', 'paired')['token'])
+            start = device.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+            own[name]['key'] = start['features']['web_push_key']
+            # Its browser subscribes to the worker's own key.
+            device.send({'type': 'web_push_subscribe', 'key': own[name]['key'], 'subscription': {
+                'endpoint': f'{service.origin}/push/{name}-phone', 'expirationTime': None,
+                'keys': {'p256dh': browser['p256dh'], 'auth': browser['auth']}}})
+            device.until(lambda f: f['type'] == 'web_push_registered', 'web_push_registered')
+            device.close()
+
+        # A joins first: the Master's worker, whose devices the coordinator adopts.
         url = f'http://127.0.0.1:{port}'
         for name in ('a', 'b'):
             invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
@@ -194,30 +220,48 @@ def main():
                      'The rename did not reach B', 30)
         print('PASS a prompt and a rename through the coordinator reach B\'s agent')
 
-        # The device copied to every worker: the same token works directly on A.
-        for name in ('a', 'b'):
+        def names(name):
             copy = temp / name / 's/vendetta/notifications/app-devices.json'
-            waiting.wait(lambda: copy.exists() and len(json.loads(copy.read_text()).get('devices', [])) == 1,
-                         lambda: f'The device did not reach {name}: {log(name)}', 30)
-        direct = waiting.wait(lambda: connect(workers['a']['port']), 'A\'s app did not listen', 30)
-        direct.send({'type': 'hello', 'token': token})
-        first = direct.until(lambda f: f['type'] in ('snapshot', 'welcome', 'error', 'closed'), 'A\'s answer')
-        assert first['type'] in ('snapshot', 'welcome'), first
-        direct.close()
-        print('PASS the token paired with the coordinator works directly on A')
+            return sorted(device['name'] for device in json.loads(copy.read_text()).get('devices', []))
+
+        def listed():
+            done = subprocess.run([str(BINARY), 'coordinator', 'devices'], env=coordinator_env,
+                                  capture_output=True, text=True, timeout=60)
+            assert done.returncode == 0, done
+            return {device['name']: device for device in json.loads(done.stdout)}
+
+        def works(port, token):
+            direct = waiting.wait(lambda: connect(port), f'no app on {port}', 30)
+            direct.send({'type': 'hello', 'token': token})
+            first = direct.until(lambda f: f['type'] in ('snapshot', 'welcome', 'error', 'closed'), 'an answer')
+            direct.close()
+            return first['type'] in ('snapshot', 'welcome')
+
+        # Each worker's own devices joined the coordinator's, and every device reached every worker.
+        every = ['Coordinator test', 'a phone', 'b phone']
+        for name in ('a', 'b'):
+            waiting.wait(lambda: names(name) == every,
+                         lambda: f'{name} holds {names(name)}: {log(name)} {log("coordinator")}', 30)
+        assert sorted(listed()) == every, listed()
+        for name, port_of, device_token in (('the coordinator\'s device', workers['a']['port'], token),
+                                           ('A\'s own device', workers['a']['port'], own['a']['token']),
+                                           ('A\'s own device', app_port, own['a']['token']),
+                                           ('B\'s own device', workers['b']['port'], own['b']['token']),
+                                           ('B\'s own device', app_port, own['b']['token'])):
+            assert works(port_of, device_token), f'{name} does not work on {port_of}'
+        print('PASS each worker\'s own device carries over: in coordinator devices, working on the coordinator and its worker')
 
         # An alert from B's agent, pushed once: by the coordinator's app, never A's or B's own.
-        service = PushService()
-        stack.callback(service.server.shutdown)
         key = fresh['features']['web_push_key'] if 'features' in fresh else snapshot['features']['web_push_key']
-        browser = bun('keys')
+        assert key == own['a']['key'], 'The coordinator\'s app did not take A\'s web push key'
         subscription = {'endpoint': f'{service.origin}/push/coordinator', 'expirationTime': None,
                         'keys': {'p256dh': browser['p256dh'], 'auth': browser['auth']}}
         client.send({'type': 'web_push_subscribe', 'key': key, 'subscription': subscription})
         client.until(lambda f: f['type'] == 'web_push_registered', 'web_push_registered')
         for name in ('a', 'b'):
             copy = temp / name / 's/vendetta/notifications/app-devices.json'
-            waiting.wait(lambda: 'web_push' in json.loads(copy.read_text())['devices'][0],
+            waiting.wait(lambda: any('web_push' in device and device['name'] == 'Coordinator test'
+                                     for device in json.loads(copy.read_text())['devices']),
                          f'The subscription did not reach {name}', 30)
         # The workers' own apps would push to the same subscription: none may.
         time.sleep(3 * POLL_MS / 1000)
@@ -227,33 +271,43 @@ def main():
         assert alerted.returncode == 0, alerted
         client.until(lambda f: f['type'] == 'message' and f['message'].get('alert')
                      and f['message']['text'] == 'Kettle boiled', 'the alert in B\'s chat', timeout=60)
-        waiting.wait(lambda: len(service.requests) >= 1, 'No push for the alert', 30)
+        def pushed(endpoint):
+            return [headers for path, headers, _ in service.requests if path == f'/push/{endpoint}']
+        endpoints = ('coordinator', 'a-phone', 'b-phone')
+        for endpoint in endpoints:
+            waiting.wait(lambda: pushed(endpoint), lambda: f'No push to {endpoint}: {service.requests} '
+                         f'{log("coordinator")} {log("b")}', 30)
         deadline = time.monotonic() + 20 * POLL_MS / 1000
         while time.monotonic() < deadline:
-            assert len(service.requests) == 1, f'{len(service.requests)} pushes for one alert'
+            for endpoint in endpoints:
+                assert len(pushed(endpoint)) == 1, f'{len(pushed(endpoint))} pushes to {endpoint} for one alert'
             time.sleep(.1)
-        print('PASS an alert from B\'s agent is pushed exactly once')
+        # Each signed with the key its browser subscribed with, as a push service demands:
+        # A's by the coordinator, which took A's key, and B's by B, which holds its own.
+        for name in ('a', 'b'):
+            assert f'k={own[name]["key"]}' in pushed(f'{name}-phone')[0]['authorization'], pushed(f'{name}-phone')
+        assert own['a']['key'] != own['b']['key']
+        print('PASS an alert from B\'s agent is pushed exactly once to each device, each with its subscription\'s key')
         client.close()
 
         # The coordinator lists and revokes its devices; the workers' copies follow.
-        listed = subprocess.run([str(BINARY), 'coordinator', 'devices'], env=coordinator_env,
-                                capture_output=True, text=True, timeout=60)
-        assert listed.returncode == 0, listed
-        [device] = json.loads(listed.stdout)
-        revoked = subprocess.run([str(BINARY), 'coordinator', 'revoke', device['id']], env=coordinator_env,
-                                 capture_output=True, text=True, timeout=60)
-        assert revoked.returncode == 0, revoked
-        assert json.loads(subprocess.run([str(BINARY), 'coordinator', 'devices'], env=coordinator_env,
-                                         capture_output=True, text=True, timeout=60).stdout) == []
+        for device in listed().values():
+            revoked = subprocess.run([str(BINARY), 'coordinator', 'revoke', device['id']], env=coordinator_env,
+                                     capture_output=True, text=True, timeout=60)
+            assert revoked.returncode == 0, revoked
+        assert listed() == {}
+        waiting.wait(lambda: names('a') == [], lambda: f'The revoked devices stayed on A: {names("a")}', 30)
+        waiting.wait(lambda: names('b') == [], lambda: f'The revoked devices stayed on B: {names("b")}', 30)
         for name in ('a', 'b'):
-            copy = temp / name / 's/vendetta/notifications/app-devices.json'
-            waiting.wait(lambda: json.loads(copy.read_text()).get('devices') == [],
-                         f'The revoked device stayed on {name}', 30)
+            assert not works(workers[name]['port'], own[name]['token']), f'{name}\'s revoked device still works there'
+        # The workers, still linked, do not hand them back.
+        time.sleep(5 * POLL_MS / 1000)
+        assert listed() == {}
         gone = waiting.wait(lambda: connect(app_port), 'reconnect', 30)
         gone.send({'type': 'hello', 'token': token})
         refused = gone.until(lambda f: f['type'] in ('error', 'closed', 'snapshot', 'welcome'), 'the refusal')
         assert refused['type'] != 'snapshot' and refused['type'] != 'welcome', refused
-        print('PASS coordinator devices lists the paired device; revoke ends it here and on every worker')
+        print('PASS coordinator revoke ends a device here and on every worker, and no worker hands it back')
 
 
 if __name__ == '__main__':
