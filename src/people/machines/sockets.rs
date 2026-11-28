@@ -3,12 +3,11 @@
 //! each shared MCP server's, `git.sock`, each of the person's providers'
 //! `git.sock`) and tells the reporter; the reporter
 //! serves each under [`ROOT`] at the same name, and each connection is a pipe
-//! (`pipes.rs`) the host joins to that socket. Credentials stay on the host:
+//! (`vendetta_link::pipes`) the host joins to that socket. Credentials stay on the host:
 //! only bytes cross. The same path serves a machine on this box and one
 //! elsewhere.
 
-use super::pipes::Pipes;
-use super::report::Up;
+use super::report::{FromMachine, Up};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -19,10 +18,11 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
 };
+use vendetta_link::Pipes;
 
 /// Where the reporter serves them inside a machine: `claude/…` is what the
 /// Claude proxy's target folder holds, `git/…` the git proxy's,
@@ -115,7 +115,6 @@ pub struct Served {
     listening: HashMap<String, Listening>,
     pipes: Arc<Pipes>,
     up: Arc<dyn Fn(&Up) + Send + Sync>,
-    next: Arc<AtomicU32>,
 }
 
 struct Listening {
@@ -130,7 +129,6 @@ impl Served {
             listening: HashMap::new(),
             pipes,
             up,
-            next: Arc::new(AtomicU32::new(1)),
         }
     }
 
@@ -188,7 +186,6 @@ impl Served {
             stop: stop.clone(),
             pipes: self.pipes.clone(),
             up: self.up.clone(),
-            next: self.next.clone(),
         };
         thread::Builder::new()
             .name(format!("serve {name}"))
@@ -204,7 +201,6 @@ struct Accepting {
     stop: Arc<AtomicBool>,
     pipes: Arc<Pipes>,
     up: Arc<dyn Fn(&Up) + Send + Sync>,
-    next: Arc<AtomicU32>,
 }
 
 impl Accepting {
@@ -218,15 +214,14 @@ impl Accepting {
                 thread::sleep(std::time::Duration::from_millis(100));
                 continue;
             };
-            let s = self.next.fetch_add(1, Ordering::Relaxed);
             // Too many open: the client sees its connection end.
-            if self.pipes.open(s).is_err() {
+            let Ok(s) = self.pipes.open() else {
                 continue;
-            }
-            (self.up)(&Up::Connect {
+            };
+            (self.up)(&Up::Other(FromMachine::Connect {
                 s,
                 socket: self.name.clone(),
-            });
+            }));
             self.pipes.start(s, stream);
         }
     }
@@ -320,14 +315,14 @@ mod tests {
     fn the_reporter_serves_what_it_is_told_and_drops_the_rest() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("link");
-        let pipes = Pipes::new(Box::new(|_| true));
+        let pipes = Pipes::new(vendetta_link::Side::Listener, Box::new(|_| true));
         let connects = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = connects.clone();
         let mut served = Served::new(
             root.clone(),
             pipes.clone(),
             Arc::new(move |up: &Up| {
-                if let Up::Connect { socket, .. } = up {
+                if let Up::Other(FromMachine::Connect { socket, .. }) = up {
                     seen.lock().unwrap().push(socket.clone());
                 }
             }),

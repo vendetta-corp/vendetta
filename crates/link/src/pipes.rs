@@ -1,12 +1,13 @@
-//! Byte streams carried over a machine's link: each connection to a socket
-//! the reporter serves inside the machine (`sockets.rs`) is one pipe, joined
-//! on the host to the proxy socket of the same name. Both ends run the same
-//! code: a reader thread copies the local socket into `data` lines while the
-//! peer has room, a writer thread copies the peer's `data` into the local
-//! socket and acks what it wrote. Each direction holds at most [`WINDOW`]
-//! bytes not yet acked, so neither side buffers more, whatever the far
-//! socket's reader does. `eof` is a half-close, `shut` an end of both ways.
+//! Byte streams carried over a link: each pipe joins a local socket on one
+//! end to one on the other. Either end opens a pipe, numbered in its own
+//! range ([`Side`]); the other accepts it. Both ends run the same code: a
+//! reader thread copies the local socket into `data` lines while the peer
+//! has room, a writer thread copies the peer's `data` into the local socket
+//! and acks what it wrote. Each direction holds at most [`WINDOW`] bytes not
+//! yet acked, so neither side buffers more, whatever the far socket's reader
+//! does. `eof` is a half-close, `shut` an end of both ways.
 
+use crate::Side;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -45,8 +46,11 @@ pub enum Pipe {
 pub type Sender = Box<dyn Fn(Pipe) -> bool + Send + Sync>;
 
 pub struct Pipes {
+    side: Side,
     send: Sender,
     streams: Mutex<HashMap<u32, Arc<Stream>>>,
+    /// The next number this end tries for a pipe it opens, within its range.
+    next: Mutex<u32>,
 }
 
 struct Stream {
@@ -70,24 +74,54 @@ struct State {
 }
 
 impl Pipes {
-    pub fn new(send: Sender) -> Arc<Self> {
+    pub fn new(side: Side, send: Sender) -> Arc<Self> {
         Arc::new(Self {
+            side,
             send,
             streams: Mutex::default(),
+            next: Mutex::new(0),
         })
     }
 
-    #[cfg(test)]
+    /// Pipes open now, either end's.
     pub fn len(&self) -> usize {
         self.streams.lock().unwrap().len()
     }
 
-    /// Takes pipe `s`, before its socket is connected: the peer's bytes wait
-    /// for [`Pipes::start`].
-    pub fn open(&self, s: u32) -> anyhow::Result<()> {
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Opens a pipe of this end's, before its socket is connected: its
+    /// number, for the line that tells the peer, which then accepts it.
+    pub fn open(&self) -> anyhow::Result<u32> {
+        let mut streams = self.streams.lock().unwrap();
+        anyhow::ensure!(streams.len() < MAX_PIPES, "Too many connections");
+        let mut next = self.next.lock().unwrap();
+        // Fewer than MAX_PIPES are open, so a free number is near.
+        let s = loop {
+            let s = self.side.number(*next);
+            *next = (*next + 1) % Side::RANGE;
+            if !streams.contains_key(&s) {
+                break s;
+            }
+        };
+        Self::insert(&mut streams, s);
+        Ok(s)
+    }
+
+    /// Takes the peer's pipe `s`, before its socket is connected: the peer's
+    /// bytes wait for [`Pipes::start`].
+    pub fn accept(&self, s: u32) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.side.owns(s), "Pipe {s} is not the peer's to open");
         let mut streams = self.streams.lock().unwrap();
         anyhow::ensure!(!streams.contains_key(&s), "Pipe {s} is open already");
         anyhow::ensure!(streams.len() < MAX_PIPES, "Too many connections");
+        Self::insert(&mut streams, s);
+        Ok(())
+    }
+
+    fn insert(streams: &mut HashMap<u32, Arc<Stream>>, s: u32) {
         streams.insert(
             s,
             Arc::new(Stream {
@@ -97,7 +131,6 @@ impl Pipes {
                 changed: Condvar::new(),
             }),
         );
-        Ok(())
     }
 
     /// Joins pipe `s` to its socket and starts copying.
@@ -362,8 +395,8 @@ mod tests {
         let held = Arc::new(AtomicUsize::new(0));
         let (to_far, far_lines) = wire(cut.clone());
         let (to_near, near_lines) = wire(cut.clone());
-        let near = Pipes::new(to_far);
-        let far = Pipes::new(to_near);
+        let near = Pipes::new(Side::Dialer, to_far);
+        let far = Pipes::new(Side::Listener, to_near);
         deliver(far_lines, far.clone(), held.clone());
         deliver(near_lines, near.clone(), held.clone());
         Pair {
@@ -391,15 +424,23 @@ mod tests {
         path
     }
 
-    /// One connection carried near to far: the client's end, as a process
-    /// inside the machine holds it.
-    fn connect(pair: &Pair, s: u32, server: &std::path::Path) -> UnixStream {
+    /// One connection carried from the end that opens it to the other, which
+    /// joins it to `server`: its number and the client's end.
+    fn connect_from(
+        opener: &Arc<Pipes>,
+        acceptor: &Arc<Pipes>,
+        server: &std::path::Path,
+    ) -> (u32, UnixStream) {
         let (client, near_end) = UnixStream::pair().unwrap();
-        pair.near.open(s).unwrap();
-        pair.far.open(s).unwrap();
-        pair.near.start(s, near_end);
-        pair.far.start(s, UnixStream::connect(server).unwrap());
-        client
+        let s = opener.open().unwrap();
+        acceptor.accept(s).unwrap();
+        opener.start(s, near_end);
+        acceptor.start(s, UnixStream::connect(server).unwrap());
+        (s, client)
+    }
+
+    fn connect(pair: &Pair, server: &std::path::Path) -> UnixStream {
+        connect_from(&pair.near, &pair.far, server).1
     }
 
     fn pattern(seed: u32, size: usize) -> Vec<u8> {
@@ -427,16 +468,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let server = echo(dir.path());
         let pair = pair();
-        let connected: Vec<_> = (0..MAX_PIPES as u32)
-            .map(|s| (s, connect(&pair, s, &server)))
+        // Either end opens them: half each, numbered apart.
+        let connected: Vec<_> = (0..MAX_PIPES)
+            .map(|n| {
+                if n % 2 == 0 {
+                    connect_from(&pair.near, &pair.far, &server)
+                } else {
+                    connect_from(&pair.far, &pair.near, &server)
+                }
+            })
             .collect();
-        // One more than the link carries is refused at once.
-        assert!(pair.near.open(MAX_PIPES as u32).is_err());
+        let mut numbers: Vec<u32> = connected.iter().map(|(s, _)| *s).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!(numbers.len(), MAX_PIPES);
+        // One more than the link carries is refused at once, by either end.
+        assert!(pair.near.open().is_err());
+        assert!(pair.far.open().is_err());
+        assert!(pair.far.accept(MAX_PIPES as u32 * 2).is_err());
         let clients: Vec<_> = connected
             .into_iter()
             .map(|(s, client)| {
                 thread::spawn(move || {
-                    let sent = pattern(s, 64 * 1024 + s as usize * 4099);
+                    let sent = pattern(s, 64 * 1024 + (s % 64) as usize * 4099);
                     let mut writer = client.try_clone().unwrap();
                     let body = sent.clone();
                     let writing = thread::spawn(move || {
@@ -456,7 +510,7 @@ mod tests {
         }
         // Both ways ended on both ends: nothing left open.
         wait_until("pipes removed", || {
-            pair.near.len() == 0 && pair.far.len() == 0
+            pair.near.is_empty() && pair.far.is_empty()
         });
         assert!(pair.held.load(Ordering::Acquire) <= WINDOW);
     }
@@ -467,7 +521,7 @@ mod tests {
         let path = dir.path().join("slow.sock");
         let listener = UnixListener::bind(&path).unwrap();
         let pair = pair();
-        let client = connect(&pair, 7, &path);
+        let client = connect(&pair, &path);
         let (server, _) = listener.accept().unwrap();
         // The client writes far more than the window and the sockets hold;
         // the server reads nothing yet.
@@ -492,7 +546,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let server = echo(dir.path());
         let pair = pair();
-        let clients: Vec<_> = (0..8).map(|s| connect(&pair, s, &server)).collect();
+        let clients: Vec<_> = (0..8).map(|_| connect(&pair, &server)).collect();
         for client in &clients {
             (&*client).write_all(b"ping").unwrap();
             let mut answer = [0; 4];
@@ -517,20 +571,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let server = echo(dir.path());
         let pair = pair();
-        let client = connect(&pair, 1, &server);
-        pair.far.shut(1, Some("gone".into()), true);
+        let (s, client) = connect_from(&pair.near, &pair.far, &server);
+        pair.far.shut(s, Some("gone".into()), true);
         client
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         let mut rest = Vec::new();
         assert_eq!((&client).read_to_end(&mut rest).unwrap(), 0);
-        wait_until("near shut", || pair.near.len() == 0);
+        wait_until("near shut", || pair.near.is_empty());
         // Opened near, never connected far: the far end says so.
         let (client, near_end) = UnixStream::pair().unwrap();
-        pair.near.open(2).unwrap();
-        pair.near.start(2, near_end);
+        let s = pair.near.open().unwrap();
+        pair.near.start(s, near_end);
         (pair.far.send)(Pipe::Shut {
-            s: 2,
+            s,
             error: Some("No such socket".into()),
         });
         client
@@ -542,16 +596,30 @@ mod tests {
     #[test]
     fn a_peer_past_its_window_loses_the_pipe() {
         let pair = pair();
-        pair.near.open(3).unwrap();
+        let s = pair.near.open().unwrap();
         let big = STANDARD.encode(vec![0; WINDOW + 1]);
-        pair.near.receive(Pipe::Data { s: 3, data: big });
+        pair.near.receive(Pipe::Data { s, data: big });
         assert_eq!(pair.near.len(), 0);
-        pair.near.open(4).unwrap();
+        let s = pair.near.open().unwrap();
         pair.near.receive(Pipe::Data {
-            s: 4,
+            s,
             data: "not base64!".into(),
         });
         assert_eq!(pair.near.len(), 0);
+    }
+
+    #[test]
+    fn each_end_opens_only_in_its_own_range() {
+        let pair = pair();
+        let near = pair.near.open().unwrap();
+        let far = pair.far.open().unwrap();
+        assert!(Side::Dialer.owns(near) && Side::Listener.owns(far));
+        // A peer may not claim a number of this end's.
+        assert!(pair.near.accept(near + 1).is_err());
+        assert!(pair.far.accept(far + 1).is_err());
+        pair.near.accept(far).unwrap();
+        pair.far.accept(near).unwrap();
+        assert!(pair.far.accept(near).is_err(), "accepted twice");
     }
 
     #[test]

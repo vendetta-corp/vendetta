@@ -4,54 +4,40 @@
 //! operations of its own. It reads stdin and exits on EOF, so a host link that
 //! dies ends it.
 //!
-//! Host to reporter: `{"open":{"c":1}}`, `{"frame":{"c":1,"frame":FRAME}}`,
-//! `{"close":{"c":1}}`, `{"op":{"id":1,"op":{"focus":{"pane":"%3"}}}}`,
-//! `{"serve":{"sockets":["claude/claude.sock","git/git.sock"]}}`.
-//! Reporter to host: `{"hello":{…}}` first, `{"frame":{"c":1,"frame":FRAME}}`,
-//! `{"closed":{"c":1,"error":…}}`, `{"result":{"id":1,"ok":…}}` or
-//! `{"result":{"id":1,"error":"…"}}`, `{"connect":{"s":1,"socket":"git/git.sock"}}`.
-//! Both ways: `{"pipe":PIPE}`, one connection's bytes (`pipes.rs`). FRAME is
-//! the control protocol's, unchanged.
+//! The lines are `vendetta_link`'s, the host its dialer: the host opens
+//! channels (`open`, `frame`, `close`), the reporter answers on them (`frame`,
+//! `closed`), and either sends `{"pipe":PIPE}`, one connection's bytes. FRAME
+//! is the control protocol's, unchanged. The machine link's own lines, host
+//! to reporter: `{"op":{"id":1,"op":{"focus":{"pane":"%3"}}}}`,
+//! `{"serve":{"sockets":["claude/claude.sock","git/git.sock"]}}`. Reporter to
+//! host: `{"hello":{…}}` first, `{"result":{"id":1,"ok":…}}` or
+//! `{"result":{"id":1,"error":"…"}}`, `{"connect":{"s":S,"socket":"git/git.sock"}}`.
 
-use super::{
-    ATTACH_ENV, INSIDE_ENV, TMUX_NAME,
-    pipes::{Pipe, Pipes},
-    sockets::Served,
-};
+use super::{ATTACH_ENV, INSIDE_ENV, TMUX_NAME, sockets::Served};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufReader, Write},
     os::unix::net::UnixStream,
     process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use vendetta_protocol::Frame;
+use vendetta_link::{Channels, Line, Pipes, Side, read_line};
 
 /// The link's own protocol version; the host refuses a reporter that speaks another.
 pub const LINK_PROTOCOL: u32 = 2;
-/// At most this many connections at once.
-pub const MAX_CHANNELS: u32 = 16;
-/// The longest line either side writes: a frame and its envelope. Far below
-/// the control socket's own bound: a reply's images, 16 MiB, fit base64.
-pub const MAX_LINE: usize = 48 * 1024 * 1024;
+
+/// A line host to reporter.
+pub type Down = Line<ToMachine>;
+/// A line reporter to host.
+pub type Up = Line<FromMachine>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Down {
-    Open {
-        c: u32,
-    },
-    Frame {
-        c: u32,
-        frame: Frame,
-    },
-    Close {
-        c: u32,
-    },
+pub enum ToMachine {
     Op {
         id: u64,
         op: Op,
@@ -60,7 +46,6 @@ pub enum Down {
     Serve {
         sockets: Vec<String>,
     },
-    Pipe(Pipe),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,17 +72,8 @@ pub struct Hello {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Up {
+pub enum FromMachine {
     Hello(Hello),
-    Frame {
-        c: u32,
-        frame: Frame,
-    },
-    Closed {
-        c: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
     Result {
         id: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,23 +86,6 @@ pub enum Up {
         s: u32,
         socket: String,
     },
-    Pipe(Pipe),
-}
-
-/// Reads one line of at most [`MAX_LINE`] bytes; `None` at a clean end.
-pub fn read_line<R: BufRead>(reader: &mut R) -> Result<Option<Vec<u8>>> {
-    let mut line = Vec::new();
-    let read = reader
-        .by_ref()
-        .take(MAX_LINE as u64 + 1)
-        .read_until(b'\n', &mut line)?;
-    if read == 0 {
-        return Ok(None);
-    }
-    ensure!(line.len() <= MAX_LINE, "Link line is too large");
-    ensure!(line.ends_with(b"\n"), "Link ended inside a line");
-    line.pop();
-    Ok(Some(line))
 }
 
 type Out = Arc<Mutex<std::io::Stdout>>;
@@ -140,7 +99,7 @@ fn send(out: &Out, line: &[u8]) {
 }
 
 fn send_up(out: &Out, up: &Up) {
-    if let Ok(line) = serde_json::to_vec(up) {
+    if let Ok(line) = up.to_vec() {
         send(out, &line);
     }
 }
@@ -213,12 +172,12 @@ pub fn run() -> Result<()> {
     let out: Out = Arc::new(Mutex::new(std::io::stdout()));
     send_up(
         &out,
-        &Up::Hello(Hello {
+        &Up::Other(FromMachine::Hello(Hello {
             protocol: LINK_PROTOCOL,
             version: env!("CARGO_PKG_VERSION").into(),
             machine,
             providers: providers(),
-        }),
+        })),
     );
     let up: Arc<dyn Fn(&Up) + Send + Sync> = {
         let out = out.clone();
@@ -226,28 +185,34 @@ pub fn run() -> Result<()> {
     };
     let pipes = {
         let up = up.clone();
-        Pipes::new(Box::new(move |pipe| {
-            up(&Up::Pipe(pipe));
-            true
-        }))
+        Pipes::new(
+            Side::Listener,
+            Box::new(move |pipe| {
+                up(&Up::Pipe(pipe));
+                true
+            }),
+        )
     };
     let mut served = Served::new(super::sockets::ROOT.into(), pipes.clone(), up);
-    let channels: Arc<Mutex<HashMap<u32, UnixStream>>> = Arc::default();
+    let channels = Arc::new(Open {
+        streams: Mutex::default(),
+        numbers: Channels::new(Side::Listener),
+    });
     let mut input = BufReader::new(std::io::stdin().lock());
     loop {
         let Some(line) = read_line(&mut input)? else {
             // The host is gone: end every connection with this process.
             std::process::exit(0);
         };
-        match serde_json::from_slice::<Down>(&line).context("Invalid link line")? {
+        match Down::parse(&line).context("Invalid link line")? {
             Down::Open { c } => {
-                let mut open = channels.lock().unwrap();
-                if open.contains_key(&c) || open.len() >= MAX_CHANNELS as usize {
+                let mut streams = channels.streams.lock().unwrap();
+                if let Err(error) = channels.numbers.accept(c) {
                     send_up(
                         &out,
                         &Up::Closed {
                             c,
-                            error: Some("Channel in use or too many channels".into()),
+                            error: Some(error.to_string()),
                         },
                     );
                     continue;
@@ -255,32 +220,46 @@ pub fn run() -> Result<()> {
                 match UnixStream::connect(&socket) {
                     Ok(stream) => {
                         let reader = stream.try_clone()?;
-                        open.insert(c, stream);
+                        streams.insert(c, stream);
                         let (out, channels) = (out.clone(), channels.clone());
                         std::thread::spawn(move || forward(c, reader, &out, &channels));
                     }
-                    Err(error) => send_up(
-                        &out,
-                        &Up::Closed {
-                            c,
-                            error: Some(error.to_string()),
-                        },
-                    ),
+                    Err(error) => {
+                        channels.numbers.ended(c);
+                        send_up(
+                            &out,
+                            &Up::Closed {
+                                c,
+                                error: Some(error.to_string()),
+                            },
+                        );
+                    }
                 }
             }
             Down::Frame { c, frame } => {
                 let stream = channels
+                    .streams
                     .lock()
                     .unwrap()
                     .get(&c)
                     .and_then(|stream| stream.try_clone().ok());
-                let written = stream
-                    .context("No such channel")
-                    .and_then(|mut stream| vendetta_protocol::write_frame(&mut stream, &frame));
+                // The host's frame, verbatim: the machine's worker reads it.
+                let written = stream.context("No such channel").and_then(|mut stream| {
+                    let frame = frame.get().as_bytes();
+                    ensure!(
+                        frame.len() < vendetta_protocol::MAX_FRAME,
+                        "Control frame is too large"
+                    );
+                    stream.write_all(frame)?;
+                    stream.write_all(b"\n")?;
+                    stream.flush()?;
+                    Ok(())
+                });
                 if let Err(error) = written
-                    && let Some(stream) = channels.lock().unwrap().remove(&c)
+                    && let Some(stream) = channels.streams.lock().unwrap().remove(&c)
                 {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
+                    channels.numbers.ended(c);
                     send_up(
                         &out,
                         &Up::Closed {
@@ -291,51 +270,58 @@ pub fn run() -> Result<()> {
                 }
             }
             Down::Close { c } => {
-                if let Some(stream) = channels.lock().unwrap().remove(&c) {
+                if let Some(stream) = channels.streams.lock().unwrap().remove(&c) {
                     // Its reader sees the end and reports it closed.
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
             }
-            Down::Serve { sockets } => served.serve(&sockets),
+            // The reporter opens no channels.
+            Down::Closed { .. } => {}
             Down::Pipe(pipe) => pipes.receive(pipe),
-            Down::Op { id, op } => {
+            Down::Other(ToMachine::Serve { sockets }) => served.serve(&sockets),
+            Down::Other(ToMachine::Op { id, op }) => {
                 let out = out.clone();
                 std::thread::spawn(move || {
                     let up = match operate(op) {
-                        Ok(ok) => Up::Result {
+                        Ok(ok) => FromMachine::Result {
                             id,
                             ok: Some(ok),
                             error: None,
                         },
-                        Err(error) => Up::Result {
+                        Err(error) => FromMachine::Result {
                             id,
                             ok: None,
                             error: Some(format!("{error:#}")),
                         },
                     };
-                    send_up(&out, &up);
+                    send_up(&out, &Up::Other(up));
                 });
             }
         }
     }
 }
 
+/// The host's channels, each a connection to this machine's control socket.
+struct Open {
+    streams: Mutex<HashMap<u32, UnixStream>>,
+    numbers: Channels,
+}
+
 /// Copies one connection's frames to stdout, verbatim inside their envelope.
-fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Mutex<HashMap<u32, UnixStream>>) {
+fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Open) {
     let mut reader = BufReader::new(stream);
     let error = loop {
         match read_line(&mut reader) {
-            Ok(Some(frame)) => {
-                let mut line = format!("{{\"frame\":{{\"c\":{c},\"frame\":").into_bytes();
-                line.extend_from_slice(&frame);
-                line.extend_from_slice(b"}}");
-                send(out, &line);
-            }
+            Ok(Some(frame)) => send(out, &vendetta_link::frame_line(c, &frame)),
             Ok(None) => break None,
             Err(error) => break Some(format!("{error:#}")),
         }
     };
-    channels.lock().unwrap().remove(&c);
+    {
+        let mut streams = channels.streams.lock().unwrap();
+        streams.remove(&c);
+        channels.numbers.ended(c);
+    }
     send_up(out, &Up::Closed { c, error });
 }
 
@@ -427,65 +413,67 @@ fn operate(op: Op) -> Result<Value> {
 mod tests {
     use super::*;
 
+    fn down(value: Value) -> Result<Down> {
+        Down::parse(&serde_json::to_vec(&value).unwrap())
+    }
+
+    fn json_of<X: Serialize + serde::de::DeserializeOwned>(line: &Line<X>) -> Value {
+        serde_json::from_slice(&line.to_vec().unwrap()).unwrap()
+    }
+
     #[test]
-    fn envelopes_have_their_documented_shape() {
-        let open: Down = serde_json::from_value(json!({"open":{"c":1}})).unwrap();
-        assert_eq!(open, Down::Open { c: 1 });
-        let op: Down =
-            serde_json::from_value(json!({"op":{"id":2,"op":{"focus":{"pane":"%3"}}}})).unwrap();
-        assert_eq!(
-            op,
-            Down::Op {
+    fn the_machine_links_own_lines_have_their_documented_shape() {
+        assert!(matches!(
+            down(json!({"open":{"c":1}})).unwrap(),
+            Down::Open { c: 1 }
+        ));
+        assert!(matches!(
+            down(json!({"op":{"id":2,"op":{"focus":{"pane":"%3"}}}})).unwrap(),
+            Down::Other(ToMachine::Op {
                 id: 2,
-                op: Op::Focus { pane: "%3".into() }
-            }
-        );
-        let frame: Down = serde_json::from_value(json!({"frame":{"c":1,"frame":
-            {"type":"request","id":7,"method":"list_agents","params":{}}}}))
-        .unwrap();
-        assert!(matches!(frame, Down::Frame { c: 1, .. }));
-        assert!(serde_json::from_value::<Down>(json!({"open":{"c":1,"x":2}})).is_err());
-        assert!(serde_json::from_value::<Down>(json!({"exec":{"c":1}})).is_err());
-        let serve: Down =
-            serde_json::from_value(json!({"serve":{"sockets":["git/git.sock"]}})).unwrap();
+                op: Op::Focus { pane }
+            }) if pane == "%3"
+        ));
+        assert!(matches!(
+            down(json!({"frame":{"c":1,"frame":
+                {"type":"request","id":7,"method":"list_agents","params":{}}}}))
+            .unwrap(),
+            Down::Frame { c: 1, .. }
+        ));
+        assert!(down(json!({"open":{"c":1,"x":2}})).is_err());
+        assert!(down(json!({"exec":{"c":1}})).is_err());
+        assert!(down(json!({"hello":{"protocol":2}})).is_err());
+        assert!(matches!(
+            down(json!({"serve":{"sockets":["git/git.sock"]}})).unwrap(),
+            Down::Other(ToMachine::Serve { sockets }) if sockets == ["git/git.sock"]
+        ));
         assert_eq!(
-            serve,
-            Down::Serve {
-                sockets: vec!["git/git.sock".into()]
-            }
-        );
-        assert_eq!(
-            serde_json::to_value(Down::Pipe(Pipe::Eof { s: 4 })).unwrap(),
+            json_of(&Down::Pipe(vendetta_link::Pipe::Eof { s: 4 })),
             json!({"pipe":{"eof":{"s":4}}})
         );
         assert_eq!(
-            serde_json::to_value(Up::Connect {
+            json_of(&Up::Other(FromMachine::Connect {
                 s: 1,
                 socket: "claude/claude.sock".into()
-            })
-            .unwrap(),
+            })),
             json!({"connect":{"s":1,"socket":"claude/claude.sock"}})
         );
         // The reporter writes frames verbatim; the host reads them as Up.
         let raw = br#"{"frame":{"c":3,"frame":{"type":"response","id":7,"result":{"agents":[]}}}}"#;
-        assert!(matches!(
-            serde_json::from_slice::<Up>(raw).unwrap(),
-            Up::Frame { c: 3, .. }
-        ));
+        assert!(matches!(Up::parse(raw).unwrap(), Up::Frame { c: 3, .. }));
         assert_eq!(
-            serde_json::to_value(Up::Closed { c: 1, error: None }).unwrap(),
+            json_of(&Up::Closed { c: 1, error: None }),
             json!({"closed":{"c":1}})
         );
-    }
-
-    #[test]
-    fn lines_are_bounded() {
-        let mut ok = std::io::Cursor::new(b"{}\n{\"a\":1}\n".to_vec());
-        assert_eq!(read_line(&mut ok).unwrap().unwrap(), b"{}");
-        assert_eq!(read_line(&mut ok).unwrap().unwrap(), b"{\"a\":1}");
-        assert!(read_line(&mut ok).unwrap().is_none());
-        let mut partial = std::io::Cursor::new(b"{}".to_vec());
-        assert!(read_line(&mut partial).is_err());
+        let hello =
+            json!({"hello":{"protocol":LINK_PROTOCOL,"version":"1","machine":"m","providers":[]}});
+        assert!(matches!(
+            Up::parse(&serde_json::to_vec(&hello).unwrap()).unwrap(),
+            Up::Other(FromMachine::Hello(Hello {
+                protocol: LINK_PROTOCOL,
+                ..
+            }))
+        ));
     }
 
     #[test]

@@ -3,38 +3,33 @@
 //! (`report.rs` is the far end). A supervisor polls the runtime, links each
 //! running machine of this instance, and relinks with backoff. It also
 //! carries the machine's connections to the admin's proxy sockets
-//! (`sockets.rs`, `pipes.rs`). Everything a link reads is untrusted input
-//! from that machine.
+//! (`sockets.rs`, `vendetta_link::pipes`). The host is the link's dialer.
+//! Everything a link reads is untrusted input from that machine.
 
 use super::{
     Machine, Settings,
-    pipes::{Pipe, Pipes},
     provisioner::{Runtime, Status},
-    report::{Down, Hello, LINK_PROTOCOL, MAX_CHANNELS, Op, Up, read_line},
+    report::{Down, FromMachine, Hello, LINK_PROTOCOL, Op, ToMachine, Up},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    io::{BufReader, Write},
+    io::BufReader,
     path::PathBuf,
-    process::{Child, ChildStdin, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc, Condvar, Mutex, OnceLock, Weak,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
     },
     thread,
     time::{Duration, Instant},
 };
+use vendetta_link::{
+    Backoff, Channels, EVENTS, Pipe, Pipes, SILENCE, Side, WRITE_DEADLINE, Writer, read_line,
+};
 use vendetta_protocol::{Event, Frame, MachineState, Topic, Uncertain};
-
-/// The most a link may have queued for its reporter before it is closed.
-const MAX_QUEUED: usize = 64 * 1024 * 1024;
-/// A write to the reporter that takes longer closes the link.
-const WRITE_DEADLINE: Duration = Duration::from_secs(15);
-/// A link that reads nothing this long, pings included, is closed.
-const SILENCE: Duration = Duration::from_secs(30);
 /// The proxy sockets a machine has are read again this often.
 const SOCKETS: Duration = Duration::from_millis(500);
 /// Each listing refresh's calls take at most this long.
@@ -62,19 +57,13 @@ struct Conn {
     child: Mutex<Child>,
     /// Lines for the writer thread, the only one that touches stdin, so no
     /// caller ever blocks on a reporter that stopped reading.
-    queue: SyncSender<Vec<u8>>,
-    queued: Arc<AtomicUsize>,
-    /// When the writer started the write still under way.
-    writing_since: Arc<Mutex<Option<Instant>>>,
-    /// When the reporter last said anything.
-    last_read: Mutex<Instant>,
+    writer: Writer,
     /// Requests and ops awaiting their answer, by channel and id (channel 0: ops).
     pending: Mutex<HashMap<(u32, u64), SyncSender<Reply>>>,
     /// Channels opened, said hello, and free for a call.
     free: Mutex<Vec<u32>>,
-    /// Channel numbers the reporter closed, to open again.
-    spare: Mutex<Vec<u32>>,
-    next_channel: AtomicU32,
+    /// The numbers of the channels it opens.
+    numbers: Channels,
     next_id: AtomicU64,
     closed: AtomicBool,
     hello: Mutex<Option<Hello>>,
@@ -84,8 +73,6 @@ struct Conn {
     served: Mutex<BTreeMap<String, PathBuf>>,
 }
 
-/// The event channel; call channels count from 1.
-const EVENTS: u32 = 0;
 /// Op ids live on this pseudo-channel in `pending`.
 const OPS: u32 = u32::MAX;
 
@@ -93,46 +80,34 @@ impl Conn {
     /// Queues one line. A reporter that stops reading backs the queue up,
     /// which closes the link rather than block the caller.
     fn write(&self, down: &Down) -> Result<()> {
+        self.send(down.to_vec()?)
+    }
+
+    fn send(&self, line: Vec<u8>) -> Result<()> {
         ensure!(!self.closed.load(Ordering::Acquire), "The link is down");
-        let mut line = serde_json::to_vec(down)?;
-        line.push(b'\n');
-        let size = line.len();
-        if self.queued.fetch_add(size, Ordering::AcqRel) + size > MAX_QUEUED {
-            self.queued.fetch_sub(size, Ordering::AcqRel);
+        if self.writer.send(line).is_err() {
             self.close();
             bail!("machine_unreachable: the machine stopped reading its link");
         }
-        match self.queue.try_send(line) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
-                self.queued.fetch_sub(size, Ordering::AcqRel);
-                self.close();
-                bail!("machine_unreachable: the machine stopped reading its link")
-            }
-        }
+        Ok(())
+    }
+
+    fn send_frame(&self, c: u32, frame: &Frame) -> Result<()> {
+        self.send(vendetta_link::frame_line(c, &serde_json::to_vec(frame)?))
     }
 
     /// Whether the reporter stopped reading or answering.
     fn stalled(&self) -> bool {
-        self.stalled_for(
+        self.writer.stalled(
             WRITE_DEADLINE,
             crate::worker::timer("LINK_SILENCE", SILENCE),
         )
     }
 
-    fn stalled_for(&self, write: Duration, silence: Duration) -> bool {
-        let writing = self
-            .writing_since
-            .lock()
-            .unwrap()
-            .is_some_and(|since| since.elapsed() > write);
-        writing || self.last_read.lock().unwrap().elapsed() > silence
-    }
-
     /// Asks the reporter for a sign of life; its answer counts as reading.
     fn ping(&self) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let _ = self.write(&Down::Op { id, op: Op::Ping });
+        let _ = self.write(&Down::Other(ToMachine::Op { id, op: Op::Ping }));
     }
 
     /// Fails every waiting call: they may have reached the machine, so
@@ -191,7 +166,7 @@ impl Conn {
             method: method.into(),
             params,
         };
-        if let Err(error) = self.write(&Down::Frame { c, frame }) {
+        if let Err(error) = self.send_frame(c, &frame) {
             self.pending.lock().unwrap().remove(&(c, id));
             // Not written: certainly not done.
             return Err(error);
@@ -221,23 +196,12 @@ impl Conn {
         let c = match free {
             Some(c) => c,
             None => {
-                let spare = self.spare.lock().unwrap().pop();
-                let c = match spare {
-                    Some(c) => c,
-                    None => {
-                        let c = self.next_channel.fetch_add(1, Ordering::Relaxed);
-                        if c >= MAX_CHANNELS {
-                            // Every channel is busy: each call holds one for at
-                            // most its deadline, so this one waits for none of
-                            // them, and the calls in flight go on.
-                            self.next_channel.fetch_sub(1, Ordering::Relaxed);
-                            bail!(
-                                "machine_busy: every channel of the machine's link is in use; try again"
-                            );
-                        }
-                        c
-                    }
-                };
+                // Every channel is busy: each call holds one for at most its
+                // deadline, so this one waits for none of them, and the calls
+                // in flight go on.
+                let c = self.numbers.allocate().context(
+                    "machine_busy: every channel of the machine's link is in use; try again",
+                )?;
                 self.open(c)?;
                 c
             }
@@ -251,9 +215,9 @@ impl Conn {
 
     /// The reporter closed channel `c`: its number may be opened again.
     fn closed_channel(&self, c: u32) {
-        let mut spare = self.spare.lock().unwrap();
-        if c != EVENTS && !spare.contains(&c) && !self.free.lock().unwrap().contains(&c) {
-            spare.push(c);
+        let free = self.free.lock().unwrap();
+        if !free.contains(&c) {
+            self.numbers.reuse(c);
         }
     }
 
@@ -266,7 +230,7 @@ impl Conn {
         }
         let sockets = found.keys().cloned().collect();
         *served = found;
-        let _ = self.write(&Down::Serve { sockets });
+        let _ = self.write(&Down::Other(ToMachine::Serve { sockets }));
     }
 
     /// A process inside connected to served socket `socket`: joined to the
@@ -282,7 +246,7 @@ impl Conn {
         let Some(path) = path else {
             return refuse("No such socket");
         };
-        if let Err(error) = self.pipes.open(s) {
+        if let Err(error) = self.pipes.accept(s) {
             return refuse(&format!("{error:#}"));
         }
         let pipes = self.pipes.clone();
@@ -303,7 +267,7 @@ impl Conn {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::sync_channel(1);
         self.pending.lock().unwrap().insert((OPS, id), sender);
-        if let Err(error) = self.write(&Down::Op { id, op }) {
+        if let Err(error) = self.write(&Down::Other(ToMachine::Op { id, op })) {
             self.pending.lock().unwrap().remove(&(OPS, id));
             return Err(error);
         }
@@ -366,7 +330,7 @@ pub struct Link {
     known: Mutex<Known>,
     conn: Mutex<Option<Arc<Conn>>>,
     /// When the reporter may be started again, after one ended.
-    retry: Mutex<(Instant, Duration)>,
+    retry: Mutex<Backoff>,
     /// Its listings as last read, which the host serves without waiting on
     /// the machine, and shows while its link is down.
     snapshot: Mutex<Snapshot>,
@@ -425,7 +389,7 @@ impl Link {
                 image: String::new(),
             }),
             conn: Mutex::new(None),
-            retry: Mutex::new((Instant::now(), Duration::from_secs(1))),
+            retry: Mutex::default(),
             snapshot: Mutex::default(),
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
             copied: Mutex::new(None),
@@ -714,11 +678,8 @@ impl Link {
         {
             return;
         }
-        {
-            let retry = self.retry.lock().unwrap();
-            if Instant::now() < retry.0 {
-                return;
-            }
+        if !self.retry.lock().unwrap().ready() {
+            return;
         }
         match spawn(runtime, &self.machine.container) {
             Ok((conn, stdout)) => {
@@ -742,9 +703,7 @@ impl Link {
     }
 
     fn backoff(&self) {
-        let mut retry = self.retry.lock().unwrap();
-        retry.0 = Instant::now() + retry.1;
-        retry.1 = (retry.1 * 2).min(Duration::from_secs(30));
+        self.retry.lock().unwrap().failed();
     }
 }
 
@@ -763,58 +722,35 @@ fn spawn_command(
         .context("Starting the machine's reporter")?;
     let stdin = child.stdin.take().context("No reporter stdin")?;
     let stdout = child.stdout.take().context("No reporter stdout")?;
-    // Room for every pipe's window of lines and their acks besides calls.
-    let (queue, lines) = mpsc::sync_channel::<Vec<u8>>(4096);
-    let queued = Arc::new(AtomicUsize::new(0));
-    let writing_since = Arc::new(Mutex::new(None));
     let conn = Arc::new_cyclic(|conn: &Weak<Conn>| Conn {
         child: Mutex::new(child),
-        queue,
-        queued: queued.clone(),
-        writing_since: writing_since.clone(),
-        last_read: Mutex::new(Instant::now()),
+        writer: {
+            let conn = conn.clone();
+            Writer::spawn(stdin, move || {
+                if let Some(conn) = conn.upgrade() {
+                    conn.close();
+                }
+            })
+        },
         pending: Mutex::default(),
         free: Mutex::default(),
-        spare: Mutex::default(),
-        next_channel: AtomicU32::new(1),
+        numbers: Channels::new(Side::Dialer),
         next_id: AtomicU64::new(1),
         closed: AtomicBool::new(false),
         hello: Mutex::new(None),
         pipes: {
             let conn = conn.clone();
-            Pipes::new(Box::new(move |pipe| {
-                conn.upgrade()
-                    .is_some_and(|conn| conn.write(&Down::Pipe(pipe)).is_ok())
-            }))
+            Pipes::new(
+                Side::Dialer,
+                Box::new(move |pipe| {
+                    conn.upgrade()
+                        .is_some_and(|conn| conn.write(&Down::Pipe(pipe)).is_ok())
+                }),
+            )
         },
         served: Mutex::default(),
     });
-    let weak = Arc::downgrade(&conn);
-    thread::spawn(move || write_lines(stdin, lines, queued, writing_since, weak));
     Ok((conn, stdout))
-}
-
-/// The writer thread: it alone blocks on the reporter's stdin, and the
-/// supervisor closes a link whose write takes too long.
-fn write_lines(
-    mut stdin: ChildStdin,
-    lines: mpsc::Receiver<Vec<u8>>,
-    queued: Arc<AtomicUsize>,
-    writing_since: Arc<Mutex<Option<Instant>>>,
-    conn: Weak<Conn>,
-) {
-    for line in lines {
-        *writing_since.lock().unwrap() = Some(Instant::now());
-        let written = stdin.write_all(&line).and_then(|()| stdin.flush());
-        *writing_since.lock().unwrap() = None;
-        queued.fetch_sub(line.len(), Ordering::AcqRel);
-        if written.is_err() {
-            if let Some(conn) = conn.upgrade() {
-                conn.close();
-            }
-            return;
-        }
-    }
 }
 
 /// Reads one reporter until it ends.
@@ -823,8 +759,9 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
     let mut reader = BufReader::new(stdout);
     let result = (|| -> Result<()> {
         let first = read_line(&mut reader)?.context("The reporter ended before saying hello")?;
-        *conn.last_read.lock().unwrap() = Instant::now();
-        let Up::Hello(hello) = serde_json::from_slice(&first).context("Invalid reporter hello")?
+        conn.writer.heard();
+        let Up::Other(FromMachine::Hello(hello)) =
+            Up::parse(&first).context("Invalid reporter hello")?
         else {
             bail!("The reporter did not say hello first");
         };
@@ -870,7 +807,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                 Ok(())
             })
         };
-        *link.retry.lock().unwrap() = (Instant::now(), Duration::from_secs(1));
+        link.retry.lock().unwrap().reset();
         {
             let (link, links, conn) = (link.clone(), links.clone(), conn.clone());
             thread::spawn(move || refresh_loop(&link, &links, &conn));
@@ -885,41 +822,43 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
         );
         let mut events = Some(events);
         while let Some(line) = read_line(&mut reader)? {
-            *conn.last_read.lock().unwrap() = Instant::now();
-            match serde_json::from_slice::<Up>(&line).context("Invalid link line")? {
-                Up::Hello(_) => bail!("The reporter said hello twice"),
-                Up::Frame { c, frame } => match frame {
-                    Frame::Response { id, result, error } => {
-                        if let Some(waiter) = conn.pending.lock().unwrap().remove(&(c, id)) {
-                            let reply = match (result, error) {
-                                (_, Some(error)) => Reply::Refused(error),
-                                (Some(result), None) => Reply::Done(result),
-                                (None, None) => Reply::Done(Value::Null),
-                            };
-                            let _ = waiter.try_send(reply);
+            conn.writer.heard();
+            match Up::parse(&line).context("Invalid link line")? {
+                Up::Other(FromMachine::Hello(_)) => bail!("The reporter said hello twice"),
+                Up::Frame { c, frame } => {
+                    match serde_json::from_str::<Frame>(frame.get()).context("Invalid link line")? {
+                        Frame::Response { id, result, error } => {
+                            if let Some(waiter) = conn.pending.lock().unwrap().remove(&(c, id)) {
+                                let reply = match (result, error) {
+                                    (_, Some(error)) => Reply::Refused(error),
+                                    (Some(result), None) => Reply::Done(result),
+                                    (None, None) => Reply::Done(Value::Null),
+                                };
+                                let _ = waiter.try_send(reply);
+                            }
                         }
+                        // A plugin command of one of its agents: the host's plugin answers.
+                        Frame::Event {
+                            event: Event::HostCall { call },
+                            ..
+                        } if c == EVENTS => {
+                            let (link, links) = (link.clone(), links.clone());
+                            let _ = thread::Builder::new()
+                                .name("host-call".into())
+                                .spawn(move || serve_host_call(&link, &links, call));
+                        }
+                        // Events were dropped, perhaps a host call's: the held ones are taken.
+                        Frame::Event {
+                            event: Event::Resync,
+                            ..
+                        } if c == EVENTS => {
+                            link.machine_event(Event::Resync);
+                            take_held(&link, &links);
+                        }
+                        Frame::Event { event, .. } if c == EVENTS => link.machine_event(event),
+                        _ => {}
                     }
-                    // A plugin command of one of its agents: the host's plugin answers.
-                    Frame::Event {
-                        event: Event::HostCall { call },
-                        ..
-                    } if c == EVENTS => {
-                        let (link, links) = (link.clone(), links.clone());
-                        let _ = thread::Builder::new()
-                            .name("host-call".into())
-                            .spawn(move || serve_host_call(&link, &links, call));
-                    }
-                    // Events were dropped, perhaps a host call's: the held ones are taken.
-                    Frame::Event {
-                        event: Event::Resync,
-                        ..
-                    } if c == EVENTS => {
-                        link.machine_event(Event::Resync);
-                        take_held(&link, &links);
-                    }
-                    Frame::Event { event, .. } if c == EVENTS => link.machine_event(event),
-                    _ => {}
-                },
+                }
                 Up::Closed { c, error } => {
                     conn.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
                     conn.closed_channel(c);
@@ -927,9 +866,17 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                         bail!("The machine's event channel closed");
                     }
                 }
-                Up::Connect { s, socket } => conn.connect(s, &socket),
+                // The host serves no channels of a machine's.
+                Up::Open { c } => {
+                    let _ = conn.write(&Down::Closed {
+                        c,
+                        error: Some("The host serves no channels".into()),
+                    });
+                }
+                Up::Close { .. } => {}
+                Up::Other(FromMachine::Connect { s, socket }) => conn.connect(s, &socket),
                 Up::Pipe(pipe) => conn.pipes.receive(pipe),
-                Up::Result { id, ok, error } => {
+                Up::Other(FromMachine::Result { id, ok, error }) => {
                     if let Some(waiter) = conn.pending.lock().unwrap().remove(&(OPS, id)) {
                         let _ = waiter.try_send(match error {
                             Some(error) => Reply::Refused(error),
@@ -1218,7 +1165,7 @@ impl Links {
             );
         }
         // Relink at once, whatever the backoff says.
-        *link.retry.lock().unwrap() = (Instant::now(), Duration::from_secs(1));
+        link.retry.lock().unwrap().reset();
         if known.state != Some(MachineState::Running) {
             let state = vendetta_protocol::state_directory();
             let context = super::cli::Machines {
@@ -1481,19 +1428,23 @@ mod tests {
     #[test]
     fn a_reporter_that_stops_reading_or_answering_reads_as_stalled() {
         let conn = deaf();
-        assert!(!conn.stalled_for(Duration::from_secs(60), Duration::from_secs(60)));
+        assert!(
+            !conn
+                .writer
+                .stalled(Duration::from_secs(60), Duration::from_secs(60))
+        );
         // More than the pipe holds (64 KiB on Linux and macOS): the writer
         // blocks, callers do not.
         let started = Instant::now();
         for id in 0..4 {
-            conn.write(&Down::Frame {
-                c: 1,
-                frame: Frame::Request {
+            conn.send_frame(
+                1,
+                &Frame::Request {
                     id,
                     method: "x".repeat(256 << 10),
                     params: Value::Null,
                 },
-            })
+            )
             .unwrap();
         }
         // A blocked caller would wait for the reporter's 30 s; serializing
@@ -1503,8 +1454,14 @@ mod tests {
             "a write blocked its caller"
         );
         thread::sleep(Duration::from_millis(300));
-        assert!(conn.stalled_for(Duration::from_millis(100), Duration::from_secs(60)));
-        assert!(conn.stalled_for(Duration::from_secs(60), Duration::from_millis(100)));
+        assert!(
+            conn.writer
+                .stalled(Duration::from_millis(100), Duration::from_secs(60))
+        );
+        assert!(
+            conn.writer
+                .stalled(Duration::from_secs(60), Duration::from_millis(100))
+        );
         conn.close();
     }
 
@@ -1551,13 +1508,17 @@ mod tests {
             ["git/git.sock"]
         );
         // A name it was not served, or a path, joins nothing.
+        let theirs = |n| Side::Listener.number(n);
         for name in ["claude/claude.sock", "git/../other.sock", "/tmp/x.sock"] {
-            conn.connect(1, name);
+            conn.connect(theirs(1), name);
             assert_eq!(conn.pipes.len(), 0, "{name}");
         }
         assert!(other.accept().is_err());
+        // Nor does a number of the host's own.
+        conn.connect(1, "git/git.sock");
+        assert_eq!(conn.pipes.len(), 0);
         // The served one is joined to the host's socket.
-        conn.connect(2, "git/git.sock");
+        conn.connect(theirs(2), "git/git.sock");
         assert_eq!(conn.pipes.len(), 1);
         listener.accept().unwrap();
         conn.close();
@@ -1567,17 +1528,24 @@ mod tests {
     #[test]
     fn a_link_out_of_channels_refuses_and_keeps_its_calls() {
         let conn = deaf();
-        conn.next_channel.store(MAX_CHANNELS, Ordering::Relaxed);
+        while conn.numbers.allocate().is_some() {}
         let error = conn.lease().err().unwrap();
         assert!(error.to_string().starts_with("machine_busy"), "{error}");
         assert!(!conn.closed.load(Ordering::Acquire));
-        assert_eq!(conn.next_channel.load(Ordering::Relaxed), MAX_CHANNELS);
         conn.close();
-        // Numbers the reporter closed are opened again before new ones.
+        // Numbers the reporter closed are opened again before new ones,
+        // unless free for a call already.
         let conn = deaf();
-        conn.closed_channel(5);
-        conn.closed_channel(5);
-        assert_eq!(*conn.spare.lock().unwrap(), [5]);
+        let (five, six) = (
+            conn.numbers.allocate().unwrap(),
+            conn.numbers.allocate().unwrap(),
+        );
+        conn.free.lock().unwrap().push(six);
+        conn.closed_channel(five);
+        conn.closed_channel(five);
+        conn.closed_channel(six);
+        assert_eq!(conn.numbers.allocate(), Some(five));
+        assert_eq!(conn.numbers.allocate(), Some(six + 1));
         conn.close();
     }
 }
