@@ -423,8 +423,11 @@ impl Reconciler {
         let mut found: Vec<(String, String, u8)> = Vec::new();
         let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
         if let Some(live) = &self.live {
+            // Another worker's agent, listed with a coordinator, names a folder
+            // there, never one here, whatever this computer has at that path.
             found.extend(
                 live.iter()
+                    .filter(|agent| agent.get("worker").is_none())
                     .map(|agent| (text(agent, "cwd"), text(agent, "project"), 1)),
             );
         }
@@ -2616,11 +2619,13 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
             tags: crate::config::load_current()
                 .map(|config| config.worker.tags)
                 .unwrap_or_default(),
+            alias: own_alias(HOST),
         });
     }
     for machine in crate::people::machines::project_file::places() {
         if file::project_key(&machine.clone).as_deref() == Some(key.as_str()) {
             candidates.push(Candidate {
+                alias: own_alias(&machine.name),
                 place: machine.name,
                 root: machine.clone,
                 os: machine.os,
@@ -2648,6 +2653,7 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
             root: checkout.path.clone(),
             os: known.map(|place| place.os.clone()).unwrap_or_default(),
             tags: known.map(|place| place.tags.clone()).unwrap_or_default(),
+            alias: None,
         });
     }
     // A container project's agents run in its machine unless its record says otherwise.
@@ -2718,6 +2724,16 @@ fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<De
         placed.place = place.to_owned();
     }
     Some(agent)
+}
+
+/// With a coordinator, this worker's own place `place` as the others name
+/// it: its name, or `NAME/MACHINE`. None alone, or before it was told its name.
+fn own_alias(place: &str) -> Option<String> {
+    if !crate::worker::coordinator::enrolled() {
+        return None;
+    }
+    let me = crate::projects::registry::me();
+    (!me.is_empty()).then(|| crate::coordinator::places::join(&me, place))
 }
 
 /// An agent's `cwd` in the file, resolved in its file's root, as it is in
