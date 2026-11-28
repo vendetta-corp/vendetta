@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import time
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 import owned_worker
 from hostless_control import BINARY, wait_for
@@ -411,9 +412,13 @@ def desktop_key(kitty, env, socket, config):
 def with_tmux(kitty, env, socket, config, temp):
     tmux = ['tmux', '-S', socket, '-f', '/dev/null']
     tmux_env = {**env}
-    subprocess.run([*tmux, 'new-session', '-d', '-s', 'both', '-x', '120', '-y', '40', 'sleep', '600'],
-                   env=tmux_env, check=True)
-    subprocess.run([*tmux, 'new-window', '-t', 'both', 'sleep', '600'], env=tmux_env, check=True)
+    # Its panes' own repository names their project; a tmux session never does.
+    project = temp / 'both'
+    project.mkdir()
+    subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
+    subprocess.run([*tmux, 'new-session', '-d', '-s', 'both', '-c', str(project), '-x', '120', '-y', '40',
+                    'sleep', '600'], env=tmux_env, check=True)
+    subprocess.run([*tmux, 'new-window', '-t', 'both', '-c', str(project), 'sleep', '600'], env=tmux_env, check=True)
     first = subprocess.run([*tmux, 'list-panes', '-a', '-F', '#{pane_id}'], env=tmux_env,
                            capture_output=True, text=True, check=True).stdout.split()
     client_window = kitty.tab(env, *tmux, 'attach', '-t', 'both', title='with tmux')
