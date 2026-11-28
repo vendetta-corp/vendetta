@@ -151,7 +151,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
   // Another worker's while the app is direct, or one the coordinator does not hear: nothing reaches it until it is back.
-  const away = useApp((s) => unreachableWorker(info, s.endpoints));
+  const away = useApp((s) => unreachableWorker(info, s.endpoints, s.savedWorker(info)));
   const direct = useApp((s) => !!s.direct);
   const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);

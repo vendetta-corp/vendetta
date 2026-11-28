@@ -40,9 +40,13 @@ export function resetFleet() {
 
 type Snapshot = { topics?: { id: string; managers?: string[] }[]; messages?: { id?: string; topic?: string | null; ts?: number }[]; queues?: { topic: string }[]; progress?: { topic: string }[] };
 
-/** A snapshot as endpoint `ws` names its chats, with `/fleet?renumber`. */
+/** A snapshot as endpoint `ws` names its chats: a worker names no worker for another's chats, since
+ *  only the coordinator knows worker names; with `/fleet?renumber`, its own ids too. */
 export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
-  if (!fleet.renumber) return snapshot;
+  if (ws.data.worker)
+    snapshot = { ...snapshot, topics: snapshot.topics?.map((topic) => ((topic as { worker?: { id: string } }).worker?.id === WORKER.id || !(topic as { worker?: unknown }).worker ? topic : (({ worker: _, ...rest }) => rest)(topic as { worker?: unknown }))) };
+  // Each chat bound to a conversation names it alike on every endpoint.
+  if (!fleet.renumber) return fleet.on ? { ...snapshot, topics: snapshot.topics?.map((topic) => ({ ...topic, fleet_key: `fleet-${topic.id}` })) } : snapshot;
   const id = (topic: string) => (ws.data.worker ? `w${topic}` : topic);
   const topics = snapshot.topics?.map((topic) => ({ ...topic, id: id(topic.id), fleet_key: `fleet-${topic.id}`, managers: topic.managers?.map(id) }));
   const late = fleet.late && !ws.data.worker;
