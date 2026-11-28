@@ -30,9 +30,26 @@ These rules are the owner's: change them only when asked, and add new ones here.
   agent), the one shown now second, then by activity; with a query, by name and
   when used (owner, 2026-11-25): names holding it first, the last used of them first.
 
+- Project headers are records (owner, 2026-11-28; [projects.md](projects.md)): a pane is
+  listed under its agent's record, else the record whose checkout here holds its folder,
+  else its session's name; a tmux session never names the project. The header opens the
+  session named like the project, else the one it shows from. A project whose rows are in
+  more than one checkout lists each checkout's rows beneath a row of its own
+  (`CHECKOUT` in the key), open unless folded; with one, beneath the project itself.
+  `list_projects` is read beside `list_agents` and kept in the snapshot. The wire's agent
+  and history entry do not carry `project_id` and `checkout`; the chooser reads them from
+  the replies (`Teams::read_projects`).
+- The New agent dialog's Place (`apps/tui/src/launch_ui.rs`) shows for the record named as
+  the Project, else the one whose checkout here holds the folder, never Chats: the
+  project's `default_place` first, every place with its os, tags, and checkout, clone,
+  or refusal. A place other than `host` launches by `project_id`, `place`, and the
+  folder's `subdir` within its checkout here; `host` launches by folder as before. A
+  refused place never reaches the confirmation.
+
 ## Validation
 
 `python3 tests/tmux_jump.py`: the snapshot drawn before the worker's first read
 (`VENDETTA_TEST_CHOOSER_READ_MS` holds it back), the agent opened from selected, Ctrl+K's
 entries and order, and jumping to an agent and to a project. The kit's ranking has unit
-tests in `crates/kit/src/switcher.rs`.
+tests in `crates/kit/src/switcher.rs`. Records and checkouts: `headers_are_records_*`
+(`ui/tests.rs`); the Place field: `the_place_defaults_*` (`launch_ui/tests.rs`).
