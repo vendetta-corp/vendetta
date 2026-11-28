@@ -329,6 +329,23 @@ fn by_id(
     Ok(Some(result))
 }
 
+/// A call for the Master, on the worker that runs it (`MasterPlace::Elsewhere`):
+/// `start_master`, or the command feed's `master_feed`. Without the
+/// coordinator, refused: that worker cannot be reached.
+pub fn master_call(method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "master_unreachable: the Master runs on another worker, and the coordinator is down"
+        )
+    })?;
+    ask(
+        &link,
+        "fleet_master",
+        json!({"method": method, "params": params}),
+        CALL_TIME,
+    )
+}
+
 /// The fleet's change, told to this worker's subscribers.
 pub fn delivered(hooks: &Hooks, event: Event) {
     if passed_on(&event) {

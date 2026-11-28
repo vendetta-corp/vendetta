@@ -163,15 +163,19 @@ fn agent_in_window(control: &mut Control, name: &str, arguments: Value) -> Resul
     Ok(json!({"agent": agent, "in_window": inside}))
 }
 
-/// Sets `master` on the entry of the Master, or its past conversations.
-pub(crate) fn mark_master(entries: &mut [Value], master: Option<&str>) {
+/// Sets `master` on the entry of the Master, or its past conversations; and
+/// `master_moved` on one left running in the Master's folder after the
+/// coordinator chose another worker to run the Master (`moved`).
+pub(crate) fn mark_master(entries: &mut [Value], master: Option<&str>, moved: Option<&str>) {
     for entry in entries {
-        if crate::agents::master_start::is_master(
-            master,
-            entry["project"].as_str().unwrap_or_default(),
-            entry["cwd"].as_str().unwrap_or_default(),
-        ) {
+        let (project, cwd) = (
+            entry["project"].as_str().unwrap_or_default().to_owned(),
+            entry["cwd"].as_str().unwrap_or_default().to_owned(),
+        );
+        if crate::agents::master_start::is_master(master, &project, &cwd) {
             entry["master"] = json!(true);
+        } else if crate::agents::master_start::is_master(moved, &project, &cwd) {
+            entry["master_moved"] = json!(true);
         }
     }
 }
@@ -240,7 +244,10 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         described["sessions"] = json!([]);
         agents.push(described);
     }
-    mark_master(&mut agents, control.master_project());
+    let moved = crate::agents::master_start::moved(control.host.socket())
+        .ok()
+        .flatten();
+    mark_master(&mut agents, control.master_project(), moved);
     place_in_teams(&mut agents);
     let working: std::collections::HashSet<String> = agents
         .iter()

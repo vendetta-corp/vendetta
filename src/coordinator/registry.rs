@@ -146,20 +146,16 @@ impl Registry {
     }
 
     /// The workers as leases see them: which are linked, since when the
-    /// others are gone, and the Master's worker, `master` (a name or id) if
-    /// it is enrolled, else the first enrolled.
+    /// others are gone, and the Master's worker: `master`, its id, as
+    /// `master.rs` resolves it.
     pub fn fleet(&self, master: Option<&str>) -> super::leases::Fleet {
         let live = self.live.lock().unwrap().clone();
         let gone = self.gone.lock().unwrap().clone();
         let linked_at = self.linked_at.lock().unwrap().clone();
         let records = self.records.lock().unwrap();
+        // The Master's worker, as `master.rs` alone decides it.
         let preferred = master
-            .and_then(|master| {
-                records
-                    .iter()
-                    .find(|record| record.name == master || record.id == master)
-            })
-            .or_else(|| records.iter().min_by_key(|record| record.enrolled_ms))
+            .and_then(|master| records.iter().find(|record| record.id == master))
             .map(|record| record.id.clone());
         super::leases::Fleet {
             gone_since_ms: records

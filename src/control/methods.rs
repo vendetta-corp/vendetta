@@ -496,6 +496,11 @@ impl Control {
 
     /// This connection is a machine's link from its host, which decided
     /// the origin of each prompt it sends.
+    /// Whether this connection is the coordinator's link into this worker.
+    pub(crate) fn is_coordinator_link(&self) -> bool {
+        self.coordinator_link
+    }
+
     pub(super) fn coordinator_link(mut self, link: bool) -> Self {
         self.coordinator_link = link;
         self.without_peers |= link;
@@ -1048,6 +1053,18 @@ impl Control {
     /// Sends the running Master `text` as the worker, under `name`, through
     /// `send_message`'s guards: the reason it was not taken, or `None`.
     pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
+        // Another worker runs the Master: the prompt goes there.
+        if let crate::worker::coordinator::MasterPlace::Elsewhere(_) =
+            crate::worker::coordinator::master_place()
+        {
+            return match crate::worker::fleet::master_call(
+                "master_feed",
+                json!({"text": text, "name": name}),
+            ) {
+                Ok(answer) => answer["refused"].as_str().map(str::to_owned),
+                Err(error) => Some(format!("{error:#}")),
+            };
+        }
         let result = (|| -> Result<Option<String>> {
             let Some(project) = self.master_project() else {
                 return Ok(Some("There is no Master: [master.start] is not set".into()));

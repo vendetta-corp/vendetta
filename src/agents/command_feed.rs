@@ -20,6 +20,9 @@ use std::{
 };
 use vendetta_protocol::reference;
 
+/// Who the feed's prompts are from, as the Master's transcript names it.
+pub(crate) const NAME: &str = "Command feed";
+
 /// How long a question, approval, or error waits for others to share its prompt.
 pub(crate) const URGENT: Duration = Duration::from_secs(2);
 /// How long a finished turn or exit waits for others.
@@ -342,7 +345,7 @@ fn run(tmux_socket: &Path) {
                 .map(|host| crate::control::methods::Control::new(host).local_only());
         }
         let refused = match control.as_mut() {
-            Some(control) => control.tell_master(&prompt(&due), "Command feed"),
+            Some(control) => control.tell_master(&prompt(&due), NAME),
             None => Some("No terminal host".into()),
         };
         if let Some(reason) = refused {

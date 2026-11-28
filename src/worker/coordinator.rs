@@ -53,6 +53,76 @@ fn enrollment() -> Option<Enrollment> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Where the Master runs, as this worker knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MasterPlace {
+    /// Joined to no coordinator: this worker runs its own Master, as always.
+    Alone,
+    /// The coordinator chose this worker.
+    Here,
+    /// Another worker, by name: this one starts none.
+    Elsewhere(String),
+    /// Joined, but no coordinator has said yet, or none can run it: none here.
+    Unknown,
+}
+
+const MASTER_FILE: &str = "master.json";
+
+/// Where the Master runs: kept in `coordinator/master.json` from the
+/// coordinator's word at each link, so it holds while the coordinator is down.
+pub fn master_place() -> MasterPlace {
+    static LAST: Mutex<Option<(Instant, MasterPlace)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if let Some((at, place)) = last.as_ref()
+        && at.elapsed() < Duration::from_secs(1)
+    {
+        return place.clone();
+    }
+    let place = match enrollment() {
+        None => MasterPlace::Alone,
+        Some(enrolled) => {
+            let told: Option<Option<crate::coordinator::MasterWorker>> =
+                std::fs::read(directory().join(MASTER_FILE))
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            match told.flatten() {
+                Some(master) if master.id == enrolled.worker_id => MasterPlace::Here,
+                Some(master) => MasterPlace::Elsewhere(master.name),
+                None => MasterPlace::Unknown,
+            }
+        }
+    };
+    *last = Some((Instant::now(), place.clone()));
+    place
+}
+
+/// Whether this worker may run its own Master.
+pub fn runs_master() -> bool {
+    matches!(master_place(), MasterPlace::Alone | MasterPlace::Here)
+}
+
+/// Keeps what the coordinator said of the Master's worker; a change is the
+/// agents' to reread, their Master marks moving with it.
+fn remember_master(master: Option<crate::coordinator::MasterWorker>, publish: &dyn Fn(&Event)) {
+    let path = directory().join(MASTER_FILE);
+    let known: Option<Option<crate::coordinator::MasterWorker>> = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    if known.as_ref() == Some(&master) {
+        return;
+    }
+    match serde_json::to_vec(&master)
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| write_private(&path, &bytes))
+    {
+        Ok(()) => {
+            publish(&Event::Agents);
+            publish(&Event::History);
+        }
+        Err(error) => eprintln!("Coordinator link: keeping the Master's worker: {error:#}"),
+    }
+}
+
 /// The `[coordinator]` table of the config at `path`, read alone and often:
 /// the link follows a `join` or `leave` without a restart.
 fn settings(path: &Path) -> Option<Settings> {
@@ -272,8 +342,11 @@ fn linked(
         })),
     )?;
     tick(&socket, Duration::from_millis(500))?;
+    let deliver = |event: &Event| (hooks.deliver)(event);
     match answer(&mut socket, Duration::from_secs(10))? {
-        Own::Welcome { worker_id, .. } if worker_id == enrolled.worker_id => {}
+        Own::Welcome {
+            worker_id, master, ..
+        } if worker_id == enrolled.worker_id => remember_master(master, &deliver),
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
     }
@@ -313,6 +386,7 @@ fn linked(
                 Own::Rollback { revision } => {
                     detached(path, &["update", "rollback", "--report", &revision])
                 }
+                Own::Master(master) => remember_master(master, &deliver),
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
@@ -562,6 +636,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         std::fs::write(&path, without_table(&raw))
             .with_context(|| format!("Write {}", path.display()))?;
     }
+    let _ = std::fs::remove_file(directory().join(MASTER_FILE));
     let file = directory().join("enrollment.json");
     if file.exists() {
         std::fs::remove_file(&file).with_context(|| format!("Remove {}", file.display()))?;

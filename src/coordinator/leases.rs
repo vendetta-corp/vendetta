@@ -319,7 +319,10 @@ pub fn serve(
     Ok(match method {
         "lease_acquire" => {
             let LeaseAcquire { job } = serde_json::from_value(params)?;
-            let fleet = coordinator.registry.fleet(coordinator.master.as_deref());
+            let master = coordinator.master.resolve(&coordinator.registry);
+            let fleet = coordinator
+                .registry
+                .fleet(master.as_ref().map(|master| master.id.as_str()));
             serde_json::to_value(leases.acquire(id, &job, &fleet, now)?)?
         }
         "lease_renew" => {
