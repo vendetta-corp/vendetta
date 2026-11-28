@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import socket as sockets
+import signal
 import stat
 import subprocess
 import sys
@@ -356,6 +357,12 @@ def main():
                        if agent.get('worker') is None), 'A lists B\'s agent as its own'
         print('PASS create_agent {place: "b"} from A starts it on B, and A lists it under a worker: key')
 
+        # B's own project, listed from A: its places and its default are B's, named as A sees them.
+        project = next(p for p in a['control'].call('list_projects')['projects'] if p['name'] == 'b-project')
+        assert any(place['place'] == 'b' and place.get('checkout') for place in project['places']), project
+        assert project['default_place'] == 'b', project
+        print('PASS a project only B has lists from A with B as its default place')
+
         b['process'].kill()
         b['process'].wait(timeout=30)
         waiting.wait(lambda: listed()['b']['state'] == 'unreachable', lambda: f'B still linked: {listed()}', 30)
@@ -400,6 +407,14 @@ def main():
         waiting.wait(lambda: n['control'].call('coordinator_status')['state'] == 'off', 'N did not go off', 30)
         assert 'desk' not in listed()
         print('PASS leave revokes the worker and leaves it alone, its other settings kept')
+
+        # A coordinator stopped by a signal says so: its terminal closing (SIGHUP) included.
+        coordinator.send_signal(signal.SIGHUP)
+        assert coordinator.wait(timeout=30) == 0
+        said = (temp / 'coordinator.log').read_text(errors='replace')
+        assert 'Coordinator: stopping on SIGHUP' in said, said[-2000:]
+        assert f'Coordinator running (pid {coordinator.pid})' in said, said[-2000:]
+        print('PASS a coordinator stopped by a signal says which, and exits cleanly')
 
 
 if __name__ == '__main__':
