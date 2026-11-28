@@ -42,7 +42,7 @@ final class MachineTests: XCTestCase {
         XCTAssertFalse(running.dimmed)
         XCTAssertNil(running.stateLabel)
         XCTAssertEqual(running.accessibilityLabel, "In the groceries container")
-        for (state, label) in [(WireMachineState.stopped, "stopped"), (.unreachable, "unreachable"), (.unavailable, "unavailable")] {
+        for (state, label) in [(WireMachineState.stopped, "stopped"), (.unreachable, "unreachable"), (.unavailable, "unavailable"), (.updating, "updating")] {
             let machine = WireAgentMachine(name: "groceries", state: state)
             XCTAssertTrue(machine.dimmed)
             XCTAssertEqual(machine.stateLabel, label)
@@ -88,6 +88,7 @@ final class MachineTests: XCTestCase {
             ("task_result", "machine_unreachable", .unreachable),
             ("page_result", "machine_unavailable", .unavailable),
             ("timer_result", "machine_stopped", .stopped),
+            ("agents_result", "machine_updating", .updating),
         ] {
             let effects = state.apply(
                 frame(#"{"type":"\#(type)","request":"r","ok":false,"reason":"\#(reason)","message":"No."}"#))
