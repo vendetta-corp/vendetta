@@ -173,7 +173,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
         className="icon-button project__fold"
         aria-expanded={!collapsed}
         aria-label={collapsed ? `Show ${section.title}'s agents` : `Hide ${section.title}'s agents`}
-        onClick={() => store.toggleProject(section.title)}
+        onClick={() => store.toggleProject(section.id)}
       >
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
       </button>
@@ -302,7 +302,7 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
     <div className="list" aria-label="Chats">
       {tree.master && !query && <TopicRow topic={tree.master} title="Master" pinned={false} selected={selected === tree.master.id} onConfirm={onConfirm} query="" />}
       {tree.sections.map((section) => {
-        const hidden = !query && s.collapsedProjects.includes(section.title);
+        const hidden = !query && s.collapsedProjects.includes(section.id);
         const { shown, hidden: more_ } = chat.simpleChats(state, section);
         // The chat on screen is always listed.
         const all = more.has(section.id) || query || (!!selected && more_.some((t) => t.id === selected));
@@ -344,7 +344,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const s = useVersion();
   const state = s.view;
   const { summaries } = useSummaries();
-  const summaryOf = useMemo(() => new Map(summaries.map((p) => [p.name, p])), [summaries]);
+  // By its section: two projects may share a name, as on two workers.
+  const summaryOf = useMemo(() => new Map(summaries.map((p) => [p.section?.id ?? p.name, p])), [summaries]);
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = searchable(query);
@@ -373,7 +374,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
     if (searching && !s.history && s.isOnline) store.refreshHistory();
   }, [searching, s]);
   const empty = chat.noAgents(tree) && !query;
-  const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.title);
+  const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.id);
   // Folded teams show only their managers, but a search shows every match.
   const filtering = !!query.trim();
   // A project in several checkouts or worktrees lists each one's chats together, under its folder.
@@ -435,7 +436,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           const limit = limitOf(section);
           return (
             <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
-              <ProjectHeader section={section} summary={summaryOf.get(section.title)} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
+              <ProjectHeader section={section} summary={summaryOf.get(section.id)} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
               {!hidden &&
                 rowsOf(section)
                   .slice(0, limit)
@@ -534,7 +535,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
       <div className="list" aria-label="Projects">
         {master && !query.trim() && <TopicRow topic={master} title="Master" pinned={false} selected={selected === master.id} onConfirm={onConfirm} query="" />}
         {shown.map((p) => (
-          <ProjectRow key={p.name} summary={p} pinned={s.pins.projects.includes(p.name)} onEnter={onEnter} onNewAgent={onNewAgent} />
+          <ProjectRow key={p.section?.id ?? p.name} summary={p} pinned={s.pins.projects.includes(p.name)} onEnter={onEnter} onNewAgent={onNewAgent} />
         ))}
         {(query.trim() ? !shown.length : !master && shown.every((p) => !p.section?.topics.length && !p.exited && p.name === CHATS)) &&
           (query.trim() ? (
