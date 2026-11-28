@@ -2295,6 +2295,20 @@ public struct WireHarnesses: Codable, Equatable, Sendable {
 	}
 }
 
+/// A worker of the coordinator, and where its app endpoint answers.
+public struct WireWorkerAddress: Codable, Equatable, Sendable {
+	public let id: String
+	public let name: String
+	/// Its `wss://…/v1`.
+	public let url: String
+
+	public init(id: String, name: String, url: String) {
+		self.id = id
+		self.name = name
+		self.url = url
+	}
+}
+
 /// The full state, sent when a device cannot resume from its cursor.
 public struct WireSnapshot: Codable, Equatable, Sendable {
 	public let epoch: String
@@ -2314,8 +2328,12 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
 	/// request reads them.
 	public let older: [String]?
+	/// Every worker of this server's coordinator, which a client connects to
+	/// directly, with the same token, while the coordinator does not answer.
+	/// Empty from a worker with no coordinator.
+	public let workers: [WireWorkerAddress]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, workers: [WireWorkerAddress]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2328,6 +2346,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.queues = queues
 		self.progress = progress
 		self.older = older
+		self.workers = workers
 	}
 }
 
@@ -2378,13 +2397,16 @@ public struct WireWelcome: Codable, Equatable, Sendable {
 	public let device: String
 	public let features: WireFeatures
 	public let harnesses: [WireHarness]?
+	/// As the snapshot's.
+	public let workers: [WireWorkerAddress]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, workers: [WireWorkerAddress]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
 		self.features = features
 		self.harnesses = harnesses
+		self.workers = workers
 	}
 }
 

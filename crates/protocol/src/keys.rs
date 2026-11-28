@@ -101,8 +101,27 @@ pub fn peer_identity(key: &str) -> Option<(&str, &str)> {
         .then_some((person, inner))
 }
 
-/// The provider a process, conversation, machine, or peer key names.
+/// A key naming one of an enrolled worker's keys, which a coordinator wraps
+/// around every key that worker reports, and each linked worker around those
+/// the coordinator passes on. The inner key is the worker's own: a process,
+/// conversation, or machine key. `None` for an invalid id or anything else.
+pub fn worker_key(id: &str, inner: &str) -> Option<String> {
+    (crate::rpc::coordinator::valid_worker_id(id)
+        && (inner_key(inner) || machine_identity(inner).is_some()))
+    .then(|| serialized_key("worker", &[id, inner]))
+}
+
+/// The worker and its own key, for a [`worker_key`].
+pub fn worker_identity(key: &str) -> Option<(&str, &str)> {
+    let [id, inner] = serialized_parts::<2>(key, "worker")?;
+    (crate::rpc::coordinator::valid_worker_id(id)
+        && (inner_key(inner) || machine_identity(inner).is_some()))
+    .then_some((id, inner))
+}
+
+/// The provider a process, conversation, machine, peer, or worker key names.
 pub fn key_provider(key: &str) -> Option<&str> {
+    let key = worker_identity(key).map_or(key, |(_, inner)| inner);
     let key = peer_identity(key).map_or(key, |(_, inner)| inner);
     let key = machine_identity(key).map_or(key, |(_, inner)| inner);
     let provider = match process_identity(key) {
@@ -130,6 +149,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn worker_keys_wrap_a_workers_own_keys_only() {
+        let conversation = serialized_key("conversation", &["claude", "abc"]);
+        let machine = machine_key("groceries", &conversation).unwrap();
+        let id = "00112233aabbccdd";
+        let key = worker_key(id, &machine).unwrap();
+        assert_eq!(worker_identity(&key), Some((id, machine.as_str())));
+        assert_eq!(key_provider(&key), Some("claude"));
+        let direct = worker_key(id, &conversation).unwrap();
+        assert_eq!(worker_identity(&direct), Some((id, conversation.as_str())));
+        assert_eq!(worker_key("arch", &conversation), None);
+        assert_eq!(worker_key(id, &key), None);
+        assert_eq!(
+            worker_key(id, &peer_key("ana", &conversation).unwrap()),
+            None
+        );
+        assert_eq!(worker_identity(&machine), None);
+    }
 
     #[test]
     fn peer_keys_wrap_host_and_machine_keys_only() {

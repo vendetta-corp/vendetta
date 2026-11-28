@@ -658,7 +658,28 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 99);
+    assert_eq!(seen.len(), 106);
+}
+
+#[test]
+fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods() {
+    let (_dir, mut control) = plugin_control(true);
+    assert_eq!(
+        control.call("coordinator_status", json!({})).unwrap(),
+        json!({"state": "off", "leases": []})
+    );
+    assert!(control.call("coordinator_status", json!({"x": 1})).is_err());
+    for (method, arguments) in [
+        ("list_workers", json!({})),
+        ("coordinator_invite", json!({"name": "arch"})),
+        ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
+        ("list_releases", json!({})),
+        ("rollout_start", json!({"revision": "abc"})),
+        ("rollout_status", json!({})),
+    ] {
+        let error = control.call(method, arguments).unwrap_err().to_string();
+        assert!(error.starts_with("not_coordinator:"), "{method}: {error}");
+    }
 }
 
 #[test]

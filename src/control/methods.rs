@@ -3818,6 +3818,7 @@ fn empty(value: &Value) -> Result<()> {
 
 mod agents;
 mod conversation;
+mod coordinator;
 mod deletions;
 mod desktop;
 mod launch;
@@ -3833,6 +3834,7 @@ type Method = (&'static str, fn(&mut Control, &str, Value) -> Result<Value>);
 const METHODS: &[&[Method]] = &[
     agents::METHODS,
     conversation::METHODS,
+    coordinator::METHODS,
     deletions::METHODS,
     desktop::METHODS,
     launch::METHODS,

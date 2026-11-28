@@ -2254,6 +2254,21 @@ pub struct Snapshot {
     /// request reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<String>,
+    /// Every worker of this server's coordinator, which a client connects to
+    /// directly, with the same token, while the coordinator does not answer.
+    /// Empty from a worker with no coordinator.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<WorkerAddress>,
+}
+
+/// A worker of the coordinator, and where its app endpoint answers.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerAddress {
+    pub id: String,
+    pub name: String,
+    /// Its `wss://…/v1`.
+    pub url: String,
 }
 
 /// The newest messages of each chat a snapshot carries.
@@ -2307,6 +2322,9 @@ pub struct Welcome {
     pub features: Features,
     #[serde(default)]
     pub harnesses: Vec<Harness>,
+    /// As the snapshot's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<WorkerAddress>,
 }
 
 /// A conversation from Vendetta's activity history.
