@@ -2050,6 +2050,40 @@
    },
    "start": false,
    "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Updating"
+    },
+    "starting": {
+     "error": null,
+     "settled": false,
+     "state": "Starting…"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": false,
+   "label": "Updating",
+   "origin": "New repository",
+   "project": {
+    "agents": 1,
+    "error": "podman container: timed out",
+    "image_current": false,
+    "memory": "4g",
+    "name": "u",
+    "origin": "new",
+    "repo": "",
+    "state": "updating"
+   },
+   "start": false,
+   "stop": false
   }
  ],
  "failures": [
@@ -3658,6 +3692,18 @@
    },
    "progress": [],
    "title": "Creating x"
+  },
+  {
+   "job": {
+    "id": "j",
+    "kind": "machines_update",
+    "started_ms": 1,
+    "state": "running",
+    "steps": [],
+    "target": "all"
+   },
+   "progress": [],
+   "title": "Updating the machines"
   }
  ],
  "shared": [
