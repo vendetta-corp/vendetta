@@ -240,6 +240,11 @@ pub(crate) struct State {
     /// On the coordinator's own app, the worker it is relayed through, whose
     /// own entries name no worker.
     own_worker: Option<wire::TopicWorker>,
+    /// Each bound chat's conversation key, as the router last reported it.
+    /// Never persisted.
+    conversation_keys: HashMap<String, String>,
+    /// On a worker's own app, its id in its coordinator's fleet, while it has one.
+    worker_id: Option<String>,
     /// Each project record's name by id, as `list_projects` last gave it.
     project_names: HashMap<String, String>,
     /// The checkout of each chat whose agent works in one.
@@ -390,6 +395,8 @@ impl Hub {
                 machines: HashMap::new(),
                 topic_workers: HashMap::new(),
                 own_worker: None,
+                conversation_keys: HashMap::new(),
+                worker_id: None,
                 checkouts: HashMap::new(),
                 project_names: HashMap::new(),
                 shared: HashMap::new(),

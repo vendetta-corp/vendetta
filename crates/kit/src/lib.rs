@@ -6,6 +6,7 @@
 //! the kit does what iOS did.
 
 pub mod approval;
+pub mod carry;
 pub mod chat;
 pub mod clock;
 pub mod colors;

@@ -2183,8 +2183,14 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// The hash of the chat's conversation, as `vendetta://conversation/HASH`
 	/// and command mode's `looking_at` name it; absent while none is bound.
 	public let conversation: String?
+	/// The chat's conversation as every endpoint of a coordinator's fleet
+	/// names it alike, its worker's id with it: the coordinator's app and
+	/// each worker's give the same chat their own `id`, so a client that
+	/// switches endpoints finds its chats again by this. Absent while none is
+	/// bound.
+	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2211,6 +2217,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.shares = shares
 		self.start = start
 		self.conversation = conversation
+		self.fleet_key = fleet_key
 	}
 }
 

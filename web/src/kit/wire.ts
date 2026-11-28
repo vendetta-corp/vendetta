@@ -1330,6 +1330,14 @@ export interface Topic {
 	 * and command mode's `looking_at` name it; absent while none is bound.
 	 */
 	conversation?: string;
+	/**
+	 * The chat's conversation as every endpoint of a coordinator's fleet
+	 * names it alike, its worker's id with it: the coordinator's app and
+	 * each worker's give the same chat their own `id`, so a client that
+	 * switches endpoints finds its chats again by this. Absent while none is
+	 * bound.
+	 */
+	fleet_key?: string;
 }
 
 export interface QueueItem {
