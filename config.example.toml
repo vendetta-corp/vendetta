@@ -590,6 +590,11 @@ ephemeral_after = "30m" # 1m to 6d
 # [worker]
 # tags = ["desk"]
 
+# The coordinator this worker joined (docs/coordinator.md): `vendetta coordinator join`
+# writes it, and `leave` removes it. Without it, this worker works alone.
+# [coordinator]
+# url = "https://coordinator.example.ts.net"
+
 # People on this computer (docs/people.md): each a Vendetta under your account, their
 # agents only in their container projects, in your rootless Podman.
 # [people]

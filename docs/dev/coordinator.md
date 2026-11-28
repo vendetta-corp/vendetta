@@ -35,3 +35,26 @@ These rules are the owner's (2026-11-28): change them only when asked.
   only marked `outdated`, never recreated by an update.
 - Synced credentials (later) are sealed per worker; the coordinator never holds a
   plaintext credential or a key that opens one.
+
+## Files
+
+- `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
+  (`[coordinator]` and `[plugins.app|ntfy|tailscale]` only), its state and socket paths,
+  and the link's own lines (`Own`: hello, join, leave, welcome, joined, left, refused,
+  ping, pong) on `crates/link`'s envelope.
+- `src/coordinator/serve.rs`: `coordinator run`: its control socket (`hello`,
+  `subscribe`, `list_workers`, `coordinator_invite`, `coordinator_remove`) and the
+  `/v1/worker` WebSocket on loopback `listen`. Owner methods take rule 1 of
+  `control/owner.rs` (no agent runs the caller); a coordinator has no viewports.
+- `src/coordinator/registry.rs`: `workers.json` (0600, token digests only) and which
+  workers are linked; a newer link of one worker replaces the older.
+- `src/coordinator/enroll.rs`: invites (one pending, 10 minutes, 5 tries, as the app's
+  pairing) and the owner's commands through the control socket.
+- `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`, its
+  keys (`coordinator/identity.pk8` Ed25519 and `seal.key` X25519, 0600) and
+  `enrollment.json`, and the link thread `notifications.rs` starts: it rereads the
+  table and enrollment every `COORDINATOR_POLL`, so a join or leave needs no restart.
+
+## Validation
+
+`python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).

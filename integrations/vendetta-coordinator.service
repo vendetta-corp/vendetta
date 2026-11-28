@@ -1,0 +1,12 @@
+[Unit]
+Description=Vendetta coordinator: what one owner's workers share, and the link between them
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/vendetta coordinator run
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
