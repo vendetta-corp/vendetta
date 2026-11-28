@@ -21,13 +21,14 @@ panel() {
   until_says Master; to "openurl vendetta://project/garden"
   until_has project-actions
   to "tapid project-actions"
-  until_has menu-Container…
+  # "Container…" ends in no word character: matched as a fixed string.
+  wait_for grep -qF "id=menu-Container…"
   to "tapid menu-Container…"
   until_has machine-state
 }
 box() { panel; until_says lab; look box; to "shot $out/box.png"; }
 updating() {
-  panel; until_has machine-updating
+  panel; until_has machine-updating; until_says "Update each machine"
   look updating; to "shot $out/updating.png"
 }
 picker() {
@@ -35,9 +36,11 @@ picker() {
   until_has new-container-project
   to "tapid new-container-project"
   until_has container-box
-  look picker; to "shot $out/picker.png; tapid container-box"
-  until_says studio
-  look boxes; to "shot $out/boxes.png"
+  look picker; to "shot $out/picker.png; taptext This computer"
+  until_has menu-studio
+  look boxes; to "shot $out/boxes.png; tapid menu-lab"
+  until_says "runs on lab"
+  look picked; to "shot $out/picked.png"
 }
 drive box box MUX_SHARING=1
 drive updating updating MUX_SHARING=1 MUX_UPDATING=garden
@@ -57,7 +60,8 @@ check not has updating machine-remove
 check not says updating "timed out"
 check not says updating "Not finished"
 check says picker "This computer"
-check says boxes "studio"
+check has boxes menu-studio
+check says picked "Its container runs on lab, over SSH."
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
 exit $failed
