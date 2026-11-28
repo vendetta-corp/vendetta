@@ -328,3 +328,24 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
     let hash = vendetta_protocol::reference::conversation_hash("sharer-key");
     assert_eq!(state.chats.get(&hash), Some(&chat));
 }
+
+/// A record's group titles its chats and notices by the record's name, never
+/// its id.
+#[test]
+fn a_records_chats_are_titled_by_its_name() {
+    let (_directory, hub, mut app) = hub();
+    let group = app
+        .create_group("local:host:abcd", "delete-project")
+        .unwrap();
+    let chat = app
+        .create("✓ delete-project / Smoke name", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let state = hub.lock();
+    assert_eq!(
+        state.wire_topic(state.topic(&chat).unwrap()).title,
+        "Smoke name"
+    );
+    assert_eq!(state.group_label(&group).as_deref(), Some("delete-project"));
+}

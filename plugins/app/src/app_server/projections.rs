@@ -125,9 +125,8 @@ pub(super) fn with_references(
                 let topic = hub.wire_topic(meta);
                 let project = meta
                     .group
-                    .as_ref()
-                    .and_then(|group| hub.group(group))
-                    .map(crate::project_label);
+                    .as_deref()
+                    .and_then(|group| hub.group_label(group));
                 let binding = chats.get(id);
                 let field = |key: &str| {
                     binding

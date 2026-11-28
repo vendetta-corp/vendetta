@@ -31,6 +31,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - A launch on a place with no checkout clones the origin there, through the place's git
   proxy or providers in a machine, or is refused before anything starts: `local:`, a
   remote that does not answer from there, or a person's machine given no git.
+- Messaging and the apps key a project's group by its record's id
+  (`crates/chat-router` `project_key`), never its name, and rename it with its record;
+  Chats is one group by id or name, and another person's shared project stays keyed by
+  its name and person. A chat carries its checkout, by which the apps group a project's chats.
 - A launch with no place runs on the project's `default_place`, `host` unless set.
 - The project file is read from the pushed `origin/<default branch>` through git objects,
   fetched periodically, never the working tree: a branch or uncommitted edit changes no

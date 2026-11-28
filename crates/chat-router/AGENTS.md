@@ -29,10 +29,6 @@ Create new OMP/Codex/Claude topics only after a conversation ID is known; uniden
 processes must not create orphan topics or duplicates during identity loss.
 Preserve existing bindings and process-only provider promotion. Never merge
 distinct conversations by project/title.
-A project's group is keyed by its record's id (`project_key`), never its name: two
-repositories of one name keep two groups, a repository's worktrees share one, and a
-record renamed renames its group. Chats is one group by id or name; another person's
-shared project stays keyed by name and person.
 Telegram topic status symbols lead the name and use observed agent state, not
 terminal title markers. Completion updates readiness without another owner
 message or a redundant idle/input notice; archived Telegram titles must lose
