@@ -77,7 +77,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
   (`crates/chat-router` `project_key`), never its name, and rename it with its record;
   Chats is one group by id or name, and another person's shared project stays keyed by
   its name and person. A chat carries its checkout, by which the apps group a project's chats.
-- A launch with no place runs on the project's `default_place`, `host` unless set.
+- A launch with no place runs on the project's `default_place`, `host` unless set. When a
+  machine's clone of a project is first filed (here, or by its worker at the coordinator), a
+  default still on that worker's `host` moves to the machine: it is a container project now.
+  A place the owner sets after stays.
 - The project file is read from the pushed `origin/<default branch>` through git objects,
   fetched periodically, never the working tree: a branch or uncommitted edit changes no
   declared agent. Trust is per project id; a new id waits for the owner.

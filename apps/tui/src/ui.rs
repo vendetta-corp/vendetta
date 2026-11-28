@@ -205,7 +205,7 @@ impl Teams {
                     .record
                     .checkouts
                     .iter()
-                    .filter(|checkout| checkout.place == HOST)
+                    .filter(|checkout| checkout.own_host())
                     .map(move |checkout| (checkout.path.clone(), index))
             })
             .collect();

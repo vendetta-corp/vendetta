@@ -357,6 +357,7 @@ impl Machines {
         let runtime = self.on(&machine)?;
         if machine.remote() {
             super::boxes::ensure_image(&self.runtime, &runtime, &machine, &built.tag)?;
+            super::boxes::own_volumes(&runtime, &machine, &built.tag)?;
         }
         runtime.create(super::provisioner::spec(
             &machine,
@@ -1086,7 +1087,6 @@ pub fn finished(context: &Machines, machine: &Machine) -> bool {
 
 fn finish_box(context: &Machines, machine: &Machine) -> Result<()> {
     let runtime = context.on(machine)?;
-    super::boxes::own_volumes(&runtime, machine)?;
     super::boxes::make_clone(&runtime, machine, origin_url(machine).as_deref())?;
     super::boxes::sync(&runtime, machine)
 }
@@ -1787,6 +1787,7 @@ fn status_entries(context: &Machines, name: Option<&str>) -> Result<Vec<serde_js
         Some(name) => vec![name.to_owned()],
         None => context.settings.projects.keys().cloned().collect(),
     };
+    let listed = worker_machines();
     let mut entries = Vec::new();
     for name in names {
         let machine = context.machine(&name)?;
@@ -1805,6 +1806,22 @@ fn status_entries(context: &Machines, name: Option<&str>) -> Result<Vec<serde_js
             ),
             Err(error) => ("unavailable", false, Some(format!("{error:#}"))),
         };
+        // The worker's state, while it runs, as the apps show it: a container
+        // the runtime reads running may have no link (crash-looping), and the
+        // worker says why. A runtime that cannot be reached (its box down)
+        // says why itself, more exactly.
+        let worker = listed
+            .as_ref()
+            .and_then(|listed| listed.get(&name))
+            .filter(|_| state != "unavailable");
+        let (state, current, error) = match worker {
+            Some(entry) => (
+                entry["state"].as_str().unwrap_or(state).to_owned(),
+                entry["image_current"] == true,
+                entry["error"].as_str().map(str::to_owned),
+            ),
+            None => (state.to_owned(), current, error),
+        };
         let container = context.owned(&machine).ok().flatten();
         let unfetched = unfetched_in(context, &machine, container.as_ref()).unwrap_or_default();
         entries.push(json!({
@@ -1814,6 +1831,24 @@ fn status_entries(context: &Machines, name: Option<&str>) -> Result<Vec<serde_js
         }));
     }
     Ok(entries)
+}
+
+/// This worker's own machines as it lists them, by name; `None` without a worker.
+fn worker_machines() -> Option<std::collections::HashMap<String, serde_json::Value>> {
+    let socket = vendetta_protocol::socket_path().ok()?;
+    let listed = vendetta_protocol::Client::connect(&socket, "machines")
+        .ok()?
+        .call("list_machines", json!({}))
+        .ok()?;
+    Some(
+        listed["machines"]
+            .as_array()?
+            .iter()
+            // Another worker's, through the coordinator, are its own to tell.
+            .filter(|entry| entry.get("worker").is_none())
+            .filter_map(|entry| Some((entry["name"].as_str()?.to_owned(), entry.clone())))
+            .collect(),
+    )
 }
 
 fn status_print(entries: &[serde_json::Value]) {

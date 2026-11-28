@@ -919,7 +919,7 @@ goes to the caller's. Nothing is retried.
 | `image_tag` | `source`, `target` | `null` |
 | `image_remove` | `reference` | `null`; refused while a container uses it |
 | `images` | | `[{id, tags, layers}]`: every image, its layers' uncompressed digests bottom first |
-| `run_once` | `image`, `entrypoint`, `args`, `binds`, `volumes`, `network` | `{code, stdout, stderr}`: a throwaway container, removed after |
+| `run_once` | `image`, `entrypoint`, `args`, `binds`, `volumes`, `network`, `user` | `{code, stdout, stderr}`: a throwaway container, removed after; as `user` (`root`) when given |
 | `exec` | `name`, `user`, `workdir`, `command` | `{code, stdout, stderr}`: a command inside, no terminal; as `user` (`root`) when given |
 | `build_command` | `tag`, `context`, `args` | `{argv}`: builds the image, adding the image user's `UID` and `GID` |
 | `pull_command` | `reference` | `{argv}` |

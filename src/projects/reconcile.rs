@@ -2604,7 +2604,7 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
     let host = record
         .into_iter()
         .flat_map(|record| record.checkouts.iter())
-        .filter(|checkout| checkout.place == HOST && checkout.state == CheckoutState::Present)
+        .filter(|checkout| checkout.own_host() && checkout.state == CheckoutState::Present)
         .find_map(|checkout| file::root_of(Path::new(&checkout.path)))
         .and_then(|root| root.to_str().map(str::to_owned))
         // The file's own root, a checkout here, is one before any record says so.

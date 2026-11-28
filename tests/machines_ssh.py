@@ -9,7 +9,8 @@ worker (on `--runtime`, docker by default) makes the machine there with the
 `ssh` provisioner: the image copied over, the clone made inside, nothing of
 this computer's mounted. It checks the link, the files copied in and copied
 again when they change, the worker moving the machine onto a newer image by itself
-(only its new layer copied, volumes kept, the agent resumed, old images removed), branches moved in and out, the machine's shell over
+(only its new layer copied, volumes kept and given back to the image's user, the agent
+resumed, old images removed), branches moved in and out, the machine's shell over
 `ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched. A
 launch by record with `box` makes the project's own container place on the box,
 cloned from its origin, and starts there.
@@ -407,6 +408,10 @@ listen = "{relay_socket}"
             # its volumes, resuming the agent, and removing the old image on both sides.
             conversation = agent['conversation_key']
             run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
+            # Volumes an earlier container wrote in another user mapping: the new
+            # container's entrypoint writes Claude's settings as it starts.
+            run(['podman', 'exec', '--user', 'root', container, 'chown', '-R', 'root:root', '/home/agent/.claude'],
+                env=boxed)
             newer = f'{tag}-claude0'
             user = run([runtime, 'image', 'inspect', '--format', '{{.Config.User}}', tag]).stdout.strip() or 'root'
             (scratch / 'Newer').write_text(
@@ -437,6 +442,8 @@ listen = "{relay_socket}"
             wait(updated, lambda: f'the machine on the new image: {listed()}', timeout=600)
             assert run([*inside, 'cat', '/etc/vendetta-newer'], env=boxed).stdout.strip() == 'newer'
             assert run([*inside, 'cat', '/home/agent/.claude/kept'], env=boxed).stdout.strip() == 'kept'
+            owners = run([*inside, 'find', '/home/agent/.claude', '!', '-user', 'agent'], env=boxed).stdout
+            assert not owners.strip(), owners
             loads = [int(n) for n in (box.root / 'loaded').read_text().split()]
             assert len(loads) == 2 and loads[1] < 50 << 20 and loads[0] > 20 * loads[1], loads
             grown = loads[1] // 1024
