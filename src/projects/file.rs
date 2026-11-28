@@ -66,6 +66,7 @@ struct RawAgent {
     manager: Option<RawManager>,
     idle_stop: Option<bool>,
     idle_timeout: Option<String>,
+    on: Option<super::placement::Selector>,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +119,8 @@ pub(super) struct Agent {
     /// Seconds idle before it is stopped until something needs it; none
     /// keeps it always running.
     pub(super) idle_stop: Option<u64>,
+    /// Where it may run (`placement.rs`); none: the project's default place.
+    pub(super) on: Option<super::placement::Selector>,
 }
 
 /// How long an idle-stopping agent waits by default.
@@ -425,6 +428,13 @@ pub(super) fn check(
             manager,
             managed_by,
             idle_stop: idle_stop(&what, agent, &raw.defaults)?,
+            on: match &agent.on {
+                Some(on) => {
+                    on.check(&what)?;
+                    Some(on.clone())
+                }
+                None => None,
+            },
         });
     }
     // A machine's agents run on there: nothing stops them idle yet.
@@ -995,6 +1005,10 @@ pub(crate) struct Declared {
     /// A start in flight: its outcome is unknown until it clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) starting: Option<i64>,
+    /// Where it runs, and the checkout `cwd` is in there; none from before
+    /// agents were placed, in `folder`, or while no place matches its `on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) place: Option<super::placement::Placed>,
     pub(super) spec: Spec,
 }
 
@@ -1072,9 +1086,17 @@ impl Declared {
                 manager: self.spec.manager,
                 managed_by: self.spec.managed_by.clone(),
                 idle_stop: self.spec.idle_stop,
+                on: None,
             },
             project,
         ))
+    }
+
+    /// The checkout it runs in: its place's, else its file's root.
+    pub(crate) fn root(&self) -> &str {
+        self.place
+            .as_ref()
+            .map_or(self.folder.as_str(), |placed| placed.root.as_str())
     }
 
     /// Its key in teams, mutes, and names: the conversation's, else the process's.
@@ -1599,6 +1621,7 @@ pub(crate) fn adopt(
             superseded: false,
             untrusted: !trusted,
             starting: None,
+            place: None,
             spec: spec.spec(&checked.project),
         });
         Ok(())
@@ -1650,6 +1673,7 @@ pub(super) fn agent_status(
         model: agent.model.clone(),
         effort: agent.effort.clone(),
         manages: agent.manager,
+        place: None,
     }
 }
 
@@ -2096,6 +2120,7 @@ prompt = "Deps"
             superseded: false,
             untrusted: false,
             starting: None,
+            place: None,
             spec: Spec {
                 idle_stop,
                 ..Spec::default()

@@ -602,7 +602,7 @@ pub(crate) fn tags_of(machine: &super::Machine) -> Vec<String> {
 }
 
 /// A machine's owner tags: its box's, then its project's own.
-fn machine_tags(settings: &super::Settings, machine: &super::Machine) -> Vec<String> {
+pub(super) fn machine_tags(settings: &super::Settings, machine: &super::Machine) -> Vec<String> {
     let mut tags: Vec<String> = machine
         .on_box
         .as_ref()
