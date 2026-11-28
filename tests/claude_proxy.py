@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
@@ -176,7 +177,7 @@ def main():
         runtime = root / 'run'
         runtime.mkdir(mode=0o700)
         repo = root / 'repo'
-        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True, env=git_env.clean())
         creds = root / 'admin-claude' / '.credentials.json'
         creds.parent.mkdir()
         credentials(creds, TOKENS[0], int(time.time() * 1000) + 8 * 3600 * 1000)

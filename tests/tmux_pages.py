@@ -39,6 +39,7 @@ from fixtures import build  # noqa: E402
 # it answers with a notice.
 NOTES = r'''
 import json, os, socket, sys, threading, time
+from fixtures import git_env  # noqa: E402
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
@@ -162,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
     for name in ('alpha', 'beta'):
         repos[name] = Path(temp) / name
         repos[name].mkdir()
-        subprocess.run(['git', 'init', '-q', str(repos[name])], check=True)
+        subprocess.run(['git', 'init', '-q', str(repos[name])], check=True, env=git_env.clean())
     try:
         def live(word):
             return f"printf 'pages-live-{word}\\n'; exec sleep 300"

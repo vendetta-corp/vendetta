@@ -16,6 +16,7 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
@@ -102,7 +103,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         # The fixture's own repository names its project; a tmux session never does.
         project = temp / name
         project.mkdir()
-        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         first = tmux(*startup, 'new-session', '-d', '-s', name, '-c', str(project), '-n', 'first', '-x', '180', '-y', '48',
                      '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(received))
         owned = True

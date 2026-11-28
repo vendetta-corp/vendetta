@@ -20,6 +20,7 @@ import termios
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 
 def main():
@@ -35,7 +36,7 @@ def main():
         cwd = root / "literal ' cwd #{pane_id}"
         cwd.mkdir()
         # A repository: its agents are one project, whichever session shows them.
-        subprocess.run(['git', 'init', '-q', str(cwd)], check=True)
+        subprocess.run(['git', 'init', '-q', str(cwd)], check=True, env=git_env.clean())
         env = dict(os.environ, TERM='xterm-256color', PATH=str(fake_bin) + os.pathsep + os.environ['PATH'],
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),

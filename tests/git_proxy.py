@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
@@ -98,7 +99,7 @@ class Forge(http.server.BaseHTTPRequestHandler):
             environment['GIT_PROTOCOL'] = self.headers['git-protocol']
         if body:
             environment['CONTENT_LENGTH'] = str(len(body))
-        result = subprocess.run(['git', 'http-backend'], input=body, env=environment, capture_output=True)
+        result = subprocess.run(['git', 'http-backend'], input=body, env=git_env.clean(environment), capture_output=True)
         head, _, payload = result.stdout.partition(b'\r\n\r\n')
         status = 200
         headers = []
@@ -161,14 +162,14 @@ def main():
                  'PATH': os.environ['PATH'], 'LANG': 'C.UTF-8'}
         # The host's repo, with one commit.
         bare = forge['root'] / 'owner/app.git'
-        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], check=True, env=quiet)
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], check=True, env=git_env.clean(quiet))
         seed = root / 'seed'
-        subprocess.run(['git', 'init', '-q', '-b', 'main', str(seed)], check=True, env=quiet)
+        subprocess.run(['git', 'init', '-q', '-b', 'main', str(seed)], check=True, env=git_env.clean(quiet))
         subprocess.run(['git', '-C', str(seed), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
-                        '--allow-empty', '-m', 'first'], check=True, env=quiet)
-        subprocess.run(['git', '-C', str(seed), 'push', '-q', str(bare), 'main'], check=True, env=quiet)
+                        '--allow-empty', '-m', 'first'], check=True, env=git_env.clean(quiet))
+        subprocess.run(['git', '-C', str(seed), 'push', '-q', str(bare), 'main'], check=True, env=git_env.clean(quiet))
         repo = root / 'repo'
-        subprocess.run(['git', 'init', '-q', str(repo)], check=True, env=quiet)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True, env=git_env.clean(quiet))
         # The token command: it needs its configured variable, counts its runs,
         # prints the token file, and fails when told to.
         token_file = root / 'token'
@@ -248,10 +249,10 @@ prefix = "vendetta-test-gitproxy-"
 \tname = Agent
 \temail = agent@example.invalid
 ''')
-            git_env = {**quiet, 'GIT_CONFIG_GLOBAL': str(client_config)}
+            client_env = {**quiet, 'GIT_CONFIG_GLOBAL': str(client_config)}
 
             def git(*args, ok=True, cwd=None):
-                result = subprocess.run(['git', *args], cwd=cwd, env=git_env, capture_output=True, text=True,
+                result = subprocess.run(['git', *args], cwd=cwd, env=git_env.clean(client_env), capture_output=True, text=True,
                                         timeout=120)
                 outputs.extend([result.stdout, result.stderr])
                 if ok:
@@ -274,7 +275,7 @@ prefix = "vendetta-test-gitproxy-"
             git('-C', str(clone), 'add', 'file')
             git('-C', str(clone), 'commit', '-q', '-m', 'pushed through the proxy')
             git('-C', str(clone), 'push', '-q', 'origin', 'HEAD:refs/heads/main')
-            pushed = subprocess.run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'main'], env=quiet,
+            pushed = subprocess.run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'main'], env=git_env.clean(quiet),
                                     capture_output=True, text=True).stdout.strip()
             assert pushed == 'pushed through the proxy', pushed
             assert any(s['path'].endswith('/git-receive-pack') for s in seen), seen

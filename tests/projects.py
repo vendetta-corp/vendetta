@@ -17,6 +17,7 @@ import tempfile
 import owned_worker
 import teams
 import tmux_control
+from fixtures import git_env  # noqa: E402
 
 BINARY = tmux_control.BINARY
 QUIET = {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
@@ -24,7 +25,7 @@ QUIET = {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
 
 def git(cwd, *args):
     subprocess.run(['git', '-c', 'init.defaultBranch=main', '-c', 'user.name=t', '-c', 'user.email=t@t',
-                    *args], cwd=cwd, env={**os.environ, **QUIET}, check=True, capture_output=True)
+                    *args], cwd=cwd, env={**git_env.clean(), **QUIET}, check=True, capture_output=True)
 
 
 def main():
@@ -79,7 +80,7 @@ def main():
         seed.mkdir()
         git(seed, 'init', '-q')
         git(seed, 'commit', '-q', '--allow-empty', '-m', 'tool')
-        subprocess.run(['git', 'clone', '-q', '--bare', str(seed), str(forge)], env={**os.environ, **QUIET},
+        subprocess.run(['git', 'clone', '-q', '--bare', str(seed), str(forge)], env={**git_env.clean(), **QUIET},
                        check=True)
         gitconfig = temp / 'gitconfig'
         gitconfig.write_text(f'[url "file://{temp}/forge/"]\n\tinsteadOf = https://git.example.dev/\n'

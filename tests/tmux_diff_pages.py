@@ -33,6 +33,7 @@ from fixtures import build  # noqa: E402
 # leaves runs as its child, as an agent's tool would.
 AGENT = r'''
 import ctypes, json, os, pathlib, select, subprocess, sys
+from fixtures import git_env  # noqa: E402
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
 command, received = map(pathlib.Path, sys.argv[1:])
 print("diff fixture agent ready", flush=True)
@@ -72,7 +73,7 @@ def tmux(*arguments):
 def git(repo, *arguments):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
                            '-c', 'commit.gpgsign=false', *arguments], check=True, capture_output=True,
-                          text=True, env={**ENV, 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
+                          text=True, env={**git_env.clean(ENV), 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
 
 
 def commit(repo, name, text, message):

@@ -42,6 +42,7 @@ APPROVE_CALL = {'command': 'touch owned-approved.txt && echo run >> owned-runs.t
 # dialog when the test asks, through the same control method.
 APPROVER = r'''
 import json, os, pathlib, socket, sys, threading, time
+from fixtures import git_env  # noqa: E402
 directory = pathlib.Path(sys.argv[1])
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 control = socket.socket(socket.AF_UNIX)
@@ -113,7 +114,7 @@ def main():
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         project = root / 'project'
-        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         approver = root / 'approver'
         approver.mkdir()
         (root / 'approver.py').write_text(APPROVER)
