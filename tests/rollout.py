@@ -174,6 +174,20 @@ def main():
                      lambda: f'not both linked again: {listed()}', 30)
         print('PASS a rollout updates the coordinator, then both workers together, each healthy')
 
+        def machines_reported():
+            status = run(coordinator_env, 'coordinator', 'rollout', '--json', check=False,
+                         binary=temp / 'coordinator/prefix/bin/vendetta')
+            if status.returncode != 0:
+                return None
+            workers = json.loads(status.stdout)['workers']
+            return workers if all(worker.get('machines') not in (None, 'started') for worker in workers) else None
+        reported = waiting.wait(machines_reported, lambda: f'the machines were not reported:\n{logs()}', 120, every=.5)
+        assert [worker['machines'] for worker in reported] == ['done', 'done'], reported
+        assert done['phase'] == 'done', done
+        shown = run(coordinator_env, 'coordinator', 'rollout', binary=temp / 'coordinator/prefix/bin/vendetta').stdout
+        assert shown.count('machines done') == 2, shown
+        print('PASS each worker\'s machines follow once healthy, reported apart in the rollout')
+
         publish('bad', 'v3', BROKEN_PROBE)
         failed = rollout('bad')
         assert failed['phase'] == 'rolled_back' and failed['coordinator'] == 'rolled_back', (failed, logs())
