@@ -36,6 +36,9 @@ public enum Effect: Equatable, Sendable {
     case unshared(topic: String, project: String, by: String)
     /// A project machine changed state: the container projects shown are read again.
     case machinesChanged
+    /// A project record changed (its name, colour, default place, or
+    /// checkouts): the projects are read again.
+    case projectsChanged
     /// The people on this computer, the shares, or the jobs, each pushed whole:
     /// kept by the app apart from the chats, so they redraw only what shows them.
     case people(People)

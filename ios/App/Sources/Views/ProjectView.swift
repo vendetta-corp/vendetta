@@ -1,9 +1,10 @@
 import VendettaKit
 import SwiftUI
 
-/// One project with all of its agents: live chats, exited chats, and exited
-/// conversations to resume, plus its tasks, schedules, and pin. Its managers'
-/// teams show beneath them, members from other projects included.
+/// One project with all of its agents: live chats, by checkout or worktree
+/// when they run in more than one, exited chats, and exited conversations to
+/// resume, plus its tasks, schedules, pin, and settings. Its managers' teams
+/// show beneath them, members from other projects included.
 struct ProjectView: View {
     @Environment(AppModel.self) private var model
     let project: String
@@ -13,6 +14,7 @@ struct ProjectView: View {
     @State private var machinePanel = false
     @State private var containing = false
     @State private var leaving = false
+    @State private var settings = false
     /// Filters the project's agents by name.
     @State private var query = ""
     /// Managers whose teams are folded, as the chat list keeps them.
@@ -55,11 +57,13 @@ struct ProjectView: View {
             ForEach(files) { ProjectFileSection(file: $0) }
                 .listRowBackground(Color.clear)
             Group {
-                if !live.isEmpty {
+                // Each checkout or worktree its own section, once there is more than one.
+                ForEach(CheckoutGroup.of(live)) { checkout in
                     Section {
-                        ForEach(live) { team($0) }
+                        ForEach(checkout.rows) { team($0) }
                     } header: {
-                        label("Agents", rows: live, counts: true)
+                        label(checkout.title ?? "Agents", rows: checkout.rows, counts: true, branch: checkout.title != nil)
+                            .accessibilityIdentifier("project-checkout-\(checkout.name ?? "all")")
                     }
                 }
                 if !exited.isEmpty {
@@ -151,7 +155,10 @@ struct ProjectView: View {
                             Button("Mark as Read", systemImage: "envelope.open") { model.markRead(projects: [project]) }
                                 .accessibilityIdentifier("project-read")
                         }
-                        if let target = colorTarget {
+                        if record != nil {
+                            Button("Project Settings…", systemImage: "slider.horizontal.3") { settings = true }
+                                .accessibilityIdentifier("project-settings")
+                        } else if let target = colorTarget {
                             ProjectColorMenu(project: target.project, person: target.person)
                         }
                         if !offersSharing {
@@ -189,6 +196,9 @@ struct ProjectView: View {
             }
         }
         .fullScreenCover(isPresented: $newAgent) { NewChatScreen(project: project).environment(model) }
+        .sheet(isPresented: $settings) {
+            if let record { ProjectSettingsSheet(project: record).environment(model) }
+        }
         .sheet(isPresented: $machinePanel) { MachinePanel(project: project).environment(model) }
         .sheet(isPresented: $containing) {
             NewContainerProjectSheet(folder: model.projects.first { $0.name == project }?.shortPath ?? "~/projects/\(project)")
@@ -256,6 +266,8 @@ struct ProjectView: View {
     }
 
     private var group: ProjectGroup? { model.listing.groups.values.first { $0.name == project } }
+    /// Its project record, whose name, colour, and default place the owner sets.
+    private var record: ProjectSession? { group?.sharedBy == nil ? model.record(project) : nil }
     /// Leave, Share, Machine, or Run in a Container: none for the Master's project, nor in Simple mode outside a container.
     private var offersSharing: Bool { !isMaster && !(model.simple && group?.sharedBy == nil && group?.machine == nil) }
     private var colorTarget: (project: String, person: String?)? { model.colorTarget(project, group: group?.id) }
@@ -278,14 +290,14 @@ struct ProjectView: View {
     }
 
     /// A quiet section label: the section's name, its agents by state, and how many.
-    private func label(_ title: String, rows: [TreeRow], counts: Bool = false) -> some View {
+    private func label(_ title: String, rows: [TreeRow], counts: Bool = false, branch: Bool = false) -> some View {
         let agents = rows.flatMap { [$0.topic] + $0.members }.once
         let byState = counts
             ? AgentState.allCases.filter { $0 != .exited }.map { state in
                 StateCount(state: state, count: agents.filter { $0.state == state }.count)
             }
             : []
-        return SectionLabel(title: title, counts: byState) {
+        return SectionLabel(title: title, counts: byState, branch: branch) {
             Text("\(agents.count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
         }
         .modifier(QuietHeader())
@@ -791,5 +803,128 @@ extension EnvironmentValues {
     var inProject: Bool {
         get { self[InProjectKey.self] }
         set { self[InProjectKey.self] = newValue }
+    }
+}
+
+/// A project's name, colour, and default place, as its record keeps them:
+/// every app shows the change at once.
+struct ProjectSettingsSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var project: ProjectSession
+    @State private var name = ""
+    @State private var color: UInt32 = 0
+    @State private var place = ProjectPlace.host
+    @State private var saving = false
+
+    private var changed: Bool {
+        (!project.isChats && name.trimmingCharacters(in: .whitespacesAndNewlines) != project.name)
+            || color != (project.color ?? model.projectColor(project.name) ?? 0) || place != project.defaultPlace
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !project.isChats {
+                    Section("Name") {
+                        TextField("Name", text: $name)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .accessibilityIdentifier("project-settings-name")
+                    }
+                }
+                Section("Color") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 12) {
+                        ForEach(ProjectColor.all, id: \.self) { option in
+                            Button {
+                                Haptics.select()
+                                color = option
+                            } label: {
+                                Circle()
+                                    .fill(Quiet.project(option))
+                                    .frame(width: 32, height: 32)
+                                    .overlay {
+                                        if option == color {
+                                            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                        }
+                                    }
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(ProjectColor.name(option))
+                            .accessibilityAddTraits(option == color ? .isSelected : [])
+                            .accessibilityIdentifier("project-settings-color-\(option)")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                if !project.places.isEmpty {
+                    Section {
+                        ForEach(project.places, id: \.place) { option in
+                            let starts = ProjectPlace.starts(option)
+                            Button {
+                                Haptics.select()
+                                place = option.place
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(ProjectPlace.title(option.place)).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
+                                        let detail = ProjectPlace.detail(option)
+                                        if !detail.isEmpty {
+                                            Text(detail).font(.caption).foregroundStyle(Quiet.muted)
+                                        }
+                                        Text(ProjectPlace.status(option)).font(.caption)
+                                            .foregroundStyle(starts ? Quiet.muted : Quiet.alarm)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if option.place == place {
+                                        Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.app)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!starts && option.place != place)
+                            .accessibilityAddTraits(option.place == place ? .isSelected : [])
+                            .accessibilityIdentifier("project-settings-place-\(option.place)")
+                        }
+                    } header: {
+                        Text("Default place")
+                    } footer: {
+                        Text("New agents start here unless you pick another place.")
+                    }
+                }
+            }
+            .navigationTitle(project.isChats ? project.name : "Project Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(!changed || saving || (!project.isChats && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                        .accessibilityIdentifier("project-settings-save")
+                }
+            }
+            .onAppear {
+                name = project.name
+                color = project.color ?? model.projectColor(project.name) ?? 0
+                place = project.defaultPlace
+            }
+        }
+    }
+
+    private func save() {
+        saving = true
+        let old = project.name
+        let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let ok = await model.setProject(
+                project, name: project.isChats ? nil : new, color: color, defaultPlace: place)
+            saving = false
+            guard ok else { return }
+            if !project.isChats && new != old { model.renamedProject(from: old, to: new) }
+            dismiss()
+        }
     }
 }

@@ -1033,6 +1033,9 @@ final class AppModel {
                 for person in containerProjects.keys {
                     Task { await refreshContainerProjects(person: person.isEmpty ? nil : person) }
                 }
+            case .projectsChanged:
+                // Only once read: a screen that offers projects reads them when it opens.
+                if projectsLoaded { Task { await refreshProjects() } }
             case .pushRegistered:
                 break
             case .getMessage(let topic, let id):

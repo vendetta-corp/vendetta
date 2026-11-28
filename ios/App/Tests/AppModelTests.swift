@@ -1288,7 +1288,9 @@ final class AppModelTests: XCTestCase {
         model.start()
         _ = await wait { model.isOnline && model.synced }
         await model.refreshProjects()
-        XCTAssertEqual(model.projects.map(\.name), MockSocket.sessions.map(\.name), "most recently used first, as the server sends them")
+        XCTAssertEqual(
+            model.projects.map(\.name), [Kit.constants.chats] + MockSocket.sessions.map(\.name),
+            "Chats, then most recently used first, as the server sends them")
         let options = try XCTUnwrap(model.launchOptions)
         XCTAssertEqual(options.choices(for: "")?.provider, "claude")
         XCTAssertEqual(options.choices(for: "opencode")?.efforts, [])
@@ -1308,6 +1310,70 @@ final class AppModelTests: XCTestCase {
         _ = await model.startAgent(in: project, provider: nil, pick: LaunchPick(model: "opus"), manager: true)
         XCTAssertEqual(MockSocket.lastCreate?["manager"], true)
         XCTAssertEqual(MockSocket.lastCreate?["model"].string, "opus")
+    }
+
+    /// A record's agent starts by its id on its default place, or the place
+    /// picked; a place that refuses starts nothing, with why.
+    func testANewAgentStartsOnTheProjectsPlace() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshProjects()
+        let shop = try XCTUnwrap(model.projects.first { $0.name == "shop" })
+        XCTAssertEqual(shop.defaultPlace, "gpu-box")
+        XCTAssertEqual(shop.place(nil)?.clonable, true)
+        let started = await model.startAgent(in: shop, provider: nil)
+        XCTAssertTrue(started)
+        XCTAssertEqual(MockSocket.lastCreate?["project_id"].string, shop.record)
+        XCTAssertNil(MockSocket.lastCreate?["place"].string, "the default place goes unnamed")
+        XCTAssertNil(MockSocket.lastCreate?["cwd"].string)
+        _ = await model.startAgent(in: shop, place: "host", provider: nil)
+        XCTAssertEqual(MockSocket.lastCreate?["place"].string, "host")
+        let refused = await model.startAgent(in: shop, place: "mac-mini", provider: nil)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.toast?.text, "forge.example does not answer from mac-mini")
+        // Its group is its record's.
+        XCTAssertEqual(model.listing.groups["g-shop"]?.projectId, shop.record)
+        XCTAssertEqual(model.record("shop")?.record, shop.record)
+    }
+
+    /// The owner sets a record's name, colour, and default place; the
+    /// projects and the group follow, and the screen follows the name.
+    func testProjectSettingsChangeTheRecord() async throws {
+        let saved = MockSocket.records
+        defer {
+            MockSocket.records = saved
+            MockSocket.groupNames = [:]
+            MockSocket.projectColors = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshProjects()
+        let coach = try XCTUnwrap(model.record("peak-coach"))
+        XCTAssertEqual(coach.defaultPlace, "mac-mini")
+        model.path = [.project("peak-coach")]
+        let ok = await model.setProject(coach, name: "coach", color: 9, defaultPlace: "host")
+        XCTAssertTrue(ok)
+        model.renamedProject(from: "peak-coach", to: "coach")
+        XCTAssertEqual(model.path, [.project("coach")])
+        let renamed = try XCTUnwrap(model.projects.first { $0.record == coach.record })
+        XCTAssertEqual(renamed.name, "coach")
+        XCTAssertEqual(renamed.color, 9)
+        XCTAssertEqual(renamed.defaultPlace, "host")
+        XCTAssertEqual(renamed.places.first?.place, "host", "the default leads")
+        let named = await wait { model.listing.groups["g-coach"]?.name == "coach" }
+        XCTAssertTrue(named, "the group is named after its record")
+        XCTAssertEqual(model.projectColor("coach"), 9)
+        // A name another project has is refused, with why.
+        let taken = await model.setProject(renamed, name: "shop")
+        XCTAssertFalse(taken)
+        XCTAssertEqual(model.toast?.text, "A project is already named shop")
     }
 
     func testPairingStoresTheIssuedToken() async throws {
