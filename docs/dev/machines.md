@@ -47,6 +47,13 @@ Read with people.md, which points here. File notes for container machines (`src/
   and `shared/mcp`) and each provider's, and tells the reporter, which serves them under `/run/vendetta-link`; each connection is a pipe
   (`crates/link`) joined on the host to the socket of that name only, never a path the machine names.
   Each direction of a pipe holds at most its window unacked, so no side buffers more.
+  Any change to these lines or to how either end numbers channels or pipes bumps
+  `LINK_PROTOCOL`: the host refuses another at its hello, and a reporter numbering pipes
+  in the host's range at its first `connect`, then waits `BACKOFF_MOST` before it tries
+  again. A relink's backoff resets only once its events are subscribed, so a reporter that
+  says hello and dies backs off as any other. The reporter takes at most 256 connections a
+  second per served socket, and `vendetta mcp-bridge` waits, 250 ms doubling to 2 s, after
+  a connection that ended before the server said anything: a refused pipe never spins.
   A box's runtime answers slowly while it makes one machine: when its status call times out,
   a machine whose link still answers stays running, and while another machine on that box
   is being recreated the rest keep their last state; only then does a machine read

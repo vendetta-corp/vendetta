@@ -814,6 +814,7 @@ fn spawn_command(
 fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::process::ChildStdout) {
     let name = link.machine.name.clone();
     let mut reader = BufReader::new(stdout);
+    let mismatched = AtomicBool::new(false);
     let result = (|| -> Result<()> {
         let first = read_line(&mut reader)?.context("The reporter ended before saying hello")?;
         conn.writer.heard();
@@ -822,12 +823,13 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
         else {
             bail!("The reporter did not say hello first");
         };
-        ensure!(
-            hello.protocol == LINK_PROTOCOL,
-            "The machine speaks link protocol {}, this Vendetta {LINK_PROTOCOL}: move it onto this \
-             install's image with vendetta machine image refresh, then vendetta machine recreate {name} --stop",
-            hello.protocol
-        );
+        if hello.protocol != LINK_PROTOCOL {
+            mismatched.store(true, Ordering::Release);
+            bail!(
+                "{}",
+                mismatch(&name, &format!("link protocol {}", hello.protocol))
+            );
+        }
         ensure!(hello.machine == name, "The reporter names another machine");
         *conn.hello.lock().unwrap() = Some(hello);
         // Its proxy sockets, before anything it is asked can need them, then
@@ -865,7 +867,6 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                 Ok(())
             })
         };
-        link.retry.lock().unwrap().reset();
         {
             let (link, links, conn) = (link.clone(), links.clone(), conn.clone());
             thread::spawn(move || refresh_loop(&link, &links, &conn));
@@ -924,6 +925,12 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                     });
                 }
                 Up::Close { .. } => {}
+                // A reporter numbering its pipes in the host's range speaks the
+                // wire before crates/link, whatever protocol it said.
+                Up::Other(FromMachine::Connect { s, .. }) if Side::Dialer.owns(s) => {
+                    mismatched.store(true, Ordering::Release);
+                    bail!("{}", mismatch(&name, "an older link"));
+                }
                 Up::Other(FromMachine::Connect { s, socket }) => conn.connect(s, &socket),
                 Up::Pipe(pipe) => conn.pipes.receive(pipe),
                 Up::Other(FromMachine::Result { id, ok, error }) => {
@@ -939,8 +946,10 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                 if let Ok(Err(error)) = handle.join() {
                     bail!("Subscribing to the machine's events: {error:#}");
                 }
-                // Subscribed: the calls held while no link heard them, as across
-                // a relink; any later one is announced.
+                // Subscribed: the link works, so the next failure relinks soon again.
+                link.retry.lock().unwrap().reset();
+                // The calls held while no link heard them, as across a relink;
+                // any later one is announced.
                 take_held(&link, &links);
             }
         }
@@ -948,7 +957,12 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
     })();
     conn.close();
     let _ = conn.child.lock().unwrap().wait();
-    link.backoff();
+    if mismatched.load(Ordering::Acquire) {
+        // Nothing changes until its image does: tried again only now and then.
+        link.retry.lock().unwrap().hold();
+    } else {
+        link.backoff();
+    }
     if let Err(error) = &result {
         eprintln!("Machine {name}: link ended: {error:#}");
     }
@@ -966,6 +980,15 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
             image: link.known().image,
         },
     );
+}
+
+/// Why a reporter of another wire is refused, and what moves it onto this one.
+fn mismatch(name: &str, speaks: &str) -> String {
+    format!(
+        "protocol mismatch: machine {name} runs an older Vendetta image ({speaks}, this Vendetta \
+         link protocol {LINK_PROTOCOL}); run vendetta machine update-all, or refresh the image \
+         (vendetta machine image refresh) and recreate it"
+    )
 }
 
 /// Keeps a linked machine's snapshot current: what its events said changed,
@@ -1447,10 +1470,9 @@ fn describe(runtime: &Runtime, links: &[Arc<Link>]) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_machines_plugin_command_names_only_its_own_agent_and_clone() {
-        let machine = Machine {
-            name: "groceries".into(),
+    fn machine(name: &str) -> Machine {
+        Machine {
+            name: name.into(),
             container: "c".into(),
             claude_volume: String::new(),
             state_volume: String::new(),
@@ -1467,7 +1489,12 @@ mod tests {
             cpus: None,
             pids: None,
             on_box: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_machines_plugin_command_names_only_its_own_agent_and_clone() {
+        let machine = machine("groceries");
         let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
         let caller = json!({"conversation_key": inner, "cwd": "/state/machines/groceries/groceries/src",
             "top": "/state/machines/groceries/groceries", "branch": "fix/login", "owner": false});
@@ -1500,6 +1527,100 @@ mod tests {
         let mut odd = caller.clone();
         odd["branch"] = json!("a b; rm");
         assert!(host_caller(&machine, &odd).unwrap()["branch"].is_null());
+    }
+
+    /// A stand-in for a reporter of the image before crates/link: it says
+    /// hello with `protocol`, connects pipe 1 of its old numbering, and
+    /// connects the next each time the host shuts one, as a bridge inside
+    /// reconnects at once, until a thousand, so a spin fails rather than
+    /// hangs. It writes how many lines it read to `count`.
+    fn old_reporter(protocol: u32, count: &std::path::Path) -> std::process::Command {
+        let script = r#"
+import json, sys
+protocol, count = int(sys.argv[1]), sys.argv[2]
+def up(line):
+    sys.stdout.write(json.dumps(line) + "\n"); sys.stdout.flush()
+up({"hello": {"protocol": protocol, "version": "0.1.0", "machine": "m", "providers": []}})
+s, read = 1, 0
+up({"connect": {"s": s, "socket": "git/git.sock"}})
+for line in sys.stdin:
+    read += 1
+    open(count, "w").write(str(read))
+    if "shut" in json.loads(line).get("pipe", {}):
+        s += 1
+        if s > 1000:
+            break
+        up({"connect": {"s": s, "socket": "git/git.sock"}})
+"#;
+        let mut command = std::process::Command::new("python3");
+        command
+            .args(["-I", "-c", script])
+            .arg(protocol.to_string())
+            .arg(count);
+        command
+    }
+
+    #[test]
+    fn an_old_reporter_is_refused_at_once_and_never_spins() {
+        let links = Links {
+            links: Mutex::default(),
+            publish: Box::new(|_| {}),
+            config: None,
+        };
+        let links = Arc::new(links);
+        for protocol in [2, LINK_PROTOCOL] {
+            let dir = tempfile::tempdir().unwrap();
+            let count = dir.path().join("count");
+            let link = Arc::new(Link::new(machine("m")));
+            let (conn, stdout) = spawn_command(old_reporter(protocol, &count)).unwrap();
+            let started = Instant::now();
+            read(link.clone(), links.clone(), conn.clone(), stdout);
+            // Refused at its hello, or at its first pipe: at once, never after
+            // a run of connections.
+            assert!(started.elapsed() < Duration::from_secs(5), "{protocol}");
+            let read_lines: u32 = std::fs::read_to_string(&count)
+                .ok()
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(0);
+            assert!(read_lines <= 2, "protocol {protocol}: {read_lines} lines");
+            let error = link.known().error.unwrap_or_default();
+            assert!(
+                error.contains("protocol mismatch")
+                    && error.contains("vendetta machine update-all")
+                    && error.contains("vendetta machine image refresh"),
+                "{error}"
+            );
+            assert!(conn.closed.load(Ordering::Acquire));
+            // Its reporter ended, and none is started again for the longest wait.
+            assert!(conn.child.lock().unwrap().try_wait().unwrap().is_some());
+            let retry = link.retry.lock().unwrap();
+            assert!(!retry.ready() && retry.wait() == vendetta_link::BACKOFF_MOST);
+        }
+    }
+
+    #[test]
+    fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
+        let links = Arc::new(Links {
+            links: Mutex::default(),
+            publish: Box::new(|_| {}),
+            config: None,
+        });
+        let link = Arc::new(Link::new(machine("m")));
+        let mut waits = Vec::new();
+        for _ in 0..3 {
+            let mut command = std::process::Command::new("sh");
+            command.args([
+                "-c",
+                &format!(
+                    r#"echo '{{"hello":{{"protocol":{LINK_PROTOCOL},"version":"1","machine":"m","providers":[]}}}}'"#
+                ),
+            ]);
+            let (conn, stdout) = spawn_command(command).unwrap();
+            read(link.clone(), links.clone(), conn, stdout);
+            waits.push(link.retry.lock().unwrap().wait().as_secs());
+        }
+        // A hello alone is no working link: the wait keeps doubling.
+        assert_eq!(waits, [2, 4, 8]);
     }
 
     /// A reporter that never reads or writes.
