@@ -1,6 +1,6 @@
 // bun test scripts/impact.test.ts: how scripts/impact.ts matches a change to what specs ran.
 import { expect, test } from "bun:test";
-import { scriptNeeds, styleNeeds } from "./impact";
+import { type Entry, fold, scriptNeeds, styleNeeds } from "./impact";
 
 const change = (path: string, before: string, after: string) => {
   const a = before.split("\n"), b = after.split("\n");
@@ -78,4 +78,23 @@ test("a stylesheet's rule needs its classes; :root, keyframes, and bare elements
   expect(change("web/src/styles/x.css", css, css.replace("1turn", "2turn"))).toHaveProperty("all");
   expect(change("web/src/styles/x.css", css, css.replace("margin: 0", "margin: 1px"))).toHaveProperty("all");
   expect(change("web/src/styles/x.css", css, css.replace("\n\n@keyframes", "\n/* spin,\n   twice */\n@keyframes"))).toEqual({ selectors: [] });
+});
+
+test("a spec's lines at one text fold into one that selects at least what each did", () => {
+  const line = (commit: string, ran: Record<string, string[]>, dirty?: string[]): Entry => ({ spec: "e2e/a.spec.ts", hash: "h", tests: 2, seconds: 5, projects: ["chrome"], ran, commit, ...(dirty ? { dirty } : {}) });
+  const history = {
+    newest: (commits: string[]) => (commits.includes("new") ? "new" : commits[0]),
+    between: (from: string, to: string) => (from === "gone" || to === "gone" ? null : new Set(["web/src/b.ts", "web/src/unrun.ts"])),
+  };
+  const a = line("old", { "web/src/a.ts": ["A", "A>f()"] }, ["web/src/a.ts"]);
+  const b = { ...line("new", { "web/src/a.ts": ["A"], "web/src/b.ts": ["B"] }), tests: 3, projects: ["webkit"] };
+  expect(fold([a, b, a], history)).toEqual({
+    spec: "e2e/a.spec.ts", hash: "h", tests: 3, seconds: 5, projects: ["chrome", "webkit"],
+    ran: { "web/src/a.ts": ["A", "A>f()"], "web/src/b.ts": ["B"] },
+    commit: "new", dirty: ["web/src/a.ts", "web/src/b.ts"],
+  });
+  // A commit this clone lacks, or a line with none: every file counts as changed.
+  expect(fold([a, line("gone", { "web/src/c.ts": ["C"] })], history).commit).toBeUndefined();
+  expect(fold([a, { ...b, commit: undefined }], history).commit).toBeUndefined();
+  expect(fold([a, a], history)).toEqual(a);
 });

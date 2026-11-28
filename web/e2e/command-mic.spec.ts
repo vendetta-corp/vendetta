@@ -1,13 +1,13 @@
 // The open line's microphone under the page policy the app plugin serves the
-// client with (plugins/app/src/app_web.rs), not the dev server's none: the
+// client with (web/policy.txt, as plugins/app/src/app_web.rs serves it), not the dev server's none: the
 // line hears the browser's own fake microphone, and every way the microphone
 // or voice detection fails says so on the line.
 import { readFileSync } from "node:fs";
 import { type Page, expect } from "@playwright/test";
 import { open, test } from "./helpers";
 
-const source = readFileSync(new URL("../../plugins/app/src/app_web.rs", import.meta.url), "utf8");
-const POLICY = /const PAGE_POLICY: &str = "([\s\S]*?)";/.exec(source)![1].replace(/\\\n/g, "");
+// A worker's own page: no coordinator's workers to reach.
+const POLICY = readFileSync(new URL("../policy.txt", import.meta.url), "utf8").trim().replaceAll(" {workers}", "");
 
 /**
  * Every page load carries the served policy, as a meta element put in as the
