@@ -522,6 +522,11 @@ fn main() -> Result<()> {
         },
         Some(Action::Open { link }) => chooser::open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
+            // Another worker runs the Master: this one's autostart starts none.
+            if let Some(why) = agents::master_start::elsewhere() {
+                println!("{why}");
+                return Ok(());
+            }
             anyhow::ensure!(
                 agents::master_start::project(hosts::host::Host::socket(hosts.as_ref()))?.is_some(),
                 "Master startup requires [master.start] and the configured master socket"

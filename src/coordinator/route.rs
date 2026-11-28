@@ -29,6 +29,10 @@ pub const LISTINGS: &[&str] = &[
     "list_projects",
 ];
 
+/// What another worker asks of the Master's: starting it, and the command
+/// feed's prompt to it.
+pub const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
+
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
 
@@ -36,6 +40,7 @@ const BOUNDS: Bounds = Bounds {
     wait_max: 600,
     slow: &[
         "create_agent",
+        "start_master",
         "resume_agent",
         "delete_agent",
         "close_agent",
@@ -202,6 +207,27 @@ impl Router {
         let timeout = BOUNDS.timeout(method, &args);
         let mut result = lease.call(method, args, timeout)?;
         WRAPPING.wrap(id, &mut result);
+        Ok(result)
+    }
+
+    /// A call for the Master, on worker `master`, which runs it: `{method,
+    /// params}`, `method` one of [`MASTER_CALLS`].
+    pub fn master(&self, caller: &str, master: &str, params: Value) -> Result<Value> {
+        let method = params["method"].as_str().unwrap_or_default();
+        anyhow::ensure!(
+            MASTER_CALLS.contains(&method),
+            "Not a call for the Master: {method}"
+        );
+        anyhow::ensure!(
+            caller != master,
+            "master_here: this worker runs the Master itself"
+        );
+        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
+        let link = self.link(master)?;
+        let mut result = link
+            .lease()?
+            .call(method, args.clone(), BOUNDS.timeout(method, &args))?;
+        WRAPPING.wrap(master, &mut result);
         Ok(result)
     }
 
