@@ -45,28 +45,32 @@ pub(crate) fn build_info() -> vendetta_protocol::BuildInfo {
 /// person whose worker's differs from the admin's is `outdated`.
 pub(crate) fn build() -> &'static str {
     static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| {
-        use sha2::{Digest, Sha256};
-        use std::io::Read;
-        let mut hasher = Sha256::new();
-        let Ok(mut file) = std::fs::File::open("/proc/self/exe") else {
-            return String::new();
-        };
-        let mut buffer = vec![0; 1 << 20];
-        loop {
-            match file.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => hasher.update(&buffer[..read]),
-                Err(_) => return String::new(),
-            }
+    BUILD.get_or_init(|| build_of(std::path::Path::new("/proc/self/exe")))
+}
+
+/// The build of the executable at `path`, as [`build`] reads its own; empty
+/// when it cannot be read.
+pub(crate) fn build_of(path: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut hasher = Sha256::new();
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&buffer[..read]),
+            Err(_) => return String::new(),
         }
-        hasher
-            .finalize()
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
-    })
+    }
+    hasher
+        .finalize()
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Watches the store every 2 s and publishes `sharing`, and the proxies'

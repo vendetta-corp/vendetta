@@ -13,8 +13,8 @@ Each worker joins once with a single-use code and then stays linked, relinking o
 own after a restart or a dropped connection. A worker that has joined no coordinator
 works exactly as it does without one.
 
-This round, a coordinator enrolls and lists workers. Seeing every worker's agents from
-one app, and jobs that run once for all of them, come later.
+This round, a coordinator enrolls and lists workers and updates them together. Seeing
+every worker's agents from one app, and jobs that run once for all of them, come later.
 
 ## Run one
 
@@ -51,7 +51,7 @@ or your own reverse proxy. Workers then join with the `https://` URL.
 | `listen` | `127.0.0.1:8760` | Where workers dial. |
 | `public_url` | none | The URL workers join with. |
 | `master_worker` | none | The worker that runs the Master. |
-| `updates` | `notify` | `notify` or `auto`. |
+| `updates` | `notify` | `auto` starts a [rollout](#update-every-computer) when a release arrives; `notify` waits for you. |
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.
@@ -112,3 +112,37 @@ holds what.
 - A restarted coordinator gives its holders a minute to renew before it moves any job.
 
 The coordinator keeps the grants in `leases.json` in its state.
+
+## Update every computer
+
+On the computer where you build (`install.sh` from a clean checkout), publish its
+install to the coordinator:
+
+```sh
+vendetta release publish                # signs it with this worker's key and uploads it
+```
+
+Each other worker installs only releases signed by a key it trusts: its own, and those
+in its config. On each, add the publisher's key, from `vendetta release key` there:
+
+```toml
+[updates]
+release_keys = ["KEY"]
+```
+
+Publish once per platform (`x86_64-linux`, `aarch64-macos`) a worker of yours runs.
+Then, on the coordinator:
+
+```sh
+vendetta coordinator releases           # the uploaded releases, newest first
+vendetta coordinator rollout REVISION   # update everything to it
+vendetta coordinator rollout            # how the last rollout went
+```
+
+A rollout needs every worker linked. The coordinator installs the release on itself
+first and restarts on it. Then every worker fetches it, installs it, and restarts its
+scheduler and worker on it ([Releases](/start/install/#releases) says how), all at once.
+A worker is healthy once it reports so and relinks as the new build. If any is not
+healthy within its time, every one goes back to what it ran: the coordinator first,
+then each worker that took the release. Agents keep running throughout; machines are
+not recreated. The coordinator keeps the two newest releases of each platform.

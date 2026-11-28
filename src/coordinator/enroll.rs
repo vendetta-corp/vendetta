@@ -133,7 +133,7 @@ impl Invites {
 }
 
 /// A client of the running coordinator's control socket.
-fn client() -> Result<vendetta_protocol::Client> {
+pub(super) fn client() -> Result<vendetta_protocol::Client> {
     let socket = super::socket_path()?;
     vendetta_protocol::Client::connect(&socket, "coordinator-cli").with_context(|| {
         format!(

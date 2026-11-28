@@ -360,6 +360,34 @@ fn stop(paths: &Paths) -> Result<()> {
     }
 }
 
+/// The running worker as `vendetta update` restarts it.
+pub(crate) struct RunningWorker {
+    pub(crate) pid: u32,
+    pub(crate) ready: bool,
+    /// Each plugin's state.
+    pub(crate) plugins: BTreeMap<String, String>,
+}
+
+/// The running worker; `None` while it is stopped.
+pub(crate) fn running() -> Result<Option<RunningWorker>> {
+    let paths = Paths::new()?;
+    if paths.lock("worker.lock")?.is_some() {
+        return Ok(None);
+    }
+    Ok(paths
+        .load::<WorkerState>("status.json")?
+        .map(|state| RunningWorker {
+            pid: state.pid,
+            ready: state.ready,
+            plugins: state.plugins,
+        }))
+}
+
+/// Stops the running worker, as `vendetta notify stop` does.
+pub(crate) fn stop_running() -> Result<()> {
+    stop(&Paths::new()?)
+}
+
 fn status(paths: &Paths) -> Result<()> {
     if paths.lock("worker.lock")?.is_some() {
         println!("Notification worker is stopped");

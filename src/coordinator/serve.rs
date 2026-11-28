@@ -24,7 +24,10 @@ use tungstenite::{
 use vendetta_link::Side;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
-    rpc::coordinator::{CoordinatorInvite, CoordinatorRemove, ListWorkers, ListWorkersReply},
+    rpc::coordinator::{
+        CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
+        ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply,
+    },
 };
 
 /// How long a new connection has to say its first line.
@@ -44,6 +47,7 @@ pub struct Coordinator {
     pub leases: Leases,
     /// `[coordinator] master_worker`: the worker leases go to first.
     pub master: Option<String>,
+    pub rollouts: super::rollout::Rollouts,
 }
 
 /// Control connections subscribed to events.
@@ -110,6 +114,7 @@ pub fn run() -> Result<()> {
         invites: Invites::default(),
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
         master: config.coordinator.master_worker.clone(),
+        rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
     });
     {
         let coordinator = coordinator.clone();
@@ -122,6 +127,22 @@ pub fn run() -> Result<()> {
         thread::Builder::new()
             .name("coordinator link".into())
             .spawn(move || accept_links(listener, coordinator))?;
+    }
+    {
+        let coordinator = coordinator.clone();
+        thread::Builder::new()
+            .name("coordinator rollout".into())
+            .spawn(move || {
+                let heartbeat = vendetta_protocol::Heartbeat::new(
+                    "Coordinator rollout",
+                    Duration::from_secs(900),
+                );
+                loop {
+                    heartbeat.beat();
+                    coordinator.rollouts.tick(&coordinator.registry);
+                    thread::sleep(TICK);
+                }
+            })?;
     }
     println!(
         "Coordinator running: workers link at ws://{address}/v1/worker, control socket {}",
@@ -229,6 +250,28 @@ fn control_connection(
                         coordinator.invites.invite(invite.name)?,
                     )?)
                 }
+                "list_releases" => {
+                    owner(&gate, &method)?;
+                    let _: ListReleases = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(ListReleasesReply {
+                        releases: coordinator.rollouts.list(),
+                    })?)
+                }
+                "rollout_start" => {
+                    owner(&gate, &method)?;
+                    let start: RolloutStart = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        coordinator
+                            .rollouts
+                            .start(&coordinator.registry, &start.revision)?,
+                    )?)
+                }
+                "rollout_status" => {
+                    let _: RolloutStatus = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(RolloutStatusReply {
+                        rollout: coordinator.rollouts.status(),
+                    })?)
+                }
                 "coordinator_remove" => {
                     owner(&gate, &method)?;
                     let remove: CoordinatorRemove = serde_json::from_value(params)?;
@@ -241,7 +284,7 @@ fn control_connection(
                     Ok(json!({}))
                 }
                 _ => bail!(
-                    "Unknown method {method}: this is a coordinator, which serves list_workers, coordinator_invite, and coordinator_remove"
+                    "Unknown method {method}: this is a coordinator, which serves list_workers, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"
                 ),
             }
         })();
@@ -377,6 +420,77 @@ fn link(stream: TcpStream, coordinator: &Coordinator) -> Result<()> {
             answer(&mut socket, own);
             return Ok(());
         }
+        Line::Other(Own::Upload {
+            worker_id,
+            token,
+            release,
+        }) => {
+            let own = match coordinator.registry.authenticated(&worker_id, &token) {
+                Some(record) => match coordinator.rollouts.upload(
+                    &coordinator.registry,
+                    &record,
+                    release,
+                    &mut socket,
+                ) {
+                    Ok(name) => Own::Uploaded { name },
+                    Err(error) => Own::Refused {
+                        error: format!("{error:#}"),
+                    },
+                },
+                None => Own::Refused {
+                    error: "Unknown worker or revoked token".into(),
+                },
+            };
+            answer(&mut socket, own);
+            return Ok(());
+        }
+        Line::Other(Own::Fetch {
+            worker_id,
+            token,
+            revision,
+        }) => {
+            let fetched = match coordinator.registry.authenticated(&worker_id, &token) {
+                Some(record) => coordinator.rollouts.fetch(&record, &revision, &mut socket),
+                None => Err(anyhow::anyhow!("Unknown worker or revoked token")),
+            };
+            match fetched {
+                Ok(()) => {
+                    let _ = socket.close(None);
+                    let _ = socket.flush();
+                }
+                Err(error) => answer(
+                    &mut socket,
+                    Own::Refused {
+                        error: format!("{error:#}"),
+                    },
+                ),
+            }
+            return Ok(());
+        }
+        Line::Other(Own::UpdateReport {
+            worker_id,
+            token,
+            revision,
+            state,
+            error,
+        }) => {
+            let own = if coordinator
+                .registry
+                .authenticated(&worker_id, &token)
+                .is_some()
+            {
+                coordinator
+                    .rollouts
+                    .report(&worker_id, &revision, &state, error);
+                Own::Noted
+            } else {
+                Own::Refused {
+                    error: "Unknown worker or revoked token".into(),
+                }
+            };
+            answer(&mut socket, own);
+            return Ok(());
+        }
         Line::Other(Own::Leave { worker_id, token }) => {
             let own = match coordinator
                 .registry
@@ -395,7 +509,8 @@ fn link(stream: TcpStream, coordinator: &Coordinator) -> Result<()> {
             answer(
                 &mut socket,
                 Own::Refused {
-                    error: "A link starts with hello, join, or leave".into(),
+                    error: "A link starts with hello, join, leave, upload, fetch, or update_report"
+                        .into(),
                 },
             );
             return Ok(());
@@ -480,6 +595,9 @@ fn session_loop(
                     grants: coordinator.leases.all(),
                 }),
             )?;
+        }
+        for own in coordinator.rollouts.take(id) {
+            send(socket, &Line::Other(own))?;
         }
         match receive(socket)? {
             Some(Line::Other(Own::Ping)) => {
