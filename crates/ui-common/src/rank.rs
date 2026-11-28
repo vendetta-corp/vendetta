@@ -82,6 +82,7 @@ mod tests {
             managers: Vec::new(),
             team_working: false,
             machine: None,
+            worker: None,
             shared: None,
             shares: Vec::new(),
             id: String::new(),

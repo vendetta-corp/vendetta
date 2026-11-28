@@ -725,7 +725,7 @@ fn serve_as(
             crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer_pid)))
         })
         .peer(peer_pid)
-        .machine_link(reporter || coordinator)
+        .machine_link(reporter)
         .coordinator_link(coordinator)
         .prompts(prompts)
         .sharing_scans(scans);

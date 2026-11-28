@@ -1910,6 +1910,14 @@ pub enum DeclaredState {
     Untrusted,
 }
 
+/// The worker of the coordinator an agent runs on, when it is another's.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicWorker {
+    pub id: String,
+    pub name: String,
+}
+
 /// The project machine an agent runs in; absent for the computer's own.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2104,6 +2112,10 @@ pub struct Topic {
     /// The project machine the agent runs in; absent for the computer's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<AgentMachine>,
+    /// Another worker of the coordinator runs the agent; absent for the
+    /// server's own (docs/app-protocol.md, "Workers").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<TopicWorker>,
     /// The checkout or worktree its agent works in, by which a project's
     /// chats are grouped; absent in Chats and for another person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -194,9 +194,9 @@ def main():
         stack.callback(lambda: coordinated.kill(member_pid))
         team = waiting.wait(lambda: (lambda members: members or None)(
             [member for member in a['control'].call('team', {'manager': lead_key})['members']
-             if member.get('worker') == b['id']]), lambda: f'A\'s team does not list B\'s member: '
+             if (member.get('worker') or {}).get('id') == b['id']]), lambda: f'A\'s team does not list B\'s member: '
                             + json.dumps(a['control'].call('team', {'manager': lead_key})), 30)
-        assert team[0]['pid'] == member_pid, team
+        assert team[0]['worker']['pid'] == member_pid and team[0]['pid'] == 0, team
         on_b = waiting.wait(lambda: next((agent for agent in b['control'].call('list_agents')['agents']
                                           if agent['pid'] == member_pid), None), 'B does not list its member', 30)
         assert on_b.get('muted') is True, on_b

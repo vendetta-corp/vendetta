@@ -187,6 +187,14 @@ before = ["itest"]
 note = "One owned coordinator and owned workers: invite, join, link, another worker's agent listed and reached through the coordinator, kill, remove, leave, and a worker with no [coordinator] table that never dials."
 
 [[test]]
+run = "python3 tests/coordinator_machines.py"
+paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/people/machines/route.rs", "src/people/remote.rs", "tests/coordinator_machines.py"]
+before = ["itest", "machine"]
+needs = "Docker"
+exclusive = "container-runtime"
+note = "A worker's machine agent, as another worker of an owned coordinator lists and reads it: the same state, never stale, its machine and worker, nothing that reads as local."
+
+[[test]]
 run = "python3 tests/coordinator_setup.py"
 paths = ["src/coordinator/setup.rs", "src/coordinator/mod.rs", "integrations/vendetta-coordinator.service", "integrations/dev.vendetta.coordinator.plist", "tests/coordinator_setup.py"]
 before = ["itest"]

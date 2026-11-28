@@ -502,6 +502,8 @@ impl Control {
     }
 
     pub(super) fn coordinator_link(mut self, link: bool) -> Self {
+        // A worker that relays a prompt here decided its origin, as a
+        // machine's host does; nothing else of a machine's link is this one's.
         self.coordinator_link = link;
         self.without_peers |= link;
         self
