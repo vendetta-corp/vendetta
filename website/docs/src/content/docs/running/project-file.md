@@ -92,7 +92,8 @@ Vendetta reads `vendetta.toml` from each repository's default branch as pushed: 
 branch its origin names (`origin/HEAD`, else `origin/main` or `origin/master`), as last
 fetched, never your working tree. A branch you are on or an edit you have not pushed
 changes nothing; a push from anywhere arrives within 5 minutes, when Vendetta fetches that
-branch, or at once when you push from this computer. A repository with no remote reads its
+branch, or at once when you push from this computer. That fetch runs no credential helper: a
+remote that needs a login is read as your own git last fetched it. A repository with no remote reads its
 local `main` (else `master`). The project is the repository: every checkout and worktree of
 it shares one file, and its agents run in its main checkout. A folder in no repository has
 no file. A file that names no
