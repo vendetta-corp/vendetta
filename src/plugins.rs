@@ -9,13 +9,18 @@ use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 
 /// The worker's supervision: a harness plugin's start and end reach the
-/// harness registry, and a leased plugin runs under its coordinator lease.
+/// harness registry, a leased plugin runs under its coordinator lease, and
+/// a proxy the coordinator runs for this worker waits in standby.
 pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     vendetta_plugins::Supervision::new(vendetta_plugins::HarnessHooks {
         spawned: Box::new(crate::agents::harness_plugins::spawned),
         exited: Box::new(crate::agents::harness_plugins::exited),
     })
     .with_leases(std::sync::Arc::new(crate::worker::leases::gate))
+    .with_elsewhere(
+        crate::worker::proxies::PLUGINS,
+        std::sync::Arc::new(crate::worker::proxies::elsewhere),
+    )
 }
 
 /// Runs harness `id`'s `install` in place of this process: its plugin

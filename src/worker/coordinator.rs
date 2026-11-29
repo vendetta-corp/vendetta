@@ -5,7 +5,7 @@
 //! backoff when the link ends. With no `[coordinator]` table it never dials,
 //! and `coordinator_status` reads `off`: a worker alone works as it did.
 
-use crate::coordinator::{Line, Own, endpoint, now_ms, serve, write_private};
+use crate::coordinator::{Line, Own, endpoint, now_ms, serve};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tungstenite::{WebSocket, stream::MaybeTlsStream};
+use vendetta_protocol::write_private;
 use vendetta_protocol::{
     Event,
     rpc::coordinator::{CoordinatorStatusReply, Join, Joined, LINK_PROTOCOL, LinkHello, LinkState},
@@ -336,15 +337,6 @@ fn tick(socket: &Socket, every: Duration) -> Result<()> {
     Ok(())
 }
 
-/// The connection as the link runs on it once welcome: short reads and
-/// writes, which `link::drive` takes turns with.
-pub(crate) fn prepare(stream: &TcpStream) -> Result<()> {
-    // Short: `drive` waits on the socket, and reads only once it has bytes.
-    stream.set_read_timeout(Some(Duration::from_millis(5)))?;
-    stream.set_write_timeout(Some(Duration::from_millis(50)))?;
-    Ok(())
-}
-
 /// How often the link's loop runs its pass while nothing comes: lease
 /// calls, events, and devices are taken there.
 pub(crate) const IDLE: Duration = Duration::from_millis(50);
@@ -409,7 +401,7 @@ fn linked(
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
     }
-    prepare(tcp(&socket)?)?;
+    serve::prepare(tcp(&socket)?)?;
     let accept = {
         let hooks = hooks.clone();
         Box::new(move || (hooks.connect)())
@@ -481,6 +473,7 @@ fn linked(
                     }
                 }
                 Own::Schedules { version, records } => schedules_told(version, records),
+                Own::ProxyFolders { folders } => super::proxies::folders(folders),
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }

@@ -213,7 +213,7 @@ def main():
         join.close()
         joined = join.answer['joined']
         raw = RawLink(port, {'hello': {'worker_id': joined['worker_id'], 'token': joined['token'],
-                                       'protocol': 2, 'version': '0', 'build': 'x'}})
+                                       'protocol': 3, 'version': '0', 'build': 'x'}})
         assert 'welcome' in raw.answer, raw.answer
         stack.callback(raw.close)
         raw.send({'open': {'c': 1}})

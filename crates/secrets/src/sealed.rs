@@ -37,6 +37,85 @@ pub struct Sealed {
     pub keys: BTreeMap<String, String>,
 }
 
+/// The most bytes of one sealed record.
+pub const MAX_RECORD: u64 = 256 * 1024;
+
+/// Sealed records kept one file each, `NAME.json`, private, in a folder:
+/// the coordinator's copy of every synced credential, and each worker's of
+/// those sealed to it.
+pub struct Kept {
+    dir: std::path::PathBuf,
+}
+
+impl Kept {
+    pub fn new(dir: std::path::PathBuf) -> Self {
+        Self { dir }
+    }
+
+    fn file(&self, name: &str) -> std::path::PathBuf {
+        self.dir.join(format!("{name}.json"))
+    }
+
+    /// The record of `name`, if one is kept.
+    pub fn get(&self, name: &str) -> Result<Option<Sealed>> {
+        ensure!(valid_name(name), "Not a credential name: {name:?}");
+        let Some(bytes) = vendetta_protocol::read_state(
+            &self.dir,
+            &format!("{name}.json"),
+            MAX_RECORD,
+            "A credential is too large",
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_slice(&bytes).with_context(|| {
+            format!("Read {}", self.file(name).display())
+        })?))
+    }
+
+    /// Every record kept, by name; one that cannot be read is left out.
+    pub fn all(&self) -> Vec<Sealed> {
+        let mut all: Vec<Sealed> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".json")?
+                    .to_owned();
+                self.get(&name).ok().flatten()
+            })
+            .collect();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all
+    }
+
+    /// Keeps `sealed`, replacing the record of its name.
+    pub fn put(&self, sealed: &Sealed) -> Result<()> {
+        ensure!(
+            valid_name(&sealed.name),
+            "Not a credential name: {:?}",
+            sealed.name
+        );
+        vendetta_protocol::write_private(
+            &self.file(&sealed.name),
+            &serde_json::to_vec_pretty(sealed)?,
+        )
+    }
+
+    /// Removes the record of `name`; whether there was one.
+    pub fn remove(&self, name: &str) -> Result<bool> {
+        ensure!(valid_name(name), "Not a credential name: {name:?}");
+        match std::fs::remove_file(self.file(name)) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
 /// A credential name: lowercase letters, digits, `.`, `_`, `-`, 1 to 64.
 pub fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
@@ -45,7 +124,8 @@ pub fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
 }
 
-fn random<const N: usize>() -> Result<[u8; N]> {
+/// `N` bytes from the system's secure random source.
+pub fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
     SystemRandom::new()
         .fill(&mut bytes)

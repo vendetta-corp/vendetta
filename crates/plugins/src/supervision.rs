@@ -23,11 +23,17 @@ pub struct Supervision {
     health: Arc<Mutex<HashMap<String, String>>>,
     harness: Option<Arc<HarnessHooks>>,
     leases: Option<Arc<LeaseGate>>,
+    elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
 }
 
 /// Whether this worker holds a job's lease now, asked by the plugin that
 /// runs the job each time its supervisor looks (docs/plugins.md, "Leases").
 pub type LeaseGate = dyn Fn(&str) -> bool + Send + Sync;
+
+/// Whether another process runs a plugin for this worker now, such as its
+/// coordinator's proxies (docs/dev/coordinator-proxies.md): it waits in
+/// standby until it runs here again.
+pub type Elsewhere = dyn Fn(&str) -> bool + Send + Sync;
 
 /// What the worker does as a harness plugin's process starts and ends.
 pub struct HarnessHooks {
@@ -54,6 +60,26 @@ impl Supervision {
     /// Whether `job` may run here: always, without a gate.
     pub fn leased(&self, job: &str) -> bool {
         self.leases.as_ref().is_none_or(|gate| gate(job))
+    }
+
+    /// The worker's, with plugins `names` run elsewhere while `gate` says so.
+    pub fn with_elsewhere(mut self, names: &'static [&'static str], gate: Arc<Elsewhere>) -> Self {
+        self.elsewhere = Some((names, gate));
+        self
+    }
+
+    /// Whether plugin `name` may run elsewhere: its supervisor then looks often.
+    pub fn may_run_elsewhere(&self, name: &str) -> bool {
+        self.elsewhere
+            .as_ref()
+            .is_some_and(|(names, _)| names.contains(&name))
+    }
+
+    /// Whether plugin `name` runs here now, not elsewhere.
+    pub fn runs_here(&self, name: &str) -> bool {
+        self.elsewhere
+            .as_ref()
+            .is_none_or(|(names, gate)| !names.contains(&name) || !gate(name))
     }
 
     pub fn trust(&self, plugin: &str, manifest: Manifest, pid: u32, start: String) {

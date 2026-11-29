@@ -39,6 +39,8 @@ const WRITE_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_CONTROL: usize = 64;
 /// Worker connections at once, linked or arriving.
 const MAX_LINKS: usize = 256;
+/// How often a link looks at its worker's proxy folders.
+const FOLDERS: Duration = Duration::from_secs(1);
 
 pub struct Coordinator {
     pub registry: Registry,
@@ -55,6 +57,8 @@ pub struct Coordinator {
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
     pub proxies: super::Proxies,
+    /// Each worker's targets of them, as it last answered (`proxies.rs`).
+    pub proxy_targets: super::proxies::Targets,
 }
 
 impl Coordinator {
@@ -92,27 +96,38 @@ impl Subscribers {
             if topics.contains(&topic)
                 && let Some(connection) = connection.upgrade()
             {
-                let seq = connection.seq.fetch_add(1, Ordering::Relaxed) + 1;
-                connection.write(&Frame::Event {
-                    seq,
-                    event: event.clone(),
-                });
+                connection.event(event.clone());
             }
         }
     }
 }
 
-struct Connection {
+/// A control connection's writing half: answers, and events numbered in
+/// order. A write that fails ends the connection.
+pub(super) struct Connection {
     writer: Mutex<UnixStream>,
     seq: AtomicU64,
 }
 
 impl Connection {
-    fn write(&self, frame: &Frame) {
+    pub(super) fn new(stream: &UnixStream) -> Result<Arc<Self>> {
+        stream.set_write_timeout(Some(WRITE_DEADLINE))?;
+        Ok(Arc::new(Self {
+            writer: Mutex::new(stream.try_clone()?),
+            seq: AtomicU64::new(0),
+        }))
+    }
+
+    pub(super) fn write(&self, frame: &Frame) {
         let mut writer = self.writer.lock().unwrap();
         if vendetta_protocol::write_frame(&mut *writer, frame).is_err() {
             let _ = writer.shutdown(std::net::Shutdown::Both);
         }
+    }
+
+    pub(super) fn event(&self, event: Event) {
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.write(&Frame::Event { seq, event });
     }
 }
 
@@ -154,6 +169,7 @@ pub fn run() -> Result<()> {
         shared: super::shared::Stores::open(&state)?,
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
+        proxy_targets: Default::default(),
     });
     {
         let coordinator = coordinator.clone();
@@ -272,7 +288,7 @@ fn stopping() -> Option<&'static str> {
     }
 }
 
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
 
 /// The control socket, unless a coordinator of this state answers on it already.
 fn bind_control(path: &std::path::Path) -> Result<UnixListener> {
@@ -281,13 +297,7 @@ fn bind_control(path: &std::path::Path) -> Result<UnixListener> {
         .recursive(true)
         .mode(0o700)
         .create(parent)?;
-    if UnixStream::connect(path).is_ok() {
-        bail!("A coordinator runs already on {}", path.display());
-    }
-    let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    vendetta_protocol::bind_private_socket(path, "A coordinator")
 }
 
 fn accept_control(
@@ -337,11 +347,7 @@ fn control_connection(
     {
         return super::proxies::serve(stream, &plugin, coordinator);
     }
-    stream.set_write_timeout(Some(WRITE_DEADLINE))?;
-    let connection = Arc::new(Connection {
-        writer: Mutex::new(stream.try_clone()?),
-        seq: AtomicU64::new(0),
-    });
+    let connection = Connection::new(&stream)?;
     let gate = crate::control::owner::Gate::new(peer);
     let mut reader = BufReader::new(stream);
     while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
@@ -555,8 +561,8 @@ pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
     }
 }
 
-/// A worker's connection as its link runs on it: short reads and writes,
-/// which `link::drive` takes turns with.
+/// A link's connection as either end runs it once welcome: short reads
+/// and writes, which `link::drive` takes turns with.
 pub fn prepare(stream: &TcpStream) -> Result<()> {
     // Short: `drive` waits on the socket, and reads only once it has bytes.
     stream.set_read_timeout(Some(Duration::from_millis(5)))?;
@@ -869,6 +875,10 @@ fn session_loop(
         let (coordinator, id) = (Arc::downgrade(coordinator), id.to_owned());
         Box::new(move |event| {
             if let Some(coordinator) = coordinator.upgrade() {
+                // Its proxy targets may have changed: the proxies ask again.
+                if matches!(event, Event::ProxyTargets | Event::Machines) {
+                    coordinator.proxy_targets.changed();
+                }
                 coordinator.router.event(&id, event);
             }
         })
@@ -880,6 +890,9 @@ fn session_loop(
     let mut schedules_told = 0;
     let mut credentials_told = 0;
     coordinator.router.add(id, name, link.clone());
+    super::proxies::linked(coordinator, id);
+    let mut folders_told = super::proxies::Told::default();
+    let mut folders_at = Instant::now() - FOLDERS;
     // Every other worker rereads: this one's agents joined the fleet.
     for event in [Event::Agents, Event::History, Event::Machines] {
         coordinator.router.event(id, event);
@@ -901,13 +914,9 @@ fn session_loop(
                 }
                 Ok(())
             }
-            // A connection to its own proxy target, never another's.
-            Own::Connect { s, socket } => {
-                let path = super::proxies::socket(id, &socket).filter(|_| match socket.as_str() {
-                    "claude" => coordinator.proxies.claude,
-                    _ => !coordinator.proxies.git.is_empty(),
-                });
-                link.join_pipe(s, path);
+            // A connection to one of its own proxy targets, never another's.
+            Own::Connect { s, target, socket } => {
+                link.join_pipe(s, super::proxies::socket(coordinator, id, &target, &socket));
                 Ok(())
             }
             other => bail!("Unexpected line from a linked worker: {other:?}"),
@@ -944,6 +953,13 @@ fn session_loop(
                 link.send(&Line::Other(Own::Master(now.clone())))?;
                 master_told = now;
             }
+            // Its proxy targets' folders, for it to mirror, when they change.
+            if folders_at.elapsed() >= FOLDERS {
+                folders_at = Instant::now();
+                if let Some(own) = folders_told.next(coordinator, id) {
+                    link.send(&Line::Other(own))?;
+                }
+            }
             // Teams and mutes, whole, at first and whenever one changes.
             for (index, version) in coordinator.shared.versions().into_iter().enumerate() {
                 if shared_told[index] != Some(version) {
@@ -960,6 +976,7 @@ fn session_loop(
         },
     );
     coordinator.router.remove(id, &link);
+    coordinator.proxy_targets.changed();
     // And again: its agents left the fleet.
     for event in [Event::Agents, Event::History, Event::Machines] {
         coordinator.router.event(id, event);

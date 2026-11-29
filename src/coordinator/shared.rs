@@ -31,12 +31,7 @@ struct One<T> {
 
 impl<T: Shared> One<T> {
     fn open(path: PathBuf) -> Result<Self> {
-        let saved = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("Read {}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
-            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
-        };
+        let saved = vendetta_protocol::load_json::<Saved<T>>(&path, super::MAX_STATE)?;
         Ok(Self {
             path,
             saved: Mutex::new(saved),
@@ -56,7 +51,7 @@ impl<T: Shared> One<T> {
     }
 
     fn save(&self, saved: &Saved<T>) -> Result<()> {
-        super::write_private(&self.path, &serde_json::to_vec(saved)?)
+        vendetta_protocol::write_private(&self.path, &serde_json::to_vec(saved)?)
     }
 
     fn set(&self, base: u64, value: T) -> Result<Value> {

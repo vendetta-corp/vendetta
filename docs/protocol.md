@@ -1789,7 +1789,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 2); another is
+Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 3); another is
 refused.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -1897,16 +1897,30 @@ it pushes its own again.
 ### The coordinator's proxies
 
 `coordinator.toml`'s `[plugins.claude-proxy]` and `[plugins.git-proxy]` run on the
-coordinator once a first worker links, and the coordinator answers their calls itself:
-`proxy_targets` and `git_targets` give one target per enrolled worker (`id`
-`worker:ID`, `kind` `worker`), `claude_sync` `{synced: false}`, `people` none; their
-reports are taken and dropped. The `welcome` carries `proxies: {claude, git}`, whether
-the Claude proxy runs and the git proxy's hosts. A joined worker keeps it and serves
-`coordinator/proxies/claude.sock`, `git.sock`, and `gitconfig`; each connection to one
-is a pipe the worker opens (`crates/link`'s `{"pipe": …}` lines, a window of 256 KiB
-each way, at most 192 at once) and names with `{"connect": {"s": S, "socket":
-"claude"|"git"}}`. The coordinator joins it to that worker's own target's socket, or
-answers `{"pipe": {"shut": {"s": S, "error": …}}}`. A link's end shuts its pipes.
+coordinator once a first worker links. Their targets, reports, own names, and service
+calls are each linked worker's: the coordinator asks it on a channel it opens with
+`proxy_call {method, params}`, which only the coordinator's link may call and which the
+worker answers as its own proxy plugin's (`proxy_targets`, `git_targets`, `proxy_report`,
+`git_report`, `share_items_report`, `share_clash_names`, `share_clashes_report`,
+`service_call`, `people`). A worker's targets are wrapped as its own: `id` `worker:ID` for
+its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER` for the rest,
+`instance` `worker:ID` or `worker:ID/NAME`, `dir` the coordinator's `p/KEY`; a report's
+targets go back to their worker unwrapped, and a service call `at: {person: "worker:ID"}`
+goes to that worker's own, `worker:ID/NAME` to that person's. `claude_sync` is
+`{synced: false}`.
+
+The `welcome` carries `proxies: {claude, git}`, whether the Claude proxy runs and the git
+proxy's hosts. A joined worker keeps it, holds its own proxy plugins in standby, and
+mirrors each of its targets' folders, which the coordinator sends once it knows the
+worker's targets and whenever one changes as `{"proxy_folders": {"folders": [{target, sockets, files?}]}}`:
+`sockets` the folder's (`claude.sock`, `git.sock`, `shared/mcp/NAME.sock`), `files`, only
+when they changed, each `{path, mode, data?, link?}` (base64 contents, a link's target, or
+neither for a folder) under `shared/` or the `gitconfig`. Each connection to a mirrored
+socket is a pipe the worker opens (`crates/link`'s `{"pipe": …}` lines, a window of 256 KiB
+each way, at most 192 at once) and names with `{"connect": {"s": S, "target": ID,
+"socket": NAME}}`. The coordinator joins it to that socket in that worker's own target's
+folder, or answers `{"pipe": {"shut": {"s": S, "error": …}}}`. A link's end shuts its
+pipes.
 
 ### Teams and mutes
 

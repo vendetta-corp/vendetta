@@ -269,11 +269,19 @@ pub enum Own {
         #[serde(default)]
         proxies: Proxies,
     },
-    /// Worker to coordinator: pipe `s` of the worker's, joined to the
-    /// coordinator's proxy `socket` for it, `claude` or `git` (`proxies.rs`).
+    /// Worker to coordinator: pipe `s` of the worker's, joined to `socket`
+    /// (`claude.sock`, `git.sock`, or `shared/mcp/NAME.sock`) in the folder
+    /// of its proxy target `target` (`proxies.rs`).
     Connect {
         s: u32,
+        target: String,
         socket: String,
+    },
+    /// Coordinator to worker: the sockets and files the coordinator's
+    /// proxies keep in each of its targets' folders, every one, whenever any
+    /// changed; a folder's files only when they changed.
+    ProxyFolders {
+        folders: Vec<proxies::Folder>,
     },
     Joined(Joined),
     Left,
@@ -397,18 +405,8 @@ pub fn endpoint(url: &str) -> Result<String> {
     Ok(format!("{scheme}://{rest}/v1/worker"))
 }
 
-pub fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
-pub fn random<const N: usize>() -> Result<[u8; N]> {
-    use ring::rand::SecureRandom;
-    let mut bytes = [0; N];
-    ring::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| anyhow::anyhow!("No random bytes"))?;
-    Ok(bytes)
-}
+pub use vendetta_protocol::now_ms_i64 as now_ms;
+pub use vendetta_secrets::sealed::random;
 
 /// Lowercase hex SHA-256.
 pub fn digest(value: &str) -> String {
@@ -419,31 +417,8 @@ pub fn digest(value: &str) -> String {
         .collect()
 }
 
-/// Writes `bytes` to `path` whole, replacing it, private to this user.
-pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .with_context(|| format!("Make {}", parent.display()))?;
-    }
-    let temporary = path.with_extension("tmp");
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temporary)
-        .with_context(|| format!("Write {}", temporary.display()))?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(&temporary, path).with_context(|| format!("Write {}", path.display()))?;
-    Ok(())
-}
-
-use std::os::unix::fs::DirBuilderExt;
+/// The most a coordinator's state file holds.
+pub const MAX_STATE: u64 = 64 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests {

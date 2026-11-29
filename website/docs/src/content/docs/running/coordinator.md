@@ -158,10 +158,11 @@ on the coordinator.
 
 Run the Claude proxy and the git proxy beside the coordinator, on the computer that has
 your logins, and every worker uses them: no worker needs a Claude or git login of its
-own, and only the coordinator's computer refreshes the Claude login. Add them to
-`coordinator.toml` as on a worker ([Your Claude login](/running/machines/#your-claude-login),
-[git proxy](/running/plugins/#git-proxy)), then restart the coordinator
-(`systemctl --user restart vendetta-coordinator.service`):
+own, only the coordinator's computer refreshes the Claude login, and the skills and MCP
+servers you share are read and run there. Add them to `coordinator.toml` as on a worker
+([Your Claude login](/running/machines/#your-claude-login), [git proxy](/running/plugins/#git-proxy),
+[what you share](/running/plugins/#skills-and-mcp-servers-you-share)), then restart the
+coordinator (`systemctl --user restart vendetta-coordinator.service`):
 
 ```toml
 [plugins.claude-proxy]              # your Claude login, ~/.claude/.credentials.json
@@ -173,22 +174,26 @@ token = { command = ["/home/you/bin/forge-token"] }  # prints the token
 
 At its next link each worker serves them in `~/.local/state/vendetta/coordinator/proxies/`:
 `claude.sock`, `git.sock`, and a `gitconfig` naming it. Each connection is carried over
-the worker's link to the coordinator's proxy, which adds the token there.
+the worker's link to the coordinator's proxy, which adds the token there. A joined
+worker runs no Claude or git proxy of its own, even with their tables in its config.
 
 - **Agents started on a worker** run Claude in its socket mode on `claude.sock`
   (`ANTHROPIC_UNIX_SOCKET`, with a placeholder token), and git to the proxy's hosts
   through the `gitconfig`, included for that agent alone. Agents running already keep what
   they started with; start them again to switch.
-- **A worker's machines** reach the same sockets through their links, at
-  `/run/vendetta-link/claude/claude.sock` and `/run/vendetta-link/git/git.sock`, as they do
-  their worker's own proxies.
-- **While the coordinator is down**, a new connection to either socket ends at once; the
-  sockets stay, and connections go through again once the worker relinks.
-- **People's machines** on a worker keep that worker's own proxies.
+- **A worker's machines and its people's machines** reach the coordinator's proxies at the
+  sockets they always used (`/run/vendetta-link/claude/claude.sock`,
+  `/run/vendetta-link/git/git.sock`), with no recreate. Each gets what that worker's
+  sharing gives it: a person with Git off gets no git socket, and the skills and MCP
+  servers you share with them come from the coordinator.
+- **While the coordinator is down**, a new connection to any of these sockets ends at once;
+  the sockets stay, and connections go through again once the worker relinks.
 
 `vendetta coordinator status` on a worker says `proxies    Claude, git (git.example.dev)
-from the coordinator`. Leaving the coordinator takes the sockets away; agents started after
-that use the worker's own login again.
+from the coordinator`, and `vendetta claude-proxy status` and `vendetta git-proxy status`
+show the coordinator's login and this worker's targets. Leaving the coordinator takes the
+sockets away; the worker's own proxies start again if its config has them, and agents
+started after that use its own login.
 
 Without proxies on the coordinator, each worker's agents use that worker's own `claude`
 and login (run `claude` there once and `/login`), and its machines use its own Claude

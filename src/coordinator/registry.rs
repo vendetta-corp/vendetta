@@ -2,8 +2,8 @@
 //! with each worker's public keys and its token's digest only, and which of
 //! them are linked now.
 
-use super::{digest, now_ms, write_private};
-use anyhow::{Context, Result, bail, ensure};
+use super::{digest, now_ms};
+use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -13,6 +13,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use vendetta_protocol::write_private;
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{LINK_PROTOCOL, LinkHello, Worker, WorkerState, valid_worker_id},
@@ -89,12 +90,7 @@ pub struct Registry {
 
 impl Registry {
     pub fn open(path: PathBuf, build: BuildInfo, publish: Publish) -> Result<Self> {
-        let file = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<File>(&bytes)
-                .with_context(|| format!("Read {}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::default(),
-            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
-        };
+        let file = vendetta_protocol::load_json::<File>(&path, super::MAX_STATE)?;
         Ok(Self {
             path,
             records: Mutex::new(file.workers),
