@@ -66,10 +66,12 @@ fn hung(watches: &[Arc<Watch>], now: u64) -> Option<(&str, Duration)> {
 /// How often freed heap memory goes back to the system.
 const TRIM: Duration = Duration::from_secs(60);
 
-/// Keeps glibc's allocator to a few arenas. By default each thread that
+/// Keeps glibc's allocator to one arena. By default each thread that
 /// allocates gets its own, up to eight per core, and each keeps the freed
 /// memory of its busiest moment: a process with dozens of threads, as the
-/// worker and its plugins are, holds several times what it uses. Large
+/// worker and its plugins are, holds several times what it uses. Even two
+/// split the worker's free memory between them; its threads mostly wait, so
+/// one arena's lock costs nothing measurable. Large
 /// buffers, such as a recording's frame, always get their own mapping, given
 /// back when freed: glibc otherwise raises that bound after the first one is
 /// freed and serves the next from the heap, which keeps them. Call first in
@@ -77,7 +79,7 @@ const TRIM: Duration = Duration::from_secs(60);
 pub fn few_arenas() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
-        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_ARENA_MAX, 1);
         libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE);
     }
 }
