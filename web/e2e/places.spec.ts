@@ -95,6 +95,9 @@ test("a project's settings set its record's name, colour, and default place", as
 });
 
 const SHOTS = process.env.E2E_SHOTS_DIR ?? "test-results";
+/** Waits for the page's finite animations, a reload's fade-in among them, so its screenshot is at rest. */
+const atRest = (page: Page) =>
+  page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
 
 /** Home and vendetta's page with two of its chats in its worktree, on its branch, the rest in its own folder on main. */
 async function checkouts(page: Page, width: string) {
@@ -114,6 +117,7 @@ async function checkouts(page: Page, width: string) {
   await expect(where.locator(".row__where-last")).toHaveText("places");
   await expect(where.locator(".row__where-branch")).toHaveText("places");
   await expect(home.locator(".row__where", { hasText: "vendetta · main" }).first()).toHaveAttribute("title", "~/projects/vendetta · main");
+  await atRest(page);
   await page.screenshot({ path: `${SHOTS}/places-home-${width}-${test.info().project.name}.png` });
   // Its page: a section per checkout, by branch.
   await page.evaluate(() => (location.hash = "#/project/vendetta"));
@@ -123,6 +127,7 @@ async function checkouts(page: Page, width: string) {
   const main = page.getByRole("region", { name: "main", exact: true });
   await expect(main).toBeVisible();
   await expect(main.locator(".row__where").first()).toContainText("vendetta · main");
+  await atRest(page);
   await page.screenshot({ path: `${SHOTS}/places-checkouts-${width}-${test.info().project.name}.png` });
   return { home, places };
 }
