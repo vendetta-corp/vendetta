@@ -2,7 +2,7 @@
 //! chat engine and checks the state they must leave, as both apps do.
 use serde_json::{Map, Value, json};
 use std::path::Path;
-use vendetta_kit::chat::{Chat, Effect};
+use vendetta_kit::chat::{Chat, ChatReport, Effect};
 use vendetta_kit::models::Sender;
 
 fn projection(chat: &Chat) -> Value {
@@ -266,6 +266,44 @@ fn an_endpoint_switch_keeps_a_chats_messages_under_its_new_id() {
     other["topics"][0]["fleet_key"] = json!("conversation-b");
     chat.apply(&other);
     assert!(!chat.state.messages.contains_key("t9"));
+}
+
+#[test]
+fn an_endpoint_switch_reports_every_carried_message() {
+    // Carried messages are appended to the new id first; a snapshot message older than
+    // them then reorders that chat, and the report must still hand the app each one,
+    // which it never held under that id (the web read `undefined` and blanked).
+    let topic = |id: &str| {
+        json!({"id": id, "title": "t", "state": "idle", "group": "g", "master": false,
+               "manager": false, "read": "0", "created_ms": 1, "muted": false, "kept": false,
+               "ephemeral": false, "reload_pending": false, "fleet_key": "conversation-a"})
+    };
+    let frame = |id: &str, messages: Vec<Value>| {
+        json!({"type": "snapshot", "epoch": id, "seq": 1, "device": "d1", "features": {},
+               "groups": [], "topics": [topic(id)], "messages": messages, "root_read": "0",
+               "queues": [], "older": []})
+    };
+    let mut chat = Chat::new();
+    chat.apply(&frame("t1", (100..103).map(message).collect()));
+    chat.take_changes();
+    let mut early = message(99);
+    early["topic"] = json!("t9");
+    chat.apply(&frame("t9", vec![early]));
+    let changes = chat.take_changes();
+    let change = &changes.messages["t9"];
+    let given: Vec<&str> = match change.report(&chat.state, "t9") {
+        ChatReport::Reordered { order, changed } => {
+            let changed: Vec<&str> = changed.iter().map(|m| m.id.as_str()).collect();
+            order
+                .iter()
+                .map(|m| m.id.as_str())
+                .filter(|id| changed.contains(id))
+                .collect()
+        }
+        ChatReport::InPlace { appended, .. } => appended.iter().map(|m| m.id.as_str()).collect(),
+        ChatReport::Gone => vec![],
+    };
+    assert_eq!(given, ["99", "100", "101", "102"]);
 }
 
 #[test]
