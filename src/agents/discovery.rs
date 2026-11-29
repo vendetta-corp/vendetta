@@ -102,7 +102,16 @@ pub(crate) struct Monitor {
     /// While set, a discovery reuses a table read whole this recently; see
     /// [`Self::reuse_table`].
     reuse_within: Option<std::time::Duration>,
+    /// Runtime processes (`node`, `python`, ...) found to be no agent, by
+    /// pid and the name they had: not read again while they keep both and
+    /// no status record names them. A desktop runs hundreds; each cost an
+    /// owner, namespace, start, and command line read every scan.
+    not_agents: HashMap<u32, String>,
 }
+
+/// How old a runtime process must be for its verdict to be kept: one that
+/// sets its title (`process.title`) does so as it starts.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Parent and command name of every process, read from /proc in-process:
 /// spawning `ps` for this dominated the worker's CPU.
@@ -317,15 +326,27 @@ impl Monitor {
         let mut discovered = Vec::new();
         for (&pid, (_, name)) in &processes {
             let named = detect::named(name).is_some();
-            if !named && Runtime::of(name).is_none() && !hooks.contains_key(&pid) {
+            let hooked = hooks.contains_key(&pid);
+            if !named && Runtime::of(name).is_none() && !hooked {
+                continue;
+            }
+            // A runtime process already found to be no agent.
+            let runtime = !named && !hooked;
+            if runtime && self.not_agents.get(&pid).is_some_and(|known| known == name) {
                 continue;
             }
             if uid.is_none() || vendetta_protocol::process::owner(pid) != uid {
+                if runtime {
+                    self.not_agents.insert(pid, name.clone());
+                }
                 continue;
             }
             // A container's processes are the owner's too, with their own
             // PIDs: its worker lists them, never this one.
             if !vendetta_protocol::process::same_pid_namespace(pid) {
+                if runtime {
+                    self.not_agents.insert(pid, name.clone());
+                }
                 continue;
             }
             let start = process_start(pid);
@@ -342,6 +363,14 @@ impl Monitor {
                 Vec::new()
             };
             let detected = detect::harness(name, &command_line);
+            if runtime
+                && detected.is_none()
+                && vendetta_protocol::process::started_ms(&start).is_some_and(|started| {
+                    chrono::Utc::now().timestamp_millis() - started >= SETTLED.as_millis() as i64
+                })
+            {
+                self.not_agents.insert(pid, name.clone());
+            }
             // Exclude services before hook fallback: old hook records must not
             // turn a provider's explicitly non-conversational process into an agent.
             if named && detected.is_none() {
@@ -470,6 +499,9 @@ impl Monitor {
         }
         live::watch(watched);
         live::keep_titles(&titled);
+        // A pid gone, or running something else, is read afresh.
+        self.not_agents
+            .retain(|pid, known| processes.get(pid).is_some_and(|(_, name)| name == known));
         self.processes = std::sync::Arc::new(processes);
         discovered
     }
