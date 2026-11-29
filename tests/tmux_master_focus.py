@@ -17,6 +17,7 @@ import time
 import hostless_control
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
@@ -94,9 +95,18 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
     try:
         # The Master's session is Chats; its agent runs in the Master's folder.
         folder = owned_worker.master_directory(ENV, make=True)
+
+        def own(session):
+            """A repository of the session's own, which names its project: a
+            tmux session names none, and the checkout this test runs from
+            would name it instead."""
+            path = temp / "sessions" / session
+            path.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", str(path)], check=True, env=git_env.clean())
+            return path
         for session in ["alpha", "other-client", "Chats"]:
             tmux("-f", "/dev/null", "new-session", "-d", "-s", session,
-                 *(["-c", str(folder)] if session == "Chats" else []), "sleep 300")
+                 "-c", str(folder if session == "Chats" else own(session)), "sleep 300")
         # The Master agent runs in a background window; the project's selected
         # terminal stays an ordinary shell, which the shortcut must not choose.
         agent = temp / "codex"
@@ -232,7 +242,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
 
         # M-D toggles between the two most recently focused live agents on the
         # pressing client, starting from a shell and skipping exited agents.
-        tmux("new-session", "-d", "-s", "worker", "-n", "shell", "sleep 300")
+        tmux("new-session", "-d", "-s", "worker", "-n", "shell", "-c", str(own("worker")), "sleep 300")
         worker = tmux("new-window", "-d", "-t", "=worker:", "-n", "Worker agent",
                       "-P", "-F", "#{pane_id}", f"python3 {shlex.quote(str(agent))}")
         tmux("switch-client", "-c", first_client, "-t", worker)
