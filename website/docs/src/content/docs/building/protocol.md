@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 lead: false
 ---
 
@@ -1875,9 +1875,8 @@ worker's own plugins and HUD read its own.
 their state in its `plugins/vendetta/`, once a first worker links. Each of their control
 connections is relayed to one linked worker, `master_worker` first, else the first
 enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, and
-passes the plugin's frames through. The worker serves the channel through a helper
-process it trusts as the supervised plugin `coordinator-NAME` with the shipped plugin's
-manifest, so its calls carry that plugin's rights and see the fleet; the channels the
+passes the plugin's frames through. The worker serves the channel in its own process
+as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its calls carry that plugin's rights and see the fleet; the channels the
 coordinator opens for routing stay owner calls that see only that worker's own. The
 coordinator answers `list_workers` itself. When the relayed worker's link ends, so does
 the plugin's connection, and it connects again through the next linked worker.
