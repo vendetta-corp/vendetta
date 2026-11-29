@@ -933,8 +933,19 @@ impl Reconciler {
                         })
                     })
                 });
+            // Just started, as a wake by a schedule, a prompt, or a team update
+            // is: its idle time counts only once it has run for its timeout, so
+            // the prompt that woke it lands before it can be stopped again.
+            let young = agent["process_key"]
+                .as_str()
+                .and_then(vendetta_protocol::process_identity)
+                .and_then(|(_, _, _, start)| vendetta_protocol::process::started_ms(start))
+                .is_some_and(|started| {
+                    chrono::Utc::now().timestamp_millis() - started
+                        < Duration::from_secs(timeout).as_millis() as i64
+                });
             let run = self.runs.entry(key.clone()).or_default();
-            if !quiet || team_busy {
+            if !quiet || team_busy || young {
                 run.idle = None;
                 continue;
             }
