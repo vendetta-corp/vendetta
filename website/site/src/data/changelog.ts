@@ -3,6 +3,19 @@
 export interface Release { date: string; title: string; changes: string[] }
 export const releases: Release[] = [
   {
+    date: "2026-11-29",
+    title: "Agents across your computers",
+    changes: [
+      "A project is its repository: its checkouts and worktrees on every computer and container are one project, with each checkout's agents grouped beneath it.",
+      "A new agent starts on the project's default place or one you pick in the chooser or the apps, cloning the repository there first when it has no checkout.",
+      "<code>vendetta.toml</code> is read from the pushed default branch, trust is per project, and <code>on</code> places each agent by OS, tag, or computer.",
+      "A project's container can run on another computer over SSH, which needs Docker or Podman and no Vendetta.",
+      "A coordinator links the Vendetta on each of your computers: one list of agents, projects, schedules, and teams, and apps that connect to a computer directly while it is down.",
+      "<code>vendetta release publish</code> and <code>vendetta coordinator rollout</code> update every computer together, and go back if one isn't healthy.",
+      "<code>vendetta secret sync</code> gives every computer the same credential, sealed so the coordinator cannot read it.",
+    ],
+  },
+  {
     date: "2026-11-18",
     title: "Secrets, and issues from your forges",
     changes: [

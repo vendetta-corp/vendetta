@@ -15,12 +15,12 @@ const tiles = (group: (typeof groups)[number]) =>
 ---
 <Base
   title="Features: everything Vendetta does"
-  description="Every Vendetta feature, grouped by where you are: at your desk, away from it, with other people, on a schedule, and what you can add with plugins."
+  description="Every Vendetta feature, grouped by where you are: at your desk, away from it, with other people, on several computers, on a schedule, and what you can add with plugins."
 >
   <section class="page-head">
     <div class="col">
       <h1 class="rise">Everything Vendetta does</h1>
-      <p class="lead rise" style="--i:1">Grouped by where you are: at your desk, away from it, with other people, on a schedule, and what you can add with plugins.</p>
+      <p class="lead rise" style="--i:1">Grouped by where you are: at your desk, away from it, with other people, on several computers, on a schedule, and what you can add with plugins.</p>
       <nav class="toc rise" style="--i:2" aria-label="Feature groups">
         <ul class="ruled" style="--n:3">
           {groups.map((group) => <li><a href={`#${group.id}`}>{group.title}</a></li>)}

@@ -72,13 +72,27 @@ export const groups: Group[] = [
     ],
   },
   {
+    id: "computers",
+    title: "On more than one computer",
+    intro: "A project's agents can run on any of your computers, and every screen lists them together.",
+    features: [
+      { title: "One project, every checkout", docs: "using/projects", text: "A project is its repository. Its checkouts and worktrees on this computer, in containers, and on your other computers are one project, with each checkout's agents grouped beneath it." },
+      { title: "Pick where it runs", docs: "using/projects", text: "A new agent starts on the project's default place, or on one you pick in the chooser or the apps. Each place shows its OS and tags. Where there is no checkout yet, Vendetta clones the repository first, or says why it can't." },
+      { title: "Containers on another computer", docs: "running/machines", text: "A project's container can run on another computer you reach over SSH. That computer needs Docker or Podman and no Vendetta. Your Claude and git logins reach it through the container's link, and no token is ever stored there." },
+      { title: "Your computers as one", docs: "running/coordinator", text: "Run Vendetta on each computer and join them to a coordinator with a one-time code. The chooser, the apps, Telegram, and Discord then list and control every computer's agents, and projects, schedules, and teams are shared." },
+      { title: "When the coordinator is down", docs: "running/coordinator", text: "Agents keep running where they are, and each computer keeps its own schedules. After 10 seconds the apps connect to one of your computers directly, show which, and move back once the coordinator answers." },
+      { title: "Update every computer", docs: "running/coordinator", text: "Publish a signed release from the computer you build on and roll it out to the rest at once. If one isn't healthy in time, every computer goes back to what it ran. Containers move to the new image when their agents are idle." },
+      { title: "A login synced, sealed", docs: "running/coordinator", text: "Sync a credential such as your Claude login to every computer. The coordinator stores it sealed and cannot open it, and a computer that joins later gets it only once you approve it." },
+    ],
+  },
+  {
     id: "schedule",
     title: "On a schedule",
     intro: "Prompts that run without you, each with a record of what happened.",
     features: [
       { title: "Schedules", slug: "schedule-history", docs: "using/scheduling", text: "Cron, once, or on demand, to a new agent, the same agent, or one exact conversation. History keeps 1,000 runs, and a failed run stops until you look. In a container project a run starts a new agent in the container, or with <code>--reuse</code> prompts the conversation its first run started." },
       { title: "Webhooks", slug: "webhook-run", docs: "using/webhooks", text: "A URL that runs a schedule when a service calls it. Requests are signed, from GitHub, Forgejo, or any HMAC sender." },
-      { title: "Project file", docs: "running/project-file", text: "<code>vendetta.toml</code> declares a project's always-running agents, teams, and schedules. Nothing runs until you trust it." },
+      { title: "Project file", docs: "running/project-file", text: "<code>vendetta.toml</code> on the pushed default branch declares a project's always-running agents, teams, and schedules, and where each runs by OS, tag, or computer. Nothing runs until you trust the project, once for every checkout." },
       { title: "Tasks", slug: "still-tasks-focus", docs: "using/tasks", text: "Tasks from any plugin that serves them, such as an Obsidian vault. A list and a week calendar, with snooze and priority, in the terminal, the apps, and the HUD." },
       { title: "Housekeeping", docs: "using/agents", text: "Auto-delete for stopped conversations, with a dry run. An idle timeout pauses agents, and a message resumes them." },
     ],
@@ -96,6 +110,7 @@ export const rest: [string, string][] = [
   ["Teams", "An agent can have several managers. A team has its own model and effort, and reminders for members not acted on."],
   ["People", "Per-person switches for your Claude, git, services, and Master. Skills and MCP servers shared one by one. Their own GitHub. Managed from the app, with each step shown."],
   ["Terminals", "tmux, or Kitty, as the terminal host. Desktop-wide shortcuts on Hyprland and macOS. A HUD panel in Kitty. Agents outside tmux are listed too."],
+  ["Provisioners", "Containers are made by provisioner programs. Docker, Podman, and SSH ship, and you can write your own."],
   ["Connections", "GitHub sign-in, with your repositories as a source for new projects. Tailscale names for your endpoint and each person's."],
   ["Transcription", "Yours to choose: a local command such as Whisper, or a provider."],
   ["For agents", "A skill tells each agent what reaches you: images, video, audio, and subtitle tracks in a reply, questions as buttons, pages, alerts, timers, and Live Activities, follow-ups it schedules for itself, links to chats and changes, and <code>vendetta agent</code> to start and drive other agents."],
@@ -123,5 +138,5 @@ export const plugins: [string, string][] = [
   ["personal-hub", "Tasks from your vault for the chooser, the apps, and the HUD"],
   ["dashboard", "The apps' Overview: lanes of agents by what they need"],
   ["diff", "Changes: each agent's committed work, by revision, with your line comments"],
-  ["tailscale", "Your app endpoint, and each person's, on your tailnet"],
+  ["tailscale", "Your app endpoint, each person's, and your coordinator, on your tailnet"],
 ];

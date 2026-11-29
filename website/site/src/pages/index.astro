@@ -91,6 +91,10 @@ const latest = releases.slice(0, 3);
     <p>The terminal, a browser, the iPhone and its lock screen, Telegram, Discord, and the desktop HUD show the same conversation. A prompt typed in one is in the others when you look.</p>
   </Section>
 
+  <Section title="Run them on more than one computer." link={{ href: docs("using/projects"), label: "Where agents can run" }}>
+    <p>Put a project's containers on another computer over SSH, or link the Vendetta on each of your computers with a coordinator. Every screen lists all their agents, and a new agent picks the computer it runs on.</p>
+  </Section>
+
   <Section title="Run it alone, or with the people you add.">
     <ul slot="visual" class="ruled short" style={`--n:${cases.length}`}>
       {cases.map((item) => <li><a href={item.href}>{item.label}<Arrow /></a></li>)}
