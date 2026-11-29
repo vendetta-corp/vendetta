@@ -25,6 +25,7 @@ import { CommandScreen } from "./ui/Command";
 import { MediaViewerHost } from "./ui/MediaViewer";
 import { MarkEditorHost } from "./ui/MarkEditor";
 import { KeyboardHost } from "./ui/shortcuts";
+import { Recover } from "./ui/Recover";
 import "./ui/markViewer";
 
 /** How wide the window is when the inspector first has room beside a chat. */
@@ -204,7 +205,9 @@ export function App() {
     );
   return (
     <div className={cx("shell", inspector && "has-inspector", narrow && "is-narrow", route.kind === "home" && "at-home")}>
-      <Sidebar />
+      <Recover part="sidebar">
+        <Sidebar />
+      </Recover>
       <ContextAccent />
       <div className="shell__main">
         {narrow && route.kind !== "home" && (
@@ -212,14 +215,18 @@ export function App() {
             <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">{back.label}</span>
           </a>
         )}
-        {screen}
+        <Recover part="screen">{screen}</Recover>
         {voiceTopic !== null && !showingVoiceChat && (
           <div className="voice-dock">
             <VoicePanel showsChat floating />
           </div>
         )}
       </div>
-      {inspector && <Inspector topic={route.kind === "topic" ? route.topic : undefined} />}
+      {inspector && (
+        <Recover part="inspector">
+          <Inspector topic={route.kind === "topic" ? route.topic : undefined} />
+        </Recover>
+      )}
       {inspection && !inspectionHere && <InspectionDialog />}
       {editingManagers && <ManagersDialog topic={editingManagers} onClose={() => store.editManagers()} />}
       {linkedPage && (

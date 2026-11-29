@@ -189,6 +189,57 @@ test("an open chat and its draft survive a switch to the worker and back, though
   await expect(composer).toHaveText("half a thought");
 });
 
+test("a vm chat open across a switch to the worker and back keeps its messages, its draft, and the page", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.install();
+  await fetch(`${MOCK}/reset`);
+  // Checkout copy runs on worker vm; each endpoint numbers its chats itself.
+  await fetch(`${MOCK}/on-workers`);
+  await page.goto("/");
+  const host = await page.evaluate(() => location.host);
+  // desk's own transcript holds an older message than the coordinator sent: the carried ones then reorder.
+  await fleet("on", `url=${encodeURIComponent(`ws://${host}/v1?worker=desk`)}`, "renumber", "early");
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await online(page);
+  await row(page, "Checkout copy").first().click();
+  const open = await page.evaluate(() => location.hash);
+  expect(open).toMatch(/^#\/topic\//);
+  const head = page.locator(".chat__head");
+  await expect(head).toContainText("Checkout copy");
+  const messages = page.locator(".message");
+  await expect(messages.first()).toBeVisible();
+  const shown = await messages.count();
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.fill("half a thought");
+
+  await fleet("down");
+  const direct = page.getByRole("status").filter({ hasText: "Direct to desk" });
+  await advanceUntil(page, async () => (await direct.count()) > 0, "the worker to serve");
+  await online(page);
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe(open.replace("#/topic/", "#/topic/w"));
+  await expect(head).toContainText("Checkout copy");
+  // Out of reach while direct, though desk names no worker for it: the coordinator named vm. No composer; the draft waits.
+  await expect(page.locator(".chat__head .chat__state")).toHaveText("Unreachable");
+  await expect(composer).toHaveCount(0);
+  await expect.poll(() => messages.count()).toBeGreaterThanOrEqual(shown);
+
+  // The coordinator, just started, names the chat's conversation only after its snapshot.
+  await fleet("late", "up");
+  await advanceUntil(page, async () => (await direct.count()) === 0 && (await fleet()).coordinator === 1, "the move back", 45);
+  await online(page);
+  // Until it names the conversation, the chat waits open: never the list, never gone.
+  await expect(page.locator(".chat--empty")).toContainText("Loading the chat");
+  expect(await page.evaluate(() => location.hash)).toBe(open.replace("#/topic/", "#/topic/w"));
+  await fleet("named");
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe(open);
+  await expect(head).toContainText("Checkout copy");
+  await expect.poll(() => messages.count()).toBeGreaterThanOrEqual(shown);
+  await expect(composer).toHaveText("half a thought");
+  expect(errors).toEqual([]);
+});
+
 test("on the coordinator, a worker that drops off reads unreachable on its chats until it links again", async ({ page }) => {
   await page.clock.install();
   await fetch(`${MOCK}/reset`);

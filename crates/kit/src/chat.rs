@@ -121,9 +121,10 @@ impl ChatChange {
             return ChatReport::Gone;
         };
         if self.reordered {
+            // Messages appended before a later step reordered the chat are new to the app too.
             let changed = list
                 .iter()
-                .filter(|m| self.updated.contains(&m.id))
+                .filter(|m| self.updated.contains(&m.id) || self.appended.contains(&m.id))
                 .collect();
             return ChatReport::Reordered {
                 order: list,
