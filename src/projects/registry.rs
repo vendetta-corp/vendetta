@@ -632,13 +632,9 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
 }
 
 /// The name of the record `cwd` is in, which its repository's worktrees
-/// share; none in Chats, whose agents keep their own.
+/// share; Chats for a folder in no repository.
 pub(crate) fn shown_name(cwd: &str) -> Option<String> {
-    let located = locate(cwd);
-    if located.id == CHATS_ID {
-        return None;
-    }
-    name_of(&located.id)
+    name_of(&locate(cwd).id)
 }
 
 /// Each record's name by its id, read again at most every two seconds: what
