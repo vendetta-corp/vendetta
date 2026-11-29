@@ -813,7 +813,11 @@ writes the agent's status from the transcript's tail at once, then as it grows. 
 that declares `completes` gives `complete_command`: the command that answers one prompt
 headless and prints the answer as plain text as it is written; narration runs it. One
 that declares `master` gives `master_command`, its Master launcher (`install::master_command`
-writes it and passes the arguments). Any other
+writes it and passes the arguments, and the worker's configured program as
+`VENDETTA_MASTER_PROGRAM`, a JSON argv the launcher runs in place of its own name).
+A worker's `[harnesses.ID] command` names the program its agents run: the worker
+identifies those processes as the harness's, and `detect::own` gives a hook or helper
+inside the agent the same rules. Any other
 language implements the calls of `Harness` in
 [crates/harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/src/harness.rs);
 [the echo harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/examples/harness-echo.rs) is the smallest.

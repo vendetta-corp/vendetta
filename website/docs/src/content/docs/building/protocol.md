@@ -305,12 +305,14 @@ id no harness has as the id itself with their generic agent icon.
   `machines` (it runs in project machines), `completes` (it answers one prompt headless with
   `complete_command {prompt, effort?, model?}`, the `{argv, env, stdin?}` that prints the
   answer as plain text: the app's listening rewrite), and what the worker itself reads:
-  `master` (it runs as the Master: `master_command {cwd, arguments, resume?}` gives the
-  `{argv, env}` of its own launcher), `defers_baseline`, `rewrites_transcripts`, `conversation_titles`, `index_titles`,
+  `master` (it runs as the Master: `master_command {cwd, arguments, resume?, program?}` gives the
+  `{argv, env}` of its own launcher; `program`, the worker's `[harnesses.ID] command`
+  resolved, is what the launcher runs in place of the harness's name), `defers_baseline`, `rewrites_transcripts`, `conversation_titles`, `index_titles`,
   `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`, `transcript_status`
   (its agents' status is the transcript each holds open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
-- `launchable`: it has `launch` and the config launches it.
+- `launchable`: it has `launch`, the config launches it, and its program (its
+  `[harnesses.ID] command`, else its id) is found.
 - `running`: its harness is up: always for one built in, while its plugin serves it for
   one a plugin declares.
 - `reset_refusal`: why a chat's `/new` cannot start a new conversation of it, when it cannot.

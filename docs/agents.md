@@ -40,6 +40,7 @@ default = "claude"   # preselected in the TUI, `vendetta agent create`, and Tele
                      # unset: the first launchable harness
 [harnesses.claude]
 args = []
+# command = ["claude1"]         # the program this computer runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 ```
 
@@ -72,6 +73,14 @@ Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
   else `opus`, `sonnet`, `haiku`, the latest of each; Codex offers what its `/model`
   lists (`models_cache.json`); omp and OpenCode offer none. Any model may be typed.
 - `args` are passed literally, and `env` applies only to the launched process.
+- `command` is the program this computer runs for the harness, then any arguments
+  that lead every launch: `command = ["claude1"]` on one computer while another
+  keeps `claude`. A name is found on `PATH`, else give an absolute path. Unset, the
+  harness's id on `PATH`. Launches, schedules, project agents, team members, and the
+  Master use it, and a launch on another computer uses that computer's own. Agents
+  it starts are the harness's, with their hooks and status, as are those started
+  as the harness's own name. A harness whose program is not found is not offered
+  for new agents.
 - An omitted field keeps its default: no arguments or environment on the host.
 - Each launch saves its arguments and profile, and restoring that conversation
   reuses them.
