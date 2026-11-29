@@ -64,9 +64,6 @@ const RESOLVE_RETRY: Duration = Duration::from_secs(10);
 
 struct Subscriber {
     topics: HashSet<Topic>,
-    /// Who subscribed: a supervised plugin by name, any other caller by pid
-    /// ([`listener`]).
-    listener: String,
     queue: SyncSender<Event>,
     overflowed: Arc<AtomicBool>,
 }
@@ -211,14 +208,6 @@ impl Hub {
         !self.subscribers.is_empty() || !self.watchers.is_empty()
     }
 
-    /// Whether `listener` hears `topic` on any of its connections, as a
-    /// plugin that lists on one connection and subscribes on another does.
-    fn hears(&self, listener: &str, topic: Topic) -> bool {
-        self.subscribers
-            .values()
-            .any(|subscriber| subscriber.listener == listener && subscriber.topics.contains(&topic))
-    }
-
     /// A full watcher misses that listing; the next change carries current state.
     fn deliver(&mut self, listing: &Listing) {
         if self
@@ -345,8 +334,6 @@ impl Server {
                 key,
                 Subscriber {
                     topics: topics.into_iter().chain([Topic::Resync]).collect(),
-                    // A person's link: no connection of this worker's is theirs.
-                    listener: String::new(),
                     queue,
                     overflowed: overflowed.clone(),
                 },
@@ -777,12 +764,7 @@ fn serve_as(
                 "hello" => Err(anyhow::anyhow!("hello was already sent")),
                 "subscribe" if subscription.is_none() => {
                     let subscribe: Subscribe = serde_json::from_value(params)?;
-                    subscription = Some(subscribe_events(
-                        hub,
-                        &writer,
-                        subscribe,
-                        listener(supervision, peer_pid),
-                    )?);
+                    subscription = Some(subscribe_events(hub, &writer, subscribe)?);
                     Ok(json!({}))
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
@@ -799,20 +781,8 @@ fn serve_as(
                 // watcher's scan that published it; whatever changed since, the
                 // next event tells. A connection that hears no events, such as a
                 // command run right after starting an agent, lists afresh.
-                // So does one whose plugin, or process, subscribes on another
-                // connection: the app and its coordinator's relays list on many.
-                "list_agents" | "list_history"
-                    if subscription.is_some()
-                        || hub.lock().unwrap().hears(
-                            &listener(supervision, peer_pid),
-                            if method == "list_agents" {
-                                Topic::Agents
-                            } else {
-                                Topic::History
-                            },
-                        ) =>
-                {
-                    control.read_published(|control| control.call(&method, params))
+                "list_agents" | "list_history" if subscription.is_some() => {
+                    control.read(|control| control.call(&method, params))
                 }
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
@@ -2086,20 +2056,10 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     control.send_image(&request.id, &images, &request.text)
 }
 
-/// Who a connection's subscriptions belong to: a supervised plugin by name,
-/// whose every connection then hears them, or the process.
-fn listener(supervision: &Supervision, pid: u32) -> String {
-    match supervision.plugin(pid) {
-        Some(plugin) => format!("plugin:{plugin}"),
-        None => format!("pid:{pid}"),
-    }
-}
-
 fn subscribe_events(
     hub: &Arc<Mutex<Hub>>,
     writer: &Writer,
     subscribe: Subscribe,
-    listener: String,
 ) -> Result<(u64, JoinHandle<()>)> {
     let (queue, events) = mpsc::sync_channel(QUEUE);
     let overflowed = Arc::new(AtomicBool::new(false));
@@ -2115,7 +2075,6 @@ fn subscribe_events(
                     .into_iter()
                     .chain([Topic::Resync])
                     .collect(),
-                listener,
                 queue,
                 overflowed: overflowed.clone(),
             },

@@ -479,13 +479,6 @@ impl Control {
         self.one_scan(RECENT_SCAN, read)
     }
 
-    /// [`Self::read`] for a caller that hears `agents` and `history` events:
-    /// the watcher's scan they were published from serves for
-    /// [`RECENT_READ`], since whatever changed since brings another event.
-    pub(crate) fn read_published<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
-        self.one_scan(RECENT_READ, read)
-    }
-
     /// Keeps this control to the host's own agents.
     pub(crate) fn local_only(mut self) -> Self {
         self.local_only = true;
