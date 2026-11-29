@@ -97,6 +97,7 @@ pub fn run(plugin: &'static dyn Plugin, fixtures: &Fixtures<'_>) {
                 prompt: prompt.into(),
                 effort: Some("low".into()),
                 model: None,
+                program: Vec::new(),
             })
             .unwrap_or_else(|error| {
                 panic!("{id} declares completes but gives no command: {error:#}")

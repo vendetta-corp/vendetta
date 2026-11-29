@@ -490,6 +490,7 @@ mod tests {
                 prompt: "Rewrite this".into(),
                 effort: Some(effort.into()),
                 model: model.map(str::to_owned),
+                program: Vec::new(),
             };
             assert_eq!(
                 harness.complete_command(&request("low", None)).unwrap(),

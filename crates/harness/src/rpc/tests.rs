@@ -454,6 +454,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
             prompt: "Rewrite this.\nReply:\nIt works.".into(),
             effort: Some("low".into()),
             model: Some("small".into()),
+            program: Vec::new(),
         };
         assert_eq!(
             harness.complete_command(&complete).unwrap(),

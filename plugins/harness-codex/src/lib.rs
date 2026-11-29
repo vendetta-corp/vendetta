@@ -169,18 +169,19 @@ impl Plugin for Codex {
         &self,
         request: &vendetta_harness::wire::CompleteRequest,
     ) -> Result<vendetta_harness::wire::CompleteCommand> {
-        let mut argv: Vec<String> = [
-            "codex",
-            "exec",
-            "--ephemeral",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
-        ]
-        .map(str::to_owned)
-        .into();
+        let mut argv = vendetta_harness::wire::program_or(&request.program, "codex");
+        argv.extend(
+            [
+                "exec",
+                "--ephemeral",
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+            ]
+            .map(str::to_owned),
+        );
         if let Some(effort) = &request.effort {
             argv.extend(["-c".into(), format!("model_reasoning_effort=\"{effort}\"")]);
         }

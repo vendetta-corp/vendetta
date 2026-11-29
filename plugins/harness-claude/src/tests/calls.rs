@@ -231,10 +231,23 @@ both! {
                 prompt: "Rewrite this".into(),
                 effort: Some("low".into()),
                 model: None,
+                program: Vec::new(),
             })
             .unwrap();
         assert!(command.argv[0].ends_with("vendetta-harness-claude"));
         assert_eq!(command.argv[1], "complete");
         assert_eq!(command.stdin.as_deref(), Some("Rewrite this"));
+        assert!(command.env.is_empty());
+        // `complete` is told the worker's configured program.
+        let configured = harness()
+            .complete_command(&vendetta_harness::wire::CompleteRequest {
+                program: vec!["/opt/b/claude1".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            configured.env,
+            [r#"VENDETTA_HARNESS_PROGRAM=["/opt/b/claude1"]"#]
+        );
     }
 }

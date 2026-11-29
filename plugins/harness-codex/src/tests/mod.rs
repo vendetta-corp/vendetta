@@ -88,9 +88,18 @@ fn a_rewrite_runs_exec_ephemeral_without_the_users_config() {
             prompt: "Rewrite this".into(),
             effort: Some("low".into()),
             model: None,
+            program: Vec::new(),
         })
         .unwrap();
     assert_eq!(command.argv[..2], ["codex", "exec"]);
+    // The worker's configured program runs in place of codex.
+    let configured = Codex
+        .complete_command(&vendetta_harness::wire::CompleteRequest {
+            program: vec!["/opt/b/codex-b".into(), "--lead".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(configured.argv[..3], ["/opt/b/codex-b", "--lead", "exec"]);
     for flag in [
         "--ephemeral",
         "--ignore-user-config",

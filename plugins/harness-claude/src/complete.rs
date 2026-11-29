@@ -14,8 +14,11 @@ use std::{
 const MAX_LINE: u64 = 256 * 1024;
 
 pub(crate) fn run(arguments: &[String]) -> Result<()> {
-    let mut child = Command::new("claude")
+    let program = program(std::env::var(vendetta_harness::install::PROGRAM_ENV).ok())?;
+    let mut child = Command::new(&program[0])
+        .args(&program[1..])
         .args(claude_arguments(arguments)?)
+        .env_remove(vendetta_harness::install::PROGRAM_ENV)
         .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
@@ -28,6 +31,20 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     printed?;
     ensure!(status.success(), "Claude Code failed");
     Ok(())
+}
+
+/// The program the worker runs Claude through, a JSON argv, else claude.
+fn program(configured: Option<String>) -> Result<Vec<String>> {
+    let Some(configured) = configured else {
+        return Ok(vec!["claude".to_owned()]);
+    };
+    let program: Vec<String> =
+        serde_json::from_str(&configured).context("Claude's configured program")?;
+    ensure!(
+        program.first().is_some_and(|program| !program.is_empty()),
+        "Claude's configured program is empty"
+    );
+    Ok(program)
 }
 
 /// Claude's print mode, streamed, with none of the user's settings, tools,
@@ -148,6 +165,18 @@ mod tests {
         ]));
         assert!(arguments(&["--model"]).is_err());
         assert!(arguments(&["--tools", "Bash"]).is_err());
+    }
+
+    #[test]
+    fn the_configured_program_runs_in_place_of_claude() {
+        assert_eq!(program(None).unwrap(), ["claude"]);
+        assert_eq!(
+            program(Some(r#"["/opt/b/claude1","--lead"]"#.into())).unwrap(),
+            ["/opt/b/claude1", "--lead"]
+        );
+        for bad in ["[]", r#"[""]"#, "claude1"] {
+            assert!(program(Some(bad.into())).is_err(), "{bad}");
+        }
     }
 
     #[test]

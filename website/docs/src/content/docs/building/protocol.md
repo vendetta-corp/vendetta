@@ -303,7 +303,7 @@ id no harness has as the id itself with their generic agent icon.
   prompts waiting for its turn at once, as the next turn), `question_notes`, `changes_model_live`
   (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
   `machines` (it runs in project machines), `completes` (it answers one prompt headless with
-  `complete_command {prompt, effort?, model?}`, the `{argv, env, stdin?}` that prints the
+  `complete_command {prompt, effort?, model?, program?}`, the `{argv, env, stdin?}` that prints the
   answer as plain text: the app's listening rewrite), and what the worker itself reads:
   `master` (it runs as the Master: `master_command {cwd, arguments, resume?, program?}` gives the
   `{argv, env}` of its own launcher; `program`, the worker's `[harnesses.ID] command`
