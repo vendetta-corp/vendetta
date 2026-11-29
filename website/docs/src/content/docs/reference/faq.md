@@ -57,6 +57,10 @@ it if the agent wants it to.
 
 No. Agents run as you, with your permissions, and so do plugins. A [project machine](/running/machines/) runs a project's agents in a Docker or Podman container on a private clone, and there the container is the boundary.
 
+## Can it run agents on more than one computer?
+
+Yes, two ways. A project's [machines](/running/machines/#on-another-computer) can run on another computer that has Docker or Podman, which your worker drives over SSH. Or run Vendetta on each computer and link them with a [coordinator](/running/coordinator/): every worker and the apps then list and control the agents of all of them, and a new agent picks the computer it runs on. [Projects](/using/projects/#where-agents-run) compares the two.
+
 ## Is there an iPhone app?
 
 Yes, on TestFlight. [The iPhone app](/running/iphone-app/) says how to get it, how to build it yourself on a Mac, and what push notifications need. The web client works in any phone's browser and needs no install.

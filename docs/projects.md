@@ -12,23 +12,42 @@ are the same project. A repository with no `origin` goes by its default branch's
 remote. One with no remote at all stays on the computer it is on: it is never cloned
 anywhere else.
 
-Two repositories with the same folder name are two projects; the second is named after its
-remote, such as `else/api`. A pane's tmux session no longer decides its project: its
-folder does.
+Its id is `git:` and that remote without the scheme, such as
+`git:git.example.dev/team/api`. Two repositories with the same folder name are two
+projects; the second is named after its remote, such as `else/api`. A pane's folder decides its project, never its tmux session.
 
 Inside a project, agents are grouped by the checkout or worktree they run in, once there is
 more than one. The chooser gives each checkout its own row, the apps their own section.
+
+## Where agents run
+
+On one computer, agents run in your terminals, as you. Add more places as you need them:
+
+| Place | What it is | What it needs | Set it up |
+|---|---|---|---|
+| This computer (`host`) | Your own checkouts, your logins | Nothing | |
+| A machine | A container for one project, on a private clone | Docker or Podman here | [Machines](machines.md) |
+| A machine on a box | The same container on another computer, which your worker drives over SSH | SSH and Docker or Podman there; no Vendetta | [On another computer](machines.md#on-another-computer) |
+| Another worker | Another computer that runs Vendetta and its own agents, linked to yours | Vendetta there, and a [coordinator](coordinator.md) | [Coordinator](coordinator.md#set-up-a-coordinator) |
+
+A box is the lighter choice: nothing of Vendetta runs on it but its containers, and your
+logins reach them through your worker. A worker is a full Vendetta with its own terminals,
+logins, and machines; with a coordinator, every worker lists and controls the agents of
+all of them.
 
 ## Places
 
 A **place** is where an agent can run: this computer (`host`), a project machine, or, with
 a [coordinator](coordinator.md), another worker. A machine holds one project's clone, so a
 project's places are this computer, its own machine (offered to be made when it has none
-yet), and your other workers. Each place shows its OS (`linux` or `macos`) and its tags.
+yet), and your other workers with theirs. Each place shows its OS (`linux` or `macos`) and
+its tags.
 
 - This computer's tags are `[worker] tags` in the [configuration](configuration.md).
 - A machine's are its project's (`vendetta machine project set NAME --tags a,b`) and its
   box's (`[machines.boxes.NAME] tags`).
+- Another worker's place is its name, such as `studio`, and its machines are
+  `studio/NAME`.
 
 Every project has a **default place**: this computer, or a container project's machine.
 Change it, the project's name, and its colour with **Y** in the chooser, or in the
@@ -39,7 +58,8 @@ project's settings in the apps.
 A new agent starts on the project's default place. To pick another, use **Place** in the
 chooser's new-agent dialog (**←** and **→**), or the place under the project in the apps'
 New Agent. Each place says whether it has a checkout, would clone one, or cannot take the
-project, and why.
+project, and why. From the command line, `vendetta agent create --place NAME`;
+`vendetta agent options` lists the places.
 
 - **A checkout there:** the agent starts in the same folder of it.
 - **No checkout:** Vendetta clones `origin` first. On this computer it goes into
@@ -54,5 +74,21 @@ project, and why.
   - the machine runs another project
   - a person's machine is given no git
 
-A [project file](project-file.md)'s agents run where their `on` selectors put them
-([placement](project-file.md#placement)).
+## The project file
+
+A [`vendetta.toml`](project-file.md) at the repository's root declares agents that always
+run, their teams, and schedules. Vendetta reads it from the default branch as pushed, never
+your working tree, and sees a push from anywhere within 5 minutes. Nothing in
+it runs until you trust the project, once, from the chooser or the apps; trust belongs to
+the project, so every checkout and every worker shares it.
+
+Its agents run where their `on` selectors put them, by OS, tag, or place name, and keep that
+place until it is gone ([placement](project-file.md#placement)). While nothing matches, an
+agent waits for a machine and you are told.
+
+## Schedules
+
+A schedule can run in a project rather than a folder: `vendetta schedule add --project ID
+--place NAME` starts or prompts its agent in that place's checkout, cloning one first when
+there is none ([schedules](scheduling.md)), by the project's id.
+With a coordinator, a place may name another worker ([schedules](coordinator.md#schedules)).

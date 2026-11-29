@@ -23,7 +23,7 @@ In the app, open **Settings**, then **People**, and choose **Add person**: **Nam
 `ani`, **Display name** `Ani`. Or from a shell:
 
 ```sh
-vendetta instance add ani --display-name "Ani"
+vendetta people add ani --display-name "Ani"
 ```
 
 Her phone needs to reach your computer on your :term[tailnet]: invite her to it, or
@@ -67,7 +67,7 @@ Agents in a container get the `vendetta` :term[skill] and no other. The skill fo
 writing :term[pages]{id=page} is yours to give them:
 
 ```sh
-vendetta instance pick --machines --skill vendetta-pages
+vendetta share groceries --skill vendetta-pages
 ```
 
 Then start an agent in `groceries` with **New Agent** and tell it what it is for:
@@ -154,6 +154,6 @@ keep the computer on.
 Open **Share** on the project and remove her, or `vendetta share remove ID` (IDs are
 in `vendetta share list`). The project's chats leave her devices at once.
 
-**Remove** on her row in People, or `vendetta instance remove ani`, lists what goes
+**Remove** on her row in People, or `vendetta people remove ani`, lists what goes
 and asks you to type her name: her Vendetta, her own projects, her chats, and her
 paired devices.

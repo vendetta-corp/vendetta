@@ -13,7 +13,9 @@ lead: false
 A project can run its agents in a **machine**: one container per project, on a private
 clone of the project, never your checkout. Everything Vendetta does with an agent works
 for a machine's agents too: the chooser, the CLI, schedules, Telegram, Discord, and the
-apps. Projects stay local unless you list them.
+apps. Projects stay local unless you list them. A machine runs on this computer or on a
+[box](#on-another-computer), another computer your worker reaches over SSH; it is one of
+its project's [places](/using/projects/#where-agents-run).
 
 Inside, Claude Code runs with `bypassPermissions`: it never asks for approval, whatever
 your `[harnesses]` say for agents on this computer, and the container is the boundary. It uses your Claude login through the [Claude
@@ -73,6 +75,59 @@ Each machine is a [place](/using/projects/#places) for its project's agents, wit
 its tags: its project's (`vendetta machine project set NAME --tags a,b`) and its box's.
 A new agent of the project can start there or on this computer, and a project file's `on`
 can ask for a machine by name or tag.
+
+## On another computer
+
+A project can run on a **box**: another computer whose Docker or Podman you reach over
+SSH. The box needs no Vendetta: your worker drives it through the `provision-ssh`
+[provisioner](/running/plugins/#writing-a-provisioner), and its agents show beside this
+computer's. For a computer that runs Vendetta and agents of its own, link it with a
+[coordinator](/running/coordinator/) instead. Name each box once, then add projects to it:
+
+```toml
+[machines.boxes.lab]
+ssh = "me@lab.example"        # an SSH destination, or a Host of ssh_config
+runtime = "podman"            # or "docker", on the box
+# runtime_path = "/usr/bin/podman"   # on the box; else its PATH's
+# ssh_config = "~/.config/vendetta/ssh_config"  # read instead of ~/.ssh/config
+```
+
+```sh
+vendetta machine project add --existing ~/projects/groceries --box lab
+```
+
+In the apps, New container project offers each box as where the project runs. Then
+agents start there from the chooser and the apps as on any machine.
+
+A launch or schedule by project can make it there too: with `box`, a project with no
+container yet gets one on that box, cloned from its origin, as it starts
+(`vendetta schedule add --project ID --place NAME --box lab`).
+
+Everything else works as for a local machine: agents, the chooser (Enter opens an
+`ssh -t` pane on the machine's tmux), `start`, `stop`, `recreate`, `fetch`, `update`,
+`shell`, `login`, and `remove`. What differs:
+
+- SSH uses your agent, keys, and known hosts. The box's host key must already be known:
+  an unknown or changed one is refused, and Vendetta never writes to `~/.ssh`. One master
+  connection per box is kept under `$XDG_RUNTIME_DIR/vendetta/ssh`.
+- Nothing of this computer is mounted. The image is copied from your runtime to the box's
+  when it is missing there (built here, never on the box), with only the layers the box
+  does not already have. The clone is a volume on the
+  box, made inside from a bundle of your branches. Your instructions and the proxies'
+  gitconfigs and shared files are copied in as root, read-only to agents, again whenever
+  they change. Claude, git, and your providers' sockets reach it over its link, as on
+  this computer: no token or key is ever on the box.
+- `fetch` and `update` move branches as bundles over SSH; `fetch` needs the machine
+  running. Each connection through the link carries about 5 MB/s at 50 ms.
+- On the box, install its runtime and enable its restart yourself if machines should
+  come back after it reboots. For rootless Podman on Debian:
+
+  ```sh
+  sudo apt install podman uidmap passt fuse-overlayfs dbus-user-session catatonit
+  sudo loginctl enable-linger $USER
+  systemctl --user enable podman-restart.service   # log in again first if dbus-user-session was new
+  ```
+- People's machines always run on this computer.
 
 ## Configuration
 
@@ -136,13 +191,13 @@ After an install, the worker moves every machine onto the new image by itself, a
 after it starts and every 15 minutes while one is behind. `vendetta machine update-all`
 starts the same job now; `--wait` waits for it to end. The job:
 
-1. gets this install's image, as `image build` does (keeping a pinned Claude);
-2. recreates each stopped machine at once, and each running one when none of its agents
-   is working, asking for approval, or waiting on its question, one at a time, then
-   resumes the conversations that were open in it. Volumes and the clone are kept. One
-   still busy after 100 minutes waits for the next run;
-3. removes the machine images nothing uses: here, all but the current one (and people's);
-   on each box, all but the one copied last.
+- gets this install's image, as `image build` does (keeping a pinned Claude);
+- recreates each stopped machine at once, and each running one when none of its agents
+  is working, asking for approval, or waiting on its question, one at a time, then
+  resumes the conversations that were open in it. Volumes and the clone are kept. One
+  still busy after 100 minutes waits for the next run;
+- then removes the machine images nothing uses: here, all but the current one (and
+  people's); on each box, all but the one copied last.
 
 While a machine is recreated, the apps and the chooser show it as updating, and sends to
 it are refused until it runs. A box gets only the layers it does not have.
@@ -244,7 +299,7 @@ config, can run what the container put there (`core.fsmonitor`, hooks). Vendetta
 fetches from it and never runs anything inside it. Do not `cd` into it on the host: a
 shell prompt that shows git status is enough.
 
-## The image
+## Inside the image
 
 Debian, tmux, git, a pinned Claude Code with its autoupdater off, and Vendetta's worker
 and tmux host, all root's in `/usr/local/bin`. The worker runs inside with the Claude Mod.
@@ -281,53 +336,6 @@ with the person; each person's Vendetta acts only on its own. `[people]` sets th
 machines' memory, CPUs, processes, and how many each may have
 ([people](/running/people/#what-add-makes)). A machine sees only its own clone, volumes, and
 Claude proxy socket: never another's, a worker's socket, or your files.
-
-## On another computer
-
-A project can run on a **box**: another computer whose Docker or Podman you reach over
-SSH. Name each box once, then add projects to it:
-
-```toml
-[machines.boxes.lab]
-ssh = "me@lab.example"        # an SSH destination, or a Host of ssh_config
-runtime = "podman"            # or "docker", on the box
-# runtime_path = "/usr/bin/podman"   # on the box; else its PATH's
-# ssh_config = "~/.config/vendetta/ssh_config"  # read instead of ~/.ssh/config
-```
-
-```sh
-vendetta machine project add --existing ~/projects/groceries --box lab
-```
-
-A launch or schedule by project can make it there too: with `box`, a project with no
-container yet gets one on that box, cloned from its origin, as it starts
-(`vendetta schedule add --project ID --place NAME --box lab`).
-
-Everything else works as for a local machine: agents, the chooser (Enter opens an
-`ssh -t` pane on the machine's tmux), `start`, `stop`, `recreate`, `fetch`, `update`,
-`shell`, `login`, and `remove`. What differs:
-
-- SSH uses your agent, keys, and known hosts. The box's host key must already be known:
-  an unknown or changed one is refused, and Vendetta never writes to `~/.ssh`. One master
-  connection per box is kept under `$XDG_RUNTIME_DIR/vendetta/ssh`.
-- Nothing of this computer is mounted. The image is copied from your runtime to the box's
-  when it is missing there (built here, never on the box), with only the layers the box
-  does not already have. The clone is a volume on the
-  box, made inside from a bundle of your branches. Your instructions and the proxies'
-  gitconfigs and shared files are copied in as root, read-only to agents, again whenever
-  they change. Claude, git, and your providers' sockets reach it over its link, as on
-  this computer: no token or key is ever on the box.
-- `fetch` and `update` move branches as bundles over SSH; `fetch` needs the machine
-  running. Each connection through the link carries about 5 MB/s at 50 ms.
-- On the box, install its runtime and enable its restart yourself if machines should
-  come back after it reboots. For rootless Podman on Debian:
-
-  ```sh
-  sudo apt install podman uidmap passt fuse-overlayfs dbus-user-session catatonit
-  sudo loginctl enable-linger $USER
-  systemctl --user enable podman-restart.service   # log in again first if dbus-user-session was new
-  ```
-- People's machines always run on this computer.
 
 ## What differs from local agents
 

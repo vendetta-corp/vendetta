@@ -182,13 +182,13 @@ machine as its host. Until then the address in use stays the port's, and
 People in the apps and `vendetta people list` show "Address not live yet", and Fix
 says what to do:
 
-1. Define each name, once: in the admin console's
-   [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
-   Service, with its name (`vendetta-arch`, `vendetta-arch-ana`, …) and the endpoint `tcp:443`. A
-   host's advertisement shows for approval only once its Service is defined.
-2. Approve this machine as each name's host there, or add the snippet they show to the
-   tailnet policy, once for every current name: its `autoApprovers` approve this
-   machine's tag as their host, and its grant lets the tailnet's members reach them.
+- Define each name, once: in the admin console's
+  [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
+  Service, with its name (`vendetta-arch`, `vendetta-arch-ana`, …) and the endpoint `tcp:443`. A
+  host's advertisement shows for approval only once its Service is defined.
+- Approve this machine as each name's host there, or add the snippet they show to the
+  tailnet policy, once for every current name: its `autoApprovers` approve this
+  machine's tag as their host, and its grant lets the tailnet's members reach them.
 
 ```json
 "autoApprovers": {
@@ -772,15 +772,15 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 
 ## Adding one to Vendetta
 
-1. Put the crate in `plugins/<name>`, with a binary named `vendetta-<name>`. Add it to
-   `default-members` in `Cargo.toml` unless it needs system libraries.
-2. Add the name and its manifest to `SHIPPED` in `crates/plugins/src/lib.rs`, so that it needs no
-   `command`.
-3. Install the binary from `install.sh`.
-4. Have its config reject unknown keys while accepting `command` and `enabled` (and, for
-   one Vendetta does not ship, its manifest keys), as
-   [the tmux host's](../plugins/host-tmux/src/main.rs) does.
-5. Test it on owned state, and add it to this page and `config.example.toml`.
+- Put the crate in `plugins/<name>`, with a binary named `vendetta-<name>`. Add it to
+  `default-members` in `Cargo.toml` unless it needs system libraries.
+- Add the name and its manifest to `SHIPPED` in `crates/plugins/src/lib.rs`, so that it needs no
+  `command`.
+- Install the binary from `install.sh`.
+- Have its config reject unknown keys while accepting `command` and `enabled` (and, for
+  one Vendetta does not ship, its manifest keys), as
+  [the tmux host's](../plugins/host-tmux/src/main.rs) does.
+- Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
 

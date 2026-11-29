@@ -45,7 +45,7 @@ Plugins restart with the worker. Agents keep running.
 After you deploy, write people's config again and restart their workers:
 
 ```sh
-vendetta instance update
+vendetta people update
 ```
 
 A project machine uses the image that matches your install. `install.sh` records which one from a clean checkout; if the published image is not that one yet, Vendetta says which commit it is and stops. Then either wait and refresh, or build it locally:
@@ -56,6 +56,19 @@ vendetta machine image build --local
 ```
 
 An install from an unpushed commit or with uncommitted changes always needs the local build.
+
+Once the image is there, the worker moves every machine onto it by itself, each when none of its agents is working or waiting on you, and resumes their conversations. `vendetta machine update-all --wait` starts that now and waits for it. See [Updates](/running/machines/#updates).
+
+### Several computers
+
+With a [coordinator](/running/coordinator/), upgrade one computer, publish its install, and roll it out to the rest:
+
+```sh
+vendetta release publish
+vendetta coordinator rollout REVISION
+```
+
+Every worker installs it and restarts at once, and all go back to what they ran if one is not healthy in time. Without a coordinator, `vendetta release publish --to DIR` and `vendetta update apply` do the same one computer at a time ([Releases](/start/install/#releases)).
 
 ### Check it
 

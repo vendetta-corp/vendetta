@@ -21,7 +21,7 @@ It prints a pairing code, a link, and, with `qrencode` installed, a QR code. In 
 
 - A code works once, within 10 minutes. Five wrong tries discard it; run the command again for a new one.
 - The phone must reach the address in `[plugins.app] public_url`. On a tailnet, that means Tailscale is on and connected on the phone.
-- For someone else's phone, make their code with `vendetta instance pair NAME`, or from People in your own app. See [People](/running/people/).
+- For someone else's phone, make their code with `vendetta people connect NAME`, or from People in your own app. See [People](/running/people/).
 
 Settings shows the server's host, the connection's state, and **This device**, its ID. **Unpair this device** removes the pairing from the phone. To cut a device off from the computer:
 

@@ -30,7 +30,7 @@ vendetta schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
   --provider omp --session-id CONVERSATION-ID \
   --cwd /abs/project --tmux-session project --prompt 'Remind me to review my todos.'
 
-# In a project's checkout, wherever it is: here, or in its machine (`vendetta project list` shows ids).
+# In a project's checkout, wherever it is: here, or in its machine (the id is `git:` and its origin without the scheme).
 vendetta schedule add --id nightly --cron '0 2 * * *' --new --provider claude \
   --project git:git.example.dev/team/api --place lab --subdir services/api \
   --prompt 'Run the slow test suite and report failures.'

@@ -59,7 +59,9 @@ The first public release. It contains:
 
 ### People and machines
 
-- Project machines: a project's agents in a Docker or Podman container on a private clone.
+- Project machines: a project's agents in a Docker or Podman container on a private clone, on this computer or on another one reached over SSH.
+- Projects across checkouts: one project per repository, wherever it is checked out, with a place picker for new agents, a project file read from the pushed default branch, trust per project, and placement by OS, tag, or place.
+- A coordinator that links the workers on several computers: one list of agents, projects, schedules, and teams, apps that fall back to a worker while it is down, signed releases rolled out to every computer, and credentials synced sealed end to end.
 - People: a Vendetta of their own on your computer, with their agents in containers.
 - Sharing a whole container project with another person, with each prompt naming who sent it.
 - The Claude proxy and git proxy, which serve your logins to machines through sockets without copying them in.

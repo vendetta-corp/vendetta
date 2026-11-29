@@ -34,6 +34,8 @@ Then follow [Install](/start/install/).
 | `vendetta://` links that open an agent | `xdg-mime`, on Linux. |
 | The scheduler from login | A systemd user manager on Linux; launchd on macOS. See [Run at login](/running/run-at-login/). |
 | Project machines | Docker or Podman. See [Project machines](/running/machines/). |
+| Machines on another computer | SSH to it with a known host key, and Docker or Podman there. See [On another computer](/running/machines/#on-another-computer). |
+| Several computers as one | Vendetta on each, and one always-on computer for the coordinator, reachable over TLS: a tailnet or your own proxy. See [Coordinator](/running/coordinator/). |
 | People | Rootless Podman and `loginctl enable-linger`. See [People](/running/people/). |
 | Icons | A Nerd Font, optional. Every glyph has a text fallback. |
 

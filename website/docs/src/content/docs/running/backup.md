@@ -29,6 +29,7 @@ The state folder holds a GitHub token if you connected GitHub, people's folders 
 | --- | --- | --- |
 | Config | `~/.config/vendetta` | `XDG_CONFIG_HOME`, or `--config PATH` for the file |
 | State | `~/.local/state/vendetta` | `XDG_STATE_HOME` |
+| A coordinator's config and state | `~/.config/vendetta/coordinator.toml`, `~/.local/state/vendetta-coordinator` | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` |
 | Web client | `~/.local/share/vendetta/web` | `[plugins.app] web` |
 | Binaries | `~/.local/bin` | |
 
@@ -107,7 +108,7 @@ vendetta config check
 | Paired devices | Their tokens came across. A device connects to the address it paired at, so with a new address, pair it again. |
 | Conversations to restore | Copy the providers' own folders and the project folders to the same paths |
 | Project machines | The clones came across with the state folder; the containers and their volumes did not. See [Project machines](/running/machines/) to make them again. |
-| People | `vendetta instance update` writes their config again and restarts their workers |
+| People | `vendetta people update` writes their config again and restarts their workers |
 
 ### Start and check
 

@@ -68,13 +68,14 @@ export const groups: Group[] = [
   {
     dir: "running",
     label: "Running it",
-    line: "For whoever administers it: publishing, people, configuration, upgrades, security.",
+    line: "For whoever administers it: publishing, people, machines, several computers, upgrades, security.",
     pages: [
       ["requirements", "Requirements and platforms"],
       ["publish", "Publish the apps privately"],
       ["iphone-app", "The iPhone app"],
       ["people", "People"],
       ["machines", "Project machines"],
+      ["coordinator", "Several computers: coordinator"],
       ["project-file", "Project file"],
       ["configuration", "Configuration reference"],
       ["commands", "Command reference"],
