@@ -415,10 +415,13 @@ pub fn read_table(table: &mut super::Table, fresh: &[u32]) -> HashMap<u32, (u32,
     let Ok(entries) = fs::read_dir("/proc") else {
         return HashMap::new();
     };
-    let pids: std::collections::HashSet<u32> = entries
+    // Sorted for its lookups: a hashed set of every pid, built each scan,
+    // cost as much as reading the settled processes it skips.
+    let mut pids: Vec<u32> = entries
         .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
         .collect();
+    pids.sort_unstable();
     let whole = table
         .whole_at
         .is_none_or(|at| at.elapsed() >= super::WHOLE_TABLE);
@@ -444,7 +447,7 @@ pub fn read_table(table: &mut super::Table, fresh: &[u32]) -> HashMap<u32, (u32,
                 && !crate::pane::is_shell(name)
                 && !matches!(name.as_str(), "env" | "sudo" | "doas" | "nohup" | "script")
                 && now.is_some_and(|now| now.saturating_sub(*start) >= settled)
-                && (*parent == 0 || pids.contains(parent))
+                && (*parent == 0 || pids.binary_search(parent).is_ok())
         });
         let entry = match known {
             Some(entry) => entry.clone(),
