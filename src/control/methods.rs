@@ -145,13 +145,15 @@ struct Scan {
 const RECENT_SCAN: std::time::Duration = std::time::Duration::from_millis(250);
 /// How old a scan may be that only finds the process a read then checks again
 /// by its exact identity ([`Control::resolve_recent`], an idle status): the
-/// worker's watcher scans each second while anyone listens, so its newest
-/// scan serves, and a read never scans just to find its agent.
-const RECENT_READ: std::time::Duration = std::time::Duration::from_millis(1250);
+/// worker's watcher scans each agent scan interval while anyone listens, so
+/// its newest scan serves, and a read never scans just to find its agent.
+fn recent_read() -> std::time::Duration {
+    crate::control::server::agent_scan() + std::time::Duration::from_millis(250)
+}
 /// How old a scan the overview may draw: the owner's clients
 /// reread it a moment after an `agents` event, so the watcher's scan that
 /// published it serves, and whatever changed since brings another event.
-const OVERVIEW_SCAN: std::time::Duration = RECENT_READ;
+const OVERVIEW_SCAN: std::time::Duration = std::time::Duration::from_millis(1250);
 
 /// The newest scan any of one worker's connections took. A read on another
 /// connection reuses it while it is younger than [`RECENT_SCAN`], so the
@@ -2637,7 +2639,7 @@ impl Control {
             .get(id)
             .context("Unknown agent handle; call list_agents first")?
             .clone();
-        if let Some(scan) = self.recent_scan(RECENT_READ)
+        if let Some(scan) = self.recent_scan(recent_read())
             && let Some((pane, agent)) = Self::find(&expected, &scan.panes, &scan.unplaced)?
         {
             return Ok((pane, agent));
@@ -2739,7 +2741,7 @@ impl Control {
     }
 
     /// [`Self::controllable_scan`], from the newest scan of the last
-    /// [`RECENT_READ`] and the process table it read when `recent`: only for
+    /// [`recent_read`] and the process table it read when `recent`: only for
     /// a status that every action then checks again freshly.
     fn controllable_from(
         &mut self,
@@ -2747,7 +2749,7 @@ impl Control {
         recent: bool,
     ) -> Result<(Option<Pane>, Agent, Vec<Pane>)> {
         let scan = if recent {
-            self.recent_scan(RECENT_READ)
+            self.recent_scan(recent_read())
         } else {
             None
         };
