@@ -531,6 +531,7 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
                 agent("twin-2", "conv-twins", "idle"),
                 agent("approval", "conv-approval", "approval"),
                 agent("asking", "conv-asking", "input"),
+                agent("busy", "conv-busy", "running"),
             ]}))),
             "list_history" => Some(Ok(json!({"entries": []}))),
             "close_agent" => {
@@ -539,7 +540,7 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
                     return Some(Err("Unknown agent".into()));
                 };
                 match name {
-                    "ok" => Some(Ok(json!({"id": id, "terminated": true}))),
+                    "ok" | "busy" => Some(Ok(json!({"id": id, "terminated": true}))),
                     "refused" => Some(Ok(json!({"id": id, "terminated": false, "rejected": true}))),
                     _ => None,
                 }
@@ -560,8 +561,9 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
             .unwrap()
             .thread
             .unwrap();
+        // The router's interrupt of this chat is still uncertain.
         let pending = if name == "busy" {
-            json!({"kind":"input","sequence":1})
+            json!({"kind":"interrupt","sequence":1})
         } else {
             Value::Null
         };
@@ -656,17 +658,19 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
         assert!(reply["message"].as_str().unwrap().contains(says), "{reply}");
     }
     assert_eq!(closes(&calls.lock().unwrap()), before);
-    // A chat without an agent, or with a router operation in flight, is refused at once.
-    for (request, chat) in [("7", &unbound), ("8", &chats["busy"])] {
-        assert_eq!(stop(request, chat)["type"], "error");
-    }
+    // A chat without an agent is refused at once.
+    assert_eq!(stop("7", &unbound)["type"], "error");
     assert_eq!(stop("9", "t-unknown")["type"], "error");
+    // An interrupt the router still holds never keeps the owner from stopping.
+    let busy = stop("8", &chats["busy"]);
+    assert_eq!(busy["ok"], true, "{busy}");
+    assert_eq!(closes(&calls.lock().unwrap()), before + 1);
 
     // A lost reply is uncertain and never resent.
     let lost = stop("10", &chats["lost"]);
     assert_eq!(lost["ok"], false);
     assert_eq!(lost["uncertain"], true, "{lost}");
-    assert_eq!(closes(&calls.lock().unwrap()), before + 1);
+    assert_eq!(closes(&calls.lock().unwrap()), before + 2);
     // The next request opens a fresh connection and lists agents there.
     let again = stop("11", &chats["ok"]);
     assert_eq!(again["ok"], true, "{again}");
