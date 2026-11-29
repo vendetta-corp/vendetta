@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_provision::{
     Bind, Driver, ImageInfo, ImageUser, Request, Spec, Terminal, Volume, VolumeInfo,
@@ -69,6 +69,12 @@ type Users = HashMap<(String, Option<PathBuf>), (u32, u32)>;
 
 /// Each provisioner's image user, asked once per process.
 static USERS: Mutex<Option<Users>> = Mutex::new(None);
+
+/// Each provisioner's Engine API socket and when it was asked: a socket
+/// that fails is let go for [`ENGINE_SOCKET_FOR`], the CLI serving meanwhile.
+type EngineSockets = HashMap<String, (Option<PathBuf>, Instant)>;
+static ENGINE_SOCKETS: Mutex<Option<EngineSockets>> = Mutex::new(None);
+const ENGINE_SOCKET_FOR: Duration = Duration::from_secs(60);
 
 impl Runtime {
     pub fn new(settings: &super::Settings) -> Result<Self> {
@@ -185,15 +191,29 @@ impl Runtime {
         Ok(self.inspect_all(&[container.to_owned()])?.remove(container))
     }
 
-    /// Every named container that exists, in one call.
+    /// Every named container that exists: through the runtime's Engine API
+    /// socket when it serves one, as the reporter runs, so a poll starts no
+    /// provisioner and runtime CLI process; else in one provisioner call.
     pub fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
         if names.is_empty() {
             return Ok(HashMap::new());
         }
-        let found: HashMap<String, vendetta_provision::Container> =
-            self.call(Request::Containers {
+        let through_socket = self.known_engine_socket().and_then(|socket| {
+            super::engine::containers(&socket, names)
+                .inspect_err(|error| {
+                    eprintln!(
+                        "Machines: the runtime's socket did not answer, so its provisioner does: {error:#}"
+                    );
+                    self.forget_engine_socket();
+                })
+                .ok()
+        });
+        let found: HashMap<String, vendetta_provision::Container> = match through_socket {
+            Some(found) => found,
+            None => self.call(Request::Containers {
                 names: names.to_vec(),
-            })?;
+            })?,
+        };
         Ok(found
             .into_iter()
             .filter(|(name, _)| names.contains(name))
@@ -429,10 +449,53 @@ impl Runtime {
     /// process; none from a provisioner that serves none or knows no
     /// `endpoint`.
     pub fn engine_socket(&self) -> Option<std::path::PathBuf> {
-        self.driver
+        let socket = self
+            .driver
             .call::<vendetta_provision::Endpoint>(Request::Endpoint, DEADLINE)
             .ok()
-            .and_then(|endpoint| endpoint.socket)
+            .and_then(|endpoint| endpoint.socket);
+        ENGINE_SOCKETS
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .insert(self.engine_key(), (socket.clone(), Instant::now()));
+        socket
+    }
+
+    /// [`Self::engine_socket`] as last asked, within [`ENGINE_SOCKET_FOR`]:
+    /// each ask starts the provisioner.
+    fn known_engine_socket(&self) -> Option<std::path::PathBuf> {
+        let key = self.engine_key();
+        if let Some((socket, at)) = ENGINE_SOCKETS
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .get(&key)
+            && at.elapsed() < ENGINE_SOCKET_FOR
+        {
+            return socket.clone();
+        }
+        self.engine_socket()
+    }
+
+    fn forget_engine_socket(&self) {
+        if let Some(sockets) = ENGINE_SOCKETS.lock().unwrap().as_mut() {
+            sockets.insert(self.engine_key(), (None, Instant::now()));
+        }
+    }
+
+    fn engine_key(&self) -> String {
+        format!(
+            "{}\0{}\0{:?}\0{}",
+            self.driver.name,
+            self.driver.path.display(),
+            self.driver.program,
+            self.driver
+                .settings
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default()
+        )
     }
 
     /// The reporter: a long-lived, binary-safe stdio pipe, no terminal.
