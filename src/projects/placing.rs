@@ -40,33 +40,88 @@ pub(crate) enum Decision {
     CreateContainer { url: String, name: String },
 }
 
-/// The machines a project could run on: those configured now, as the
-/// records' sweep reads them, whether or not linked yet.
-fn machines() -> Vec<String> {
-    crate::people::machines::settings(
-        crate::agents::master_start::config_path().map(ToOwned::to_owned),
-    )
-    .map(|settings| settings.projects.keys().cloned().collect())
-    .unwrap_or_default()
+/// What placing reads, once for a listing of every project or a launch:
+/// `[machines]` with its container projects, this worker's tags, the
+/// machines' links, and, when asked, the git hosts
+/// machines reach and each record's clone URL.
+pub(crate) struct Known {
+    settings: Result<crate::people::machines::Settings, String>,
+    machines: Vec<String>,
+    worker_tags: Vec<String>,
+    links: Vec<std::sync::Arc<crate::people::machines::link::Link>>,
+    served: std::cell::OnceCell<Vec<String>>,
+    urls: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
 }
 
-/// The boxes of `[machines.boxes]`, and the box each container project is on.
-fn boxes() -> (
-    Vec<String>,
-    std::collections::BTreeMap<String, Option<String>>,
-) {
-    crate::people::machines::settings(
-        crate::agents::master_start::config_path().map(ToOwned::to_owned),
-    )
-    .map(|settings| {
-        let on = settings
-            .projects
-            .iter()
-            .map(|(name, project)| (name.clone(), project.on_box.clone()))
-            .collect();
-        (crate::people::machines::box_names(&settings), on)
-    })
-    .unwrap_or_default()
+impl Known {
+    pub(crate) fn read() -> Self {
+        let settings = crate::people::machines::settings(
+            crate::agents::master_start::config_path().map(ToOwned::to_owned),
+        )
+        .map_err(|error| format!("{error:#}"));
+        Self {
+            // Those configured now, as the records' sweep reads them,
+            // whether or not linked yet.
+            machines: settings
+                .as_ref()
+                .map(|settings| settings.projects.keys().cloned().collect())
+                .unwrap_or_default(),
+            settings,
+            worker_tags: crate::config::load_current()
+                .map(|config| config.worker.tags)
+                .unwrap_or_default(),
+            links: crate::people::machines::link::links()
+                .map(|links| links.all())
+                .unwrap_or_default(),
+            served: std::cell::OnceCell::new(),
+            urls: std::cell::RefCell::default(),
+        }
+    }
+
+    /// What a test knows: these machines, nothing configured or served.
+    #[cfg(test)]
+    fn of(machines: &[&str]) -> Self {
+        Self {
+            settings: Err("no config in a unit test".into()),
+            machines: machines.iter().map(|name| (*name).to_owned()).collect(),
+            worker_tags: Vec::new(),
+            links: Vec::new(),
+            served: std::cell::OnceCell::from(Vec::new()),
+            urls: std::cell::RefCell::default(),
+        }
+    }
+
+    /// The boxes of `[machines.boxes]`, and the box each container project is on.
+    fn boxes(
+        &self,
+    ) -> (
+        Vec<String>,
+        std::collections::BTreeMap<String, Option<String>>,
+    ) {
+        self.settings
+            .as_ref()
+            .map(|settings| {
+                let on = settings
+                    .projects
+                    .iter()
+                    .map(|(name, project)| (name.clone(), project.on_box.clone()))
+                    .collect();
+                (crate::people::machines::box_names(settings), on)
+            })
+            .unwrap_or_default()
+    }
+
+    fn served_hosts(&self) -> &[String] {
+        self.served.get_or_init(served_hosts)
+    }
+
+    fn clone_url(&self, record: &ProjectRecord) -> Option<String> {
+        self.urls
+            .borrow_mut()
+            .entry(record.id.clone())
+            .or_insert_with(|| clone_url(record))
+            .clone()
+    }
 }
 
 /// The place a project's own container would be: its name, folded as a
@@ -135,7 +190,7 @@ fn refused(code: &str, why: impl std::fmt::Display) -> anyhow::Error {
 
 /// What launching `record` on `place` does, from what is known now: nothing
 /// is run, so it serves listings as well as launches.
-pub(crate) fn decide(record: &ProjectRecord, place: &str, machines: &[String]) -> Result<Decision> {
+pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Decision> {
     ensure!(
         !record.chats,
         "Chats has no checkouts: start a chat without a project"
@@ -152,7 +207,7 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, machines: &[String]) -
             path: path.into(),
         });
     }
-    let machine = machines.iter().any(|name| name == place);
+    let machine = known.machines.iter().any(|name| name == place);
     let own = own_container(record).is_some_and(|name| name == place);
     if place != HOST && !machine && !own {
         return Err(refused(
@@ -160,7 +215,7 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, machines: &[String]) -
             format!("no place is named {place}"),
         ));
     }
-    let Some(url) = clone_url(record) else {
+    let Some(url) = known.clone_url(record) else {
         return Err(refused(
             refusals::NO_CHECKOUT,
             format!(
@@ -170,11 +225,12 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, machines: &[String]) -
         ));
     };
     if place == HOST {
-        let checkouts = crate::people::machines::settings(
-            crate::agents::master_start::config_path().map(ToOwned::to_owned),
-        )
-        .map(|settings| crate::people::machines::checkouts_folder(&settings))
-        .context("Reading [machines] checkouts")?;
+        let checkouts = known
+            .settings
+            .as_ref()
+            .map(crate::people::machines::checkouts_folder)
+            .map_err(|error| anyhow::anyhow!("{error}"))
+            .context("Reading [machines] checkouts")?;
         return Ok(Decision::CloneHost {
             url,
             into: checkouts.join(&record.name),
@@ -191,7 +247,7 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, machines: &[String]) -
         ));
     }
     let host = host_of(&url).unwrap_or_default();
-    if !served_hosts().contains(&host) {
+    if !known.served_hosts().contains(&host) {
         return Err(refused(
             refusals::UNREACHABLE,
             format!("no git proxy or provider serves {host} for a container"),
@@ -204,14 +260,9 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, machines: &[String]) -
 }
 
 /// Every place `record` could start on, as `list_projects` offers them.
-pub(crate) fn places(record: &ProjectRecord) -> Vec<PlaceChoice> {
-    let machines = machines();
-    let worker_tags = crate::config::load_current()
-        .map(|config| config.worker.tags)
-        .unwrap_or_default();
-    let listed = crate::people::machines::link::links()
-        .map(|links| links.all())
-        .unwrap_or_default();
+pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
+    let machines = &known.machines;
+    let (worker_tags, listed) = (&known.worker_tags, &known.links);
     let mut names: Vec<String> = vec![HOST.into()];
     names.extend(machines.iter().cloned());
     if !record.chats
@@ -247,12 +298,12 @@ pub(crate) fn places(record: &ProjectRecord) -> Vec<PlaceChoice> {
                 }
                 return choice;
             }
-            match decide(record, &place, &machines) {
+            match decide(record, &place, known) {
                 Ok(Decision::Run { path, .. }) => choice.checkout = Some(path),
                 Ok(Decision::CloneHost { .. }) => choice.clonable = true,
                 Ok(Decision::CreateContainer { .. }) => {
                     choice.clonable = true;
-                    choice.boxes = boxes().0;
+                    choice.boxes = known.boxes().0;
                 }
                 Err(error) => choice.reason = Some(format!("{error:#}")),
             }
@@ -366,11 +417,12 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
         });
     }
     let place = place.unwrap_or_else(|| record.default_place.clone());
-    let decision = decide(&record, &place, &machines()).and_then(|decision| {
+    let known = Known::read();
+    let decision = decide(&record, &place, &known).and_then(|decision| {
         let Some(on_box) = &on_box else {
             return Ok(decision);
         };
-        let (named, on) = boxes();
+        let (named, on) = known.boxes();
         ensure!(
             named.contains(on_box),
             "{}: no box {on_box} in [machines.boxes]",
@@ -522,7 +574,7 @@ mod tests {
             "git:h.dev/o/api",
             &[("host", "/h/api"), ("lab", "/s/lab/lab")],
         );
-        let machines = vec!["lab".to_owned()];
+        let machines = Known::of(&["lab"]);
         assert_eq!(
             decide(&api, HOST, &machines).unwrap(),
             Decision::Run {
@@ -551,7 +603,7 @@ mod tests {
 
     #[test]
     fn with_no_checkout_it_clones_or_is_refused_before_anything_runs() {
-        let machines = vec!["lab".to_owned()];
+        let machines = Known::of(&["lab"]);
         let local = record("local:host:ab", &[]);
         let error = decide(&local, HOST, &machines).unwrap_err().to_string();
         assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
