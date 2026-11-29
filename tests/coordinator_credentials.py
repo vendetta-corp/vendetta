@@ -38,7 +38,7 @@ class Link:
             head += chunk
         assert head.startswith(b'HTTP/1.1 101'), head
         self.rest = head.split(b'\r\n\r\n', 1)[1]
-        self.send({'hello': {'worker_id': worker_id, 'token': token, 'protocol': 1,
+        self.send({'hello': {'worker_id': worker_id, 'token': token, 'protocol': 2,
                              'version': build['version'], 'build': build['build']}})
         assert 'welcome' in self.until(lambda line: isinstance(line, dict) and ('welcome' in line or 'refused' in line))
         self.send({'open': {'c': 1}})

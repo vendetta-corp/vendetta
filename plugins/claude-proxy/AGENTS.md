@@ -41,6 +41,11 @@ These rules are the owner's: change them only when asked, and add new ones here,
   synced. Every target's Claude runs
   socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
   file; machines keep their own network for the agents' work.
+- On a coordinator (owner, #53, `docs/dev/coordinator-proxies.md`) the plugin runs as
+  shipped, the login on the coordinator's computer, one target per enrolled worker; each
+  worker's agents and machines reach it over the worker's link as bytes only, and a joined
+  worker's own proxy serves its machines what is shared, never the login. Only the
+  coordinator's proxy refreshes it.
 - The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git
   proxy, and the git proxy without it.
 - The admin's skills and MCP servers are shared one by one: none is shared until the sharing
@@ -82,6 +87,9 @@ allow list, the token swap, real Claude in socket mode with the Mod in its own n
 namespace, refresh, a failed refresh, the plugin's restart, a target's removal, and no token in
 any log; machine changes run `tests/machines.py`, whose machines reach a host model only through
 the proxy, after the image build's check.
+
+Changes to what a coordinator's proxy answers or serves also run
+`python3 tests/coordinator_proxies.py`.
 
 Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, which has the
 admin's owned worker and a person added through `tests/people.py`, the real plugin reading fixture skills and
