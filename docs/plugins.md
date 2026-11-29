@@ -806,7 +806,8 @@ that declares `completes` gives `complete_command`: the command that answers one
 headless and prints the answer as plain text as it is written; narration runs it. One
 that declares `master` gives `master_command`, its Master launcher (`install::master_command`
 writes it and passes the arguments, and the worker's configured program as
-`VENDETTA_MASTER_PROGRAM`, a JSON argv the launcher runs in place of its own name).
+`VENDETTA_HARNESS_PROGRAM`, a JSON argv the launcher runs in place of its own name;
+`complete_command`'s request carries it as `program` the same way).
 A worker's `[harnesses.ID] command` names the program its agents run: the worker
 identifies those processes as the harness's, and `detect::own` gives a hook or helper
 inside the agent the same rules. Any other

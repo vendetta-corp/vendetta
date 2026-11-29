@@ -86,15 +86,16 @@ fn master_command_in(
     let mut env = Vec::new();
     if !request.program.is_empty() {
         env.push(format!(
-            "{MASTER_PROGRAM}={}",
+            "{PROGRAM_ENV}={}",
             serde_json::to_string(&request.program)?
         ));
     }
     Ok(crate::wire::MasterCommand { argv, env })
 }
 
-/// What a Master launcher reads for the program it runs: a JSON argv.
-pub const MASTER_PROGRAM: &str = "VENDETTA_MASTER_PROGRAM";
+/// What a launcher a harness gives reads for the program it runs, when the
+/// worker configured one: a JSON argv.
+pub const PROGRAM_ENV: &str = "VENDETTA_HARNESS_PROGRAM";
 
 fn launcher_in(state: &Path, name: &str, contents: &str) -> Result<PathBuf> {
     written_in(state, name, contents, 0o755)
@@ -509,7 +510,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             command.env,
-            [r#"VENDETTA_MASTER_PROGRAM=["/opt/b/agent-b","--lead"]"#]
+            [r#"VENDETTA_HARNESS_PROGRAM=["/opt/b/agent-b","--lead"]"#]
         );
     }
 }

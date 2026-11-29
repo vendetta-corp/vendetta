@@ -444,6 +444,19 @@ pub struct CompleteRequest {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The program the worker's config runs the harness through, resolved,
+    /// then its leading arguments; empty, the harness's own name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub program: Vec<String>,
+}
+
+/// `program`, the worker's configured one, else the harness's own `name`.
+pub fn program_or(program: &[String], name: &str) -> Vec<String> {
+    if program.is_empty() {
+        vec![name.to_owned()]
+    } else {
+        program.to_vec()
+    }
 }
 
 /// The command that answers a [`CompleteRequest`]: its argv, `NAME=value`

@@ -323,9 +323,18 @@ impl Plugin for Claude {
         if let Some(effort) = &request.effort {
             argv.extend(["--effort".into(), effort.clone()]);
         }
+        // `complete` runs the configured program in place of claude.
+        let mut env = Vec::new();
+        if !request.program.is_empty() {
+            env.push(format!(
+                "{}={}",
+                vendetta_harness::install::PROGRAM_ENV,
+                serde_json::to_string(&request.program)?
+            ));
+        }
         Ok(vendetta_harness::wire::CompleteCommand {
             argv,
-            env: Vec::new(),
+            env,
             stdin: Some(request.prompt.clone()),
         })
     }

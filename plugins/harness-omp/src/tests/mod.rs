@@ -76,9 +76,17 @@ fn a_rewrite_runs_print_mode_with_nothing_of_the_users() {
             prompt: "Rewrite this".into(),
             effort: Some("low".into()),
             model: Some("haiku".into()),
+            program: Vec::new(),
         })
         .unwrap();
     assert_eq!(command.argv[..2], ["omp", "-p"]);
+    let configured = Omp
+        .complete_command(&vendetta_harness::wire::CompleteRequest {
+            program: vec!["/opt/b/omp-b".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(configured.argv[..2], ["/opt/b/omp-b", "-p"]);
     for flag in [
         "--no-session",
         "--no-tools",

@@ -5,7 +5,7 @@ Usage: claude-master [--prompt-file PATH] [CLAUDE ARGS...]
 
 The working directory is the Master workspace (Vendetta's ~/.local/share/vendetta/master, in Chats).
 Unrecognized arguments, such as --dangerously-skip-permissions or --model,
-are passed to claude literally. VENDETTA_MASTER_PROGRAM, a JSON argv, names
+are passed to claude literally. VENDETTA_HARNESS_PROGRAM, a JSON argv, names
 the program in place of claude. --resume PATH_OR_ID selects an exact
 conversation; otherwise the newest allowed conversation in the workspace resumes.
 The Master runs with no MCP servers; it controls agents with `vendetta agent`.
@@ -118,7 +118,7 @@ def main():
     # No MCP servers: --strict-mcp-config without --mcp-config loads none.
     # Rebuild the system prompt on resume so prompt edits take effect.
     # The program the worker's config runs Claude through, else claude.
-    program = json.loads(os.environ.pop('VENDETTA_MASTER_PROGRAM', '["claude"]'))
+    program = json.loads(os.environ.pop('VENDETTA_HARNESS_PROGRAM', '["claude"]'))
     command = [*program, '--strict-mcp-config',
                '--append-system-prompt-file', str(prompt_file),
                '--system-prompt-snapshot', 'off', *resume, *extra]

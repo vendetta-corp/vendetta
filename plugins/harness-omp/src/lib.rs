@@ -189,17 +189,18 @@ impl Plugin for Omp {
         &self,
         request: &vendetta_harness::wire::CompleteRequest,
     ) -> Result<vendetta_harness::wire::CompleteCommand> {
-        let mut argv: Vec<String> = [
-            "omp",
-            "-p",
-            "--no-session",
-            "--no-tools",
-            "--no-extensions",
-            "--no-skills",
-            "--no-rules",
-        ]
-        .map(str::to_owned)
-        .into();
+        let mut argv = vendetta_harness::wire::program_or(&request.program, "omp");
+        argv.extend(
+            [
+                "-p",
+                "--no-session",
+                "--no-tools",
+                "--no-extensions",
+                "--no-skills",
+                "--no-rules",
+            ]
+            .map(str::to_owned),
+        );
         if let Some(model) = &request.model {
             argv.extend(["--model".into(), model.clone()]);
         }

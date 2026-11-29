@@ -21,8 +21,14 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
     let harness = arguments["harness"]
         .as_str()
         .context("harness_call names its harness")?;
-    let request: vendetta_harness::rpc::Request =
+    let mut request: vendetta_harness::rpc::Request =
         serde_json::from_value(arguments["request"].clone()).context("Invalid harness request")?;
+    // A headless answer runs the program this worker runs the harness through.
+    if let vendetta_harness::rpc::Request::CompleteCommand(complete) = &mut request
+        && crate::agents::harnesses::configured(harness)
+    {
+        complete.program = crate::agents::harnesses::program(harness, std::path::Path::new("/"))?;
+    }
     let link = crate::agents::harness_link::held(harness)?;
     vendetta_harness::rpc::answer(link.get(), request)
 }
