@@ -1,9 +1,9 @@
 //! A command in a container run through its runtime's Engine API socket, as
-//! the link's reporter is (docs/plugins.md, "Writing a provisioner"): the
-//! worker holds the exec's stream itself, with no runtime CLI process
-//! between it and the machine. Docker serves the API and Podman serves it
-//! too; with no socket, or when it refuses, the link runs the provisioner's
-//! `exec_command` argv instead.
+//! the link's reporter is, and containers' states read through it (docs/plugins.md,
+//! "Writing a provisioner"): the worker holds the exec's stream itself, and
+//! asks for states each poll, with no runtime CLI process between it and the
+//! machine. Docker serves the API and Podman serves it too; with no socket,
+//! or when it refuses, the link asks the provisioner instead.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -22,18 +22,13 @@ const MAX_ANSWER: usize = 64 * 1024;
 /// what is written to the stream is its stdin, shutting the stream's write
 /// half its end of input, and [`Output`] reads its stdout.
 pub(crate) fn exec(socket: &Path, container: &str, command: &[&str]) -> Result<UnixStream> {
-    ensure!(
-        !container.is_empty()
-            && container
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte)),
-        "Not a container name: {container}"
-    );
+    ensure!(valid_name(container), "Not a container name: {container}");
     let create = serde_json::json!({"AttachStdin": true, "AttachStdout": true,
         "AttachStderr": false, "Tty": false, "Cmd": command});
     let mut connection = connect(socket)?;
     let (status, body) = request(
         &mut connection,
+        "POST",
         &format!("/containers/{container}/exec"),
         &create.to_string(),
         &[],
@@ -52,6 +47,7 @@ pub(crate) fn exec(socket: &Path, container: &str, command: &[&str]) -> Result<U
     let start = r#"{"Detach":false,"Tty":false}"#;
     write_request(
         &mut stream,
+        "POST",
         &format!("/exec/{id}/start"),
         start,
         &["Connection: Upgrade", "Upgrade: tcp"],
@@ -67,6 +63,63 @@ pub(crate) fn exec(socket: &Path, container: &str, command: &[&str]) -> Result<U
     Ok(stream)
 }
 
+/// Every named container that exists, as the provisioner's `containers`
+/// answers: its state, image, and labels. One request on a connection of
+/// its own each; a name the runtime does not know is left out.
+pub(crate) fn containers(
+    socket: &Path,
+    names: &[String],
+) -> Result<std::collections::HashMap<String, vendetta_provision::Container>> {
+    let mut found = std::collections::HashMap::new();
+    for name in names {
+        ensure!(valid_name(name), "Not a container name: {name}");
+        let mut connection = connect(socket)?;
+        let (status, body) = request(
+            &mut connection,
+            "GET",
+            &format!("/containers/{name}/json"),
+            "",
+            &[],
+        )?;
+        if status == 404 {
+            continue;
+        }
+        ensure!(
+            status == 200,
+            "The runtime refused to inspect {name} ({status}): {}",
+            String::from_utf8_lossy(&body).trim()
+        );
+        found.insert(name.clone(), inspected(&body)?);
+    }
+    Ok(found)
+}
+
+/// A container's state, image, and labels from the runtime's inspect answer.
+fn inspected(body: &[u8]) -> Result<vendetta_provision::Container> {
+    let answer: serde_json::Value =
+        serde_json::from_slice(body).context("The runtime's inspect answer is not JSON")?;
+    let state = answer["State"]["Status"]
+        .as_str()
+        .context("The runtime's inspect answer has no state")?;
+    Ok(vendetta_provision::Container {
+        status: vendetta_provision::container_status(state),
+        image: answer["Image"].as_str().unwrap_or_default().to_owned(),
+        labels: answer["Config"]["Labels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+            .collect(),
+    })
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
 fn connect(socket: &Path) -> Result<UnixStream> {
     let stream =
         UnixStream::connect(socket).with_context(|| format!("Connect to {}", socket.display()))?;
@@ -75,9 +128,15 @@ fn connect(socket: &Path) -> Result<UnixStream> {
     Ok(stream)
 }
 
-fn write_request(stream: &mut UnixStream, path: &str, body: &str, extra: &[&str]) -> Result<()> {
+fn write_request(
+    stream: &mut UnixStream,
+    method: &str,
+    path: &str,
+    body: &str,
+    extra: &[&str],
+) -> Result<()> {
     let mut request = format!(
-        "POST {path} HTTP/1.1\r\nHost: engine\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: engine\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
         body.len()
     );
     for header in extra {
@@ -93,12 +152,14 @@ fn write_request(stream: &mut UnixStream, path: &str, body: &str, extra: &[&str]
 /// One request on a connection of its own and its answer: status and body.
 fn request(
     stream: &mut UnixStream,
+    method: &str,
     path: &str,
     body: &str,
     extra: &[&str],
 ) -> Result<(u16, Vec<u8>)> {
     write_request(
         stream,
+        method,
         path,
         body,
         &[extra, &["Connection: close"]].concat(),
@@ -235,6 +296,22 @@ impl<R: Read> Read for Output<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inspect_answer_gives_the_state_image_and_labels_containers_does() {
+        let answer =
+            br#"{"Name":"/vendetta-home","Image":"sha256:88cb","State":{"Status":"exited"},
+            "Config":{"Labels":{"dev.vendetta.machine":"home","n":7}}}"#;
+        let container = inspected(answer).unwrap();
+        assert_eq!(container.status, vendetta_provision::Status::Stopped);
+        assert_eq!(container.image, "sha256:88cb");
+        assert_eq!(
+            container.labels,
+            [("dev.vendetta.machine".to_owned(), "home".to_owned())].into()
+        );
+        assert!(inspected(br#"{"Image":"x"}"#).is_err());
+        assert!(!valid_name("../x") && !valid_name("") && valid_name("vendetta-home_1.2"));
+    }
 
     #[test]
     fn output_reads_stdout_frames_whole_and_split_and_skips_stderr() {
