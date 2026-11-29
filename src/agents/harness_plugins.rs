@@ -85,7 +85,8 @@ pub(crate) fn install(control: &Path, publish: Box<dyn Fn(&Event) + Send + Sync>
     });
 }
 
-fn changed() {
+/// Tells clients the harnesses changed: what they declare, or what launches.
+pub(crate) fn changed() {
     if let Some(worker) = WORKER.get() {
         (worker.publish)(&Event::Harnesses);
     }

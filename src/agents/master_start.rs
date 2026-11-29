@@ -180,10 +180,17 @@ fn from(
         }
         return Ok(command);
     };
+    // The program `[harnesses.ID] command` names, when it names one.
+    let program = if crate::agents::harnesses::configured(id) {
+        crate::agents::harnesses::program(id, cwd)?
+    } else {
+        Vec::new()
+    };
     let given = harness.master_command(&vendetta_harness::wire::MasterRequest {
         cwd: cwd.to_owned(),
         arguments: settings.arguments.clone(),
         resume: resume.map(Path::to_path_buf),
+        program,
     })?;
     // A harness plugin is another program: what it answers is checked here too.
     given

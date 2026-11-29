@@ -352,6 +352,8 @@ pub(crate) fn configure(settings: &Settings) {
         eprintln!("Could not keep the harnesses' commands for their hooks: {error:#}");
     }
     registry::commands(commands);
+    // Which harnesses launch may have changed with them.
+    crate::agents::harness_plugins::changed();
 }
 
 pub(crate) fn default_provider() -> Result<vendetta_protocol::ProviderId> {
@@ -365,6 +367,11 @@ pub(super) fn policy(provider: &str) -> Result<LaunchPolicy> {
 /// The argv that starts `provider`'s agents in `cwd`, its program resolved.
 pub(crate) fn program(provider: &str, cwd: &Path) -> Result<Vec<String>> {
     settings().program(provider, cwd)
+}
+
+/// Whether `[harnesses.ID] command` names `provider`'s program.
+pub(crate) fn configured(provider: &str) -> bool {
+    settings().configured_program(provider).is_some()
 }
 
 /// The arguments `provider`'s configured command gives its program.
