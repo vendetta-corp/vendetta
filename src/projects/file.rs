@@ -594,7 +594,7 @@ pub(super) fn repository_of(folder: &str) -> PathBuf {
 /// How long a root's project id is reused before its repository is read again.
 const KEY_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
 /// Each root's project id, and when it was read.
-type Keys = HashMap<String, (Option<String>, std::time::Instant)>;
+type Keys = HashMap<String, (Option<String>, std::time::Duration)>;
 static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
 
 /// The project id a root's trust is kept by: its repository's
@@ -602,8 +602,11 @@ static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
 pub(super) fn project_key(folder: &str) -> Option<String> {
     let mut keys = KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let keys = keys.get_or_insert_with(HashMap::new);
+    // Called for every root and declaration of every pass: a coarse clock,
+    // as a precise one may be a system call each time.
+    let now = vendetta_protocol::coarse_now();
     if let Some((key, at)) = keys.get(folder)
-        && at.elapsed() < KEY_FRESH
+        && now.saturating_sub(*at) < KEY_FRESH
     {
         return key.clone();
     }
@@ -612,7 +615,7 @@ pub(super) fn project_key(folder: &str) -> Option<String> {
     if keys.len() > 4096 {
         keys.clear();
     }
-    keys.insert(folder.to_owned(), (key.clone(), std::time::Instant::now()));
+    keys.insert(folder.to_owned(), (key.clone(), now));
     key
 }
 
