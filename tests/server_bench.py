@@ -14,7 +14,8 @@ Usage, after cargo build --release --locked:
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
                                   [--prose] [--claude-records N] [--peer] [--scan-ms MS]
-                                  [--strace THREAD] [--perf THREAD]
+                                  [--strace THREAD] [--perf THREAD] [--processes N]
+                                  [--lifecycle N] [--peer-polls HZ] [--listers HZ]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
 more keep status bursts from phase-locking with the worker's scan grid.
 
@@ -28,6 +29,11 @@ THREAD counts the syscalls of the worker's threads so named over the idle window
 (with sudo -n); strace slows what it traces, so that run's CPU is not comparable.
 --perf THREAD samples where those threads spend their time while agents run; give it
 the itest build (target/itest), which keeps symbols (with sudo -n, as --strace).
+--processes N starts N idle processes, so each scan of /proc walks as many as a busy
+desktop's. --lifecycle N keeps N deletion requests. --peer-polls HZ (with --peer) has the
+person's side open a link connection and list agents HZ times a second, as a person's
+worker resolving a stale handle does. --listers HZ has one process subscribe on a
+connection and list agents and history on another HZ times a second, as the app does.
 """
 import argparse
 import base64
@@ -144,6 +150,11 @@ WORDS = ('the worker scans proc and tmux for agents then lists each one with its
          'the router reads transcripts sends progress to the app and checks idle agents before it stops '
          'any of them a reply reaches the phone after the hub emits an event for its chat').split()
 RANDOM = random.Random(7)
+
+
+def key(kind, *values):
+    """A length-prefixed identity key, as the core forms them."""
+    return f'vendetta:{kind}:v1' + ''.join(f'/{len(v)}:{v}' for v in values)
 
 
 def prose(words):
@@ -330,6 +341,12 @@ def main():
                         help="the app plugin's memory after 50 uploads, 20 pages and 20 voice clips")
     parser.add_argument('--peer', action='store_true', help='a person linked to the worker while the windows run')
     parser.add_argument('--scan-ms', type=int, metavar='MS', help="the worker's agent discovery cadence")
+    parser.add_argument('--processes', type=int, default=0, metavar='N', help='N idle processes in /proc')
+    parser.add_argument('--lifecycle', type=int, default=0, metavar='N', help='N deletion requests')
+    parser.add_argument('--peer-polls', type=float, default=0, metavar='HZ',
+                        help='with --peer: link connections listing agents, HZ a second')
+    parser.add_argument('--listers', type=float, default=0, metavar='HZ',
+                        help='listings on an unsubscribed connection of a subscribed process, HZ a second')
     parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
     parser.add_argument('--perf', metavar='THREAD',
                         help="sample the worker's threads so named while agents run, with perf; "
@@ -428,6 +445,23 @@ while True:
                       detail='Fixture ready', updated_ms=now)
         agents.append(dict(record=record, path=path))
         write_record(state, record)
+    lifecycle = state / 'notifications/lifecycle'
+    if args.lifecycle:
+        lifecycle.mkdir(parents=True, mode=0o700)
+        (state / 'notifications').chmod(0o700)
+    for i in range(args.lifecycle):
+        pid, start, sid = 3_500_000 + i, str(2000 + i), f'deleted-{i:05d}'
+        entry = dict(boot=BOOT, server='', managed=False, pane='%1', tmux_session='$1', provider='omp',
+                     pid=pid, process_start=start, session_id=sid, cwd=str(root), session_file='',
+                     state='idle', activity='completed', detail='', updated_ms=now, title=sid,
+                     project='proj0', tab='0: Agents')
+        request_id = f'{pid}-{start}-0'
+        path = lifecycle / f'{request_id}.json'
+        path.write_text(json.dumps(dict(id=request_id, entry=entry, conversation_key=key('conversation', 'omp', sid),
+                                        process_key=key('process', BOOT, 'omp', str(pid), start),
+                                        topics=[], state='deleted')))
+        path.chmod(0o600)
+    idlers = [subprocess.Popen(['sleep', '86400'], env=env) for _ in range(args.processes)]
     log_path = root / 'worker.log'
     stop = threading.Event()
     people = None
@@ -444,6 +478,9 @@ while True:
             bench(args, env, root, state, agents, projects, plugin, port, worker, stop, people)
     finally:
         stop.set()
+        for idler in idlers:
+            idler.kill()
+            idler.wait()
         if people:
             people.stop()
         subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
@@ -609,6 +646,38 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         wait_for(lambda: any(p['name'] == 'peer' and p['state'] == 'linked'
                              for p in control.call('people')['people']), 'the peer linked', timeout=60)
         print('peer linked')
+    calls = collections.Counter()
+
+    def every(hz, work):
+        while not stop.wait(1 / hz):
+            try:
+                work()
+            except Exception as error:  # A failed call is counted, never fatal.
+                calls[f'error {type(error).__name__}'] += 1
+    if args.peer_polls:
+        assert people, '--peer-polls needs --peer'
+        from people import raw
+        socket_path = next(people.links().glob('*/peer.sock'))
+
+        def poll():
+            call, connection = raw(socket_path, 'peer')
+            try:
+                assert 'result' in call('list_agents'), 'peer list_agents'
+                calls['peer list_agents'] += 1
+            finally:
+                connection.close()
+        threading.Thread(target=every, args=(args.peer_polls, poll), daemon=True).start()
+    if args.listers:
+        listener = owned_worker.Control(env, 'bench-listener')
+        listener.call('subscribe', {'topics': ['agents', 'history']})
+        lister = owned_worker.Control(env, 'bench-lister')
+        turn = iter(range(10**9))
+
+        def lists():
+            method = ('list_agents', 'list_history')[next(turn) % 2]
+            lister.call(method)
+            calls[method] += 1
+        threading.Thread(target=every, args=(args.listers, lists), daemon=True).start()
     churn = threading.Thread(target=churn_claude_records, args=(state, args.claude_records, stop), daemon=True)
     if args.claude_records:
         churn.start()
@@ -616,6 +685,9 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     idle.send({'type': 'hello', 'token': token})
     idle.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'idle app', timeout=60)
     window('idle, one app connected', strace=args.strace)
+    if calls:
+        print('load calls/s: ' + '  '.join(f'{k}={v / args.seconds:.2f}' for k, v in sorted(calls.items())))
+        calls.clear()
     idle.close()
 
     def run():

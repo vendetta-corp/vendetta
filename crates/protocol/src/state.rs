@@ -141,6 +141,73 @@ pub fn load_state<T: DeserializeOwned + Default>(
     }
 }
 
+/// What a state file was when read: its device, inode, size, mode, owner,
+/// and change and modification times. [`write_state`] renames a new file
+/// in, so every save gives a new inode, whatever the clock's grain.
+type FileStamp = Option<(u64, u64, u64, u32, u32, i64, i64, i64, i64)>;
+
+fn file_stamp(path: &Path) -> FileStamp {
+    let meta = fs::symlink_metadata(path).ok()?;
+    Some((
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mode(),
+        meta.uid(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
+}
+
+/// [`load_state`] of one file, parsed again only when [`FileStamp`] changes:
+/// for small files read many times a second, such as the projects and
+/// requested names. Only files saved with [`write_state`]; errors are not kept.
+pub struct StateCache<T>(std::sync::Mutex<Option<(PathBuf, FileStamp, T)>>);
+
+impl<T: DeserializeOwned + Default + Clone> StateCache<T> {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// See [`load_state`].
+    pub fn load(
+        &self,
+        dir: &Path,
+        name: &str,
+        max_bytes: u64,
+        too_large: impl std::fmt::Display,
+        invalid: impl std::fmt::Display,
+    ) -> Result<T> {
+        let path = dir.join(name);
+        let stamp = file_stamp(&path);
+        if let Some((cached, known, value)) = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            && *cached == path
+            && *known == stamp
+        {
+            return Ok(value.clone());
+        }
+        let value: T = load_state(dir, name, max_bytes, too_large, invalid)?;
+        // Stamped before the read: a save during it leaves a newer stamp.
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((path, stamp, value.clone()));
+        Ok(value)
+    }
+}
+
+impl<T: DeserializeOwned + Default + Clone> Default for StateCache<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// How [`write_atomic`] writes.
 #[derive(Clone, Copy, Debug)]
 pub struct Atomic {
@@ -241,6 +308,24 @@ pub fn launch_lock(dir: &Path) -> Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cached_state_file_is_parsed_again_after_each_save() {
+        static CACHE: StateCache<Vec<u32>> = StateCache::new();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = &temp.path().join("state");
+        private_state_directory(dir).unwrap();
+        let load = || CACHE.load(dir, "a.json", 64, "big", "bad").unwrap();
+        assert!(load().is_empty());
+        write_state(dir, "a.json", "a.tmp", b"[1]").unwrap();
+        assert_eq!(load(), [1]);
+        // Same size, same second: a new inode all the same.
+        write_state(dir, "a.json", "a.tmp", b"[2]").unwrap();
+        assert_eq!(load(), [2]);
+        assert_eq!(load(), [2]);
+        fs::remove_file(dir.join("a.json")).unwrap();
+        assert!(load().is_empty());
+    }
 
     #[test]
     fn state_files_are_written_whole_and_private_and_read_within_their_limit() {

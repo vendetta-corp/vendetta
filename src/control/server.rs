@@ -2433,18 +2433,19 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
         thread::sleep(STATUS_SETTLE);
         observed.statuses = Some(status_stamp(&crate::agents::hooks::directory()));
     }
-    if statuses
-        || names
-        || teams
-        || mutes
-        || kept
-        || projects
-        || observed
-            .scanned
-            .is_none_or(|at| at.elapsed() >= agent_scan())
-    {
-        observed.scanned = Some(Instant::now());
+    let due = observed
+        .scanned
+        .is_none_or(|at| at.elapsed() >= agent_scan());
+    if statuses || names || teams || mutes || kept || projects || due {
+        // A changed status record alone, between scans: its process is read
+        // afresh, the rest of `/proc` as the last scan found it.
+        let status_only = statuses && !(names || teams || mutes || kept || projects || due);
+        control.reuse_process_table(status_only.then(agent_scan));
+        if !status_only {
+            observed.scanned = Some(Instant::now());
+        }
         scan_agents(control, host, observed, &mut events);
+        control.reuse_process_table(None);
     }
     events.extend(transcript_events(observed));
     // Hundreds of journals: listed again only after a change in the folder.

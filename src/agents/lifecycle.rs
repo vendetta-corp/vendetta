@@ -94,12 +94,66 @@ fn save(path: &Path, request: &Request) -> Result<()> {
     result
 }
 
+/// What the lifecycle folder was when last listed: its inode, change and
+/// modification times. A request is saved by renaming a file into it and
+/// removed by unlinking one, so any change to its requests changes this.
+type FolderStamp = (u64, i64, i64, i64, i64);
+
+fn folder_stamp(path: &Path) -> Option<FolderStamp> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    Some((
+        meta.ino(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
+}
+
+/// How recent a folder change may be and its listing still be kept: a
+/// change within one timestamp tick of the last can leave the stamp as it
+/// was, so a listing that young is read again next time.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The requests, read again only after the folder changes: listings, the
+/// overview, and auto-delete ask several times a second, and a worker can
+/// hold a thousand requests.
 pub(crate) fn list(directory: &Path) -> Result<Vec<Request>> {
+    type Listed = Option<(PathBuf, FolderStamp, Vec<Request>)>;
+    static LISTED: std::sync::Mutex<Listed> = std::sync::Mutex::new(None);
     let path = directory.join("lifecycle");
+    let stamp = folder_stamp(&path);
+    if let Some(stamp) = stamp
+        && let Some((listed_path, listed, requests)) = LISTED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        && *listed_path == path
+        && *listed == stamp
+    {
+        return Ok(requests.clone());
+    }
+    let requests = list_afresh(&path)?;
+    let settled = stamp.is_some_and(|(_, seconds, nanos, _, _)| {
+        let changed = std::time::UNIX_EPOCH
+            + std::time::Duration::new(seconds.max(0) as u64, nanos.clamp(0, 999_999_999) as u32);
+        changed.elapsed().is_ok_and(|age| age >= SETTLED)
+    });
+    // Stamped before the read: a change during it is a newer stamp.
+    if let Some(stamp) = stamp.filter(|_| settled) {
+        *LISTED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some((path, stamp, requests.clone()));
+    }
+    Ok(requests)
+}
+
+fn list_afresh(path: &Path) -> Result<Vec<Request>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let _lock = private_directory(&path)?;
+    let _lock = private_directory(path)?;
     fs::read_dir(path)?
         .map(|file| {
             let path = file?.path();
@@ -586,6 +640,48 @@ mod tests {
         assert!(transition(&directory, &requests[0].id, State::Ready, State::Uncertain).is_err());
         assert!(transition(&directory, &requests[0].id, State::Uncertain, State::Ready).is_err());
         assert_eq!(list(&directory).unwrap()[0].state, State::Uncertain);
+    }
+
+    /// Sets `path`'s times `seconds` back, as a folder last changed then.
+    fn age(path: &Path, seconds: i64) {
+        use std::os::unix::ffi::OsStrExt;
+        let then = chrono::Utc::now().timestamp() - seconds;
+        let times = [libc::timespec {
+            tv_sec: then,
+            tv_nsec: 0,
+        }; 2];
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(
+            unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) },
+            0
+        );
+    }
+
+    #[test]
+    fn a_kept_listing_is_read_again_once_a_request_is_saved_or_added() {
+        let root = crate::test_support::tempdir().unwrap();
+        let directory = root.path().join("notifications");
+        let entry = entry();
+        let source = binding(&entry, "10");
+        let requests = prepare_from(
+            &directory,
+            &[(entry.clone(), topics_from(&entry, &source).unwrap())],
+            &source,
+        )
+        .unwrap();
+        // Settled: this listing is kept.
+        age(&directory.join("lifecycle"), 10);
+        assert_eq!(list(&directory).unwrap()[0].state, State::Prepared);
+        assert_eq!(list(&directory).unwrap()[0].state, State::Prepared);
+        // A save renames a file in: read again at once.
+        transition(&directory, &requests[0].id, State::Prepared, State::Ready).unwrap();
+        assert_eq!(list(&directory).unwrap()[0].state, State::Ready);
+        age(&directory.join("lifecycle"), 10);
+        assert_eq!(list(&directory).unwrap()[0].state, State::Ready);
+        let mut other = entry.clone();
+        other.session_id = "another-conversation".into();
+        prepare(&directory, &[(other, Vec::new())]).unwrap();
+        assert_eq!(list(&directory).unwrap().len(), 2);
     }
 
     #[test]
