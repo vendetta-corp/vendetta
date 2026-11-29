@@ -56,9 +56,18 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
 
 fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    // Listing first names each new conversation in its team; a control
-    // that lists only machines has none of this host's to name.
-    if !control.is_machines_only() {
+    // Listing first names each new conversation in its team, and forgets an
+    // ended process: both only of a process key, so with none in a team the
+    // listing, a full scan, would change nothing. A control that lists only
+    // machines has none of this host's to name.
+    let unnamed = |teams: &crate::agents::teams::Teams| {
+        teams
+            .managers
+            .iter()
+            .flat_map(|(manager, team)| std::iter::once(manager).chain(&team.members))
+            .any(|key| vendetta_protocol::process_identity(key).is_some())
+    };
+    if !control.is_machines_only() && unnamed(&crate::agents::teams::current()) {
         control.call("list_agents", json!({}))?;
     }
     let teams = crate::agents::teams::current();

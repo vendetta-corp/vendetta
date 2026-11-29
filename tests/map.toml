@@ -151,6 +151,11 @@ paths = []
 note = "The worker's and messaging's costs under an owned load, after cargo build --release --locked; run before and after a performance change, with --seconds 300 for steady numbers."
 
 [[test]]
+run = "python3 tests/coordinator_bench.py"
+paths = []
+note = "What a coordinator link costs a lone worker's listings, on an owned coordinator and worker, after cargo build --profile itest --locked; run before and after a change to the fleet route."
+
+[[test]]
 run = "python3 tests/app_pages_bench.py"
 paths = ["plugins/app/src/app_server/ui.rs", "tests/app_pages_bench.py"]
 before = ["itest"]
