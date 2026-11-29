@@ -31,7 +31,7 @@ home() { until_has checkout-places; look home; to "shot $out/home.png"; }
 checkouts() {
   until_says Master; to "openurl vendetta://project/vendetta"
   until_has project-checkout-places
-  look checkouts; to "shot $out/checkouts.png"
+  look "$case_name"; to "shot $out/$case_name.png"
 }
 # A new agent from the project's + on home.
 new_in() {
@@ -71,6 +71,8 @@ manager() {
 drive manager manager
 drive home home MUX_CHECKOUTS=1 MUX_PINS=vendetta
 drive checkouts checkouts MUX_CHECKOUTS=1
+# The narrowest iPhone: a row's folder is cut from its start, its branch whole.
+ISIM_DEVICE=iphonese drive narrow-checkouts checkouts MUX_CHECKOUTS=1
 drive clone clone
 # The narrowest iPhone: the place picker's Default badge keeps its word whole.
 ISIM_DEVICE=iphonese drive narrow clone
@@ -94,6 +96,7 @@ check has checkouts project-checkout-vendetta
 check has checkouts project-checkout-places
 check says checkouts "~/projects/vendetta · main"
 check says checkouts "~/projects/vendetta-wt/places · places"
+check says narrow-checkouts "…/.*chat-router/src · places"
 # shop starts on gpu-box, cloning first; the picker lists every place, mac-mini with why.
 check says clone "gpu-box"
 check says clone "On gpu-box"
