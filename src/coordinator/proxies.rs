@@ -10,7 +10,7 @@
 //! are asked of it. Nothing here decides who gets what: the worker's
 //! sharing store and resolver do.
 //!
-//! Each target has a folder here (`proxies/KEY`); a worker mirrors its
+//! Each target has a folder here (`p/KEY`); a worker mirrors its
 //! sockets and files into the target's folder on its side ([`Told`],
 //! `Own::ProxyFolders`), and each connection to one of those sockets
 //! arrives as a pipe on its link (`Own::Connect`), joined here to a socket
@@ -92,7 +92,8 @@ pub struct Folder {
     pub files: Option<Vec<File>>,
 }
 
-/// A file of a folder: its contents, base64, or a symbolic link's target.
+/// A file of a folder: its contents, base64, or a symbolic link's target;
+/// with neither, a folder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct File {
@@ -170,10 +171,11 @@ fn wrap_person(worker: &str, person: Option<&str>) -> String {
     }
 }
 
-/// A worker's target's folder here: short, for its sockets' paths.
+/// A worker's target's folder here, `p/KEY`: short, since a socket's path
+/// is at most 107 bytes and a shared server's is `shared/mcp/NAME.sock` in it.
 fn folder(worker: &str, id: &str) -> PathBuf {
     let key = super::digest(&format!("{worker}/{id}"));
-    super::state_directory().join("proxies").join(&key[..16])
+    super::state_directory().join("p").join(&key[..12])
 }
 
 /// A worker's target as the plugins see it.
@@ -389,7 +391,8 @@ fn clashes_part(report: &Value, id: &str) -> Value {
         .flatten()
         .filter_map(|entry| {
             let (of, person) = unwrap(entry["person"].as_str()?)?;
-            (of == id).then(|| {
+            // A worker's machines as one: each machine's entry, never the whole's.
+            (of == id && (person.is_some() || !entry["machine"].is_null())).then(|| {
                 let mut entry = entry.clone();
                 entry["person"] = json!(person);
                 entry
@@ -634,8 +637,8 @@ fn scan(dir: &Path) -> Scanned {
     Scanned { sockets, stamp }
 }
 
-/// A folder's files with their metadata, symbolic links not followed: its
-/// `gitconfig` and everything under `shared/` but sockets.
+/// A folder's files and folders with their metadata, symbolic links not
+/// followed: its `gitconfig` and everything under `shared/` but sockets.
 fn files(dir: &Path) -> Vec<(String, std::fs::Metadata)> {
     fn walk(root: &Path, at: &Path, found: &mut Vec<(String, std::fs::Metadata)>) {
         let Ok(entries) = std::fs::read_dir(at) else {
@@ -662,12 +665,13 @@ fn files(dir: &Path) -> Vec<(String, std::fs::Metadata)> {
             {
                 continue;
             }
+            if !valid_file(&path) || found.len() >= MAX_FILES {
+                continue;
+            }
             if metadata.is_dir() {
+                found.push((path, metadata));
                 walk(root, &entry.path(), found);
-            } else if (metadata.is_file() || metadata.is_symlink())
-                && valid_file(&path)
-                && found.len() < MAX_FILES
-            {
+            } else if metadata.is_file() || metadata.is_symlink() {
                 found.push((path, metadata));
             }
         }
@@ -690,6 +694,15 @@ fn read(dir: &Path) -> Result<Vec<File>> {
     for (path, metadata) in files(dir) {
         let full = dir.join(&path);
         let mode = metadata.mode() & 0o777;
+        if metadata.is_dir() {
+            read.push(File {
+                path,
+                mode,
+                data: None,
+                link: None,
+            });
+            continue;
+        }
         if metadata.is_symlink() {
             let link = std::fs::read_link(&full)?;
             read.push(File {
@@ -823,8 +836,10 @@ mod tests {
         assert_eq!(theirs["instance"], "worker:00112233aabbccdd/ana");
         assert_ne!(theirs["dir"], host["dir"]);
         // Short, for its sockets' paths.
-        let key = Path::new(theirs["dir"].as_str().unwrap()).file_name().unwrap();
-        assert_eq!(key.len(), 16);
+        let key = Path::new(theirs["dir"].as_str().unwrap())
+            .file_name()
+            .unwrap();
+        assert_eq!(key.len(), 12);
         let report = json!({"source": {"present": true}, "targets": [
             {"id": host["id"], "instance": host["instance"], "requests": 1},
             {"id": theirs["id"], "instance": theirs["instance"], "requests": 2},
@@ -838,6 +853,7 @@ mod tests {
             ]})
         );
         let clashes = json!({"clashes": [
+            {"person": "worker:00112233aabbccdd", "machine": null, "skills": [], "mcp": []},
             {"person": "worker:00112233aabbccdd", "machine": "lab", "skills": [], "mcp": []},
             {"person": "worker:00112233aabbccdd/ana", "machine": null, "skills": ["x"], "mcp": []},
             {"person": "worker:ffffffffffffffff/bo", "machine": null, "skills": [], "mcp": []},
@@ -902,12 +918,18 @@ mod tests {
             paths,
             [
                 "gitconfig",
+                "shared/mcp",
+                "shared/plugin",
+                "shared/plugin/skills",
                 "shared/plugin/skills/notes",
+                "shared/store",
+                "shared/store/notes-1",
                 "shared/store/notes-1/SKILL.md"
             ]
         );
-        assert_eq!(files[1].link.as_deref(), Some("../../store/notes-1"));
-        assert_eq!(files[2].data.as_deref(), Some("bm90ZXM="));
+        assert_eq!(files[4].link.as_deref(), Some("../../store/notes-1"));
+        assert_eq!(files[7].data.as_deref(), Some("bm90ZXM="));
+        assert!(files[1].data.is_none() && files[1].link.is_none());
         // Unchanged, the same stamp; a file changed, another.
         assert_eq!(scan(root).stamp, scanned.stamp);
         std::fs::write(root.join("gitconfig"), "[y]\nmore\n").unwrap();

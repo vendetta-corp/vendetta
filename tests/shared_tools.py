@@ -27,7 +27,13 @@ as hers, and her own People view lists what she is given; Everyone's entries
 reach her and bo but ana's own never reach bo; turning off takes it away;
 and no mark or token reaches a log.
 
-Usage: tests/shared_tools.py
+With --coordinator, the same through an owned coordinator's proxy (#54): the
+admin's worker joins a coordinator running the real proxy with those fixture
+skills and servers, its own proxy table kept but in standby, and every check
+reads the admin's worker and its people's folders as before, which the worker
+mirrors from the coordinator's.
+
+Usage: tests/shared_tools.py [--coordinator]
 """
 import contextlib
 import json
@@ -43,6 +49,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+import coordinator as base  # noqa: E402
+from fixtures import waiting  # noqa: E402
 from people import People, short_runtime  # noqa: E402
 from fixtures import build  # noqa: E402
 
@@ -152,7 +160,7 @@ def admin_env(scratch, runtime_dir):
                # The proxy's read of the admin's skills and servers (3 s) and report (2 s), and
                # how long a bridge waits for a server's socket before it is gone (10 s).
                VENDETTA_TEST_SHARE_REREAD_MS='500', VENDETTA_TEST_PROXY_REPORT_MS='250',
-               VENDETTA_TEST_BRIDGE_GONE_MS='2000',
+               VENDETTA_TEST_BRIDGE_GONE_MS='2000', VENDETTA_TEST_COORDINATOR_POLL_MS='200',
                # People added are linked within a quarter second, not five.
                VENDETTA_TEST_PEER_RELOAD_MS='250')
     (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
@@ -161,7 +169,7 @@ def admin_env(scratch, runtime_dir):
     return env
 
 
-def proxy_table(scratch, admin, claude_json):
+def proxy_table(scratch, admin, claude_json, instances=True):
     return f"""
 [plugins.claude-proxy]
 credentials = "{scratch / 'no-credentials.json'}"
@@ -172,10 +180,54 @@ upstream = "http://127.0.0.1:9"
 claude_dir = "{admin / 'claude'}"
 agents_dir = "{admin / 'agents'}"
 claude_json = "{claude_json}"
+""" + ('\n[instances]\ndisplay_name = "Georgi"\n' if instances else '')
 
-[instances]
-display_name = "Georgi"
-"""
+
+def children(pid):
+    """The names of `pid`'s child processes."""
+    names = []
+    for task in Path(f'/proc/{pid}/task').iterdir():
+        for child in (task / 'children').read_text().split():
+            with contextlib.suppress(OSError):
+                names.append(Path(f'/proc/{child}/comm').read_text().strip())
+    return names
+
+
+def join_coordinator(scratch, env, config, admin, claude_json, stack, worker):
+    """An owned coordinator running the proxy with the fixture skills and
+    servers, and the admin's worker joined to it."""
+    home = scratch / 'coord'
+    coordinator_env = {**env, 'XDG_STATE_HOME': str(home / 'state'), 'XDG_CONFIG_HOME': str(home / 'config')}
+    (home / 'config/vendetta').mkdir(parents=True)
+    port = waiting.free_port()
+    (home / 'config/vendetta/coordinator.toml').write_text(
+        f'[coordinator]\nlisten = "127.0.0.1:{port}"\n'
+        + proxy_table(scratch, admin, claude_json, instances=False))
+    log_path = scratch / 'coordinator.log'
+    with open(log_path, 'ab') as log:
+        process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+                                   stdout=log, stderr=log)
+
+    def stop():
+        process.terminate()
+        process.wait(timeout=30)
+    stack.callback(stop)
+    wait(lambda: 'Coordinator running' in log_path.read_text(), 'the coordinator did not start')
+    invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                             capture_output=True, text=True, timeout=30)
+    joined = base.cli(env, config, 'coordinator', 'join', f'http://127.0.0.1:{port}',
+                      invited.stdout.strip(), '--name', 'georgi')
+    assert joined.returncode == 0, joined
+    control = owned_worker.Control(env, 'shared-test')
+    wait(lambda: control.call('coordinator_status').get('proxies', {}).get('claude'),
+         'the worker never heard the coordinator runs the Claude proxy')
+    # comm is cut at 15 characters.
+    wait(lambda: 'vendetta-claude-' not in children(worker.pid),
+         lambda: f'the worker still runs its own Claude proxy: {children(worker.pid)}')
+    time.sleep(1)
+    assert 'vendetta-claude-' not in children(worker.pid), children(worker.pid)
+    control.close()
+    print('PASS joined to a coordinator running the proxy; the worker\'s own waits in standby')
 
 
 def machine_target(control, people, name, machine):
@@ -199,6 +251,7 @@ def inside(target, path):
 
 
 def main():
+    through_coordinator = '--coordinator' in sys.argv[1:]
     for binary in (BINARY, PROXY):
         assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='mxshare-'))
@@ -252,14 +305,18 @@ def main():
     try:
         subprocess.run(['tmux', '-S', str(tmux), '-f', '/dev/null', 'new-session', '-d', '-s',
                         'georgi', '-x', '120', '-y', '40', '-c', str(scratch)], env=env, check=True)
-        stack.enter_context(owned_worker.worker(BINARY, tmux, config, env, scratch / 'georgi.log'))
+        worker = stack.enter_context(owned_worker.worker(BINARY, tmux, config, env, scratch / 'georgi.log'))
+        if through_coordinator:
+            join_coordinator(scratch, env, config, admin, claude_json, stack, worker)
         stack.callback(people.stop)
         ana_env = people.add('ana', 'Ana')
         bo_env = people.add('bo', 'Bo')
         georgi = owned_worker.Control(env, 'shared-test')
         ana = owned_worker.Control(ana_env, 'shared-test')
         bo = owned_worker.Control(bo_env, 'shared-test')
-        log = lambda: (scratch / 'georgi.log').read_text(errors='replace')[-3000:]
+        # The proxy's own lines are the coordinator's when it runs it.
+        proxy_log = scratch / ('coordinator.log' if through_coordinator else 'georgi.log')
+        log = lambda: proxy_log.read_text(errors='replace')[-3000:]
 
         items = wait(lambda: (lambda listed: listed if listed['plugin'] == 'running' and listed['mcp'] else None)(
             share_items(georgi)), lambda: f'No inventory from the plugin:\n{log()}')

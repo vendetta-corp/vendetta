@@ -301,6 +301,13 @@ fn mirror(
             continue;
         };
         kept.insert(path.clone());
+        if file.data.is_none() && file.link.is_none() {
+            if std::fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_dir()) {
+                std::fs::remove_file(&path)?;
+            }
+            folder(&path)?;
+            continue;
+        }
         let parent = path.parent().context("A file has a folder")?;
         folder(parent)?;
         let temporary = parent.join(format!(
@@ -351,7 +358,7 @@ fn mirror(
     Ok(())
 }
 
-/// Removes what is not `kept` under `at`, and folders left empty.
+/// Removes what is not `kept` under `at`, folders too once empty.
 fn prune(at: &Path, kept: &BTreeSet<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(at) else {
         return;
@@ -363,7 +370,9 @@ fn prune(at: &Path, kept: &BTreeSet<PathBuf>) {
         };
         if kind.is_dir() {
             prune(&path, kept);
-            let _ = std::fs::remove_dir(&path);
+            if !kept.contains(&path) {
+                let _ = std::fs::remove_dir(&path);
+            }
         } else if !kind.is_socket() && !kept.contains(&path) {
             let _ = std::fs::remove_file(&path);
         }
@@ -604,11 +613,22 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         std::fs::create_dir_all(claude.join("shared/mcp")).unwrap();
         let _socket = UnixListener::bind(claude.join("shared/mcp/a.sock")).unwrap();
+        let empty = File {
+            path: "shared/plugin/empty".into(),
+            mode: 0o700,
+            data: None,
+            link: None,
+        };
         mirror(
             &places,
-            &[file("shared/store/notes-1/SKILL.md", "notes 2"), skill],
+            &[
+                file("shared/store/notes-1/SKILL.md", "notes 2"),
+                skill,
+                empty,
+            ],
         )
         .unwrap();
+        assert!(claude.join("shared/plugin/empty").is_dir());
         assert!(!claude.join("shared/old").exists() && !git.join("gitconfig").exists());
         assert!(claude.join("shared/mcp/a.sock").exists());
         assert_eq!(
