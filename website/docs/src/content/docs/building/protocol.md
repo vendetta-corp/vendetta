@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-11-29
+lastUpdated: 2026-11-28
 lead: false
 ---
 
@@ -81,10 +81,9 @@ mutation.
 connection. Topics are the events below, with `transcripts` for `transcript`; `resync`
 always comes. An unknown topic ends the connection without a response. Events say
 what changed, never the new data; reread it through the methods below.
-On a subscribed connection, and on any other connection of a plugin or process that
-subscribes to `agents` (for `list_agents`) or `history` (for `list_history`), these
-listings may answer from the worker's scan of the last 1.25 s, so the reread an event
-prompts lists the scan that published it; a later change brings another event. Other
+On a subscribed connection, `list_agents` and `list_history` may answer from the
+worker's scan of the last 250 ms, so the reread an `agents` event prompts lists the
+scan that published it; a later change brings another event. Unsubscribed
 connections always scan afresh.
 
 | Event | Meaning |

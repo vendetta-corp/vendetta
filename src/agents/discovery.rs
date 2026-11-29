@@ -269,11 +269,14 @@ impl Monitor {
     /// The process table a discovery works from: `/proc` read whole, or
     /// the last one, completed with `wanted` and their ancestors (see
     /// [`Self::reuse_table`]). Whether it is the last one.
+    /// Whether the next discovery may reuse the last table.
+    fn reusable(&self) -> bool {
+        matches!((self.reuse_within, self.read_at),
+            (Some(within), Some(at)) if at.elapsed() < within && !self.processes.is_empty())
+    }
+
     fn table(&mut self, wanted: impl Iterator<Item = u32>) -> (HashMap<u32, (u32, String)>, bool) {
-        if let (Some(within), Some(at)) = (self.reuse_within, self.read_at)
-            && at.elapsed() < within
-            && !self.processes.is_empty()
-        {
+        if self.reusable() {
             let mut table = (*self.processes).clone();
             for pid in wanted {
                 let mut current = pid;
@@ -297,8 +300,16 @@ impl Monitor {
 
     /// Every agent process, including those another agent started.
     fn all_agents(&mut self) -> Vec<Discovered> {
-        let hooks = crate::agents::hooks::load();
-        let (processes, reused) = self.table(hooks.keys().copied());
+        // A whole read takes the table before the records, as a process
+        // reports only once it runs; a reused table is completed from them.
+        let (processes, hooks, reused) = if self.reusable() {
+            let hooks = crate::agents::hooks::load();
+            let (processes, reused) = self.table(hooks.keys().copied());
+            (processes, hooks, reused)
+        } else {
+            let (processes, reused) = self.table(std::iter::empty());
+            (processes, crate::agents::hooks::load(), reused)
+        };
         let uid = Some(vendetta_protocol::process::uid());
         let state = vendetta_protocol::state_directory();
         let mut watched: BTreeMap<String, Vec<Watched>> = BTreeMap::new();
