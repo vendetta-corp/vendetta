@@ -81,10 +81,12 @@ mutation.
 connection. Topics are the events below, with `transcripts` for `transcript`; `resync`
 always comes. An unknown topic ends the connection without a response. Events say
 what changed, never the new data; reread it through the methods below.
-On a subscribed connection, `list_agents` and `list_history` may answer from the
-worker's scan of the last 250 ms, so the reread an `agents` event prompts lists the
-scan that published it; a later change brings another event. Unsubscribed
-connections always scan afresh.
+On a subscribed connection, reads (the listings, `agent_info`, `overview`, `teams`,
+`people_overview`, and the `read_agent_*` reads) may answer from the worker's newest
+scan of the last agent scan interval, so the reread an `agents` event prompts lists
+the scan that published it. A launch, resume, create, or stop through the worker
+makes it stale at once, and a changed status record as the worker publishes its
+`agents` event. Writes, `read_agent`, and unsubscribed connections always scan afresh.
 
 | Event | Meaning |
 |---|---|
@@ -102,6 +104,7 @@ connections always scan afresh.
 | `teams` | `{teams: [{manager, members: [key], choices}], managers: {key: [key]}}`, members in the order they joined, and each member's managers oldest first. A member with several managers is in each of their `members`; a sub-manager is one team's `manager` and others' member. |
 | `actions` | The actions the worker and plugins offer for keys changed; reread `actions`. |
 | `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
+| `schedules` | A schedule's record or run changed, or the scheduler started; reread `schedule_snapshot`. |
 | `machines` | A [project machine](#project-machines) started, stopped, or its link or runtime changed; reread `list_machines`. `agents` and `history` follow. |
 | `project_files` | A [project file](#project-files) appeared, changed, or was trusted, or a declared agent's state changed; reread `project_files`. `agents` and `history` follow. |
 | `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people` and `people_overview`. |

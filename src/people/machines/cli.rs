@@ -325,7 +325,10 @@ impl Machines {
         built: &Built,
     ) -> bool {
         if !machine.remote() {
-            return container.image == built.id;
+            // The runtime's socket and its CLI may word one id with or
+            // without its digest's name.
+            let id = |id: &str| id.trim_start_matches("sha256:").to_owned();
+            return id(&container.image) == id(&built.id);
         }
         self.on(machine)
             .and_then(|runtime| runtime.image_id(&built.tag))

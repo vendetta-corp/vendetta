@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import time
 
+import owned_worker  # noqa: E402
+import teams  # noqa: E402
 import tmux_control
 
 
@@ -100,6 +102,10 @@ def main():
 
         try:
             rpc = tmux_control.Worker(socket, env)
+            watcher = owned_worker.Control(env, 'schedule-events')
+            watcher.call('subscribe', {'topics': ['schedules']})
+            events = teams.Events(watcher)
+            events.drain()
             assert call('list_schedules') == []
             assert call('schedule_history') == []
             assert call('scheduler_status')['running'] is False
@@ -110,6 +116,10 @@ def main():
                           tmux_session='owned-placement', prompt='Never delivered: owned fixture')
             created = call('create_schedule', config)
             assert created == {**config, 'session_file': None, 'enabled': True}
+            # A subscriber hears that the schedules changed, and rereads them.
+            assert any(event['kind'] == 'schedules' for event in events.frames(10)), \
+                'No schedules event after create_schedule'
+            print('PASS a schedules subscriber hears a new schedule')
             assert call('scheduler_status')['running'] is False  # no implicit start
             original = record()
             assert original['recovery_needed'] is False

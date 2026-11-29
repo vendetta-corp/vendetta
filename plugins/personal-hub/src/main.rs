@@ -142,6 +142,12 @@ struct Plugin {
     master: Mutex<Option<Option<[String; 3]>>>,
     /// An `agents` event came since that listing.
     agents_changed: std::sync::atomic::AtomicBool,
+    /// The plugin's schedules as the scheduler last recorded them, read
+    /// again only once a `schedules` event says they changed: each read
+    /// parsed the scheduler's whole state, every pass.
+    records: Mutex<Option<Vec<Value>>>,
+    /// A `schedules` event came since that read.
+    schedules_changed: std::sync::atomic::AtomicBool,
 }
 
 impl Plugin {
@@ -256,7 +262,7 @@ impl Plugin {
                 master
             }
         };
-        let records = serde_json::to_string(&own_records(control)?)?;
+        let records = serde_json::to_string(&self.own_records(control)?)?;
         let state = serde_json::to_string(&*self.state.lock().unwrap())?;
         Ok(gate::fingerprint(&(
             gate::vault(&self.adapter.vault),
@@ -279,6 +285,25 @@ impl Plugin {
             gate.ran(inputs);
         }
         self.poll(control)
+    }
+
+    /// The plugin's schedules: as last read, until a `schedules` event.
+    fn own_records(&self, control: &Client) -> Result<Vec<Value>> {
+        let changed = self
+            .schedules_changed
+            .swap(false, std::sync::atomic::Ordering::AcqRel);
+        let mut held = self.records.lock().unwrap();
+        if changed || held.is_none() {
+            match own_records(control) {
+                Ok(records) => *held = Some(records),
+                Err(error) => {
+                    self.schedules_changed
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(held.clone().unwrap_or_default())
     }
 
     /// Whether a reminder or capture may prompt the Master now.
@@ -331,7 +356,7 @@ impl Plugin {
                 .context("No configured unique master has been bound; refusing a fresh fallback")?,
         };
         let wanted = hub::wanted(&scanned, &reminders, &binding)?;
-        let records = own_records(control)?;
+        let records = self.own_records(control)?;
         hub::settle(&mut state, &records);
         hub::save(&self.path, &state)?;
         if let Err(error) = hub::acknowledge(&mut state, &self.adapter, &|| fence(control)) {
@@ -343,6 +368,11 @@ impl Plugin {
             .iter()
             .filter_map(|record| record["schedule"]["id"].as_str())
             .collect();
+        // What this pass changes, the next reads afresh.
+        if !changes.is_empty() {
+            self.schedules_changed
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         for change in changes {
             let result = match &change {
                 hub::Change::Upsert(schedule) => {
@@ -430,6 +460,8 @@ fn run() -> Result<()> {
         projection: Mutex::default(),
         master: Mutex::default(),
         agents_changed: std::sync::atomic::AtomicBool::new(false),
+        records: Mutex::default(),
+        schedules_changed: std::sync::atomic::AtomicBool::new(false),
     });
     // Calls are read and answered here; the passes use their own connection,
     // so a slow one never holds a call back.
@@ -438,7 +470,7 @@ fn run() -> Result<()> {
     service.subscribe(&[Topic::ServiceCalls])?;
     let control = Client::from_env("personal-hub-passes")?;
     // A listening connection's listings reuse the worker's newest scan.
-    control.subscribe(&[Topic::Agents])?;
+    control.subscribe(&[Topic::Agents, Topic::Schedules, Topic::Resync])?;
     service.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("Personal Hub", Duration::from_secs(120));
     let poll = Duration::from_secs(settings.poll_seconds);
@@ -450,10 +482,22 @@ fn run() -> Result<()> {
             !service.closed() && !control.closed(),
             "Control connection closed"
         );
-        while control.next_event(Duration::ZERO)?.is_some() {
-            plugin
-                .agents_changed
-                .store(true, std::sync::atomic::Ordering::Release);
+        while let Some(event) = control.next_event(Duration::ZERO)? {
+            let (agents, schedules) = match event {
+                Event::Agents => (true, false),
+                Event::Schedules => (false, true),
+                _ => (true, true),
+            };
+            if agents {
+                plugin
+                    .agents_changed
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+            if schedules {
+                plugin
+                    .schedules_changed
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
         }
         while let Some(event) = service.next_event(VAULT_TICK)? {
             if let Event::ServiceCall { call, .. } = event {

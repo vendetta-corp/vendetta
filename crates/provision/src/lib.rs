@@ -33,6 +33,15 @@ pub enum Status {
     Busy,
 }
 
+/// A container's state as its runtime words it (`State.Status`).
+pub fn container_status(text: &str) -> Status {
+    match text {
+        "running" => Status::Running,
+        "created" | "exited" | "stopped" | "configured" | "dead" => Status::Stopped,
+        _ => Status::Busy,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Container {
     pub status: Status,
