@@ -2359,7 +2359,7 @@ fn changed(previous: &mut Option<u64>, current: u64) -> bool {
 
 /// Status records without their liveness heartbeats: a change here is an
 /// observed agent transition and warrants discovery before the next cadence.
-pub(crate) fn status_stamp(path: &Path) -> u64 {
+fn status_stamp(path: &Path) -> u64 {
     /// What a status record says that matters, by its file's inode, size,
     /// and modification time: a file not rewritten is not read again. None
     /// for a JSON file that is not a status record.
