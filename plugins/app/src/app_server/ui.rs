@@ -1,9 +1,11 @@
 //! Plugin UI on the app transport (docs/dev/plugin-ui.md): the worker's
 //! contributions as the `ui` frame, plugin pages to the connections that
 //! open them, as a page and then patches, and actions back to the plugin.
-//! Messaging keeps one copy of each open page with its `agent` nodes made
-//! the app's (clean title, app state, chat, todo), so devices get a patch
-//! when a chat changes too.
+//! Messaging keeps each open page once, as the worker's text, and a hash of
+//! each node as devices were sent it, made the app's (`agent` nodes' clean
+//! title, app state, chat, todo), so devices get a patch when a chat changes
+//! too: the nodes that follow a chat are made again on every pass, any other
+//! only when the worker changes it.
 // Unit tests run no watcher: their stand-in workers record every call.
 #![cfg_attr(test, allow(dead_code))]
 
@@ -16,7 +18,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_kit::ui::{Page, Patch, apply, diff};
+use vendetta_kit::ui::{Page, Patch};
 
 /// How often open pages are made the app's again, for chats that changed.
 const RELINK: Duration = Duration::from_secs(2);
@@ -26,10 +28,72 @@ const WATCH: Duration = Duration::from_secs(120);
 
 type PageId = (String, String);
 
-/// A page as the worker has it, and as devices were last sent it.
+/// A page as the worker has it, once, each node as its JSON text, and only a
+/// hash of each node as devices were last sent it. Value trees take ~640
+/// bytes for every JSON object; a busy owner's open pages are thousands.
 struct Held {
-    worker: Page,
-    shown: Page,
+    /// The worker's revision these nodes are of.
+    rev: u64,
+    title: String,
+    root: String,
+    nodes: std::collections::BTreeMap<Box<str>, Box<str>>,
+    /// The revision devices hold, messaging's own.
+    shown_rev: u64,
+    /// Each node as devices were last sent it, by hash of its text.
+    shown: std::collections::BTreeMap<Box<str>, u64>,
+    /// The nodes whose shown form follows the chats (`chat_key`, `agent`):
+    /// made again on every pass; any other only when the worker's changes.
+    chatty: std::collections::BTreeSet<Box<str>>,
+}
+
+impl Held {
+    fn of(page: &Page) -> Self {
+        let mut held = Self {
+            rev: page.rev,
+            title: page.title.clone(),
+            root: page.root.clone(),
+            nodes: Default::default(),
+            shown_rev: 0,
+            shown: Default::default(),
+            chatty: Default::default(),
+        };
+        for (key, node) in &page.nodes {
+            held.set(key, node);
+        }
+        held
+    }
+
+    fn set(&mut self, key: &str, node: &Value) {
+        if follows_chats(node) {
+            self.chatty.insert(key.into());
+        } else {
+            self.chatty.remove(key);
+        }
+        self.nodes.insert(key.into(), text_of(node));
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.nodes.remove(key);
+        self.chatty.remove(key);
+    }
+}
+
+/// Whether a node's shown form depends on the chats, not on it alone.
+fn follows_chats(node: &Value) -> bool {
+    node.get("chat_key").is_some() || (node["kind"] == "agent" && node["agent"].is_object())
+}
+
+fn text_of(node: &Value) -> Box<str> {
+    serde_json::to_string(node)
+        .unwrap_or_default()
+        .into_boxed_str()
+}
+
+fn hash_of(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 #[derive(Default)]
@@ -38,6 +102,8 @@ pub(crate) struct Ui {
     frame: Value,
     pages: HashMap<PageId, Held>,
     open: HashMap<u64, HashSet<PageId>>,
+    /// Pages a device is opening: kept, though no one has them open yet.
+    opening: HashMap<PageId, usize>,
     /// Messaging's own revisions, for every page.
     rev: u64,
 }
@@ -77,12 +143,12 @@ pub(crate) fn forget(shared: &Shared, connection: u64) {
         .remove(&connection);
 }
 
-/// `agent` nodes as the app shows them.
-fn shown(shared: &Shared, page: &Page) -> Page {
+/// Nodes made the app's in place: their chats' topics, and agents as the
+/// app shows them.
+fn show_nodes<'a>(shared: &Shared, nodes: impl Iterator<Item = &'a mut Value>) {
     let chats = chats(shared);
     let hub = shared.hub.lock();
-    let mut shown = page.clone();
-    for node in shown.nodes.values_mut() {
+    for node in nodes {
         // A node naming a conversation's chat (`chat_key`) gets its topic.
         if let Some(key) = node["chat_key"].as_str() {
             let topic = chats
@@ -108,7 +174,6 @@ fn shown(shared: &Shared, page: &Page) -> Page {
         }
         node["agent"] = json!(agent);
     }
-    shown
 }
 
 /// A node naming its chat: its own and its actions' `{navigate: {chat: {}}}`
@@ -203,13 +268,101 @@ fn typed_fields(value: &Value) -> Result<Option<Value>> {
     Ok(Some(Value::Object(fields.clone())))
 }
 
-fn page_frame(plugin: &str, page: &str, held: &Page, request: Option<&str>) -> Value {
+fn page_frame(
+    plugin: &str,
+    page: &str,
+    held: &Held,
+    nodes: serde_json::Map<String, Value>,
+    request: Option<&str>,
+) -> Value {
     let mut frame = json!({"type": "ui_page", "plugin": plugin, "page": page,
-        "rev": held.rev, "title": held.title, "root": held.root, "nodes": held.nodes});
+        "rev": held.shown_rev, "title": held.title, "root": held.root, "nodes": nodes});
     if let Some(request) = request {
         frame["request"] = json!(request);
     }
     frame
+}
+
+/// Nodes made the app's from the worker's text: each with its text's hash.
+fn made(shared: &Shared, texts: Vec<(Box<str>, Box<str>)>) -> Vec<(Box<str>, Value, u64)> {
+    let mut nodes: Vec<(Box<str>, Value)> = texts
+        .into_iter()
+        .filter_map(|(key, text)| Some((key, serde_json::from_str(&text).ok()?)))
+        .collect();
+    show_nodes(shared, nodes.iter_mut().map(|(_, node)| node));
+    nodes
+        .into_iter()
+        .map(|(key, node)| {
+            let hash = hash_of(&text_of(&node));
+            (key, node, hash)
+        })
+        .collect()
+}
+
+/// Sends a page's viewers what changed of it as they hold it: each made node
+/// whose hash differs, each removed one, and its root or title when they
+/// changed; whether anything did.
+fn send_changes(
+    shared: &Shared,
+    ui: &mut Ui,
+    id: &PageId,
+    made: &[(Box<str>, Value, u64)],
+    removed: &[Box<str>],
+    head: Option<(String, String)>,
+) -> bool {
+    let Some(held) = ui.pages.get_mut(id) else {
+        return false;
+    };
+    let mut set = serde_json::Map::new();
+    for (key, node, hash) in made {
+        // A node removed again since it was made is not shown.
+        if !held.nodes.contains_key(key) {
+            continue;
+        }
+        if held.shown.get(key) != Some(hash) {
+            held.shown.insert(key.clone(), *hash);
+            set.insert(key.to_string(), node.clone());
+        }
+    }
+    for key in removed {
+        // Removed, then set again by a later patch: made above.
+        if held.nodes.contains_key(key) {
+            continue;
+        }
+        if held.shown.remove(key).is_some() {
+            set.insert(key.to_string(), Value::Null);
+        }
+    }
+    let (root, title) = match head {
+        Some((root, title)) => (Some(root), Some(title)),
+        None => (None, None),
+    };
+    if set.is_empty() && root.is_none() && title.is_none() {
+        return false;
+    }
+    // Each page's patches follow on from its own revision, whatever other
+    // pages are open.
+    let next = held.shown_rev + 1;
+    held.shown_rev = next;
+    ui.rev = ui.rev.max(next);
+    let patch = Patch {
+        rev: next,
+        set,
+        root,
+        title,
+    };
+    let mut frame = json!(patch);
+    frame["type"] = json!("ui_patch");
+    frame["plugin"] = json!(id.0);
+    frame["page"] = json!(id.1);
+    let viewers = ui.viewers(id);
+    let mut hub = shared.hub.lock();
+    for connection in viewers {
+        hub.reply(connection, frame.clone());
+    }
+    drop(hub);
+    shared.hub.changed.notify_all();
+    true
 }
 
 fn gone_frame(plugin: &str, page: &str, request: Option<&str>) -> Value {
@@ -245,31 +398,65 @@ pub(crate) fn open(shared: &Arc<Shared>, connection: u64, value: &Value) -> Resu
     let page = word(value, "page")?;
     spawn_reply(shared, connection, move |shared| {
         let id = (plugin.clone(), page.clone());
-        let held = shared
+        // Kept from the first look to the frame, as an open page is.
+        struct Opening<'a>(&'a Shared, PageId);
+        impl Drop for Opening<'_> {
+            fn drop(&mut self) {
+                let mut ui = self.0.ui.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(count) = ui.opening.get_mut(&self.1) {
+                    *count -= 1;
+                    if *count == 0 {
+                        ui.opening.remove(&self.1);
+                    }
+                }
+            }
+        }
+        let held = {
+            let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
+            *ui.opening.entry(id.clone()).or_default() += 1;
+            ui.pages.contains_key(&id)
+        };
+        let _opening = Opening(shared, id.clone());
+        if !held {
+            let Ok(worker) = read(shared, &plugin, &page) else {
+                return gone_frame(&plugin, &page, Some(&request));
+            };
+            let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
+            if !ui.pages.contains_key(&id) {
+                let mut held = Held::of(&worker);
+                held.shown_rev = ui.next();
+                ui.pages.insert(id.clone(), held);
+            }
+        }
+        // Every node made the app's now; viewers that hold the page get what
+        // changed first, so the new one and they hold the same.
+        let Some(texts) = shared
             .ui
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .pages
-            .contains_key(&id);
-        let fresh = if held {
-            None
-        } else {
-            match read(shared, &plugin, &page) {
-                Ok(worker) => Some((shown(shared, &worker), worker)),
-                Err(_) => return gone_frame(&plugin, &page, Some(&request)),
-            }
+            .get(&id)
+            .map(|held| {
+                held.nodes
+                    .iter()
+                    .map(|(k, t)| (k.clone(), t.clone()))
+                    .collect()
+            })
+        else {
+            return gone_frame(&plugin, &page, Some(&request));
         };
+        let made = made(shared, texts);
         let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((mut shown, worker)) = fresh
-            && !ui.pages.contains_key(&id)
-        {
-            shown.rev = ui.next();
-            ui.pages.insert(id.clone(), Held { worker, shown });
-        }
+        send_changes(shared, &mut ui, &id, &made, &[], None);
         let Some(held) = ui.pages.get(&id) else {
             return gone_frame(&plugin, &page, Some(&request));
         };
-        let frame = page_frame(&plugin, &page, &held.shown, Some(&request));
+        let nodes = made
+            .into_iter()
+            .filter(|(key, _, _)| held.nodes.contains_key(key))
+            .map(|(key, node, _)| (key.to_string(), node))
+            .collect();
+        let frame = page_frame(&plugin, &page, held, nodes, Some(&request));
         ui.open.entry(connection).or_default().insert(id);
         // Queued while the page is held, so no patch can pass it.
         shared.hub.lock().reply(connection, frame);
@@ -387,11 +574,12 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
 fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
     let held: Vec<(PageId, u64)> = {
         let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
-        let open: HashSet<PageId> = ui.open.values().flatten().cloned().collect();
+        let mut open: HashSet<PageId> = ui.open.values().flatten().cloned().collect();
+        open.extend(ui.opening.keys().cloned());
         ui.pages.retain(|id, _| open.contains(id));
         ui.pages
             .iter()
-            .map(|(id, held)| (id.clone(), held.worker.rev))
+            .map(|(id, held)| (id.clone(), held.rev))
             .collect()
     };
     for ((plugin, page), rev) in held {
@@ -413,16 +601,10 @@ fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
         } else {
             None
         };
-        let mut current = {
-            let ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
-            let Some(held) = ui.pages.get(&id) else {
-                continue;
-            };
-            held.worker.clone()
-        };
-        match worker {
-            Some(None) => {
-                let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
+        // The worker's changes, kept as text; what to make again.
+        let (texts, removed, head) = {
+            let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
+            if matches!(worker, Some(None)) {
                 ui.pages.remove(&id);
                 let viewers = ui.viewers(&id);
                 for pages in ui.open.values_mut() {
@@ -436,47 +618,69 @@ fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
                 shared.hub.changed.notify_all();
                 continue;
             }
-            Some(Some(value)) => match value.get("patches").and_then(Value::as_array) {
-                Some(patches) => {
-                    for patch in patches {
-                        if let Ok(patch) = serde_json::from_value::<Patch>(patch.clone()) {
-                            apply(&mut current, &patch);
+            let Some(held) = ui.pages.get_mut(&id) else {
+                continue;
+            };
+            let mut changed: std::collections::BTreeSet<Box<str>> = Default::default();
+            let mut removed: Vec<Box<str>> = Vec::new();
+            let before = (held.root.clone(), held.title.clone());
+            if let Some(Some(value)) = worker {
+                match value.get("patches").and_then(Value::as_array) {
+                    Some(patches) => {
+                        for patch in patches {
+                            let Ok(patch) = serde_json::from_value::<Patch>(patch.clone()) else {
+                                continue;
+                            };
+                            for (key, node) in &patch.set {
+                                if node.is_null() {
+                                    held.remove(key);
+                                    removed.push(key.as_str().into());
+                                } else {
+                                    held.set(key, node);
+                                    changed.insert(key.as_str().into());
+                                }
+                            }
+                            if let Some(root) = patch.root {
+                                held.root = root;
+                            }
+                            if let Some(title) = patch.title {
+                                held.title = title;
+                            }
+                            held.rev = patch.rev;
                         }
                     }
+                    None => match serde_json::from_value::<Page>(value) {
+                        Ok(page) => {
+                            let fresh = Held::of(&page);
+                            removed.extend(
+                                held.nodes
+                                    .keys()
+                                    .filter(|key| !fresh.nodes.contains_key(*key))
+                                    .cloned(),
+                            );
+                            changed.extend(fresh.nodes.keys().cloned());
+                            held.nodes = fresh.nodes;
+                            held.chatty = fresh.chatty;
+                            held.root = fresh.root;
+                            held.title = fresh.title;
+                            held.rev = fresh.rev;
+                        }
+                        Err(_) => continue,
+                    },
                 }
-                None => match serde_json::from_value::<Page>(value) {
-                    Ok(page) => current = page,
-                    Err(_) => continue,
-                },
-            },
-            None => {}
-        }
-        let fresh = shown(shared, &current);
+            }
+            changed.extend(held.chatty.iter().cloned());
+            let texts: Vec<(Box<str>, Box<str>)> = changed
+                .into_iter()
+                .filter_map(|key| Some((key.clone(), held.nodes.get(&key)?.clone())))
+                .collect();
+            let head = (before != (held.root.clone(), held.title.clone()))
+                .then(|| (held.root.clone(), held.title.clone()));
+            (texts, removed, head)
+        };
+        let made = made(shared, texts);
         let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(held) = ui.pages.get_mut(&id) else {
-            continue;
-        };
-        held.worker = current;
-        // Each page's patches follow on from its own revision, whatever
-        // other pages are open.
-        let next = held.shown.rev + 1;
-        let Some(patch) = diff(&held.shown, &fresh, next) else {
-            continue;
-        };
-        apply(&mut held.shown, &patch);
-        ui.rev = ui.rev.max(next);
-        let mut frame = json!(patch);
-        frame["type"] = json!("ui_patch");
-        frame["plugin"] = json!(plugin);
-        frame["page"] = json!(page);
-        let viewers = ui.viewers(&id);
-        let mut hub = shared.hub.lock();
-        for connection in viewers {
-            hub.reply(connection, frame.clone());
-        }
-        drop(hub);
-        drop(ui);
-        shared.hub.changed.notify_all();
+        send_changes(shared, &mut ui, &id, &made, &removed, head);
     }
 }
 
