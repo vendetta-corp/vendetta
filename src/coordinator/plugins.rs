@@ -258,7 +258,7 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
         }
     }
     channel.set_read_timeout(None)?;
-    // The plugin's own hello: the worker's helper answers it.
+    // The plugin's own hello: the worker answers it.
     vendetta_protocol::write_frame(&mut to_worker, &Frame::Request { id, method, params })?;
     let back = {
         let writer = writer.clone();

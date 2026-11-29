@@ -663,7 +663,72 @@ fn serve_as(
     coordinator: bool,
 ) -> Result<()> {
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
-    let mut reader = BufReader::new(stream);
+    let reader = BufReader::new(stream);
+    let peer = Peer {
+        pid: peer_pid,
+        relayed: None,
+        supervision: supervision.clone(),
+    };
+    serve_connection(writer, reader, tmux_socket, hub, peer, stop, coordinator)
+}
+
+/// Who calls on a connection: the kernel's peer, checked against the
+/// worker's registrations on every privileged call, or on a coordinator's
+/// relayed channel its plugin, served here with that plugin's rights.
+#[derive(Clone)]
+struct Peer {
+    pid: u32,
+    relayed: Option<vendetta_plugins::Supervised>,
+    supervision: Supervision,
+}
+
+impl Peer {
+    fn supervised(&self) -> Option<vendetta_plugins::Supervised> {
+        match &self.relayed {
+            Some(relayed) => Some(relayed.clone()),
+            None => self.supervision.supervised(self.pid),
+        }
+    }
+
+    fn plugin(&self) -> Option<String> {
+        self.supervised().map(|(name, _)| name)
+    }
+
+    /// A relayed plugin never serves a harness.
+    fn harness_plugin(&self) -> Option<(String, String)> {
+        match self.relayed {
+            Some(_) => None,
+            None => self.supervision.harness_plugin(self.pid),
+        }
+    }
+
+    /// Refuses `method` unless the peer is a supervised plugin whose
+    /// manifest grants it the role `has` reads (docs/plugins.md, "Roles").
+    fn role(
+        &self,
+        method: &str,
+        role: &str,
+        has: fn(&vendetta_plugins::Manifest) -> bool,
+    ) -> Result<()> {
+        ensure!(
+            self.supervised()
+                .is_some_and(|(_, manifest)| has(&manifest)),
+            "{method} is only available to the supervised plugin that {role}"
+        );
+        Ok(())
+    }
+}
+
+fn serve_connection(
+    writer: Writer,
+    mut reader: BufReader<UnixStream>,
+    tmux_socket: &Path,
+    hub: &Arc<Mutex<Hub>>,
+    peer: Peer,
+    stop: &AtomicBool,
+    coordinator: bool,
+) -> Result<()> {
+    let supervision = &peer.supervision.clone();
     let Some(Frame::Request { id, method, params }) = vendetta_protocol::read_frame(&mut reader)?
     else {
         bail!("Control connection must start with a request");
@@ -691,48 +756,58 @@ fn serve_as(
             build: crate::people::sharing::build_info(),
         })?),
     )?;
-    // The coordinator's own plugin, relayed: served by a helper with its rights.
+    // The coordinator's own plugin, relayed: its connection follows on this
+    // channel, hello first, served here as `coordinator-NAME` with its rights.
     if coordinator && let Some(plugin) = hello.plugin.strip_prefix("relay:") {
-        let stream = writer.lock().unwrap().try_clone()?;
-        return crate::worker::relay::serve(stream, reader, plugin, supervision);
+        let manifest = crate::worker::relay::relayed(plugin).with_context(|| {
+            format!("The coordinator relays the app and ntfy plugins only, not {plugin}")
+        })?;
+        let name = crate::worker::relay::name(plugin);
+        let relayed = Peer {
+            pid: std::process::id(),
+            relayed: Some((name.clone(), manifest)),
+            supervision: supervision.clone(),
+        };
+        let served = serve_connection(writer, reader, tmux_socket, hub, relayed, stop, false);
+        supervision.forget_health(&name);
+        return served;
     }
     // The kernel-recorded peer is checked on every privileged call, against the
     // worker's own registrations.
     // Inside a machine, the host's link acts for the owner, whose own rights
     // the host checked before forwarding.
-    let reporter = crate::people::machines::report::is_reporter(peer_pid);
+    let reporter = peer.relayed.is_none() && crate::people::machines::report::is_reporter(peer.pid);
     let (prompts, scans) = {
         let hub = hub.lock().unwrap();
         (hub.prompts.clone(), hub.scans.clone())
     };
     let mut control = Control::new(crate::hosts::host::open(Some(tmux_socket.to_path_buf()))?)
         .supervised({
-            let supervision = supervision.clone();
-            move || reporter || supervision.plugin(peer_pid).is_some()
+            let peer = peer.clone();
+            move || reporter || peer.plugin().is_some()
         })
         .relays_owner({
-            let supervision = supervision.clone();
+            let peer = peer.clone();
             move || {
                 reporter
-                    || supervision
-                        .supervised(peer_pid)
+                    || peer
+                        .supervised()
                         .is_some_and(|(_, manifest)| manifest.approves_secrets)
             }
         })
         .owner(if reporter || coordinator {
             crate::control::owner::Owner::Always
         } else {
-            crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer_pid)))
+            crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer.pid)))
         })
-        .peer(peer_pid)
+        .peer(peer.pid)
         .machine_link(reporter)
         .coordinator_link(coordinator)
         .prompts(prompts)
         .sharing_scans(scans);
     // The supervised plugin calling `method`, refused to any other caller.
     let supervised = |method: &str| {
-        supervision
-            .plugin(peer_pid)
+        peer.plugin()
             .with_context(|| format!("{method} is only available to supervised plugins"))
     };
     // A supervised plugin publishing UI, never in the worker's own name.
@@ -785,22 +860,20 @@ fn serve_as(
                     control.read(|control| control.call(&method, params))
                 }
                 "send_image" => send_image(&mut control, params),
-                "report_health" => report_health(supervision.plugin(peer_pid), supervision, params),
-                "report_dictation" => {
-                    report_dictation(hub, supervision.plugin(peer_pid), connection, params)
-                }
+                "report_health" => report_health(peer.plugin(), supervision, params),
+                "report_dictation" => report_dictation(hub, peer.plugin(), connection, params),
                 "dictation_state" => Ok(dictation_state(hub)),
-                "set_actions" => set_actions(hub, supervision.plugin(peer_pid), connection, params),
-                "hold_alerts" => hold_alerts(hub, supervision.plugin(peer_pid), connection),
-                "report_shown" => report_shown(hub, supervision.plugin(peer_pid), params),
+                "set_actions" => set_actions(hub, peer.plugin(), connection, params),
+                "hold_alerts" => hold_alerts(hub, peer.plugin(), connection),
+                "report_shown" => report_shown(hub, peer.plugin(), params),
                 "actions" => Ok(actions(hub)),
                 "set_harness" => (|| -> Result<Value> {
-                    let (plugin, start) = supervision.harness_plugin(peer_pid).context(
+                    let (plugin, start) = peer.harness_plugin().context(
                         "set_harness is only available to the supervised plugin that serves a harness",
                     )?;
                     crate::agents::harness_plugins::set(
                         &plugin,
-                        peer_pid,
+                        peer.pid,
                         &start,
                         connection,
                         params["declaration"].clone(),
@@ -859,7 +932,7 @@ fn serve_as(
                     if plugin == vendetta_plugins::ui::WORKER
                         && page == vendetta_secrets::page::PAGE
                     {
-                        let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
+                        let who = secrets_caller(&mut control, &peer, reporter)
                             .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
                         vendetta_secrets::page::may_read(crate::secrets::worker(), &who)?;
                     }
@@ -889,7 +962,7 @@ fn serve_as(
                         let (page, action, args) = vendetta_plugins::ui::worker_action(&params)?;
                         let answer = if page == vendetta_secrets::page::PAGE {
                             // As the caller the secret_* methods find, never the worker.
-                            let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
+                            let who = secrets_caller(&mut control, &peer, reporter)
                                 .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
                             let secrets = crate::secrets::worker();
                             let status = vendetta_secrets::page::cached_status();
@@ -1021,7 +1094,7 @@ fn serve_as(
                 })(),
                 "services" => Ok(vendetta_plugins::services::list()),
                 method if vendetta_secrets::methods::serves(method) => {
-                    let who = secrets_caller(&mut control, supervision, peer_pid, reporter);
+                    let who = secrets_caller(&mut control, &peer, reporter);
                     let peer = writer.lock().unwrap().try_clone()?;
                     while_connected(&peer, stop, |stop| {
                         vendetta_secrets::methods::serve(
@@ -1058,7 +1131,7 @@ fn serve_as(
                         );
                     }
                     // A person's plugins may use the admin's copy.
-                    if let Some(plugin) = supervision.plugin(peer_pid)
+                    if let Some(plugin) = peer.plugin()
                         && let Some(route) = crate::people::shared_services::route(service, method)
                     {
                         let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
@@ -1086,16 +1159,12 @@ fn serve_as(
                         });
                     }
                     let allowed = vendetta_plugins::services::callers(service, method)?;
-                    let caller = service_caller(
-                        &mut control,
-                        supervision.plugin(peer_pid),
-                        &allowed,
-                    )
-                    .map_err(|why| {
-                        anyhow::anyhow!(
-                            "service_refused: {service} {method} is not for this caller{why}"
-                        )
-                    })?;
+                    let caller =
+                        service_caller(&mut control, peer.plugin(), &allowed).map_err(|why| {
+                            anyhow::anyhow!(
+                                "service_refused: {service} {method} is not for this caller{why}"
+                            )
+                        })?;
                     let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                     let publish = |event: &Event| hub.lock().unwrap().publish(event);
                     let peer = writer.lock().unwrap().try_clone()?;
@@ -1193,19 +1262,19 @@ fn serve_as(
                 })(),
                 // The Claude login synced through the coordinator (#39): the proxy's only.
                 "claude_sync" => (|| -> Result<Value> {
-                    proxy_role(supervision, peer_pid, "claude_sync")?;
+                    proxy_role(&peer, "claude_sync")?;
                     crate::worker::credentials::claude_sync(&params)
                 })(),
                 "claude_push" => (|| -> Result<Value> {
-                    proxy_role(supervision, peer_pid, "claude_push")?;
+                    proxy_role(&peer, "claude_push")?;
                     crate::worker::credentials::claude_push(&params)
                 })(),
                 "proxy_targets" => (|| -> Result<Value> {
-                    proxy_role(supervision, peer_pid, "proxy_targets")?;
+                    proxy_role(&peer, "proxy_targets")?;
                     crate::claude_proxy::targets_value()
                 })(),
                 "proxy_report" => (|| -> Result<Value> {
-                    proxy_role(supervision, peer_pid, "proxy_report")?;
+                    proxy_role(&peer, "proxy_report")?;
                     let in_use = crate::claude_proxy::mcp_in_use_all();
                     let changed = crate::claude_proxy::report(params)?;
                     proxy_reported = true;
@@ -1220,7 +1289,7 @@ fn serve_as(
                 // Names, descriptions, and states of the admin's skills and
                 // MCP servers; never a definition.
                 "share_items_report" => (|| -> Result<Value> {
-                    proxy_role(supervision, peer_pid, "share_items_report")?;
+                    proxy_role(&peer, "share_items_report")?;
                     let changed = crate::claude_proxy::shared_tools::report(params)?;
                     shares_reported = true;
                     if changed {
@@ -1233,11 +1302,11 @@ fn serve_as(
                 // Names, states, and counts only; never a token.
                 "claude_login" => Ok(crate::claude_proxy::status()),
                 "git_targets" => (|| -> Result<Value> {
-                    git_proxy_role(supervision, peer_pid, "git_targets")?;
+                    git_proxy_role(&peer, "git_targets")?;
                     crate::git_proxy::targets_value()
                 })(),
                 "git_report" => (|| -> Result<Value> {
-                    git_proxy_role(supervision, peer_pid, "git_report")?;
+                    git_proxy_role(&peer, "git_report")?;
                     crate::git_proxy::report(params)?;
                     git_reported = true;
                     Ok(json!({}))
@@ -1265,11 +1334,11 @@ fn serve_as(
                 })(),
                 // Which of the admin's names each person and machine has of its own.
                 "share_clash_names" => (|| -> Result<Value> {
-                    proxy_role(supervision, peer_pid, "share_clash_names")?;
+                    proxy_role(&peer, "share_clash_names")?;
                     Ok(crate::claude_proxy::shared_tools::clash_names())
                 })(),
                 "share_clashes_report" => (|| -> Result<Value> {
-                    proxy_role(supervision, peer_pid, "share_clashes_report")?;
+                    proxy_role(&peer, "share_clashes_report")?;
                     // A clash changes what a target gets and what its list shows.
                     if crate::claude_proxy::shared_tools::clashes_report(&params)? {
                         let mut hub = hub.lock().unwrap();
@@ -1290,11 +1359,11 @@ fn serve_as(
                     Ok(json!({}))
                 }
                 "expose_targets" => (|| -> Result<Value> {
-                    expose_role(supervision, peer_pid, "expose_targets")?;
+                    expose_role(&peer, "expose_targets")?;
                     crate::plugins::tailnet::targets_value()
                 })(),
                 "expose_report" => (|| -> Result<Value> {
-                    expose_role(supervision, peer_pid, "expose_report")?;
+                    expose_role(&peer, "expose_report")?;
                     crate::plugins::tailnet::report(params)?;
                     tailnet_reported = true;
                     Ok(json!({}))
@@ -1311,12 +1380,8 @@ fn serve_as(
                 "test_notification" => Ok(test_notification(hub, stop)),
                 // Read and apply config.toml now, as when it changes.
                 "config_reload" => crate::worker::config_reload::ask(),
-                "deliver_notifications" => {
-                    deliver_notifications(hub, supervision.plugin(peer_pid), connection)
-                }
-                "notification_delivered" => {
-                    notification_delivered(hub, supervision.plugin(peer_pid), params)
-                }
+                "deliver_notifications" => deliver_notifications(hub, peer.plugin(), connection),
+                "notification_delivered" => notification_delivered(hub, peer.plugin(), params),
                 // Held while this connection lasts; the plugin sets it again on its next.
                 "set_command_mode" => (|| -> Result<Value> {
                     supervised("set_command_mode")?;
@@ -1351,8 +1416,8 @@ fn serve_as(
                 "notifications" => {
                     let local = json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()});
                     // The coordinator's ntfy delivers the fleet's; this worker's plugins its own.
-                    let relayed = supervision
-                        .plugin(peer_pid)
+                    let relayed = peer
+                        .plugin()
                         .is_some_and(|plugin| plugin.starts_with("coordinator-"));
                     Ok(if relayed {
                         crate::worker::fleet::notifications(local)
@@ -1360,8 +1425,8 @@ fn serve_as(
                         local
                     })
                 }
-                "alert" => alert(hub, &mut control, supervision, peer_pid, params),
-                "agent_key" => agent_key(&mut control, peer_pid, params),
+                "alert" => alert(hub, &mut control, &peer, params),
+                "agent_key" => agent_key(&mut control, peer.pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
                 "alerts" => {
                     let local = json!({"alerts": hub.lock().unwrap().alerts.list()});
@@ -1380,8 +1445,8 @@ fn serve_as(
                         hub.lock().unwrap().activity.after(read.after),
                     )?)
                 })(),
-                "live_set" => live_set(hub, &mut control, supervision, peer_pid, params),
-                "live_end" => live_end(hub, &mut control, supervision, peer_pid, params),
+                "live_set" => live_set(hub, &mut control, &peer, params),
+                "live_end" => live_end(hub, &mut control, &peer, params),
                 "live" => {
                     let local = json!({"activities": hub.lock().unwrap().live.list()});
                     Ok(if coordinator {
@@ -1410,7 +1475,7 @@ fn serve_as(
                 "chooser_shown" => (|| {
                     let args: vendetta_protocol::rpc::desktop::ChooserShown =
                         serde_json::from_value(params)?;
-                    crate::chooser::choosers::show(connection, peer_pid, args.client)?;
+                    crate::chooser::choosers::show(connection, peer.pid, args.client)?;
                     hub.lock().unwrap().publish(&Event::Choosers);
                     Ok(json!({}))
                 })(),
@@ -1533,9 +1598,8 @@ fn want_page(hub: &Arc<Mutex<Hub>>, plugin: &str, page: &str, waiting: impl Fn()
 /// A live supervised peer as secrets' caller: its name, whether it
 /// holds `approves_secrets`, and whether it is also the app plugin
 /// (`serves_apps`), which alone changes the policy.
-fn secrets_plugin(supervision: &Supervision, pid: u32) -> Option<vendetta_secrets::Who> {
-    supervision
-        .supervised(pid)
+fn secrets_plugin(peer: &Peer) -> Option<vendetta_secrets::Who> {
+    peer.supervised()
         .map(|(name, manifest)| vendetta_secrets::Who::Plugin {
             name,
             approves: manifest.approves_secrets,
@@ -1545,14 +1609,13 @@ fn secrets_plugin(supervision: &Supervision, pid: u32) -> Option<vendetta_secret
 
 fn secrets_caller(
     control: &mut Control,
-    supervision: &Supervision,
-    pid: u32,
+    peer: &Peer,
     machine_link: bool,
 ) -> Result<vendetta_secrets::Who, String> {
     if machine_link {
         return Err("a machine's link does not serve secrets yet".into());
     }
-    if let Some(plugin) = secrets_plugin(supervision, pid) {
+    if let Some(plugin) = secrets_plugin(peer) {
         return Ok(plugin);
     }
     if let Some(agent) = control.calling_agent() {
@@ -1583,20 +1646,20 @@ fn secrets_caller(
 
 /// Only the plugin that exposes (its manifest's `exposes`) reads its targets
 /// and reports.
-fn expose_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
-    supervision.role(pid, method, "exposes", |manifest| manifest.exposes)
+fn expose_role(peer: &Peer, method: &str) -> Result<()> {
+    peer.role(method, "exposes", |manifest| manifest.exposes)
 }
 
 /// Only the plugin that proxies (its manifest's `proxies`) reads its targets
 /// and reports.
-fn proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
-    supervision.role(pid, method, "proxies", |manifest| manifest.proxies)
+fn proxy_role(peer: &Peer, method: &str) -> Result<()> {
+    peer.role(method, "proxies", |manifest| manifest.proxies)
 }
 
 /// Only the plugin that proxies git (`proxies_git`) reads its targets and
 /// reports.
-fn git_proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
-    supervision.role(pid, method, "proxies_git", |manifest| manifest.proxies_git)
+fn git_proxy_role(peer: &Peer, method: &str) -> Result<()> {
+    peer.role(method, "proxies_git", |manifest| manifest.proxies_git)
 }
 
 /// The first kind of caller a method allows that this peer is: a supervised
@@ -1900,8 +1963,7 @@ struct AlertRequest {
 /// `live_only`); else the supervised plugin; else the peer's process.
 fn credit(
     control: &mut Control,
-    supervision: &Supervision,
-    peer: u32,
+    peer: &Peer,
     agent: Option<&str>,
     live_only: bool,
 ) -> Result<vendetta_protocol::rpc::alerts::Origin> {
@@ -1912,8 +1974,8 @@ fn credit(
         .unwrap_or_default();
     Ok(crate::worker::origin::credit(
         crate::worker::origin::Caller {
-            peer,
-            plugin: supervision.plugin(peer),
+            peer: peer.pid,
+            plugin: peer.plugin(),
             agent,
         },
         agents,
@@ -1933,18 +1995,12 @@ fn credit(
 /// Sets an alert for whom [`credit`] finds: an agent's lands in its chat,
 /// any other in the root chat. One due now fires at once. Subscribers hear
 /// of it either way.
-fn alert(
-    hub: &Mutex<Hub>,
-    control: &mut Control,
-    supervision: &Supervision,
-    peer: u32,
-    params: Value,
-) -> Result<Value> {
+fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: &Peer, params: Value) -> Result<Value> {
     let request: AlertRequest = serde_json::from_value(params)?;
     let text = crate::worker::alerts::text(&request.text)?;
     let now = chrono::Utc::now().timestamp_millis();
     let at_ms = crate::worker::alerts::time(request.at_ms, now)?;
-    let origin = credit(control, supervision, peer, request.agent.as_deref(), false)?;
+    let origin = credit(control, peer, request.agent.as_deref(), false)?;
     let mut hub = hub.lock().unwrap();
     let alert = hub.alerts.add(text, request.sound, at_ms, origin, now)?;
     hub.alerts.fire(now);
@@ -2226,28 +2282,17 @@ fn fire_alerts(hub: &Mutex<Hub>) {
 /// agent alone by `agent`: an activity ends with its agent.
 fn live_caller(
     control: &mut Control,
-    supervision: &Supervision,
-    peer: u32,
+    peer: &Peer,
     agent: Option<&str>,
 ) -> Result<crate::worker::live::Caller> {
     Ok(crate::worker::live::Caller(credit(
-        control,
-        supervision,
-        peer,
-        agent,
-        true,
+        control, peer, agent, true,
     )?))
 }
 
-fn live_set(
-    hub: &Mutex<Hub>,
-    control: &mut Control,
-    supervision: &Supervision,
-    peer: u32,
-    params: Value,
-) -> Result<Value> {
+fn live_set(hub: &Mutex<Hub>, control: &mut Control, peer: &Peer, params: Value) -> Result<Value> {
     let set: crate::worker::live::Set = serde_json::from_value(params)?;
-    let caller = live_caller(control, supervision, peer, set.agent.as_deref())?;
+    let caller = live_caller(control, peer, set.agent.as_deref())?;
     let mut hub = hub.lock().unwrap();
     let activity = serde_json::to_value(hub.live.set(
         &caller,
@@ -2258,15 +2303,9 @@ fn live_set(
     Ok(activity)
 }
 
-fn live_end(
-    hub: &Mutex<Hub>,
-    control: &mut Control,
-    supervision: &Supervision,
-    peer: u32,
-    params: Value,
-) -> Result<Value> {
+fn live_end(hub: &Mutex<Hub>, control: &mut Control, peer: &Peer, params: Value) -> Result<Value> {
     let end: crate::worker::live::End = serde_json::from_value(params)?;
-    let caller = live_caller(control, supervision, peer, end.agent.as_deref())?;
+    let caller = live_caller(control, peer, end.agent.as_deref())?;
     let mut hub = hub.lock().unwrap();
     let activity = hub
         .live
