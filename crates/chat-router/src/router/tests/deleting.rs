@@ -345,6 +345,45 @@ fn local_delete_rejects_replacement_or_changed_destination_without_dispatch() {
     }
 }
 
+#[test]
+fn a_deletion_blocked_by_a_listing_of_its_exited_process_deletes_its_chat_once_it_catches_up() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let selected = router.state.topics[0].destination.clone().unwrap();
+    // The worker deleted the conversation, but its listing still shows the process.
+    let request = local_request(&mut router, &harness, DeletionState::Ready);
+    harness
+        .lock()
+        .history
+        .retain(|entry| entry["process_key"] != request.process_key.as_str());
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Blocked);
+    assert!(harness.lock().deleted_topics.is_empty());
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deleted_topics, [selected]);
+    assert!(router.state.topics[0].deleted);
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
+}
+
+#[test]
+fn a_blocked_deletion_the_worker_never_carried_out_keeps_its_chat() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let request = local_request(&mut router, &harness, DeletionState::Blocked);
+    let mut entry = harness.lock().agents[0].clone();
+    entry["exited"] = json!(true);
+    entry["conversation_key"] = json!(request.conversation_key);
+    entry["process_key"] = json!(request.process_key);
+    harness.lock().history.push(entry);
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert!(!router.state.topics[0].deleted);
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Blocked);
+}
+
 /// A chat whose agent, history, and project are gone, as one made before
 /// removing a project ended its chats.
 fn orphan(harness: &Arc<Mutex<Harness>>, router: &mut Router) {

@@ -276,7 +276,7 @@ impl Router {
         for mut request in requests {
             if !matches!(
                 request.state,
-                DeletionState::Prepared | DeletionState::Ready
+                DeletionState::Prepared | DeletionState::Ready | DeletionState::Blocked
             ) {
                 continue;
             }
@@ -286,6 +286,14 @@ impl Router {
                 topic.account != self.transport.account() || topic.owner != self.transport.owner()
             }) || (request.topics.is_empty()
                 && !self.transport.capabilities().settles_unbound_deletions)
+            {
+                continue;
+            }
+            // A blocked request whose conversation the worker did delete, its
+            // process gone and its history entry with it, still owes its chats:
+            // blocked only because a listing still showed the exited process.
+            if request.state == DeletionState::Blocked
+                && !(request.process_exited && self.deleted_from_history(&request)?)
             {
                 continue;
             }
@@ -307,7 +315,16 @@ impl Router {
                 // Recovery only succeeds for a process the core proved exited.
                 request.process_exited = true;
             }
-            settled = false;
+            let blocked = request.state == DeletionState::Blocked;
+            // A listing that still shows its exited process catches up: look
+            // again. Anything else that holds a blocked request back settles.
+            if !blocked
+                || agents
+                    .iter()
+                    .any(|agent| agent.process_key == request.process_key)
+            {
+                settled = false;
+            }
             let indices: Option<Vec<_>> = request
                 .topics
                 .iter()
@@ -334,16 +351,18 @@ impl Router {
                         || agent.process_key == request.process_key
                 });
             let Some(indices) = indices.filter(|_| safe) else {
-                self.transition_deletion(
-                    &request.id,
-                    DeletionState::Ready,
-                    DeletionState::Blocked,
-                )?;
+                if !blocked {
+                    self.transition_deletion(
+                        &request.id,
+                        DeletionState::Ready,
+                        DeletionState::Blocked,
+                    )?;
+                }
                 continue;
             };
             // Claim before HTTP. A crash after dispatch stays uncertain even when
             // the platform succeeded; neither termination nor deletion is replayed.
-            self.transition_deletion(&request.id, DeletionState::Ready, DeletionState::Uncertain)?;
+            self.transition_deletion(&request.id, request.state, DeletionState::Uncertain)?;
             for index in indices {
                 if !self.state.topics[index].deleted {
                     self.delete_bound_topic(index, 0)?;
@@ -563,6 +582,23 @@ impl Router {
             }
         }
         Ok(true)
+    }
+
+    /// Whether the worker's history no longer holds the request's process
+    /// in its conversation: the deletion itself was carried out.
+    fn deleted_from_history(&mut self, request: &Deletion) -> Result<bool> {
+        let history = self.call(
+            "list_history",
+            json!({"conversation_key": request.conversation_key}),
+        )?;
+        Ok(!history["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| {
+                entry["conversation_key"] == request.conversation_key.as_str()
+                    && entry["process_key"] == request.process_key.as_str()
+            }))
     }
 
     pub(super) fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {

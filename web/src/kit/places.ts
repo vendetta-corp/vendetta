@@ -81,11 +81,26 @@ export function createArgs(project: ProjectSession, chosen?: string): { project?
   return { project_id: project.id, ...(place ? { place } : {}) };
 }
 
+/**
+ * Where a chat's agent works, as its row shows it: its folder, cut to its head and last folder so a
+ * narrow row cuts the head from its start, and its branch, never cut. None with no checkout, or one
+ * naming neither.
+ */
+export function rowWhere(checkout: Wire.TopicCheckout | undefined): { head: string; last: string; branch?: string } | undefined {
+  if (!checkout || (!checkout.cwd && !checkout.branch)) return undefined;
+  const cwd = (checkout.cwd ?? "").replace(/(?<=.)\/+$/, "");
+  const cut = cwd.length > 1 ? cwd.lastIndexOf("/", cwd.length - 2) + 1 : 0;
+  return { head: cwd.slice(0, cut), last: cwd.slice(cut), ...(checkout.branch ? { branch: checkout.branch } : {}) };
+}
+
 /** A project's chats in one checkout or worktree, as its list groups them. */
 export interface CheckoutGroup {
   /** Its place and path; empty for chats that name none. */
   id: string;
-  /** Its heading, the folder and its place away from this computer; none when the project shows one group. */
+  /**
+   * Its heading: its branch, or with none its folder, the folder after a branch another group has
+   * too, and its place away from this computer; none when the project shows one group.
+   */
   title?: string;
   rows: TreeRow[];
 }
@@ -96,7 +111,7 @@ export interface CheckoutGroup {
  * or none naming one, is a single group with no heading.
  */
 export function checkoutGroups(rows: readonly TreeRow[]): CheckoutGroup[] {
-  const groups: (CheckoutGroup & { name: string; place?: string })[] = [];
+  const groups: (CheckoutGroup & { name: string; branch?: string; place?: string })[] = [];
   let current: (typeof groups)[number] | undefined;
   for (const row of rows) {
     if (row.depth === 0 || !current) {
@@ -104,12 +119,18 @@ export function checkoutGroups(rows: readonly TreeRow[]): CheckoutGroup[] {
       const id = checkout ? `${checkout.place}\u0000${checkout.path}` : "";
       current = groups.find((g) => g.id === id);
       if (!current) {
-        current = { id, name: checkout?.name ?? "Other", place: checkout && checkout.place !== HOST ? checkout.place : undefined, rows: [] };
+        current = { id, name: checkout?.name ?? "Other", branch: checkout?.branch || undefined, place: checkout && checkout.place !== HOST ? checkout.place : undefined, rows: [] };
         groups.push(current);
       }
+      // A later chat may know the branch its first did not.
+      current.branch ??= row.topic.checkout?.branch || undefined;
     }
     current.rows.push(row);
   }
   if (groups.length <= 1) return groups.map((g) => ({ id: g.id, rows: g.rows }));
-  return groups.map((g) => ({ id: g.id, title: g.place ? `${g.name} · ${g.place}` : g.name, rows: g.rows }));
+  const shared = (branch: string) => groups.filter((g) => g.branch === branch).length > 1;
+  return groups.map((g) => {
+    const name = g.branch ? (shared(g.branch) ? `${g.branch} · ${g.name}` : g.branch) : g.name;
+    return { id: g.id, title: g.place ? `${name} · ${g.place}` : name, rows: g.rows };
+  });
 }

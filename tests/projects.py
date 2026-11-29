@@ -129,6 +129,9 @@ def main():
                 assert listed[panes['plain']].get('project_name') == 'Chats', listed[panes['plain']]
                 assert main_agent['checkout'] == {'place': 'host', 'path': str(api)}, main_agent['checkout']
                 assert side_agent['checkout'] == {'place': 'host', 'path': str(temp / 'a/api-side')}, side_agent
+                # Each carries the branch its checkout has out, read from its own HEAD.
+                assert main_agent.get('branch') == 'main' and side_agent.get('branch') == 'side', (main_agent, side_agent)
+                assert 'branch' not in listed[panes['plain']], listed[panes['plain']]
                 assert listed[panes['namesake']]['project_id'] == 'git:github.com/else/api'
                 assert listed[panes['plain']]['project_id'] == 'chats', listed[panes['plain']]
                 assert 'checkout' not in listed[panes['plain']]
@@ -136,11 +139,31 @@ def main():
                       'a folder in no repository is in Chats')
                 events.expect('projects')
 
+                # A worktree's agent started by its folder alone opens in its project's session, and
+                # the overview (the Live Activity's and dashboard's source) names it by its record.
+                receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(temp / 'a/api-side')}, timeout=90)
+                assert receipt['project'] == 'api', receipt
+                bare = teams.wait_for(lambda: agents().get(receipt['pane']), 'The folder-only agent was not listed')
+                assert bare['tmux_session_name'] == 'api', bare
+                assert bare['tmux_session_id'] == main_agent['tmux_session_id'], (bare, main_agent)
+                # One in a session of another name is still shown in its project.
+                outside = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(temp / 'a/api-side'),
+                                                    'project': 'api-side-session'}, timeout=90)
+
+                def shown():
+                    overview = rpc.call('overview')
+                    lanes = [agent for lane in ('attention', 'running', 'ready') for agent in overview[lane]]
+                    found = {agent['pane']: agent['project'] for agent in lanes}
+                    return found if outside['pane'] in found and receipt['pane'] in found else None
+                found = teams.wait_for(shown, 'The overview did not list the worktree agents')
+                assert found[outside['pane']] == found[receipt['pane']] == 'api', found
+                print('PASS a worktree agent opens in its project session; the overview names agents by record')
+
                 projects = rpc.call('list_projects')['projects']
                 assert projects[0]['id'] == 'chats' and projects[0]['chats'] is True, projects[0]
                 by_id = {project['id']: project for project in projects}
                 mine = by_id[api_id]
-                assert mine['name'] == 'api' and mine['agents'] == 2, mine
+                assert mine['name'] == 'api' and mine['agents'] == 4, mine
                 assert sorted(c['path'] for c in mine['checkouts']) == [str(api), str(temp / 'a/api-side')], mine
                 assert mine['places'][0]['place'] == 'host' and mine['places'][0]['checkout'], mine['places']
                 assert by_id['git:github.com/else/api']['name'] == 'else/api', by_id
@@ -177,8 +200,8 @@ def main():
 
                 history = rpc.call('list_history', {'limit': 50})['entries']
                 assert any(entry.get('project_id') == api_id and entry.get('checkout', {}).get('path') == str(api)
-                           for entry in history), history
-                print('PASS history entries carry their project and checkout')
+                           and entry.get('branch') == 'main' for entry in history), history
+                print('PASS history entries carry their project, checkout, and branch')
 
                 events.drain()
                 renamed = rpc.call('project_set', {'id': api_id, 'name': 'service', 'color': 5})

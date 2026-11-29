@@ -62,6 +62,8 @@ struct Saved {
 pub struct Located {
     pub id: String,
     pub checkout: Option<CheckoutRef>,
+    /// The branch its checkout has out, as `HEAD` named it when located.
+    pub branch: Option<String>,
 }
 
 impl Located {
@@ -69,6 +71,7 @@ impl Located {
         Self {
             id: CHATS_ID.into(),
             checkout: None,
+            branch: None,
         }
     }
 }
@@ -186,6 +189,7 @@ fn observe_in(dir: &Path, cwd: &str, now: i64) -> Result<(Located, bool)> {
                 place: HOST.into(),
                 path: top,
             }),
+            branch: identity::branch(&root),
         },
         changed,
     ))
@@ -204,6 +208,7 @@ fn known_checkout(saved: &Saved, path: &Path) -> Option<Located> {
                 place: HOST.into(),
                 path: checkout.path.clone(),
             }),
+            branch: None,
         })
 }
 
@@ -624,6 +629,12 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
         changed
     })?;
     Ok(changed)
+}
+
+/// The name of the record `cwd` is in, which its repository's worktrees
+/// share; Chats for a folder in no repository.
+pub(crate) fn shown_name(cwd: &str) -> Option<String> {
+    name_of(&locate(cwd).id)
 }
 
 /// Each record's name by its id, read again at most every two seconds: what

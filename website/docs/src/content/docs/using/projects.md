@@ -25,7 +25,10 @@ Its id is `git:` and that remote without the scheme, such as
 projects; the second is named after its remote, such as `else/api`. A pane's folder decides its project, never its tmux session.
 
 Inside a project, agents are grouped by the checkout or worktree they run in, once there is
-more than one. The chooser gives each checkout its own row, the apps their own section.
+more than one. The chooser gives each checkout its own row, the apps their own section,
+headed by the branch it has out. Each agent's row shows its folder and branch, such as
+`~/projects/vendetta-wt/fix · fix`; on a narrow row the folder is cut from its start.
+An agent started by folder alone opens in its project's tmux session.
 
 ## Where agents run
 

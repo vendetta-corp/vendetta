@@ -125,6 +125,52 @@ pub fn short_path(path: &str, columns: usize) -> String {
     format!("…{}", tail(path, columns.saturating_sub(1)))
 }
 
+/// An agent's folder and branch in `columns`, as `CWD · BRANCH`: the home
+/// folder as `~`; when too wide, the folder loses whole leading folders, then
+/// goes; the branch is never cut, and is left out only when alone it does not fit.
+pub fn folder_branch(cwd: &str, branch: &str, columns: usize) -> String {
+    let folder = if cwd.is_empty() {
+        String::new()
+    } else {
+        short_path(cwd, usize::MAX)
+    };
+    let full = match (folder.is_empty(), branch.is_empty()) {
+        (true, true) => return String::new(),
+        (false, true) => folder.clone(),
+        (true, false) => branch.to_owned(),
+        (false, false) => format!("{folder} · {branch}"),
+    };
+    if width(&full) <= columns {
+        return full;
+    }
+    let after = if branch.is_empty() {
+        String::new()
+    } else {
+        format!(" · {branch}")
+    };
+    let room = columns.saturating_sub(width(&after));
+    // Whole folders from the end, the last always, after an ellipsis.
+    let mut kept = String::new();
+    for part in folder.rsplit('/').filter(|part| !part.is_empty()) {
+        let next = if kept.is_empty() {
+            part.to_owned()
+        } else {
+            format!("{part}/{kept}")
+        };
+        if width(&next) + 2 > room {
+            break;
+        }
+        kept = next;
+    }
+    if !kept.is_empty() {
+        return format!("…/{kept}{after}");
+    }
+    if !branch.is_empty() && width(branch) <= columns {
+        return branch.to_owned();
+    }
+    String::new()
+}
+
 /// Newlines and tabs shown literally on one line.
 pub fn one_line(value: &str) -> std::borrow::Cow<'_, str> {
     if !value.contains(['\n', '\t']) {
@@ -521,6 +567,32 @@ mod tests {
             "~/projects/x"
         );
         assert_eq!(short_path(&format!("{home}x/y"), 80), format!("{home}x/y"));
+    }
+
+    #[test]
+    fn a_folder_and_branch_cut_the_folder_first_and_never_the_branch() {
+        let home = std::env::var("HOME").unwrap();
+        let cwd = format!("{home}/projects/vendetta-wt/coord-proxies2");
+        let full = "~/projects/vendetta-wt/coord-proxies2 · coord-proxies2";
+        assert_eq!(folder_branch(&cwd, "coord-proxies2", 80), full);
+        assert_eq!(
+            folder_branch(&cwd, "coord-proxies2", width(full) - 1),
+            "…/vendetta-wt/coord-proxies2 · coord-proxies2"
+        );
+        assert_eq!(
+            folder_branch(&cwd, "coord-proxies2", 34),
+            "…/coord-proxies2 · coord-proxies2"
+        );
+        assert_eq!(folder_branch(&cwd, "coord-proxies2", 30), "coord-proxies2");
+        assert_eq!(folder_branch(&cwd, "coord-proxies2", 13), "");
+        assert_eq!(
+            folder_branch(&cwd, "", 80),
+            "~/projects/vendetta-wt/coord-proxies2"
+        );
+        assert_eq!(folder_branch(&cwd, "", 20), "…/coord-proxies2");
+        assert_eq!(folder_branch("", "main", 80), "main");
+        assert_eq!(folder_branch("", "", 80), "");
+        assert_eq!(folder_branch("/srv/x", "main", 80), "/srv/x · main");
     }
 
     #[test]

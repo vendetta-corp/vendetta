@@ -53,7 +53,12 @@ pub(super) fn targets(listed: &Value) -> Vec<Target> {
                         "" => "Untitled agent".to_owned(),
                         title => title.to_owned(),
                     },
-                    project: text(&agent["project"]).to_owned(),
+                    // Its record's name, which a project's worktrees share.
+                    project: match text(&agent["project_name"]) {
+                        "" => text(&agent["project"]),
+                        name => name,
+                    }
+                    .to_owned(),
                     state: if agent["team_working"] == true {
                         "team_working".to_owned()
                     } else {

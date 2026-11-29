@@ -170,7 +170,8 @@ command = ["{sys.executable}", "{temp / 'feed.py'}", "{feed_log}"]
                 assert question['text'] == 'ACTIVITY_QUESTION?', question
                 assert question['process_key'] and question['process_key'] == agent['top'].get(
                     'process_key', question['process_key']), question
-                assert (question['provider'], question['project']) == ('omp', agent['top']['project']), question
+                # Named by its record, as the overview names it.
+                assert (question['provider'], question['project']) == ('omp', agent['top']['project_name']), question
                 assert question['route'] == {'owner': True, 'managers': [], 'muted': False,
                                              'member': False, 'manager': False, 'master': False}, question
                 print('PASS a question is listed with its keys, text, and the owner alerted')

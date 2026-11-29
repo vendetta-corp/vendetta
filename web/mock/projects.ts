@@ -31,7 +31,7 @@ const gpu: Place = { place: "gpu-box", os: "linux", tags: ["gpu", "big"], clonab
 const mac: Place = { place: "mac-mini", os: "macos", tags: [], clonable: false, refused: "project_unreachable", reason: "forge.example does not answer from mac-mini" };
 
 /** vendetta's worktree, where `/checkouts` puts some of its chats. */
-export const WORKTREE = { place: "host", path: "/home/me/projects/vendetta-wt/places", name: "places" };
+export const WORKTREE = { place: "host", path: "/home/me/projects/vendetta-wt/places", name: "places", branch: "places" };
 /** Its chats in the worktree once `/checkouts` is on. */
 const IN_WORKTREE = new Set(["t1", "t3"]);
 
@@ -53,7 +53,7 @@ export function resetProjects(projects: { name: string; cwd: string }[]) {
         places: [host, gpu, mac],
         checkouts: [{ place: "host", path: p.cwd, name: base(p.cwd), gone: false }],
       };
-      if (p.name === "vendetta") record.checkouts.push({ ...WORKTREE, gone: false });
+      if (p.name === "vendetta") record.checkouts.push({ place: WORKTREE.place, path: WORKTREE.path, name: WORKTREE.name, gone: false });
       if (p.name === "acme-art.shop") Object.assign(record, { default_place: "gpu-box", places: [gpu, host, mac] });
       if (p.name === "kernel-notes") Object.assign(record, { default_place: "mac-mini", places: [mac, host, gpu] });
       return record;
@@ -121,11 +121,12 @@ export function withProjectId(group: J): J {
   return record ? { ...group, project_id: record.id } : group;
 }
 
-/** A chat's checkout, as the plugin gives it: its project's folder, or vendetta's worktree. */
+/** A chat's checkout, as the plugin gives it: its project's folder on main, or vendetta's worktree on its branch; the agent's folder its root. */
 export function checkoutOf(topic: J, group?: J): J {
   const record = !group || group.shared_by || group.name === "Chats" ? undefined : recordNamed(group.name);
   const home = record?.checkouts[0];
   if (!home) return {};
   const checkout = worktreeChats && record.name === "vendetta" && IN_WORKTREE.has(topic.id) ? WORKTREE : home;
-  return { checkout: { place: checkout.place, path: checkout.path, name: checkout.name } };
+  const branch = "branch" in checkout ? checkout.branch : "main";
+  return { checkout: { place: checkout.place, path: checkout.path, name: checkout.name, branch, cwd: checkout.path.replace(/^\/home\/me(?=\/|$)/, "~") } };
 }

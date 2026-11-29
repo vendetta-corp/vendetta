@@ -19,6 +19,8 @@ pub struct Root {
     pub top: PathBuf,
     /// The repository's common directory, shared by all its worktrees.
     pub common: PathBuf,
+    /// Its own git directory, holding its `HEAD`: a worktree's is apart.
+    pub git: PathBuf,
 }
 
 impl Root {
@@ -63,6 +65,7 @@ pub fn root(cwd: &Path) -> Option<Root> {
             top.join(named)
         }
     };
+    let git = git_dir.clone();
     let common = match read(&git_dir.join("commondir")) {
         Some(text) => {
             let named = PathBuf::from(text.trim());
@@ -78,7 +81,22 @@ pub fn root(cwd: &Path) -> Option<Root> {
     Some(Root {
         top: top.to_path_buf(),
         common,
+        git,
     })
+}
+
+/// The branch the checkout has out, from its `HEAD`; a detached one's
+/// commit, shortened. None when `HEAD` is unreadable.
+pub fn branch(root: &Root) -> Option<String> {
+    let head = read(&root.git.join("HEAD"))?;
+    let head = head.trim();
+    if let Some(name) = head.strip_prefix("ref:") {
+        let name = name.trim();
+        let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+        return (!name.is_empty() && name.len() <= 255 && !name.chars().any(char::is_control))
+            .then(|| name.to_owned());
+    }
+    (head.len() >= 7 && head.chars().all(|c| c.is_ascii_hexdigit())).then(|| head[..7].to_owned())
 }
 
 /// One `[section "sub"]` of a git config, as `(section, subsection, key, value)`
@@ -317,6 +335,20 @@ mod tests {
         assert_eq!(side.top, base.join("side"));
         assert_eq!(side.common, main.common);
         assert_eq!(side.main_top(), repo);
+        // Each has its own branch out, read from its own HEAD.
+        assert_eq!(branch(&side).as_deref(), Some("side"));
+        let main_branch = branch(&main).unwrap();
+        assert!(
+            main_branch == "main" || main_branch == "master",
+            "{main_branch}"
+        );
+        git(&base.join("side"), &["checkout", "-q", "--detach"]);
+        let detached = branch(&side).unwrap();
+        assert_eq!(detached.len(), 7);
+        assert!(
+            detached.chars().all(|c| c.is_ascii_hexdigit()),
+            "{detached}"
+        );
         // No remote: local to its place, the same for both worktrees.
         let local = id(&main, "host");
         assert!(local.starts_with("local:host:"), "{local}");

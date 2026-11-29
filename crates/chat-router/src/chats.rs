@@ -213,10 +213,13 @@ impl Router {
                         .as_ref()
                         .and_then(crate::app_wire::worker_from_info),
                     local: agent.worker.is_none(),
-                    checkout: agent
-                        .checkout
-                        .as_ref()
-                        .and_then(crate::app_wire::checkout_from_ref),
+                    checkout: agent.checkout.as_ref().and_then(|checkout| {
+                        crate::app_wire::checkout_from_ref(
+                            checkout,
+                            &agent.branch,
+                            &agent.cwd.to_string_lossy(),
+                        )
+                    }),
                     declared: agent
                         .declared
                         .as_ref()

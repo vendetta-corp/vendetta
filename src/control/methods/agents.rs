@@ -737,6 +737,9 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         if let Some(checkout) = located.checkout {
             value["checkout"] = json!(checkout);
         }
+        if let Some(branch) = located.branch {
+            value["branch"] = json!(branch);
+        }
         value["exited"] = json!(entry.exited);
         value["starting"] =
             json!(!entry.exited && discovery::starting(entry.updated_ms, &entry.process_start));
