@@ -11,7 +11,14 @@ includes it; many connections at once, and bodies far past a pipe's window;
 the coordinator down ending connections at once while the sockets stay, and
 the relink carrying them again; leaving taking the sockets away; and no
 synthetic token in the worker's state or any log. Prints the worker's and the
-coordinator's CPU and memory, idle and under load."""
+coordinator's CPU and memory, idle and under load.
+
+The worker keeps proxy tables of its own, on other synthetic logins (#54):
+alone it runs them; joined they wait in standby, and its people's machines
+(ana and bo, added by the real `vendetta people add`) take the coordinator's
+proxies through the folders the worker mirrors: ana's Claude and git with the
+coordinator's logins, bo, whose Git is off, Claude only. Left, the worker's
+own proxies serve ana's machine again."""
 import contextlib
 import http.client
 import http.server
@@ -26,6 +33,7 @@ import time
 
 import owned_worker
 import coordinator as base
+from people import People, short_runtime
 import claude_proxy as proxy
 import git_proxy as forge
 from fixtures import build, git_env, waiting  # noqa: E402
@@ -34,6 +42,9 @@ BINARY = build.BIN / 'vendetta'
 PLUGINS = [build.BIN / 'vendetta-claude-proxy', build.BIN / 'vendetta-git-proxy']
 CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-coordinator-' + 'a' * 40
 GIT_TOKEN = forge.TOKENS[0]
+# The worker's own logins, which its people's machines never take while joined.
+WORKER_CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-worker-' + 'w' * 40
+WORKER_GIT_TOKEN = 'SYNTHETIC-worker-git-token-' + 'w' * 30
 HOST = forge.HOST
 TICKS = os.sysconf('SC_CLK_TCK')
 
@@ -81,6 +92,20 @@ def usage(pid):
             rss += int(next(line.split()[1] for line in status.splitlines() if line.startswith('VmRSS'))) / 1024
             threads += int(fields[17])
     return cpu, rss, threads
+
+
+def children(pid):
+    """The names of `pid`'s child processes, cut at 15 characters."""
+    names = []
+    for task in Path(f'/proc/{pid}/task').iterdir():
+        for child in (task / 'children').read_text().split():
+            with contextlib.suppress(OSError):
+                names.append(Path(f'/proc/{child}/comm').read_text().strip())
+    return names
+
+
+def own_proxies(pid):
+    return [name for name in children(pid) if name in ('vendetta-claude', 'vendetta-git-pr')]
 
 
 def measure(label, pids, work=None, seconds=3.0):
@@ -187,11 +212,35 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         coordinator = start_coordinator()
 
         env = environment('worker')
+        runtime = short_runtime('vcp-')
+        stack.callback(lambda: subprocess.run(['rm', '-rf', str(runtime)]))
+        env['XDG_RUNTIME_DIR'] = str(runtime)
+        env['VENDETTA_TEST_PEER_RELOAD_MS'] = '250'
         tmux = str(temp / 'worker/tmux.sock')
         config = temp / 'worker/worker.toml'
-        config.write_text(owned_worker.tmux_table(tmux))
+        worker_login = temp / 'worker/claude/.credentials.json'
+        worker_login.parent.mkdir(parents=True)
+        proxy.credentials(worker_login, WORKER_CLAUDE_TOKEN, int(time.time() * 1000) + 8 * 3600 * 1000)
+        worker_token = temp / 'worker/token'
+        worker_token.write_text(f'#!/bin/sh\necho {WORKER_GIT_TOKEN}\n')
+        worker_token.chmod(0o700)
+        config.write_text(owned_worker.tmux_table(tmux) + f'''
+[plugins.claude-proxy]
+credentials = "{worker_login}"
+claude = "{no_refresh}"
+upstream = "http://127.0.0.1:{upstream.server_address[1]}"
+
+[plugins.git-proxy.hosts."{HOST}"]
+username = "owner"
+token = {{ command = ["{worker_token}"] }}
+upstream = "http://127.0.0.1:{git_host.server_address[1]}"
+''')
+        people = People(temp / 'people', BINARY, env, config)
         log = temp / 'worker.log'
         worker = stack.enter_context(owned_worker.worker(BINARY, tmux, config, env, log))
+        stack.callback(people.stop)
+        waiting.wait(lambda: len(own_proxies(worker.pid)) == 2,
+                     lambda: f'alone, the worker does not run its own proxies: {children(worker.pid)}', 30)
         control = owned_worker.Control(env, 'test-worker')
         proxies = temp / 'worker/state/vendetta/coordinator/proxies'
         claude_socket, git_socket, gitconfig = (proxies / name for name in ('claude.sock', 'git.sock', 'gitconfig'))
@@ -213,7 +262,10 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         for path in (claude_socket, git_socket, gitconfig):
             assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
         assert f'socks5h://localhost{git_socket}' in gitconfig.read_text(), gitconfig.read_text()
-        print('PASS joined, the worker serves the coordinator\'s Claude and git sockets, private')
+        waiting.wait(lambda: own_proxies(worker.pid) == [],
+                     lambda: f'joined, the worker still runs its own proxies: {children(worker.pid)}', 30)
+        print('PASS joined, the worker serves the coordinator\'s Claude and git sockets, private, '
+              'its own proxies in standby')
 
         # The coordinator's plugins start once a worker links; its target comes on their next read.
         waiting.wait(lambda: answers(claude_socket) == 200,
@@ -238,6 +290,48 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         assert log_of.stdout.strip() == 'from the worker', log_of
         assert forge.seen and all(seen['ok'] for seen in forge.seen[-2:]), forge.seen[-2:]
         print('PASS git clones and pushes through the worker\'s gitconfig with the coordinator\'s token')
+
+        # Its people's machines: the coordinator's proxies, as the worker's resolver gives them.
+        ana = owned_worker.Control(people.add('ana', 'Ana'), 'test-ana')
+        bo = owned_worker.Control(people.add('bo', 'Bo', without=('git',)), 'test-bo')
+        shop, shop_git = people.root('ana') / 'targets/machines/shop', people.root('ana') / 'targets/git/shop'
+        asked = waiting.wait(lambda: (lambda frame: frame.get('result'))(
+            ana.receive(ana.send('proxy_target', {'machine': 'shop'}))), 'ana\'s worker got no target', 60)
+        assert asked == {'claude': str(shop), 'git': str(shop_git), 'git_served': True,
+                         'claude_login': True}, asked
+        bo_asked = waiting.wait(lambda: (lambda frame: frame.get('result'))(
+            bo.receive(bo.send('proxy_target', {'machine': 'shop'}))), 'bo\'s worker got no target', 60)
+        bo_shop, bo_git = people.root('bo') / 'targets/machines/shop', people.root('bo') / 'targets/git/shop'
+        waiting.wait(lambda: (shop / 'claude.sock').exists() and (shop_git / 'git.sock').exists()
+                     and (shop_git / 'gitconfig').exists() and (bo_shop / 'claude.sock').exists(),
+                     lambda: f'their machines\' sockets: {sorted(str(p) for p in people.root("ana").rglob("*"))}',
+                     30)
+        for path in (shop, shop / 'claude.sock', shop_git, shop_git / 'git.sock', shop_git / 'gitconfig'):
+            assert stat.S_IMODE(path.stat().st_mode) in (0o700, 0o600), (path, oct(path.stat().st_mode))
+        assert bo_asked['git_served'] is True and not (bo_git / 'git.sock').exists(), 'bo got git with Git off'
+        before = len(proxy.seen)
+        waiting.wait(lambda: answers(shop / 'claude.sock') == 200, 'no answer through ana\'s claude.sock', 30)
+        assert proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}', proxy.seen[before:]
+        assert answers(bo_shop / 'claude.sock') == 200
+        assert proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}', proxy.seen[-1:]
+        # Her machine's git, its gitconfig naming the socket where her machine's link serves it.
+        inside = (shop_git / 'gitconfig').read_text()
+        assert 'socks5h://localhost/run/vendetta-link/git/git.sock' in inside, inside
+        host_side = temp / 'ana-gitconfig'
+        host_side.write_text(inside.replace('/run/vendetta-link/git', str(shop_git)))
+        theirs = git_env.clean({**quiet, 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'include.path',
+                                'GIT_CONFIG_VALUE_0': str(host_side)})
+        cloned = subprocess.run(['git', 'clone', '-q', f'https://{HOST}/owner/app.git', str(temp / 'ana-clone')],
+                                env=theirs, capture_output=True, text=True, timeout=60)
+        assert cloned.returncode == 0, cloned
+        assert forge.seen[-1]['ok'], forge.seen[-1:]
+        ids = lambda: {t['id'] for t in control.call('claude_login')['targets']}
+        waiting.wait(lambda: {'host', 'instance:ana/machine:shop', 'instance:bo/machine:shop'} <= ids(),
+                     lambda: f'the worker\'s status lacks its targets: {ids()}', 30)
+        git_ids = {t['id'] for t in control.call('git_login')['targets']}
+        assert 'instance:ana/machine:shop' in git_ids and 'instance:bo/machine:shop' not in git_ids, git_ids
+        print('PASS its people\'s machines take the coordinator\'s Claude and git through the worker\'s mirrored '
+              'folders, as its sharing gives them: ana both, bo with Git off Claude only')
 
         coordinator_pid = coordinator.pid
 
@@ -294,10 +388,17 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         waiting.wait(lambda: not claude_socket.exists() and not git_socket.exists() and not gitconfig.exists(),
                      'the sockets stayed after leaving', 30)
         assert 'proxies' not in control.call('coordinator_status')
-        print('PASS left, the worker serves no proxy of the coordinator\'s')
+        waiting.wait(lambda: len(own_proxies(worker.pid)) == 2,
+                     lambda: f'left, the worker does not run its own proxies again: {children(worker.pid)}', 30)
+        before = len(proxy.seen)
+        waiting.wait(lambda: answers(shop / 'claude.sock') == 200 and len(proxy.seen) > before
+                     and proxy.seen[-1]['authorization'] == f'Bearer {WORKER_CLAUDE_TOKEN}',
+                     'ana\'s machine is not served by the worker\'s own proxy again', 30)
+        print('PASS left, the worker serves no proxy of the coordinator\'s, and its own serve ana\'s machine again')
 
-        for token in (CLAUDE_TOKEN, GIT_TOKEN):
+        for token in (CLAUDE_TOKEN, GIT_TOKEN, WORKER_GIT_TOKEN):
             held = [str(path) for path in (temp / 'worker').rglob('*') if path.is_file()
+                    and path != worker_token
                     and not path.is_symlink() and token.encode() in path.read_bytes()]
             assert held == [], held
             for path in temp.glob('*.log'):

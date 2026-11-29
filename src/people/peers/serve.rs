@@ -1036,10 +1036,7 @@ impl Session {
             (self.peers.context.publish)(&Event::ProxyTargets);
         }
         // Without the admin's git proxy serving, no git folder comes: the machine needs not wait for one.
-        let git_served = self
-            .control
-            .call("git_login", json!({}))
-            .is_ok_and(|status| crate::git_proxy::serving(&status));
+        let git_served = crate::git_proxy::serving(&crate::git_proxy::status());
         // Whether this machine's container takes the admin's Claude login,
         // as the resolver says now: asked at each create and recreate.
         let claude_login = crate::people::sharing::gets(

@@ -196,6 +196,9 @@ def children(pid):
 def join_coordinator(scratch, env, config, admin, claude_json, stack, worker):
     """An owned coordinator running the proxy with the fixture skills and
     servers, and the admin's worker joined to it."""
+    # Alone, it runs its own.
+    wait(lambda: 'vendetta-claude' in children(worker.pid),
+         lambda: f'alone, the worker runs no Claude proxy: {children(worker.pid)}')
     home = scratch / 'coord'
     coordinator_env = {**env, 'XDG_STATE_HOME': str(home / 'state'), 'XDG_CONFIG_HOME': str(home / 'config')}
     (home / 'config/vendetta').mkdir(parents=True)
@@ -222,10 +225,10 @@ def join_coordinator(scratch, env, config, admin, claude_json, stack, worker):
     wait(lambda: control.call('coordinator_status').get('proxies', {}).get('claude'),
          'the worker never heard the coordinator runs the Claude proxy')
     # comm is cut at 15 characters.
-    wait(lambda: 'vendetta-claude-' not in children(worker.pid),
+    wait(lambda: 'vendetta-claude' not in children(worker.pid),
          lambda: f'the worker still runs its own Claude proxy: {children(worker.pid)}')
     time.sleep(1)
-    assert 'vendetta-claude-' not in children(worker.pid), children(worker.pid)
+    assert 'vendetta-claude' not in children(worker.pid), children(worker.pid)
     control.close()
     print('PASS joined to a coordinator running the proxy; the worker\'s own waits in standby')
 
