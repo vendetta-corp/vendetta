@@ -654,12 +654,36 @@ fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::hosts::host::
     let Ok(panes) = control.host_panes() else {
         return Vec::new();
     };
+    let processes = control.scanned_processes();
+    // Each pane's command line, read again only once its process runs
+    // something else (an exec renames it): every listing looks at every
+    // pane, once for each machine.
+    type Lines = std::collections::HashMap<u32, (String, Vec<u8>)>;
+    static LINES: std::sync::Mutex<Option<Lines>> = std::sync::Mutex::new(None);
+    let mut lines = LINES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lines = lines.get_or_insert_with(Lines::new);
+    lines.retain(|pid, _| panes.iter().any(|pane| pane.pid == *pid));
     panes
         .into_iter()
         .filter(|pane| !pane.dead)
         .filter_map(|pane| {
-            let command_line =
-                vendetta_protocol::process::command_line(pane.pid).unwrap_or_default();
+            let name = processes
+                .as_ref()
+                .and_then(|processes| processes.get(&pane.pid))
+                .map(|(_, name)| name.clone());
+            let command_line = match (&name, lines.get(&pane.pid)) {
+                (Some(name), Some((known, line))) if known == name => line.clone(),
+                _ => {
+                    let line =
+                        vendetta_protocol::process::command_line(pane.pid).unwrap_or_default();
+                    if let Some(name) = name {
+                        lines.insert(pane.pid, (name, line.clone()));
+                    }
+                    line
+                }
+            };
             let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
             let tag = arguments
                 .iter()

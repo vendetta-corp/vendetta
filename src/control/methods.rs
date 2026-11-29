@@ -604,6 +604,11 @@ impl Control {
         Ok(self.snapshot()?.1)
     }
 
+    /// The process table of this control's newest scan: pid to parent and name.
+    pub(crate) fn scanned_processes(&self) -> Option<std::sync::Arc<HashMap<u32, (u32, String)>>> {
+        self.recent.as_ref().map(|scan| scan.processes.clone())
+    }
+
     /// See [`crate::agents::discovery::Monitor::reuse_table`]: for the
     /// watcher's passes that a changed status record alone asked for.
     pub(crate) fn reuse_process_table(&mut self, within: Option<std::time::Duration>) {
