@@ -73,6 +73,12 @@ installs besides its own.
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
 your terminal runs on another machine.
 
+`[harnesses.ID]` sets how this computer launches each harness: `command` is the
+program it runs, then leading arguments (`command = ["claude1"]`; unset, the id on
+`PATH`), beside `args`, `env`, `models`, and `team`; see
+[Launch arguments](/using/agents/#launch-arguments). Each worker reads its own, so two
+computers may run the same harness through different programs.
+
 `[launch] host` chooses where agents go, and each host's `keys` table which keys open
 things in your [terminals](/running/terminals/). `[plugins.<name>]` tables turn on [plugins](/running/plugins/), whose guides list their settings.
 

@@ -86,7 +86,10 @@ default = "claude"
 # omp off|minimal|low|medium|high|xhigh|max; opencode takes none.
 # Agents Vendetta starts on this computer ask for approval as their provider does,
 # and Codex keeps its sandbox; agents in machines never ask. args and env are passed
-# literally. To run a provider's agents without asking (YOLO: tools auto-approved,
+# literally. command: the program this computer runs for the harness, then leading
+# arguments, a name on PATH or an absolute path; unset, the harness's id on PATH.
+# Its agents are the harness's, and a harness whose program is not found is not
+# offered. To run a provider's agents without asking (YOLO: tools auto-approved,
 # Codex without its sandbox; only for projects you trust), uncomment its line:
 [harnesses.codex]
 # args = ["--dangerously-bypass-approvals-and-sandbox"]
@@ -94,6 +97,7 @@ default = "claude"
 [harnesses.omp]
 # args = ["--approval-mode=yolo"]
 [harnesses.claude]
+# command = ["claude1"]
 # args = ["--dangerously-skip-permissions"]
 # models = ["opus", "sonnet"]
 team = { effort = "high" }
