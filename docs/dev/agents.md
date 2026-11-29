@@ -5,7 +5,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 ## Files
 
 - `src/agents/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
-- `src/agents/discovery.rs`: discovery from `/proc`, placement into panes, logical projects, live ranking; `live.rs` asks harnesses off the scan. Its process table persists across scans (`process::Table`); authorization reads it whole.
+- `src/agents/discovery.rs`: discovery from `/proc`, placement into panes, logical projects, live ranking; `live.rs` asks harnesses off the scan.
 - `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/agents/harness/`: the registry and what the worker reads through it, by harness id: `info` and `sessions.rs` ask the harness for usage and transcripts, and `sessions.rs` finds its executable; `detect` tells harness processes apart by the rules each declares; `models` reads model pickers. Every harness is `plugins/harness-*`. The worker's tests use `fixture.rs`, a harness that launches, keeps transcripts, and has native reports and profiles, and `registry.rs`'s `bridged` and `strict`. Code asks `harness::capabilities(id)`, never naming a harness.
 - `src/agents/declared.rs` and `src/agents/logos.rs`: the harnesses as the worker serves them (`harnesses`, `harness_logo`, docs/protocol.md "Harnesses"), in registry order, then those plugins declared (`harness_plugins.rs`) in their plugins' order (`SHIPPED`, then the config's), with whether each is running; a logo taken only as a square, static SVG of at most 32 KiB and drawn once as a 96×96 PNG; a refused logo leaves the harness with none. Generic: neither names a harness.

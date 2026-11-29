@@ -231,11 +231,6 @@ fn text(chars: &[libc::c_char]) -> Vec<u8> {
         .collect()
 }
 
-/// See [`super::Table`]: read whole each time here.
-pub fn read_table(_table: &mut super::Table, _fresh: &[u32]) -> HashMap<u32, (u32, String)> {
-    table()
-}
-
 pub fn table() -> HashMap<u32, (u32, String)> {
     // SAFETY: a null buffer asks only for the count.
     let count = unsafe { libc::proc_listallpids(ptr::null_mut(), 0) };

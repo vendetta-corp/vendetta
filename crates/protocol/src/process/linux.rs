@@ -378,87 +378,6 @@ pub fn table() -> HashMap<u32, (u32, String)> {
     table
 }
 
-/// One `/proc/PID/stat` into `buffer`, whole: parent, name, and start in
-/// clock ticks since boot.
-fn read_stat(pid: u32, path: &mut String, buffer: &mut [u8; 4096]) -> Option<(u32, String, u64)> {
-    path.clear();
-    let _ = std::fmt::Write::write_fmt(path, format_args!("/proc/{pid}/stat"));
-    let mut file = fs::File::open(&*path).ok()?;
-    let mut length = 0;
-    while length < buffer.len() {
-        match file.read(&mut buffer[length..]) {
-            Ok(0) => break,
-            Ok(read) => {
-                length += read;
-                if buffer[length - 1] == b'\n' {
-                    break;
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => break,
-        }
-    }
-    let line = std::str::from_utf8(&buffer[..length]).ok()?;
-    let (parent, name) = parse_info(line)?;
-    let start = line
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()?;
-    Some((parent, name, start))
-}
-
-/// See [`super::Table`].
-pub fn read_table(table: &mut super::Table, fresh: &[u32]) -> HashMap<u32, (u32, String)> {
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return HashMap::new();
-    };
-    let pids: std::collections::HashSet<u32> = entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .collect();
-    let whole = table
-        .whole_at
-        .is_none_or(|at| at.elapsed() >= super::WHOLE_TABLE);
-    if whole {
-        table.whole_at = Some(Instant::now());
-    }
-    // SAFETY: sysconf only reads a configuration value.
-    let hertz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).unwrap_or(100);
-    let now = fs::read_to_string("/proc/uptime")
-        .ok()
-        .and_then(|uptime| uptime.split_whitespace().next()?.parse::<f64>().ok())
-        .map(|seconds| (seconds * hertz as f64) as u64);
-    let settled = super::SETTLED_TABLE.as_secs() * hertz;
-    let mut path = String::with_capacity(32);
-    let mut buffer = [0u8; 4096];
-    let mut kept = HashMap::with_capacity(pids.len());
-    for &pid in &pids {
-        let known = table.kept.get(&pid).filter(|(parent, _, start)| {
-            !whole
-                && !fresh.contains(&pid)
-                && now.is_some_and(|now| now.saturating_sub(*start) >= settled)
-                && (*parent == 0 || pids.contains(parent))
-        });
-        let entry = match known {
-            Some(entry) => entry.clone(),
-            None => match read_stat(pid, &mut path, &mut buffer) {
-                Some(entry) => entry,
-                None => continue,
-            },
-        };
-        kept.insert(pid, entry);
-    }
-    let listed = kept
-        .iter()
-        .map(|(&pid, (parent, name, _))| (pid, (*parent, name.clone())))
-        .collect();
-    table.kept = kept;
-    listed
-}
-
 /// `pid (comm) state ppid ...`. Processes may retitle comm with spaces (such
 /// as `agent daemon broker`); the first word names the program.
 pub fn info(pid: u32) -> Option<(u32, String)> {
@@ -598,35 +517,6 @@ pub fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn a_kept_table_reads_new_processes_at_once_and_forgets_ended_ones() {
-        let mut table = super::super::Table::default();
-        let first = read_table(&mut table, &[]);
-        assert!(first.contains_key(&std::process::id()));
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        // Not a whole read: the new pid is read all the same, with its parent.
-        let second = read_table(&mut table, &[]);
-        assert_eq!(
-            second
-                .get(&pid)
-                .map(|(parent, name)| (*parent, name.as_str())),
-            Some((std::process::id(), "sleep"))
-        );
-        assert_eq!(
-            read_table(&mut table, &[pid])
-                .get(&pid)
-                .map(|(_, name)| name.as_str()),
-            Some("sleep")
-        );
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(!read_table(&mut table, &[]).contains_key(&pid));
-    }
     use super::*;
 
     #[test]
