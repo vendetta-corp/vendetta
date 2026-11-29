@@ -15,7 +15,7 @@ pub mod services;
 mod supervision;
 pub mod ui;
 
-pub use supervision::{HarnessHooks, LeaseGate, Supervision};
+pub use supervision::{HarnessHooks, LeaseGate, Supervised, Supervision};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
