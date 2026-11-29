@@ -548,7 +548,12 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     for method in ('list_agents', 'list_history'):
         print(timed(control, method))
     print(timed(control, 'list_history', {'limit': 2000}, n=5))
-    first = control.call('list_agents')['agents'][0]['id']
+    listed = control.call('list_agents')['agents']
+    # One chat's entry, as messaging reads it for each reply of a running agent.
+    key = listed[0]['conversation_key']
+    line = timed(control, 'list_history', {'conversation_key': key})
+    print(line.replace('list_history                ', 'list_history (one chat)     ', 1))
+    first = listed[0]['id']
     print(timed(control, 'read_agent_progress', {'id': first}))
     print(timed(control, 'read_agent_messages', {'id': first}))
     print(timed(control, 'read_agent_history', {'id': first, 'limit': 50}))
