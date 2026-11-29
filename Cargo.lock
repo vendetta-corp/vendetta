@@ -4033,6 +4033,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tungstenite",
  "vendetta-claude-proxy",
+ "vendetta-git-proxy",
  "vendetta-harness",
  "vendetta-host",
  "vendetta-kit",

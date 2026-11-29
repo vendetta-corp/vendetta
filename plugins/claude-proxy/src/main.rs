@@ -37,6 +37,13 @@ const CLAUDE_LIMITS: Limits = Limits {
     per_person: 96,
     in_all: 256,
 };
+/// On a coordinator, each target is a whole worker: its host's agents and
+/// all its machines (docs/dev/coordinator-proxies.md).
+const COORDINATOR_LIMITS: Limits = Limits {
+    per_target: 128,
+    per_person: 128,
+    in_all: 512,
+};
 const SOCKET: &str = "claude.sock";
 /// Targets are read again on the worker's events (`claude_proxy`, a machine's
 /// or a person's change), and this often besides.
@@ -443,7 +450,11 @@ fn run() -> Result<()> {
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
-        slots: Slots::new(CLAUDE_LIMITS),
+        slots: Slots::new(if vendetta_claude_proxy::on_coordinator() {
+            COORDINATOR_LIMITS
+        } else {
+            CLAUDE_LIMITS
+        }),
     });
     let mut sharing = Sharing::new(
         &settings.share,

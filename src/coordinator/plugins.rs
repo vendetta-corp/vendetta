@@ -84,7 +84,8 @@ pub fn start(
     )]
     .into_iter()
     .collect();
-    std::fs::create_dir_all(state_home())?;
+    // Their state directory, which a plugin writes into without making it.
+    std::fs::create_dir_all(state_home().join("vendetta"))?;
     vendetta_plugins::Supervisor::start_with(
         &plugins,
         &raw,

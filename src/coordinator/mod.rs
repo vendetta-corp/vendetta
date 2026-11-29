@@ -14,6 +14,7 @@ pub mod master;
 pub mod places;
 pub mod plugins;
 pub mod projects;
+pub mod proxies;
 pub mod registry;
 pub mod rollout;
 pub mod route;
@@ -162,7 +163,7 @@ pub fn config_path() -> PathBuf {
 }
 
 /// The plugins a coordinator may run.
-const PLUGINS: &[&str] = &["app", "ntfy"];
+const PLUGINS: &[&str] = &["app", "ntfy", "claude-proxy", "git-proxy"];
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -264,6 +265,15 @@ pub enum Own {
         /// The worker that runs the Master; none while no worker can.
         #[serde(default)]
         master: Option<MasterWorker>,
+        /// The proxies this coordinator runs for its workers (`proxies.rs`).
+        #[serde(default)]
+        proxies: Proxies,
+    },
+    /// Worker to coordinator: pipe `s` of the worker's, joined to the
+    /// coordinator's proxy `socket` for it, `claude` or `git` (`proxies.rs`).
+    Connect {
+        s: u32,
+        socket: String,
     },
     Joined(Joined),
     Left,
@@ -352,7 +362,7 @@ pub enum Own {
     },
 }
 
-pub use vendetta_protocol::rpc::coordinator::MasterWorker;
+pub use vendetta_protocol::rpc::coordinator::{MasterWorker, Proxies};
 
 pub type Line = vendetta_link::Line<Own>;
 

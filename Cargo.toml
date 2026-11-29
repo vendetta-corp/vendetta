@@ -50,6 +50,7 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 vendetta-claude-proxy = { path = "plugins/claude-proxy" }
+vendetta-git-proxy = { path = "crates/git-proxy" }
 anyhow.workspace = true
 base64.workspace = true
 qrcode = { version = "0.15", default-features = false, features = ["std"] }

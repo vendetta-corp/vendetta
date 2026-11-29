@@ -29,7 +29,8 @@ containers on another computer without a Vendetta of its own there, use a
 Pick an always-on computer you trust; it can also run a worker. Prompts, replies, and
 what the apps show pass through it between workers and to your devices, over TLS but not
 sealed from it. [Synced credentials](#synced-credentials) are the exception: it cannot
-open them. `install.sh` places the
+open them. With the [proxies](#claude-and-git-from-the-coordinator) on it, it also holds
+your Claude and git logins. `install.sh` places the
 coordinator's service there (a systemd user unit, or the launchd agent
 `dev.vendetta.coordinator` on macOS) but leaves it off.
 
@@ -153,19 +154,45 @@ A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinat
 `coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
 
-## Claude on another worker
+## Claude and git from the coordinator
 
-- **Claude agents started on a worker**, any computer you enroll, a VM included, run
-  that worker's own `claude` with that worker's own login: run `claude` there once and
-  `/login`. A synced credential does not log them in.
-- **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
-  the machine link ([Your Claude login](/running/machines/#your-claude-login)). The proxy uses the
-  worker's own login, or a synced `claude` credential: `vendetta secret sync add claude`,
-  approved on each worker that joins later ([Synced credentials](#synced-credentials)).
-  It is sealed end to end, and one worker at a time holds the lease that refreshes it.
+Run the Claude proxy and the git proxy beside the coordinator, on the computer that has
+your logins, and every worker uses them: no worker needs a Claude or git login of its
+own, and only the coordinator's computer refreshes the Claude login. Add them to
+`coordinator.toml` as on a worker ([Your Claude login](/running/machines/#your-claude-login),
+[git proxy](/running/plugins/#git-proxy)), then restart the coordinator
+(`systemctl --user restart vendetta-coordinator.service`):
 
-A VM you enroll as a worker needs its own Claude login for the agents you start on it;
-its machines can use a synced credential. A VM you add as a box uses its worker's proxy.
+```toml
+[plugins.claude-proxy]              # your Claude login, ~/.claude/.credentials.json
+
+[plugins.git-proxy.hosts."git.example.dev"]
+username = "you"
+token = { command = ["/home/you/bin/forge-token"] }  # prints the token
+```
+
+At its next link each worker serves them in `~/.local/state/vendetta/coordinator/proxies/`:
+`claude.sock`, `git.sock`, and a `gitconfig` naming it. Each connection is carried over
+the worker's link to the coordinator's proxy, which adds the token there.
+
+- **Agents started on a worker** run Claude in its socket mode on `claude.sock`
+  (`ANTHROPIC_UNIX_SOCKET`, with a placeholder token), and git to the proxy's hosts
+  through the `gitconfig`, included for that agent alone. Agents running already keep what
+  they started with; start them again to switch.
+- **A worker's machines** reach the same sockets through their links, at
+  `/run/vendetta-link/claude/claude.sock` and `/run/vendetta-link/git/git.sock`, as they do
+  their worker's own proxies.
+- **While the coordinator is down**, a new connection to either socket ends at once; the
+  sockets stay, and connections go through again once the worker relinks.
+- **People's machines** on a worker keep that worker's own proxies.
+
+`vendetta coordinator status` on a worker says `proxies    Claude, git (git.example.dev)
+from the coordinator`. Leaving the coordinator takes the sockets away; agents started after
+that use the worker's own login again.
+
+Without proxies on the coordinator, each worker's agents use that worker's own `claude`
+and login (run `claude` there once and `/login`), and its machines use its own Claude
+proxy, which can take a [synced](#synced-credentials) `claude` credential.
 
 ## Synced credentials
 
@@ -187,7 +214,8 @@ uses that coordinator's credentials only, never what it kept from the last one.
 
 Syncing `claude` shares your Claude login with every worker's Claude proxy, so machines
 everywhere use it. Claude agents started directly on a worker do not: they use that
-worker's own login.
+worker's own login. To keep your logins off the other computers altogether, run the
+proxies [on the coordinator](#claude-and-git-from-the-coordinator) instead.
 
 ```sh
 vendetta secret sync add claude < ~/.claude/.credentials.json
@@ -370,8 +398,8 @@ computers, put TLS in front of it, with the Tailscale plugin's `coordinator` tar
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes `[coordinator]` and `[plugins.app]` and `[plugins.ntfy]`; any
-other section is refused.
+`coordinator.toml` takes `[coordinator]`, `[plugins.app]`, `[plugins.ntfy]`,
+`[plugins.claude-proxy]`, and `[plugins.git-proxy]`; any other section is refused.
 
 | Key | Default | |
 |---|---|---|
