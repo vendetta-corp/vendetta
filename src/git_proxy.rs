@@ -102,12 +102,17 @@ pub fn current_targets() -> Result<Vec<Target>> {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
-    Ok(targets(
+    let mut targets = targets(
         &crate::people::connections::machines(),
         &crate::claude_proxy::served_people(&state)?,
         &crate::proxies::reported_machines(),
         &crate::people::sharing::store::read(&state)?,
-    ))
+    );
+    // A joined worker's own machines take git from its coordinator's proxy.
+    if crate::worker::proxies::git() {
+        targets.retain(|target| target.instance.is_some());
+    }
+    Ok(targets)
 }
 
 pub fn targets_value() -> Result<Value> {

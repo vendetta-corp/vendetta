@@ -441,7 +441,10 @@ fn remember_launch<H: Host + ?Sized>(
     base_len: usize,
     resume: Option<&ResumeGuard>,
 ) -> Result<LaunchReceipt> {
-    let receipt = command_with_resume(host, cwd, destination, command, resume)?;
+    // The coordinator's proxies, as they are now: never kept with the launch.
+    let environment = crate::worker::proxies::launch_environment(provider);
+    let launched = crate::worker::proxies::launch_command(&environment, command);
+    let receipt = command_with_resume(host, cwd, destination, &launched, resume)?;
     let root = host.master_receipt(&receipt.location())?;
     let saved = SavedLaunch {
         provider: provider.into(),

@@ -258,7 +258,11 @@ impl Conn {
 
     /// Tells the reporter the sockets `folders` hold now, when they changed.
     fn serve(&self, folders: &super::sockets::Folders) {
-        let found = super::sockets::scan(folders);
+        let mut found = super::sockets::scan(folders);
+        // A joined worker's Claude and git come from its coordinator's proxies.
+        found.extend(crate::worker::proxies::machine_sockets(
+            folders.git.as_deref(),
+        ));
         let mut served = self.served.lock().unwrap();
         if *served == found {
             return;

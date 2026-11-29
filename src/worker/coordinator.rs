@@ -172,6 +172,7 @@ pub fn status() -> CoordinatorStatusReply {
     let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
     status.leases = super::leases::held();
     status.master = enrollment().and_then(|_| told_master());
+    status.proxies = super::proxies::told().filter(|proxies| proxies.any());
     status
 }
 
@@ -193,6 +194,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 since_ms: (state != LinkState::Off).then(now_ms),
                 leases: Vec::new(),
                 master: None,
+                proxies: None,
             });
             true
         }
@@ -228,6 +230,8 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
     let mut last: Option<(String, Enrollment)> = None;
     loop {
         heartbeat.beat();
+        // The coordinator's proxies served while joined, gone once not.
+        super::proxies::sync();
         let Some((url, enrolled)) = target(path) else {
             super::leases::enrolled(None);
             set(publish, LinkState::Off, None, None);
@@ -388,8 +392,15 @@ fn linked(
     let deliver = |event: &Event| (hooks.deliver)(event);
     match answer(&mut socket, Duration::from_secs(10))? {
         Own::Welcome {
-            worker_id, master, ..
-        } if worker_id == enrolled.worker_id => remember_master(master, &deliver),
+            worker_id,
+            master,
+            proxies,
+            ..
+        } if worker_id == enrolled.worker_id => {
+            remember_master(master, &deliver);
+            // Its proxies serve this worker's agents and machines from now on.
+            super::proxies::remember(&proxies);
+        }
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
     }
@@ -506,6 +517,7 @@ fn linked(
                 checked = Instant::now();
                 // Claims made while the coordinator could not hear them.
                 sync_claims();
+                super::proxies::sync();
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }
@@ -837,6 +849,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
             .with_context(|| format!("Write {}", path.display()))?;
     }
     let _ = std::fs::remove_file(directory().join(MASTER_FILE));
+    let _ = std::fs::remove_file(directory().join("proxies.json"));
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled
         && let Err(error) = vendetta_scheduler::left(&enrolled.worker_id)
