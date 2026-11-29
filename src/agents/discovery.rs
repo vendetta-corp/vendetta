@@ -107,12 +107,20 @@ pub(crate) struct Monitor {
     /// no status record names them. A desktop runs hundreds; each cost an
     /// owner, namespace, start, and command line read every scan.
     not_agents: HashMap<u32, String>,
-    /// The whole reads' table, kept between them (see
-    /// [`vendetta_protocol::process::Table`]): a process known and settled is
-    /// not read again each scan.
-    table: vendetta_protocol::process::Table,
     /// The pids the last records named, read afresh each time.
     hooked: Vec<u32>,
+}
+
+/// The whole reads' table, kept between them (see
+/// [`vendetta_protocol::process::Table`]): a process known and settled is
+/// not read again each scan. One for the worker, not one per connection:
+/// each connection's monitor read every process again on its first scan
+/// and each [`vendetta_protocol::process::WHOLE_TABLE`] after, the app's,
+/// the dashboard's, and each plugin's apart.
+fn kept_table() -> &'static std::sync::Mutex<vendetta_protocol::process::Table> {
+    static TABLE: std::sync::OnceLock<std::sync::Mutex<vendetta_protocol::process::Table>> =
+        std::sync::OnceLock::new();
+    TABLE.get_or_init(Default::default)
 }
 
 /// How old a runtime process must be for its verdict to be kept: one that
@@ -310,7 +318,13 @@ impl Monitor {
             return (table, true);
         }
         self.read_at = Some(std::time::Instant::now());
-        (self.table.read(&self.hooked), false)
+        (
+            kept_table()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .read(&self.hooked),
+            false,
+        )
     }
 
     /// Every agent process, including those another agent started.
