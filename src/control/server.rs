@@ -835,6 +835,19 @@ fn serve_connection(
             let Frame::Request { id, method, params } = frame else {
                 bail!("Control clients may only send requests");
             };
+            // The coordinator's proxies ask what this worker's own would,
+            // answered as theirs (docs/dev/coordinator-proxies.md).
+            let (method, params, as_proxy) = if method == "proxy_call" {
+                match crate::worker::proxies::proxy_call(coordinator, params) {
+                    Ok((method, params, plugin)) => (method, params, Some(plugin)),
+                    Err(error) => {
+                        respond(&writer, id, Err(error))?;
+                        continue;
+                    }
+                }
+            } else {
+                (method, params, None)
+            };
             let result = match method.as_str() {
                 "hello" => Err(anyhow::anyhow!("hello was already sent")),
                 "subscribe" if subscription.is_none() => {
@@ -1165,12 +1178,12 @@ fn serve_connection(
                         });
                     }
                     let allowed = vendetta_plugins::services::callers(service, method)?;
-                    let caller =
-                        service_caller(&mut control, peer.plugin(), &allowed).map_err(|why| {
-                            anyhow::anyhow!(
-                                "service_refused: {service} {method} is not for this caller{why}"
-                            )
-                        })?;
+                    let plugin = as_proxy.map(str::to_owned).or_else(|| peer.plugin());
+                    let caller = service_caller(&mut control, plugin, &allowed).map_err(|why| {
+                        anyhow::anyhow!(
+                            "service_refused: {service} {method} is not for this caller{why}"
+                        )
+                    })?;
                     let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                     let publish = |event: &Event| hub.lock().unwrap().publish(event);
                     let peer = writer.lock().unwrap().try_clone()?;
@@ -1268,22 +1281,22 @@ fn serve_connection(
                 })(),
                 // The Claude login synced through the coordinator (#39): the proxy's only.
                 "claude_sync" => (|| -> Result<Value> {
-                    proxy_role(&peer, "claude_sync")?;
+                    proxy_role(&peer, as_proxy, "claude_sync")?;
                     crate::worker::credentials::claude_sync(&params)
                 })(),
                 "claude_push" => (|| -> Result<Value> {
-                    proxy_role(&peer, "claude_push")?;
+                    proxy_role(&peer, as_proxy, "claude_push")?;
                     crate::worker::credentials::claude_push(&params)
                 })(),
                 "proxy_targets" => (|| -> Result<Value> {
-                    proxy_role(&peer, "proxy_targets")?;
+                    proxy_role(&peer, as_proxy, "proxy_targets")?;
                     crate::claude_proxy::targets_value()
                 })(),
                 "proxy_report" => (|| -> Result<Value> {
-                    proxy_role(&peer, "proxy_report")?;
+                    proxy_role(&peer, as_proxy, "proxy_report")?;
                     let in_use = crate::claude_proxy::mcp_in_use_all();
                     let changed = crate::claude_proxy::report(params)?;
-                    proxy_reported = true;
+                    proxy_reported = as_proxy.is_none();
                     if changed {
                         let mut hub = hub.lock().unwrap();
                         if crate::claude_proxy::mcp_in_use_all() != in_use {
@@ -1295,9 +1308,9 @@ fn serve_connection(
                 // Names, descriptions, and states of the admin's skills and
                 // MCP servers; never a definition.
                 "share_items_report" => (|| -> Result<Value> {
-                    proxy_role(&peer, "share_items_report")?;
+                    proxy_role(&peer, as_proxy, "share_items_report")?;
                     let changed = crate::claude_proxy::shared_tools::report(params)?;
-                    shares_reported = true;
+                    shares_reported = as_proxy.is_none();
                     if changed {
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::People);
@@ -1308,13 +1321,13 @@ fn serve_connection(
                 // Names, states, and counts only; never a token.
                 "claude_login" => Ok(crate::claude_proxy::status()),
                 "git_targets" => (|| -> Result<Value> {
-                    git_proxy_role(&peer, "git_targets")?;
+                    git_proxy_role(&peer, as_proxy, "git_targets")?;
                     crate::git_proxy::targets_value()
                 })(),
                 "git_report" => (|| -> Result<Value> {
-                    git_proxy_role(&peer, "git_report")?;
+                    git_proxy_role(&peer, as_proxy, "git_report")?;
                     crate::git_proxy::report(params)?;
-                    git_reported = true;
+                    git_reported = as_proxy.is_none();
                     Ok(json!({}))
                 })(),
                 // Hosts, states, and counts only; never a token.
@@ -1340,11 +1353,11 @@ fn serve_connection(
                 })(),
                 // Which of the admin's names each person and machine has of its own.
                 "share_clash_names" => (|| -> Result<Value> {
-                    proxy_role(&peer, "share_clash_names")?;
+                    proxy_role(&peer, as_proxy, "share_clash_names")?;
                     Ok(crate::claude_proxy::shared_tools::clash_names())
                 })(),
                 "share_clashes_report" => (|| -> Result<Value> {
-                    proxy_role(&peer, "share_clashes_report")?;
+                    proxy_role(&peer, as_proxy, "share_clashes_report")?;
                     // A clash changes what a target gets and what its list shows.
                     if crate::claude_proxy::shared_tools::clashes_report(&params)? {
                         let mut hub = hub.lock().unwrap();
@@ -1658,13 +1671,19 @@ fn expose_role(peer: &Peer, method: &str) -> Result<()> {
 
 /// Only the plugin that proxies (its manifest's `proxies`) reads its targets
 /// and reports.
-fn proxy_role(peer: &Peer, method: &str) -> Result<()> {
+fn proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) -> Result<()> {
+    if as_proxy == Some(crate::worker::proxies::CLAUDE_PLUGIN) {
+        return Ok(());
+    }
     peer.role(method, "proxies", |manifest| manifest.proxies)
 }
 
 /// Only the plugin that proxies git (`proxies_git`) reads its targets and
 /// reports.
-fn git_proxy_role(peer: &Peer, method: &str) -> Result<()> {
+fn git_proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) -> Result<()> {
+    if as_proxy == Some(crate::worker::proxies::GIT_PLUGIN) {
+        return Ok(());
+    }
     peer.role(method, "proxies_git", |manifest| manifest.proxies_git)
 }
 

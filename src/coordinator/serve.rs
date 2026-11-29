@@ -39,6 +39,8 @@ const WRITE_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_CONTROL: usize = 64;
 /// Worker connections at once, linked or arriving.
 const MAX_LINKS: usize = 256;
+/// How often a link looks at its worker's proxy folders.
+const FOLDERS: Duration = Duration::from_secs(1);
 
 pub struct Coordinator {
     pub registry: Registry,
@@ -55,6 +57,8 @@ pub struct Coordinator {
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
     pub proxies: super::Proxies,
+    /// Each worker's targets of them, as it last answered (`proxies.rs`).
+    pub proxy_targets: super::proxies::Targets,
 }
 
 impl Coordinator {
@@ -154,6 +158,7 @@ pub fn run() -> Result<()> {
         shared: super::shared::Stores::open(&state)?,
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
+        proxy_targets: Default::default(),
     });
     {
         let coordinator = coordinator.clone();
@@ -869,6 +874,10 @@ fn session_loop(
         let (coordinator, id) = (Arc::downgrade(coordinator), id.to_owned());
         Box::new(move |event| {
             if let Some(coordinator) = coordinator.upgrade() {
+                // Its proxy targets may have changed: the proxies ask again.
+                if matches!(event, Event::ProxyTargets | Event::Machines) {
+                    coordinator.proxy_targets.changed();
+                }
                 coordinator.router.event(&id, event);
             }
         })
@@ -880,6 +889,9 @@ fn session_loop(
     let mut schedules_told = 0;
     let mut credentials_told = 0;
     coordinator.router.add(id, name, link.clone());
+    super::proxies::linked(coordinator, id);
+    let mut folders_told = super::proxies::Told::default();
+    let mut folders_at = Instant::now() - FOLDERS;
     // Every other worker rereads: this one's agents joined the fleet.
     for event in [Event::Agents, Event::History, Event::Machines] {
         coordinator.router.event(id, event);
@@ -901,13 +913,9 @@ fn session_loop(
                 }
                 Ok(())
             }
-            // A connection to its own proxy target, never another's.
-            Own::Connect { s, socket } => {
-                let path = super::proxies::socket(id, &socket).filter(|_| match socket.as_str() {
-                    "claude" => coordinator.proxies.claude,
-                    _ => !coordinator.proxies.git.is_empty(),
-                });
-                link.join_pipe(s, path);
+            // A connection to one of its own proxy targets, never another's.
+            Own::Connect { s, target, socket } => {
+                link.join_pipe(s, super::proxies::socket(coordinator, id, &target, &socket));
                 Ok(())
             }
             other => bail!("Unexpected line from a linked worker: {other:?}"),
@@ -944,6 +952,13 @@ fn session_loop(
                 link.send(&Line::Other(Own::Master(now.clone())))?;
                 master_told = now;
             }
+            // Its proxy targets' folders, for it to mirror, when they change.
+            if folders_at.elapsed() >= FOLDERS {
+                folders_at = Instant::now();
+                if let Some(own) = folders_told.next(coordinator, id) {
+                    link.send(&Line::Other(own))?;
+                }
+            }
             // Teams and mutes, whole, at first and whenever one changes.
             for (index, version) in coordinator.shared.versions().into_iter().enumerate() {
                 if shared_told[index] != Some(version) {
@@ -960,6 +975,7 @@ fn session_loop(
         },
     );
     coordinator.router.remove(id, &link);
+    coordinator.proxy_targets.changed();
     // And again: its agents left the fleet.
     for event in [Event::Agents, Event::History, Event::Machines] {
         coordinator.router.event(id, event);

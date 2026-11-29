@@ -269,11 +269,19 @@ pub enum Own {
         #[serde(default)]
         proxies: Proxies,
     },
-    /// Worker to coordinator: pipe `s` of the worker's, joined to the
-    /// coordinator's proxy `socket` for it, `claude` or `git` (`proxies.rs`).
+    /// Worker to coordinator: pipe `s` of the worker's, joined to `socket`
+    /// (`claude.sock`, `git.sock`, or `shared/mcp/NAME.sock`) in the folder
+    /// of its proxy target `target` (`proxies.rs`).
     Connect {
         s: u32,
+        target: String,
         socket: String,
+    },
+    /// Coordinator to worker: the sockets and files the coordinator's
+    /// proxies keep in each of its targets' folders, every one, whenever any
+    /// changed; a folder's files only when they changed.
+    ProxyFolders {
+        folders: Vec<proxies::Folder>,
     },
     Joined(Joined),
     Left,

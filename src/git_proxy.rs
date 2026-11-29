@@ -108,9 +108,18 @@ pub fn current_targets() -> Result<Vec<Target>> {
         &crate::proxies::reported_machines(),
         &crate::people::sharing::store::read(&state)?,
     );
-    // A joined worker's own machines take git from its coordinator's proxy.
+    // A joined worker's coordinator runs the proxy for all of them, and for
+    // its host's agents (`worker::proxies`).
     if crate::worker::proxies::git() {
-        targets.retain(|target| target.instance.is_some());
+        let dir = crate::worker::proxies::dir();
+        targets.push(Target {
+            id: crate::coordinator::proxies::HOST.into(),
+            kind: "worker",
+            instance: None,
+            machine: None,
+            inside: dir.clone(),
+            dir,
+        });
     }
     Ok(targets)
 }

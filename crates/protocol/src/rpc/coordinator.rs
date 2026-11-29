@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 /// The worker ↔ coordinator link's protocol. Every link of a coordinator
 /// speaks this one: a rollout updates the coordinator and all its workers
 /// together, so there is never a second. 2: the coordinator's proxies, as
-/// pipes (`connect`) and the welcome's `proxies`.
-pub const LINK_PROTOCOL: u32 = 2;
+/// pipes (`connect`) and the welcome's `proxies`. 3: one proxy target per
+/// machine and host, each pipe naming its `target`, and `proxy_folders`.
+pub const LINK_PROTOCOL: u32 = 3;
 
 /// A worker method that needs a coordinator, called on a worker with none.
 pub const COORDINATOR_OFF: &str = "coordinator_off";
