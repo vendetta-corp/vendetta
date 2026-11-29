@@ -3,6 +3,7 @@ import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, type Topic, machineDown, needsAttention, onWorkers, simpleMachine, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
+import { rowWhere } from "../kit/places";
 import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
@@ -76,6 +77,28 @@ function FoldedTeam({ team, urgent, attention }: { team: number; urgent?: AgentS
     <span className="row__folded" title={label}>
       {urgent && <StateDot state={urgent} size={7} />}
       <span className="num">{team} hidden</span>
+    </span>
+  );
+}
+
+/**
+ * Where its agent works: its folder and branch, `~/projects/vendetta · main`. A narrow row cuts
+ * the folder from its start, keeping its last folder; the branch is never cut.
+ */
+function RowWhere({ checkout }: { checkout: Topic["checkout"] }) {
+  const where = rowWhere(checkout);
+  if (!where) return null;
+  const cwd = where.head + where.last;
+  return (
+    <span className="row__where" title={[cwd, where.branch].filter(Boolean).join(" · ")}>
+      {where.head && (
+        <span className="row__where-head">
+          <bdi>{where.head}</bdi>
+        </span>
+      )}
+      {where.last && <span className="row__where-last">{where.last}</span>}
+      {cwd && where.branch && <span className="row__where-dot"> · </span>}
+      {where.branch && <span className="row__where-branch">{where.branch}</span>}
     </span>
   );
 }
@@ -239,6 +262,7 @@ export const TopicRow = memo(function TopicRow({
           {letter && !selecting && <HintChip keys={letter} className="row__hint key-hint--jump" jumpFor={jumpKey} />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
+        <RowWhere checkout={topic.checkout} />
         {asking && <span className={cx("row__ask", "q-inset", topic.state === "approval" && "is-call")}>{asking}</span>}
       </span>
     </>

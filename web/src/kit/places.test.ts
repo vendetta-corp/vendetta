@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TreeRow } from "./chatState";
 import { launchProjects, launchWhere } from "./launch";
 import type { Topic } from "./models";
-import { checkoutGroups, createArgs, offersPlaces, placeDetail, placeOf, placeStarts, placeStatus, placeTitle, placesOf, shownPlace, startsThere, statusThere } from "./places";
+import { checkoutGroups, createArgs, offersPlaces, placeDetail, placeOf, placeStarts, placeStatus, placeTitle, placesOf, rowWhere, shownPlace, startsThere, statusThere } from "./places";
 import { parseProjects } from "./support";
 import type * as Wire from "./wire";
 
@@ -101,15 +101,34 @@ describe("project records", () => {
     expect(launchWhere({ name: "recipes", cwd: "", group: "g-ana", by: "Ana" }, "host")).toEqual({ project: "recipes", cwd: "", group: "g-ana" });
   });
 
-  it("groups a project's chats by checkout, a team with its head; one checkout needs no heading", () => {
-    const row = (id: string, path?: string, place = "host", depth = 0): TreeRow => ({
-      topic: { id, title: id, ...(path ? { checkout: { place, path, name: path.split("/").pop()! } } : {}) } as Topic,
+  it("groups a project's chats by checkout, a team with its head, each headed by its branch; one checkout needs no heading", () => {
+    const row = (id: string, path?: string, place = "host", depth = 0, branch?: string): TreeRow => ({
+      topic: { id, title: id, ...(path ? { checkout: { place, path, name: path.split("/").pop()!, ...(branch ? { branch } : {}) } } : {}) } as Topic,
       depth,
     });
-    const groups = checkoutGroups([row("a", "/w/shop"), row("m", "/w/shop-wt/fix", "host", 1), row("b", "/w/shop-wt/fix"), row("c", "/w/shop"), row("d", "/w/shop", "gpu")]);
-    expect(groups.map((g) => g.title)).toEqual(["shop", "fix", "shop · gpu"]);
-    expect(groups.map((g) => g.rows.map((r) => r.topic.id))).toEqual([["a", "m", "c"], ["b"], ["d"]]);
-    expect(checkoutGroups([row("a", "/w/shop"), row("c", "/w/shop")]).map((g) => g.title)).toEqual([undefined]);
+    const groups = checkoutGroups([
+      row("a", "/w/shop", "host", 0, "main"),
+      row("m", "/w/shop-wt/fix", "host", 1, "fix"),
+      row("b", "/w/shop-wt/fix", "host", 0, "fix"),
+      row("c", "/w/shop", "host", 0, "main"),
+      row("d", "/w/shop", "gpu", 0, "fix"),
+      row("e", "/w/notes"),
+      row("f"),
+    ]);
+    // Two groups on one branch name their folders too; with no branch, the folder; with no checkout, Other.
+    expect(groups.map((g) => g.title)).toEqual(["main", "fix · fix", "fix · shop · gpu", "notes", "Other"]);
+    expect(groups.map((g) => g.rows.map((r) => r.topic.id))).toEqual([["a", "m", "c"], ["b"], ["d"], ["e"], ["f"]]);
+    expect(checkoutGroups([row("a", "/w/shop", "host", 0, "main"), row("c", "/w/shop", "host", 0, "main")]).map((g) => g.title)).toEqual([undefined]);
     expect(checkoutGroups([])).toEqual([]);
+  });
+
+  it("shows a row's folder as its head and last folder, and its branch", () => {
+    const at = (cwd?: string, branch?: string) => rowWhere({ place: "host", path: "/w", name: "w", ...(cwd ? { cwd } : {}), ...(branch ? { branch } : {}) });
+    expect(at("~/projects/vendetta-wt/coord-proxies2", "coord-proxies2")).toEqual({ head: "~/projects/vendetta-wt/", last: "coord-proxies2", branch: "coord-proxies2" });
+    expect(at("~/projects/vendetta/", "main")).toEqual({ head: "~/projects/", last: "vendetta/", branch: "main" });
+    expect(at("~")).toEqual({ head: "", last: "~" });
+    expect(at(undefined, "a1b2c3d")).toEqual({ head: "", last: "", branch: "a1b2c3d" });
+    expect(at()).toBeUndefined();
+    expect(rowWhere(undefined)).toBeUndefined();
   });
 });
