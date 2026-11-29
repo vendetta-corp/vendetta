@@ -102,6 +102,8 @@ pub(crate) struct Ui {
     frame: Value,
     pages: HashMap<PageId, Held>,
     open: HashMap<u64, HashSet<PageId>>,
+    /// Pages a device is opening: kept, though no one has them open yet.
+    opening: HashMap<PageId, usize>,
     /// Messaging's own revisions, for every page.
     rev: u64,
 }
@@ -396,12 +398,25 @@ pub(crate) fn open(shared: &Arc<Shared>, connection: u64, value: &Value) -> Resu
     let page = word(value, "page")?;
     spawn_reply(shared, connection, move |shared| {
         let id = (plugin.clone(), page.clone());
-        let held = shared
-            .ui
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .pages
-            .contains_key(&id);
+        // Kept from the first look to the frame, as an open page is.
+        struct Opening<'a>(&'a Shared, PageId);
+        impl Drop for Opening<'_> {
+            fn drop(&mut self) {
+                let mut ui = self.0.ui.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(count) = ui.opening.get_mut(&self.1) {
+                    *count -= 1;
+                    if *count == 0 {
+                        ui.opening.remove(&self.1);
+                    }
+                }
+            }
+        }
+        let held = {
+            let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
+            *ui.opening.entry(id.clone()).or_default() += 1;
+            ui.pages.contains_key(&id)
+        };
+        let _opening = Opening(shared, id.clone());
         if !held {
             let Ok(worker) = read(shared, &plugin, &page) else {
                 return gone_frame(&plugin, &page, Some(&request));
@@ -559,7 +574,8 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
 fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
     let held: Vec<(PageId, u64)> = {
         let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
-        let open: HashSet<PageId> = ui.open.values().flatten().cloned().collect();
+        let mut open: HashSet<PageId> = ui.open.values().flatten().cloned().collect();
+        open.extend(ui.opening.keys().cloned());
         ui.pages.retain(|id, _| open.contains(id));
         ui.pages
             .iter()
