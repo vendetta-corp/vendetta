@@ -567,6 +567,10 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         }
     }
     let directory = history::directory();
+    // The loop wakes with every change in the state folder, many a second
+    // while agents work; the history folder's ~1,400 journals are listed
+    // again only once it changed (a hook journal unchanged is skipped anyway).
+    let mut history_changes = crate::worker::file_wake::Changes::default();
     crate::agents::harness_link::forbid_calls_on_this_thread();
     // `vendetta notify stop` is answered at once, not at the loop's next tick.
     let mut stopping = crate::worker::file_wake::Wake::named("stop.json");
@@ -631,50 +635,52 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             relay: relay.as_ref(),
             feed: feed.as_ref(),
         };
-        scanner.scan(
-            &directory,
-            chrono::Utc::now().timestamp_millis(),
-            |entry, remaining| {
-                let Some(activity) = entry.activity else {
-                    return;
-                };
-                let key = vendetta_protocol::conversation_key(
-                    &entry.boot,
-                    &entry.provider,
-                    entry.pid,
-                    &entry.process_start,
-                    &entry.session_id,
-                );
-                let happened = Happened {
-                    process: vendetta_protocol::process_key(
+        if history_changes.maybe(&directory) {
+            scanner.scan(
+                &directory,
+                chrono::Utc::now().timestamp_millis(),
+                |entry, remaining| {
+                    let Some(activity) = entry.activity else {
+                        return;
+                    };
+                    let key = vendetta_protocol::conversation_key(
                         &entry.boot,
                         &entry.provider,
                         entry.pid,
                         &entry.process_start,
-                    ),
-                    key: key.clone(),
-                    provider: &entry.provider,
-                    activity,
-                    title: &entry.title,
-                    project: &entry.project,
-                    master: crate::agents::master_start::is_master(
-                        router.master,
-                        &entry.project,
-                        &entry.cwd,
-                    ),
-                    pane: &entry.pane,
-                    session: &entry.session_id,
-                    session_file: (!entry.session_file.is_empty())
-                        .then(|| Path::new(&entry.session_file)),
-                    detail: &entry.detail,
-                    updated_ms: entry.updated_ms,
-                    expiry: remaining,
-                };
-                if router.route(happened, &mut awaiting) {
-                    transitions.alerted(Some(chat_link(&key)), Instant::now());
-                }
-            },
-        )?;
+                        &entry.session_id,
+                    );
+                    let happened = Happened {
+                        process: vendetta_protocol::process_key(
+                            &entry.boot,
+                            &entry.provider,
+                            entry.pid,
+                            &entry.process_start,
+                        ),
+                        key: key.clone(),
+                        provider: &entry.provider,
+                        activity,
+                        title: &entry.title,
+                        project: &entry.project,
+                        master: crate::agents::master_start::is_master(
+                            router.master,
+                            &entry.project,
+                            &entry.cwd,
+                        ),
+                        pane: &entry.pane,
+                        session: &entry.session_id,
+                        session_file: (!entry.session_file.is_empty())
+                            .then(|| Path::new(&entry.session_file)),
+                        detail: &entry.detail,
+                        updated_ms: entry.updated_ms,
+                        expiry: remaining,
+                    };
+                    if router.route(happened, &mut awaiting) {
+                        transitions.alerted(Some(chat_link(&key)), Instant::now());
+                    }
+                },
+            )?;
+        }
         for listing in listings.iter().flat_map(Receiver::try_iter) {
             transitions.observe(&listing, Instant::now());
         }

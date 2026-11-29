@@ -132,6 +132,15 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     };
     match name {
         "list_agents" => listing(control, &link, name, args, "agents", false).map(Some),
+        // One conversation of this worker's own: no other worker has it, as
+        // theirs are all wrapped `worker:ID:…`, so the fleet is not asked.
+        "list_history"
+            if args["conversation_key"]
+                .as_str()
+                .is_some_and(|key| worker_identity(key).is_none()) =>
+        {
+            Ok(None)
+        }
         "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
         "list_machines" => listing(control, &link, name, args, "machines", false).map(Some),
         "overview" => overview(control, &link, args).map(Some),
