@@ -86,7 +86,8 @@ pub(crate) fn launch(
     let marker = token
         .as_ref()
         .map(|token| format!("{}={token}", crate::agents::session_profiles::MARKER));
-    let mut command = Vec::new();
+    let environment = crate::worker::proxies::launch_environment(provider);
+    let mut command = crate::worker::proxies::launch_command(&environment, &[]);
     policy.append_command(&mut command, &program, marker.as_deref());
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
