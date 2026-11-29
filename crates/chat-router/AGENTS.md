@@ -4,10 +4,10 @@ Rules for `crates/chat-router`: routing between agents and one chat platform, it
 
 ## Files
 
-- `src/transport.rs` (re-exported at the root): the `Transport` trait, owner input, rendered messages, `StatusDrawing` for native status, and the settings and limits all platforms share. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
-- `src/run.rs`: each platform's router on its thread: connecting, subscribing, the event pump, ticks under the heartbeat, reconnecting with a fresh router.
+- `src/transport.rs` (re-exported at the root): the `Transport` trait, owner input, rendered messages, `StatusDrawing`, and the settings and limits all platforms share. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
+- `src/run.rs`: each platform's router thread: connect, subscribe, event pump, heartbeat ticks, reconnect anew.
 - `src/router.rs`: the router's state and loop; owner input runs `src/input.rs`'s stages in order (callbacks, slash commands, target conversation, exact agent, its guards, guarded submission); areas in `#[path]` files beside it: `targets.rs` (discovery, Master, exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress, replies), `progress.rs` (Progress), `status.rs` (status cards, dashboard), `voice.rs` (voice notes, marked sends), `topics.rs` (adopting, renaming, archiving, history), `reset.rs` (/new, /delete, /stop, deletions).
-- `src/router/harness.rs`: the scripted worker (`Harness`) and fake transport. With `testing`, each plugin's `src/router_tests/` use it over their own transport, reaching internals only via `src/testing.rs`. Tests: `src/router/tests/`.
+- `src/router/harness.rs`: the scripted worker (`Harness`) and fake transport. With `testing`, each plugin's `src/router_tests/` use it over their transport, reaching internals only via `src/testing.rs`. Tests: `src/router/tests/`.
 
 ## Behavior to preserve
 
@@ -148,10 +148,8 @@ OMP/OpenCode text prompts also use the bridge when advertised, so long
 pastes never meet provider paste dialogs; slash commands stay terminal input.
 Interrupts end only a running turn: native abort for Claude/OMP/OpenCode, one
 Ctrl+C in the pinned pane for others; refused while idle or a question or
-approval is open. An uncertain one settles, unrepeated, once its exact process
-leaves its turn or history shows it exited; the owner's new Stop or interrupt
-supersedes it, and an app's Stop is never refused for it. An uncertain operation
-holds back only its own chat; messaging stays available for the others.
+approval is open. An uncertain one settles, unrepeated, once its process leaves
+its turn or exits; a new Stop supersedes it. Uncertainty blocks only its chat.
 Track question-menu receipts and remove their buttons after accepted answers,
 cancellation, or local resolution. A question still open whose menu the app lost
 to a restart is shown again once. Preserve failed/uncertain answer controls;
