@@ -251,7 +251,21 @@ fn ask(link: &Arc<Link>, method: &str, params: Value, timeout: Duration) -> Resu
 /// The other workers' answers to `method`, as the coordinator merged them:
 /// `(id, name, result)`, a worker unreachable or slow left out. Without the
 /// coordinator, none.
+/// When the coordinator last said no other worker is linked: listings ask
+/// the fleet again only [`ALONE_FOR`] later, or at once when another worker's
+/// event comes. Each listing asked it, a round trip of hundreds of
+/// milliseconds through the coordinator, when this worker was the fleet.
+static ALONE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+const ALONE_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, Value)> {
+    if ALONE
+        .lock()
+        .unwrap()
+        .is_some_and(|since| since.elapsed() < ALONE_FOR)
+    {
+        return Vec::new();
+    }
     let answer = match ask(
         link,
         "fleet_list",
@@ -264,6 +278,8 @@ fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, V
             return Vec::new();
         }
     };
+    let alone = answer["workers"].as_array().is_none_or(Vec::is_empty);
+    *ALONE.lock().unwrap() = alone.then(std::time::Instant::now);
     answer["workers"]
         .as_array()
         .into_iter()
@@ -679,6 +695,8 @@ pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value>
 
 /// The fleet's change, told to this worker's subscribers.
 pub fn delivered(hooks: &Hooks, event: Event) {
+    // Another worker is there: listings ask the fleet again.
+    *ALONE.lock().unwrap() = None;
     // Another worker's projects changed, or the coordinator's: synced again.
     if event == Event::Projects {
         crate::projects::registry::want_sync();
