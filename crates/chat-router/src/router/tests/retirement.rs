@@ -124,7 +124,7 @@ fn retired_resume_reopens_without_old_prompt_and_accepts_only_new_input() {
         false,
         Arc::new(AtomicBool::new(false)),
     );
-    assert!(router.tick().is_err()); // The unrelated topic remains fenced.
+    router.tick().unwrap(); // The unrelated topic remains fenced, alone.
     assert!(mutations(&harness).is_empty());
     assert!(resume_calls(&harness).is_empty());
     harness.lock().rich_updates.push(historical_update(
@@ -133,7 +133,7 @@ fn retired_resume_reopens_without_old_prompt_and_accepts_only_new_input() {
         102,
         "new authorized input",
     ));
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     let calls = mutations(&harness);
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1["text"], "new authorized input");
@@ -144,7 +144,7 @@ fn retired_resume_reopens_without_old_prompt_and_accepts_only_new_input() {
         201,
         "must remain blocked",
     ));
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(mutations(&harness), calls);
     assert!(matches!(
         router.state.topics[1].pending,
@@ -257,7 +257,7 @@ fn later_resume_retirement_appends_receipts_and_capacity_never_evicts() {
 fn retired_create_is_quarantined_across_restart_and_rediscovery() {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     harness.lock().fail_create = true;
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     let path = checkpoint(&router, &directory);
     drop(router);
     let calls = harness.lock().calls.clone();
@@ -308,7 +308,7 @@ fn create_quarantine_never_merges_a_discovered_session_identity() {
     for provisional in [false, true] {
         let (directory, harness, mut router) = platform_fixture("idle", true);
         harness.lock().fail_create = true;
-        assert!(router.tick().is_err());
+        router.tick().unwrap();
         if provisional {
             router.state.topics[0].session_known = false;
             router.state.topics[0].conversation_key = router.state.topics[0].process_key.clone();

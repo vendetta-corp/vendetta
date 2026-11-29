@@ -4,7 +4,7 @@
 //! change to its transport once. A dropped prompt is never sent again: the
 //! owner is told, and may.
 
-use super::{AgentState, Capability, Incoming, Router};
+use super::{AgentState, Capability, Incoming, Pending, Router};
 use crate::app_wire::Receipt;
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -178,7 +178,13 @@ impl Router {
             );
             return Ok(());
         }
-        if self.state.topics[index].pending.is_some() {
+        // A new press supersedes an uncertain interrupt; its own replay never repeats it.
+        let superseded = match self.state.topics[index].pending {
+            None => true,
+            Some(Pending::Interrupt { sequence }) => sequence != update.sequence,
+            Some(_) => false,
+        };
+        if !superseded {
             self.callback_notice(
                 update,
                 "An earlier action on this agent is unresolved. Nothing was sent.",

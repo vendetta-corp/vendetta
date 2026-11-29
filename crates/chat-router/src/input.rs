@@ -486,11 +486,17 @@ impl Router {
                 &format!("{}\n{summary}", self.idle_scope_status()),
             ));
         }
+        // The owner's new /stop supersedes an uncertain interrupt: both only end the turn.
         if (self.state.topics[index].pending.is_some()
             && !(ordinary_prompt
                 && matches!(
                     self.state.topics[index].pending,
                     Some(Pending::Input { .. } | Pending::Resume { .. })
+                ))
+            && !(command == Some("/stop")
+                && matches!(
+                    self.state.topics[index].pending,
+                    Some(Pending::Interrupt { sequence }) if sequence != update.sequence
                 )))
             || (self.state.topics[index].superseded && command != Some("/delete"))
         {

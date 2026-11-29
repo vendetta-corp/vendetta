@@ -278,6 +278,9 @@ export const register = on => {
       try { return await next(e); }
       finally { if (bridge.callEnded(e.tool_use_id)) void bridge.publish(nativeApi($)); }
     }
+    // A call Claude queued behind one the owner interrupted never starts.
+    const refused = bridge.refusesCall(e);
+    if (refused) return refused;
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;

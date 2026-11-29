@@ -70,22 +70,14 @@ pub(super) fn chat_binding(shared: &Shared, topic: &str) -> Option<Value> {
         .filter(|binding| binding["conversation_key"].as_str().is_some())
 }
 
-/// A stop names the conversation behind an app chat. A chat whose router
-/// operation is still in progress or uncertain is left alone, as `/stop` does.
-/// The conversation behind a chat to `stop` or `interrupt`.
+/// The conversation behind a chat to `stop` or `interrupt`. Either is the
+/// owner's way out, never refused for an operation the chat's router still
+/// holds: the worker's own guards decide, and an uncertain interrupt the
+/// router holds settles once the turn or the process ends.
 pub(super) fn stop_args(shared: &Shared, args: &Value, action: &str) -> Result<String> {
     let topic = args["topic"].as_str().context("Missing chat")?;
     let binding = chat_binding(shared, topic)
         .with_context(|| format!("That chat has no agent to {action}"))?;
-    ensure!(
-        binding["pending"].is_null(),
-        "This chat has an operation in progress. Nothing was {}; try again shortly.",
-        if action == "stop" {
-            "stopped"
-        } else {
-            "interrupted"
-        }
-    );
     Ok(binding["conversation_key"]
         .as_str()
         .unwrap_or_default()
