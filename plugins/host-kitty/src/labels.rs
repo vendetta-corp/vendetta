@@ -128,6 +128,7 @@ mod tests {
             project: "p".into(),
             project_id: String::new(),
             project_name: String::new(),
+            branch: String::new(),
             checkout: None,
             pane: pane.into(),
             window: window.into(),

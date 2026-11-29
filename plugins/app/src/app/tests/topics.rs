@@ -178,7 +178,7 @@ fn a_chat_carries_its_checkout_and_devices_hear_it_change() {
     let (_directory, hub, mut app) = hub();
     let chat = topic(&mut app).thread.unwrap();
     let mut state = hub.lock();
-    let report = |path: &str| {
+    let report = |path: &str, branch: &str| {
         vec![crate::app::BoundChat {
             topic: chat.clone(),
             conversation_key: "conv".to_owned(),
@@ -186,23 +186,37 @@ fn a_chat_carries_its_checkout_and_devices_hear_it_change() {
                 place: "host".into(),
                 path: path.into(),
                 name: crate::app_wire::folder_name(path),
+                branch: Some(branch.into()),
+                cwd: Some(format!("~{path}")),
             }),
             ..Default::default()
         }]
     };
     let start = state.seq;
-    state.set_chats(report("/p/wt/fix"));
-    state.set_chats(report("/p/wt/fix"));
-    state.set_chats(report("/p/api"));
+    state.set_chats(report("/p/wt/fix", "fix"));
+    state.set_chats(report("/p/wt/fix", "fix"));
+    // A branch switched in the same checkout reaches devices too.
+    state.set_chats(report("/p/wt/fix", "fix-2"));
+    state.set_chats(report("/p/api", "main"));
     let checkouts: Vec<Value> = state
         .events_after(&state.epoch, start)
         .unwrap()
         .iter()
         .map(|event| serde_json::from_str::<Value>(event).unwrap())
         .filter(|event| event["type"] == "topic")
-        .map(|event| event["topic"]["checkout"]["name"].clone())
+        .map(|event| {
+            let checkout = &event["topic"]["checkout"];
+            json!([checkout["name"], checkout["branch"], checkout["cwd"]])
+        })
         .collect();
-    assert_eq!(checkouts, [json!("fix"), json!("api")]);
+    assert_eq!(
+        checkouts,
+        [
+            json!(["fix", "fix", "~/p/wt/fix"]),
+            json!(["fix", "fix-2", "~/p/wt/fix"]),
+            json!(["api", "main", "~/p/api"])
+        ]
+    );
 }
 
 #[test]

@@ -526,7 +526,7 @@ checkouts there; they reach the coordinator, and every other worker, once it is 
 
 Agent and history entries carry `project_id`, `project_name` (the record's name, which
 surfaces title the project with), and `checkout: {place, path}`, the checkout or worktree
-their cwd is in, by which surfaces group a project's agents (absent in Chats); `project` is
+their cwd is in, by which surfaces group a project's agents (absent in Chats); `branch`, the branch that checkout has out (a detached one's short commit), read from its `HEAD` with the checkout; `project` is
 still the name of their terminal session or folder, which two sessions of one project differ in. An agent `create_agent` starts with a `cwd` and no `project` opens in its record's terminal session, as its main checkout's do.
 
 `create_agent` also takes `project_id`, `place`, `subdir`, and `box`. With `project_id`, `cwd` may

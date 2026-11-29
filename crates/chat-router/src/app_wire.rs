@@ -43,22 +43,59 @@ pub fn declared_from_entry(entry: &serde_json::Value) -> Option<Declared> {
     })
 }
 
-/// The checkout an agent works in, as the apps group a project's chats.
+/// The checkout an agent works in, as the apps group a project's chats,
+/// with its branch and the agent's folder in it.
 pub(crate) fn checkout_from_ref(
     checkout: &vendetta_protocol::rpc::projects::CheckoutRef,
+    branch: &str,
+    cwd: &str,
 ) -> Option<TopicCheckout> {
     (!checkout.place.is_empty() && !checkout.path.is_empty() && checkout.path.len() <= 4096).then(
         || TopicCheckout {
             place: checkout.place.clone(),
             path: checkout.path.clone(),
             name: folder_name(&checkout.path),
+            branch: (!branch.is_empty() && branch.len() <= 255).then(|| branch.to_owned()),
+            cwd: (!cwd.is_empty() && cwd.len() <= 4096).then(|| home_short(cwd)),
         },
     )
 }
 
-/// A worker entry's `checkout`.
+/// A worker entry's `checkout`, `branch`, and `cwd`.
 pub fn checkout_from_entry(entry: &serde_json::Value) -> Option<TopicCheckout> {
-    checkout_from_ref(&serde_json::from_value(entry["checkout"].clone()).ok()?)
+    checkout_from_ref(
+        &serde_json::from_value(entry["checkout"].clone()).ok()?,
+        entry["branch"].as_str().unwrap_or_default(),
+        entry["cwd"].as_str().unwrap_or_default(),
+    )
+}
+
+/// `path` with this computer's home folder written `~`.
+pub fn home_short(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    home_short_in(path, home.trim_end_matches('/'))
+}
+
+fn home_short_in(path: &str, home: &str) -> String {
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+            format!("~{rest}")
+        }
+        _ => path.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    #[test]
+    fn the_home_folder_is_written_as_a_tilde() {
+        let short = |path| super::home_short_in(path, "/home/u");
+        assert_eq!(short("/home/u/projects/x"), "~/projects/x");
+        assert_eq!(short("/home/u"), "~");
+        assert_eq!(short("/home/user/x"), "/home/user/x");
+        assert_eq!(short("/work/x"), "/work/x");
+        assert_eq!(super::home_short_in("/work/x", ""), "/work/x");
+    }
 }
 
 /// A checkout's folder name, as lists show it.
