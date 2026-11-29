@@ -133,6 +133,8 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
         panes: Vec::new(),
         unplaced: Vec::new(),
         processes: Arc::new(HashMap::new()),
+        generation: scan_generation(),
+        statuses: statuses(),
     })
 }
 
@@ -147,25 +149,37 @@ fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     // An older scan never replaces a newer one.
     shared.offer(&scan_at(now, "new"));
     shared.offer(&scan_at(now - std::time::Duration::from_millis(50), "old"));
-    assert_eq!(reader.recent_scan(RECENT_SCAN).unwrap().server, "new");
+    assert_eq!(reader.recent_scan(recent_read()).unwrap().server, "new");
     // The watcher offers its scans but always scans afresh.
-    assert!(watcher.recent_scan(RECENT_SCAN).is_none());
+    assert!(watcher.recent_scan(recent_read()).is_none());
     // Inside a read's scope the scope's scan stays.
     reader.scope = Some(now);
     shared.offer(&scan_at(now + std::time::Duration::from_millis(1), "newer"));
-    assert_eq!(reader.recent_scan(RECENT_SCAN).unwrap().server, "new");
+    assert_eq!(reader.recent_scan(recent_read()).unwrap().server, "new");
     reader.scope = None;
-    assert_eq!(reader.recent_scan(RECENT_SCAN).unwrap().server, "newer");
+    assert_eq!(reader.recent_scan(recent_read()).unwrap().server, "newer");
     // Forgetting refuses every scan taken before it.
     reader.forget_scan();
-    assert!(reader.recent_scan(RECENT_SCAN).is_none());
+    assert!(reader.recent_scan(recent_read()).is_none());
     // Too old to reuse.
-    let old = now - RECENT_SCAN - std::time::Duration::from_millis(10);
+    let old = now - recent_read() - std::time::Duration::from_millis(10);
     let mut late =
         Control::new(crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap())
             .sharing_scans(SharedScan::default());
     late.shared.as_ref().unwrap().offer(&scan_at(old, "stale"));
-    assert!(late.recent_scan(RECENT_SCAN).is_none());
+    assert!(late.recent_scan(recent_read()).is_none());
+    // A change to agents makes every earlier scan stale, however young.
+    let mut fresh =
+        Control::new(crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap())
+            .sharing_scans(SharedScan::default());
+    fresh
+        .shared
+        .as_ref()
+        .unwrap()
+        .offer(&scan_at(std::time::Instant::now(), "before"));
+    assert_eq!(fresh.recent_scan(recent_read()).unwrap().server, "before");
+    invalidate_scans();
+    assert!(fresh.recent_scan(recent_read()).is_none());
 }
 
 fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
