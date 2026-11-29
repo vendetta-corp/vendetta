@@ -119,13 +119,17 @@ describe("project records", () => {
     expect(groups.map((g) => g.title)).toEqual(["main", "fix · fix", "fix · shop · gpu", "notes", "Other"]);
     expect(groups.map((g) => g.rows.map((r) => r.topic.id))).toEqual([["a", "m", "c"], ["b"], ["d"], ["e"], ["f"]]);
     expect(checkoutGroups([row("a", "/w/shop", "host", 0, "main"), row("c", "/w/shop", "host", 0, "main")]).map((g) => g.title)).toEqual([undefined]);
+    // A group's branch is its first chat's that knows it.
+    expect(checkoutGroups([row("a", "/w/shop"), row("b", "/w/shop", "host", 0, "main"), row("c", "/w/fix", "host", 0, "fix")]).map((g) => g.title)).toEqual(["main", "fix"]);
     expect(checkoutGroups([])).toEqual([]);
   });
 
   it("shows a row's folder as its head and last folder, and its branch", () => {
     const at = (cwd?: string, branch?: string) => rowWhere({ place: "host", path: "/w", name: "w", ...(cwd ? { cwd } : {}), ...(branch ? { branch } : {}) });
     expect(at("~/projects/vendetta-wt/coord-proxies2", "coord-proxies2")).toEqual({ head: "~/projects/vendetta-wt/", last: "coord-proxies2", branch: "coord-proxies2" });
-    expect(at("~/projects/vendetta/", "main")).toEqual({ head: "~/projects/", last: "vendetta/", branch: "main" });
+    expect(at("~/projects/vendetta/", "main")).toEqual({ head: "~/projects/", last: "vendetta", branch: "main" });
+    expect(at("/")).toEqual({ head: "", last: "/" });
+    expect(at("~/w", "")).toEqual({ head: "~/", last: "w" });
     expect(at("~")).toEqual({ head: "", last: "~" });
     expect(at(undefined, "a1b2c3d")).toEqual({ head: "", last: "", branch: "a1b2c3d" });
     expect(at()).toBeUndefined();

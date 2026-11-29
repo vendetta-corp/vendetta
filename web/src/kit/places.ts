@@ -88,7 +88,7 @@ export function createArgs(project: ProjectSession, chosen?: string): { project?
  */
 export function rowWhere(checkout: Wire.TopicCheckout | undefined): { head: string; last: string; branch?: string } | undefined {
   if (!checkout || (!checkout.cwd && !checkout.branch)) return undefined;
-  const cwd = checkout.cwd ?? "";
+  const cwd = (checkout.cwd ?? "").replace(/(?<=.)\/+$/, "");
   const cut = cwd.length > 1 ? cwd.lastIndexOf("/", cwd.length - 2) + 1 : 0;
   return { head: cwd.slice(0, cut), last: cwd.slice(cut), ...(checkout.branch ? { branch: checkout.branch } : {}) };
 }
@@ -119,9 +119,11 @@ export function checkoutGroups(rows: readonly TreeRow[]): CheckoutGroup[] {
       const id = checkout ? `${checkout.place}\u0000${checkout.path}` : "";
       current = groups.find((g) => g.id === id);
       if (!current) {
-        current = { id, name: checkout?.name ?? "Other", branch: checkout?.branch, place: checkout && checkout.place !== HOST ? checkout.place : undefined, rows: [] };
+        current = { id, name: checkout?.name ?? "Other", branch: checkout?.branch || undefined, place: checkout && checkout.place !== HOST ? checkout.place : undefined, rows: [] };
         groups.push(current);
       }
+      // A later chat may know the branch its first did not.
+      current.branch ??= row.topic.checkout?.branch || undefined;
     }
     current.rows.push(row);
   }
