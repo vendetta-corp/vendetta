@@ -339,10 +339,15 @@ fn tick(socket: &Socket, every: Duration) -> Result<()> {
 /// The connection as the link runs on it once welcome: short reads and
 /// writes, which `link::drive` takes turns with.
 pub(crate) fn prepare(stream: &TcpStream) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+    // Short: `drive` waits on the socket, and reads only once it has bytes.
+    stream.set_read_timeout(Some(Duration::from_millis(5)))?;
     stream.set_write_timeout(Some(Duration::from_millis(50)))?;
     Ok(())
 }
+
+/// How often the link's loop runs its pass while nothing comes: lease
+/// calls, events, and devices are taken there.
+pub(crate) const IDLE: Duration = Duration::from_millis(50);
 
 /// The first line a coordinator answers, within `timeout`.
 fn answer(socket: &mut Socket, timeout: Duration) -> Result<Own> {
@@ -430,8 +435,11 @@ fn linked(
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
     let mut devices_told = None;
+    let fd = std::os::fd::AsRawFd::as_raw_fd(tcp(&socket)?);
     let result = crate::coordinator::link::drive(
         &mut socket,
+        fd,
+        IDLE,
         &link,
         &lines,
         |own| {

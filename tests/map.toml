@@ -204,6 +204,12 @@ before = ["itest"]
 note = "The Claude login synced through an owned coordinator to two owned workers, synthetic credentials and stand-in claudes only: unsynced nothing changes; synced, B forwards with A's token; A holding refresh:claude refreshes and pushes it back, B takes it and never refreshes; both joined to a fresh coordinator, B takes its version 1 over a later one sealed to its old id; no token in any state or log."
 
 [[test]]
+run = "python3 tests/coordinator_proxies.py"
+paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/link.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/link/src/pipes.rs", "plugins/claude-proxy/src/main.rs", "plugins/claude-proxy/src/forward.rs", "plugins/git-proxy/src/main.rs", "crates/git-proxy/src/git.rs", "tests/coordinator_proxies.py", "tests/claude_proxy.py", "tests/git_proxy.py", "tests/coordinator.py"]
+before = ["itest"]
+note = "The coordinator's Claude and git proxies on an owned coordinator and an owned worker with no login, synthetic logins and stand-ins only: the worker serves claude.sock, git.sock, and a gitconfig, private; a request reaches the API with the coordinator's token; git clones and pushes through the included gitconfig; 120 requests past a pipe's window, 24 at once; the coordinator down ends connections at once and the relink carries them; leaving takes the sockets; no token in the worker's state or a log. Prints CPU and memory."
+
+[[test]]
 run = "python3 tests/coordinator_credentials.py"
 paths = ["src/coordinator/credentials.rs", "src/coordinator/serve.rs", "src/coordinator/registry.rs", "src/worker/credentials.rs", "src/worker/identity.rs", "src/control/methods/credentials.rs", "crates/secrets/src/sealed.rs", "crates/secrets/src/cli.rs", "tests/coordinator_credentials.py", "tests/coordinator.py"]
 before = ["itest"]

@@ -31,8 +31,8 @@ use vendetta_protocol::{
 
 /// How long a new connection has to say its first line.
 const FIRST_LINE: Duration = Duration::from_secs(10);
-/// How often a link's loop looks up from its socket.
-const TICK: Duration = Duration::from_millis(500);
+/// How often a link's loop looks up from its socket while nothing comes.
+pub(crate) const TICK: Duration = Duration::from_millis(500);
 /// A client that reads nothing this long loses its connection.
 const WRITE_DEADLINE: Duration = Duration::from_secs(5);
 /// Control connections at once.
@@ -558,7 +558,8 @@ pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
 /// A worker's connection as its link runs on it: short reads and writes,
 /// which `link::drive` takes turns with.
 pub fn prepare(stream: &TcpStream) -> Result<()> {
-    stream.set_read_timeout(Some(TICK))?;
+    // Short: `drive` waits on the socket, and reads only once it has bytes.
+    stream.set_read_timeout(Some(Duration::from_millis(5)))?;
     stream.set_write_timeout(Some(Duration::from_millis(50)))?;
     stream.set_nodelay(true)?;
     Ok(())
@@ -884,8 +885,11 @@ fn session_loop(
         coordinator.router.event(id, event);
     }
     prepare(socket.get_ref())?;
+    let fd = std::os::fd::AsRawFd::as_raw_fd(socket.get_ref());
     let result = super::link::drive(
         socket,
+        fd,
+        TICK,
         &link,
         &lines,
         |other| match other {

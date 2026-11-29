@@ -58,12 +58,10 @@ pub fn is_proxy(plugin: &str) -> bool {
     plugin == CLAUDE || plugin == GIT
 }
 
-/// A worker's target folder for `kind`, `claude` or `git`.
-fn target_dir(worker: &str, kind: &str) -> PathBuf {
-    super::state_directory()
-        .join("proxies")
-        .join(worker)
-        .join(kind)
+/// A worker's target folder, both proxies': `claude.sock` and `git.sock`
+/// beside each other, short enough for a socket's path.
+fn target_dir(worker: &str) -> PathBuf {
+    super::state_directory().join("proxies").join(worker)
 }
 
 /// The socket a worker's pipe named `socket` joins: its own target's only.
@@ -74,7 +72,7 @@ pub fn socket(worker: &str, socket: &str) -> Option<PathBuf> {
         _ => return None,
     };
     vendetta_protocol::rpc::coordinator::valid_worker_id(worker)
-        .then(|| target_dir(worker, socket).join(file))
+        .then(|| target_dir(worker).join(file))
 }
 
 fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
@@ -89,7 +87,7 @@ fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
                 "kind": "worker",
                 "instance": null,
                 "machine": worker.name,
-                "dir": target_dir(&worker.id, kind),
+                "dir": target_dir(&worker.id),
                 // Where a worker's machines reach it; the worker writes its
                 // own gitconfig for where it serves the socket.
                 "inside": format!("/run/vendetta-link/{kind}"),
@@ -116,11 +114,14 @@ fn answer(coordinator: &Coordinator, plugin: &str, method: &str) -> Result<Value
         // The coordinator's proxy refreshes its own login; nothing is synced to it.
         "claude_sync" if plugin == CLAUDE => json!({"synced": false}),
         "people" => json!({"people": []}),
+        // No people and no machines here: nothing shared, no names to clash.
+        "share_clash_names" => json!({"people": {}, "machines": {}}),
         "subscribe"
         | "report_health"
         | "proxy_report"
         | "git_report"
         | "share_items_report"
+        | "share_clashes_report"
         | "ui_set_page"
         | "ui_set_contributions" => json!({}),
         _ => anyhow::bail!("{method} is not served to a coordinator's {plugin}"),
@@ -225,12 +226,12 @@ mod tests {
         assert!(
             socket(id, "claude")
                 .unwrap()
-                .ends_with(format!("proxies/{id}/claude/claude.sock"))
+                .ends_with(format!("proxies/{id}/claude.sock"))
         );
         assert!(
             socket(id, "git")
                 .unwrap()
-                .ends_with(format!("proxies/{id}/git/git.sock"))
+                .ends_with(format!("proxies/{id}/git.sock"))
         );
         assert!(socket(id, "providers/github/git.sock").is_none());
         assert!(socket("../x", "claude").is_none());
