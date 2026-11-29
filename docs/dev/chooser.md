@@ -93,6 +93,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   never guess unrecorded project/window locations.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.
+- An agent row with one agent ends with `CWD · BRANCH` (`dialog::folder_branch`) in the
+  folder column, from `list_agents`' `branch` and the agent's cwd; the title keeps up to
+  that column, the folder loses whole leading folders and then goes, and the branch is
+  never cut. The preview's folder line adds the branch too.
 - Provider badges and status icons accompany titles. Session rows in the tree show one
   status icon per agent in tab/pane order, without provider labels or counts.
 - Every displayed jump hint works directly. Reserve command keys from hint

@@ -187,6 +187,8 @@ struct Teams {
     /// Each history entry's project id and checkout, by its agent key, as
     /// `agent_projects`.
     entry_projects: HashMap<(String, String, u32, String), Located>,
+    /// Each live agent's checkout branch, by provider and PID, where it has one.
+    agent_branches: HashMap<(String, u32), String>,
 }
 
 impl Teams {
@@ -221,7 +223,7 @@ impl Teams {
     }
 
     /// The project id and checkout `list_agents` and `list_history` give each
-    /// agent and entry, read from their replies.
+    /// agent and entry, and each live agent's branch, read from their replies.
     fn read_projects(&mut self, agents: &[serde_json::Value], history: &[serde_json::Value]) {
         let read = |value: &serde_json::Value| {
             let id = value["project_id"].as_str().filter(|id| !id.is_empty())?;
@@ -238,6 +240,19 @@ impl Teams {
                     u32::try_from(value["pid"].as_u64()?).ok()?,
                 );
                 Some((key, read(value)?))
+            })
+            .collect();
+        self.agent_branches = agents
+            .iter()
+            .filter_map(|value| {
+                let branch = value["branch"]
+                    .as_str()
+                    .filter(|branch| !branch.is_empty())?;
+                let key = (
+                    value["provider"].as_str()?.to_owned(),
+                    u32::try_from(value["pid"].as_u64()?).ok()?,
+                );
+                Some((key, branch.to_owned()))
             })
             .collect();
         self.entry_projects = history
@@ -259,6 +274,13 @@ impl Teams {
             .agent_projects
             .get(&(agent.provider.to_string(), agent.pid))?;
         Some((self.record(id)?, checkout.clone()))
+    }
+
+    /// A live agent's checkout branch; empty when it has none.
+    fn agent_branch(&self, agent: &vendetta_protocol::agent::Agent) -> &str {
+        self.agent_branches
+            .get(&(agent.provider.to_string(), agent.pid))
+            .map_or("", String::as_str)
     }
 
     /// The record whose checkout on this worker holds `folder`, and that
@@ -2982,6 +3004,16 @@ impl App {
 
     /// Asks to release the tagged agents, or else the selection's, from
     /// their teams; a manager among them stops managing.
+    /// The folder and branch of a row's one agent; none for a row of several.
+    fn row_folder_branch(&self, row: &Row) -> Option<(String, String)> {
+        let mut agents = row_agents(row, &self.panes, &self.unplaced);
+        let agent = agents.next()?;
+        if agents.next().is_some() {
+            return None;
+        }
+        Some((agent.cwd.clone(), self.teams.agent_branch(agent).to_owned()))
+    }
+
     /// Whether a row's conversation, or any of a tab's, is in `set`: the
     /// muted, kept, or ephemeral ones.
     fn row_in(&self, row: &Row, set: &HashSet<String>) -> bool {

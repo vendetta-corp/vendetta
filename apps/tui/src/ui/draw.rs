@@ -1419,13 +1419,47 @@ impl App {
                     // Reserve the start of every agent row for provider and state.
                     // Long titles can truncate; the badges and team tags must
                     // stay visible.
-                    badges.extend(self.tagged(
-                        self.label_parts(row, &label),
-                        self.manages(row),
-                        self.row_member_tag(row).as_deref(),
-                        usize::from(room),
-                        Style::default().fg(color),
-                    ));
+                    let badges_width = Line::from(badges.clone()).width();
+                    let title = |cells: usize| {
+                        self.tagged(
+                            self.label_parts(row, &label),
+                            self.manages(row),
+                            self.row_member_tag(row).as_deref(),
+                            cells,
+                            Style::default().fg(color),
+                        )
+                    };
+                    // One agent's folder and branch, in the folder column
+                    // where the title leaves room: the title keeps up to
+                    // that column, the folder gives way first.
+                    let detail =
+                        self.row_folder_branch(row)
+                            .map_or_else(String::new, |(cwd, branch)| {
+                                let natural = Line::from(title(usize::from(room))).width();
+                                let keep = natural
+                                    .min(usize::from(label_width).saturating_sub(badges_width));
+                                crate::dialog::folder_branch(
+                                    &cwd,
+                                    &branch,
+                                    usize::from(room).saturating_sub(keep + 2),
+                                )
+                            });
+                    let detail = clean(&detail);
+                    let detail_width = crate::dialog::width(&detail);
+                    let title_room = if detail.is_empty() {
+                        usize::from(room)
+                    } else {
+                        usize::from(room).saturating_sub(detail_width + 2)
+                    };
+                    badges.extend(title(title_room));
+                    if !detail.is_empty() {
+                        let used = Line::from(badges.clone()).width();
+                        let start = (used + 2)
+                            .max(usize::from(label_width))
+                            .min(usize::from(available).saturating_sub(detail_width));
+                        badges.push(Span::raw(" ".repeat(start.saturating_sub(used))));
+                        badges.push(Span::styled(detail, MUTED));
+                    }
                     badges
                 };
                 frame.render_widget(
@@ -1590,13 +1624,19 @@ impl App {
                 usize::from(pieces[0].width),
                 Style::default().fg(BLUE),
             );
+            // One agent's pane: its folder and branch.
+            let branch = match p.agents.as_slice() {
+                [agent] => self.teams.agent_branch(agent),
+                _ => "",
+            };
             frame.render_widget(
                 Paragraph::new(vec![
                     Line::from(spans),
-                    Line::raw(clean(&crate::dialog::short_path(
-                        &p.cwd,
-                        usize::from(pieces[0].width),
-                    ))),
+                    Line::raw(clean(&if branch.is_empty() {
+                        crate::dialog::short_path(&p.cwd, usize::from(pieces[0].width))
+                    } else {
+                        crate::dialog::folder_branch(&p.cwd, branch, usize::from(pieces[0].width))
+                    })),
                 ])
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
