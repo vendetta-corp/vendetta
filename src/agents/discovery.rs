@@ -107,6 +107,12 @@ pub(crate) struct Monitor {
     /// no status record names them. A desktop runs hundreds; each cost an
     /// owner, namespace, start, and command line read every scan.
     not_agents: HashMap<u32, String>,
+    /// The whole reads' table, kept between them (see
+    /// [`vendetta_protocol::process::Table`]): a process known and settled is
+    /// not read again each scan.
+    table: vendetta_protocol::process::Table,
+    /// The pids the last records named, read afresh each time.
+    hooked: Vec<u32>,
 }
 
 /// How old a runtime process must be for its verdict to be kept: one that
@@ -304,7 +310,7 @@ impl Monitor {
             return (table, true);
         }
         self.read_at = Some(std::time::Instant::now());
-        (processes(), false)
+        (self.table.read(&self.hooked), false)
     }
 
     /// Every agent process, including those another agent started.
@@ -319,6 +325,7 @@ impl Monitor {
             let (processes, reused) = self.table(std::iter::empty());
             (processes, crate::agents::hooks::load(), reused)
         };
+        self.hooked = hooks.keys().copied().collect();
         let uid = Some(vendetta_protocol::process::uid());
         let state = vendetta_protocol::state_directory();
         let mut watched: BTreeMap<String, Vec<Watched>> = BTreeMap::new();
