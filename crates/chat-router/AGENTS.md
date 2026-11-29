@@ -57,20 +57,19 @@ topic, Vendetta deletion confirmed locally with the affected conversations and
 Telegram topics listed, or `delete_agent`: an app's confirmed Delete or a
 manager's of its own member, never a kept agent or one working, asking, or
 awaiting approval; one SIGTERM once idle, confirmed exit, then that same path.
-The owner's enabled `[auto_delete]`
+Enabled `[auto_delete]`
 also authorizes deleting exited conversations' history entries, app chats,
 Telegram topics, and Discord channels, through that same path; it never ends a
 process or touches a file, and authorizes nothing else. Removing a container project, its
 plan listing each of its conversations (one that runs as stopping), authorizes deleting
 them through that same path once its machine is gone. Telegram /delete presents Yes/No
 controls bound to the exact owner, destination, conversation, and process.
-Acknowledge the selection and disable resolved controls; stale confirmations
-must never affect a replacement agent. Pin the process with pidfd, revalidate
-identity, send SIGTERM once, and require confirmed exit before deleting the
-topic. Preserve unrelated processes, shells, and conversation files; direct-exec
-panes may end naturally. The /stop command gracefully terminates only the exact
-agent process while preserving its saved conversation and Telegram topic.
-Ordinary process exit, crashes, and /stop leave exited conversations restorable.
+Acknowledge the selection and disable resolved controls; a stale confirmation
+never affects a replacement agent. Pin the process with pidfd and revalidate
+identity before its one SIGTERM. Preserve unrelated processes, shells, and conversation files; direct-exec
+panes may end. /stop ends only the exact agent
+process, keeping its saved conversation and topic.
+An exit, crash, or /stop leaves its conversation restorable.
 Never infer termination or topic-deletion authority from Telegram errors,
 native topic deletion, or process disappearance. Keep deletion tombstones and
 uncertain shutdown/delete intents across restarts; never recreate deleted
@@ -78,9 +77,8 @@ topics or replay uncertain operations. A deleted conversation resumed by a new
 process, the deleted one confirmed exited, gets a new topic in its binding's place. Fences and notice intents still
 uncertain after 15 minutes retire without replay, with an audit receipt and
 an owner notice; an uncertain deletion settles as deleted.
-A request blocked while a listing still showed its exited process is looked at
-again: once its process is proven gone, its history entry deleted, and no
-listed agent names it, its chats are deleted as a ready one's are.
+A blocked request whose process is proven gone, history entry deleted, and
+agent unlisted deletes its chats as a ready one does.
 
 ### Prompt receipts
 
