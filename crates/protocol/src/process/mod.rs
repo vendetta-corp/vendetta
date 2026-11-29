@@ -87,6 +87,33 @@ pub fn table() -> HashMap<u32, (u32, String)> {
     imp::table()
 }
 
+/// A process table kept from one read to the next, for a caller that reads
+/// it again and again (discovery): every pid is listed each time, so a new
+/// process is always read, while one already known, older than
+/// [`SETTLED_TABLE`], with its parent still there, and no shell or wrapper
+/// (which exec agents in place), keeps what it was read as; `fresh` pids,
+/// and every process each [`WHOLE_TABLE`], are read again.
+/// What only discovery needs: authorization reads [`table`] whole.
+#[derive(Default)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub struct Table {
+    kept: HashMap<u32, (u32, String, u64)>,
+    whole_at: Option<std::time::Instant>,
+}
+
+/// How old a process must be for a [`Table`] to keep it: one that renames
+/// itself or execs does so as it starts.
+pub const SETTLED_TABLE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How often a [`Table`] reads every process again: a long-lived process
+/// that execs something else is seen within it.
+pub const WHOLE_TABLE: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl Table {
+    pub fn read(&mut self, fresh: &[u32]) -> HashMap<u32, (u32, String)> {
+        imp::read_table(self, fresh)
+    }
+}
+
 /// One process's parent and name.
 pub fn info(pid: u32) -> Option<(u32, String)> {
     imp::info(pid)
