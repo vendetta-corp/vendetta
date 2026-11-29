@@ -98,6 +98,27 @@ pub use wire::{
 
 /// A product timer, shortened for an owned test worker by `VENDETTA_TEST_<NAME>_MS`, which
 /// only tests set; `real` otherwise.
+/// A monotonic clock of a few milliseconds' resolution that costs no system
+/// call: on Linux `CLOCK_MONOTONIC_COARSE`, read from memory the kernel
+/// shares, where `Instant::now()` is a system call whenever the machine's
+/// clock source is not the TSC (an HPET, about a microsecond each). For
+/// checks run on every item of a pass, such as a cache entry's age.
+pub fn coarse_now() -> std::time::Duration {
+    #[cfg(target_os = "linux")]
+    {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: writes one timespec it is given.
+        if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &mut time) } == 0 {
+            return std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32);
+        }
+    }
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
 pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
     shortened(std::env::var(format!("VENDETTA_TEST_{name}_MS")).ok(), real)
 }

@@ -333,7 +333,13 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     Ok(json!({"conversation_key":conversation,"name":name}))
 }
 
-fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+fn agent_info(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    // Its target, live handle, and the account's other sessions: one scan
+    // between them, not one each (the apps ask every few seconds).
+    control.one_moment(|control| agent_info_now(control, name, arguments))
+}
+
+fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: Conversation = serde_json::from_value(arguments)?;
     let (provider, session_id, conversation, hint) = match (&args.id, args.conversation_key) {
         (Some(id), None) => control.message_target(id)?,

@@ -16,7 +16,7 @@ Usage, after cargo build --release --locked:
                                   [--prose] [--claude-records N] [--peer] [--scan-ms MS]
                                   [--strace THREAD] [--perf THREAD] [--processes N]
                                   [--lifecycle N] [--peer-polls HZ] [--listers HZ]
-                                  [--connections N]
+                                  [--connections N] [--runtimes N]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
 more keep status bursts from phase-locking with the worker's scan grid.
 
@@ -35,6 +35,7 @@ desktop's. --lifecycle N keeps N deletion requests. --peer-polls HZ (with --peer
 person's side open a link connection and list agents HZ times a second, as a person's
 worker resolving a stale handle does. --listers HZ has one process subscribe on a
 connection and list agents and history on another HZ times a second, as the app does.
+--runtimes N starts N idle Python processes, which discovery checks as it would an agent's runtime.
 --connections N opens N more subscribed connections that each list agents once, and prints
 the worker's threads, memory and context switches a second before and after, idle.
 """
@@ -385,6 +386,8 @@ def main():
     parser.add_argument('--peer', action='store_true', help='a person linked to the worker while the windows run')
     parser.add_argument('--scan-ms', type=int, metavar='MS', help="the worker's agent discovery cadence")
     parser.add_argument('--processes', type=int, default=0, metavar='N', help='N idle processes in /proc')
+    parser.add_argument('--runtimes', type=int, default=0, metavar='N',
+                        help='N idle Python processes, which discovery checks as runtimes might be agents')
     parser.add_argument('--lifecycle', type=int, default=0, metavar='N', help='N deletion requests')
     parser.add_argument('--peer-polls', type=float, default=0, metavar='HZ',
                         help='with --peer: link connections listing agents, HZ a second')
@@ -507,6 +510,8 @@ while True:
                                         topics=[], state='deleted')))
         path.chmod(0o600)
     idlers = [subprocess.Popen(['sleep', '86400'], env=env) for _ in range(args.processes)]
+    idlers += [subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(86400)'], env=env)
+               for _ in range(args.runtimes)]
     log_path = root / 'worker.log'
     stop = threading.Event()
     people = None
@@ -548,7 +553,12 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     for method in ('list_agents', 'list_history'):
         print(timed(control, method))
     print(timed(control, 'list_history', {'limit': 2000}, n=5))
-    first = control.call('list_agents')['agents'][0]['id']
+    listed = control.call('list_agents')['agents']
+    # One chat's entry, as messaging reads it for each reply of a running agent.
+    key = listed[0]['conversation_key']
+    line = timed(control, 'list_history', {'conversation_key': key})
+    print(line.replace('list_history                ', 'list_history (one chat)     ', 1))
+    first = listed[0]['id']
     print(timed(control, 'read_agent_progress', {'id': first}))
     print(timed(control, 'read_agent_messages', {'id': first}))
     print(timed(control, 'read_agent_history', {'id': first, 'limit': 50}))
@@ -618,7 +628,14 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                     pass
             assert tracers, f'no worker thread named {strace}'
         sampled = None
-        if perf:
+        if perf == 'all':
+            # The whole worker, threads that come and go too, with full stacks:
+            # the data stays for `perf report -i`.
+            sampled = Path(tempfile.mkdtemp(prefix='mxperf-perf-')) / 'perf.data'
+            sampler = subprocess.Popen(['sudo', '-n', 'perf', 'record', '-q', '-F', '499', '--call-graph',
+                                        'dwarf,32768', '-o', str(sampled), '-p', str(worker.pid)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        elif perf:
             tids = [task.name for task in Path(f'/proc/{worker.pid}/task').iterdir()
                     if (task / 'comm').read_text().strip() == perf]
             assert tids, f'no worker thread named {perf}'
@@ -666,6 +683,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                                      '--sort', 'symbol', '-g', 'none', '--percent-limit', '0.7'],
                                     capture_output=True, text=True, timeout=300)
             print(f'perf {perf} {label}:\n{report.stdout[:6000]}{err[-500:]}')
+            print(f'perf data {label}: {sampled}')
             label += ' (under perf)'
         after, names = tree_cpu(worker.pid)
         threads_after = thread_cpu(parents, names)
