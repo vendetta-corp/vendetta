@@ -35,7 +35,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   never stopped for the owner.
 - A job that must run once (chat polling, forges, Personal Hub, a synced credential's
   refresh) runs only under its lease; every write a lease guards carries its epoch.
-- People and shares stay on the admin's worker.
+- People and shares stay on the admin's worker; the coordinator's proxies ask it who
+  gets what (`coordinator-proxies.md`).
 - Synced credentials are sealed per worker (`coordinator-credentials.md`); the coordinator never holds a
   plaintext credential or a key that opens one.
 
@@ -85,7 +86,7 @@ more at once than the sockets hold.
 - `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
   (`[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy]` only), its state and socket paths,
   and the link's own lines (`Own`: hello, join, leave, welcome, joined, left, refused,
-  ping, pong, connect) on `crates/link`'s envelope.
+  ping, pong, connect, proxy_folders, and the rest) on `crates/link`'s envelope.
 - `src/coordinator/setup.rs`: `coordinator setup`: a minimal `coordinator.toml`, never
   over one without `--force`, then the service enabled and restarted, its file
   (`integrations/vendetta-coordinator.service`, `dev.vendetta.coordinator.plist`)

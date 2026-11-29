@@ -41,11 +41,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   synced. Every target's Claude runs
   socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
   file; machines keep their own network for the agents' work.
-- On a coordinator (owner, #53, `docs/dev/coordinator-proxies.md`) the plugin runs as
-  shipped, the login on the coordinator's computer, one target per enrolled worker; each
-  worker's agents and machines reach it over the worker's link as bytes only, and a joined
-  worker's own proxy serves its machines what is shared, never the login. Only the
-  coordinator's proxy refreshes it.
+- On a coordinator (owner, #53, #54, `docs/dev/coordinator-proxies.md`) the plugin runs as
+  shipped, the login and shared MCP servers on the coordinator's computer, with each
+  worker's targets as that worker gives them (its host, machines, and people's machines,
+  what is shared resolved there); each worker mirrors its targets' folders and carries
+  their sockets over its link as bytes only, and runs no Claude proxy of its own while
+  joined. Only the coordinator's proxy refreshes the login.
 - The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git
   proxy, and the git proxy without it.
 - The admin's skills and MCP servers are shared one by one: none is shared until the sharing

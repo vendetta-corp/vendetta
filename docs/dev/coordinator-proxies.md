@@ -1,48 +1,69 @@
 # Coordinator: proxies
 
-The Claude proxy and the git proxy beside the coordinator (Forgejo #53): the owner's logins
-live on the coordinator's computer, and every enrolled worker reaches them over its link.
-The coordinator itself, its link, and its routing: `coordinator.md`, read first. The
+The Claude proxy and the git proxy beside the coordinator (Forgejo #53, #54): the owner's
+logins and shared MCP servers live on the coordinator's computer, and every enrolled
+worker's agents, machines, and people's machines reach them over its link. The
+coordinator itself, its link, and its routing: `coordinator.md`, read first. The
 proxies themselves: `plugins/claude-proxy/AGENTS.md`, `plugins/git-proxy/AGENTS.md`.
 
 ## Behavior to preserve
 
 These rules are the owner's (2026-11-29): change them only when asked.
 
-- The proxies run beside the coordinator, which holds the logins; no worker needs a login of
-  its own, and only the coordinator's proxy refreshes the Claude login. A worker joined to no
-  coordinator, or to one that runs no proxy, keeps its own proxies as before.
-- Each worker is one target on the coordinator (`worker:ID`, its folder
-  `proxies/ID/`), and a pipe a worker opens joins that worker's own socket only, never
-  another's or a path the worker names.
-- A worker serves `coordinator/proxies/claude.sock`, `git.sock`, and the `gitconfig` naming
-  it (0600 in a 0700 folder, this account only) while the coordinator's last welcome says it
-  runs them, kept in `coordinator/proxies.json`; across link drops and restarts the sockets
-  stay, and a connection while unlinked ends at once. Leaving removes them.
-- Its machines reach them through their links, at the names its own proxies would have
-  (`claude/claude.sock`, `git/git.sock`), and its own proxies serve those machines what is
-  shared only; people's machines keep the worker's own proxies.
+- The proxies run beside the coordinator, which holds the logins and runs the shared MCP
+  servers; no worker needs a login of its own, and only the coordinator's proxy refreshes
+  the Claude login. A worker joined to a coordinator that runs a proxy runs none of its
+  own (its plugin waits in `standby`, whatever its config says); joined to no
+  coordinator, or to one that runs no proxy, it keeps its own as before.
+- Code that runs on both is one copy (owner, 2026-11-29). Who gets what is each worker's:
+  its people, sharing store, resolver, and machines never move. The coordinator asks each
+  linked worker what its own proxy would ask (`proxy_call`), answered by the same
+  handlers, and passes the answer on with ids, people, and folders wrapped as that
+  worker's; reports, own names, and reloads go back to the worker they are of.
+- Each worker's target is one on the coordinator (`worker:ID` for its host,
+  `worker:ID/INNER` for each machine and person's machine; person `worker:ID` or
+  `worker:ID/NAME`, limited on its own), its folder `p/KEY`. A pipe a worker opens names
+  one of its own targets and a socket of it (`claude.sock`, `git.sock`,
+  `shared/mcp/NAME.sock`), and joins that folder's socket only, never another worker's or
+  a path the worker names.
+- A worker mirrors each of its targets' folders into the one its own proxy would use
+  (host: `coordinator/proxies/`; machines and people's machines as before): files and
+  folders under `shared/` and the `gitconfig` copied whole, links only within `shared/`,
+  sockets bound 0600 in 0700 folders, this account only. Across link drops and restarts
+  the sockets stay (`coordinator/proxy-sockets.json`), and a connection while unlinked
+  ends at once. Leaving removes them.
+- A worker keeps a proxy's reports only from the side that runs it for it now, and forgets
+  them when it moves either way.
 - Agents it starts on its host get Claude's socket mode and an include of the `gitconfig`
   in their launch environment, added at launch and never kept in the saved launch.
-- Only bytes cross: a worker never holds a token; the coordinator's proxy adds it.
+- Only bytes and the proxies' own files cross: a worker never holds a token or a shared
+  server's definition; the coordinator's proxy adds them.
 
 ## Files
 
-- `src/coordinator/proxies.rs`: what `coordinator.toml` runs (`offered`), each worker's
-  target folder and the socket a pipe joins (`socket`), and `serve`, the coordinator's own
-  answers to the proxy plugins' control calls.
+- `src/coordinator/proxies.rs`: what `coordinator.toml` runs (`offered`), the plugins'
+  calls (`answer`: targets, reports, own names, `service_call`, `people`, each from the
+  workers), the wrapping, the socket a pipe joins (`socket`), and the folders each link
+  tells its worker (`Told`, `proxy_folders`, scanned every second).
 - `src/coordinator/link.rs`: pipes on the link (`open_pipe`, `join_pipe`, at most `PIPES`)
   and `drive`'s wait on the socket and a wake fd, so a queued line goes out at once.
-- `src/worker/proxies.rs`: the coordinator's word, the local sockets and their accept
-  threads (`sync`, from the link's thread), a machine's sockets and `gitconfig`
-  (`machine_sockets`), and a host launch's environment (`launch_environment`).
+- `src/worker/proxies.rs`: the coordinator's word, `proxy_call`, `elsewhere` (the
+  supervisor's standby), the mirror (`folders`, `mirror`), the sockets and their accept
+  threads (`sync`, from the link's thread), and a host launch's environment
+  (`launch_environment`).
+- `src/claude_proxy.rs`, `src/git_proxy.rs`: the worker's targets, with its host's while
+  the coordinator runs that proxy.
 - `plugins/claude-proxy`, `plugins/git-proxy`: on a coordinator
-  (`VENDETTA_COORDINATOR_PLUGIN`), larger limits per target, since each is a whole worker.
+  (`VENDETTA_COORDINATOR_PLUGIN`), larger limits per target.
 
 ## Validation
 
 `python3 tests/coordinator_proxies.py`: an owned coordinator with the real proxies on a
-synthetic Claude login and git token, stand-in API and git host, and an owned worker with no
-login: its sockets and their modes, a request with the coordinator's token, git clone and
-push through the `gitconfig`, many connections past a pipe's window, the coordinator down
-and back, leaving, and no token on the worker or in a log. It prints CPU and memory.
+synthetic Claude login and git token, stand-in API and git host, and an owned worker with
+proxy tables of its own on other logins: alone it runs them, joined they stand by; its
+sockets and their modes, a request with the coordinator's token, git clone and push
+through the `gitconfig`, two people's machines taking Claude and git as its sharing gives
+them, many connections past a pipe's window, the coordinator down and back, leaving (its
+own proxies serve its people's machines again), and no token on the worker or in a log.
+It prints CPU and memory. `python3 tests/shared_tools.py --coordinator`: every shared
+skill and MCP server check with the proxy on an owned coordinator.

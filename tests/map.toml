@@ -205,9 +205,15 @@ note = "The Claude login synced through an owned coordinator to two owned worker
 
 [[test]]
 run = "python3 tests/coordinator_proxies.py"
-paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/link.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/link/src/pipes.rs", "plugins/claude-proxy/src/main.rs", "plugins/claude-proxy/src/forward.rs", "plugins/git-proxy/src/main.rs", "crates/git-proxy/src/git.rs", "tests/coordinator_proxies.py", "tests/claude_proxy.py", "tests/git_proxy.py", "tests/coordinator.py"]
+paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/link.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/control/server.rs", "src/people/peers/serve.rs", "src/plugins.rs", "crates/plugins/src/supervision.rs", "crates/link/src/pipes.rs", "plugins/claude-proxy/src/main.rs", "plugins/claude-proxy/src/forward.rs", "plugins/git-proxy/src/main.rs", "crates/git-proxy/src/git.rs", "tests/coordinator_proxies.py", "tests/claude_proxy.py", "tests/git_proxy.py", "tests/coordinator.py", "tests/people.py"]
 before = ["itest"]
-note = "The coordinator's Claude and git proxies on an owned coordinator and an owned worker with no login, synthetic logins and stand-ins only: the worker serves claude.sock, git.sock, and a gitconfig, private; a request reaches the API with the coordinator's token; git clones and pushes through the included gitconfig; 120 requests past a pipe's window, 24 at once; the coordinator down ends connections at once and the relink carries them; leaving takes the sockets; no token in the worker's state or a log. Prints CPU and memory."
+note = "The coordinator's Claude and git proxies on an owned coordinator and an owned worker with proxy tables of its own on other logins, synthetic logins and stand-ins only: alone it runs its own, joined they wait in standby; the worker serves claude.sock, git.sock, and a gitconfig, private; a request reaches the API with the coordinator's token; git clones and pushes through the included gitconfig; two people's machines take the coordinator's Claude and git as the worker's sharing gives them (one with Git off); 120 requests past a pipe's window, 24 at once; the coordinator down ends connections at once and the relink carries them; leaving takes the sockets and its own proxies serve its people's machines again; no token in the worker's state or a log. Prints CPU and memory."
+
+[[test]]
+run = "python3 tests/shared_tools.py --coordinator"
+paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "src/claude_proxy.rs", "src/claude_proxy/shared_tools.rs", "src/control/server.rs", "src/people/sharing/**", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "tests/shared_tools.py"]
+before = ["itest"]
+note = "tests/shared_tools.py with the proxy on an owned coordinator: the admin's worker joined, its own proxy in standby, every shared skill and MCP server check through the folders it mirrors."
 
 [[test]]
 run = "python3 tests/coordinator_credentials.py"

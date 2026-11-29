@@ -600,7 +600,9 @@ ephemeral_after = "30m" # 1m to 6d
 # Telegram, Discord, forges, and the Personal Hub run only on the worker holding their
 # lease; your own plugin opts in with `lease = "chat"` (and its `owner_id`),
 # "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
-# Claude and git proxies, this worker's agents and machines use its logins
+# Claude and git proxies, this worker's agents, machines, and people's machines use its
+# logins and the skills and MCP servers it shares, and this worker runs no proxy of its
+# own: [plugins.claude-proxy] and [plugins.git-proxy] here wait unused until it leaves
 # (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"

@@ -36,10 +36,11 @@ These rules are the owner's: change them only when asked, and add new ones here,
   `push = false`), drops the client's credentials and the host's cookies, and never answers
   `401`. A machine's `/etc/gitconfig` includes the mounted one; a person with `--git own` gets
   none.
-- On a coordinator (owner, #53, `docs/dev/coordinator-proxies.md`) it serves one target
-  per enrolled worker, the token on the coordinator's computer only; a joined worker
-  serves its `git.sock` and a `gitconfig` for its agents and machines, carrying bytes
-  over its link, and its own git proxy serves only its people's machines.
+- On a coordinator (owner, #53, #54, `docs/dev/coordinator-proxies.md`) it serves each
+  worker's targets as that worker gives them (its host, machines, and the people's
+  machines its sharing gives Git), the token on the coordinator's computer only; a joined
+  worker mirrors each target's `git.sock` and `gitconfig`, carrying bytes over its link,
+  and runs no git proxy of its own.
 - The git proxy and the Claude proxy are independent: each runs, and each target gets its folder
   and socket, without the other. A person's machine never fails to start because the admin's git
   proxy is off: its folder is made empty and served once the plugin runs.
