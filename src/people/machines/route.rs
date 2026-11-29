@@ -859,6 +859,11 @@ fn is_master_folder(clone: &std::path::Path, cwd: &str) -> bool {
 }
 
 fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+    // The attach panes are the listing's own scan's.
+    control.one_moment(|control| machine_agents(control, links, args))
+}
+
+fn machine_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut listing = control.call("list_agents", args.clone())?;
     let mut added = Vec::new();
     for link in links.all() {
@@ -1086,6 +1091,10 @@ pub fn machine_prompts() -> Vec<Value> {
 }
 
 fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+    control.one_moment(|control| machine_overview(control, links, args))
+}
+
+fn machine_overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut board = control.call("overview", args.clone())?;
     for link in links.all() {
         if link.known().state != Some(MachineState::Running) {

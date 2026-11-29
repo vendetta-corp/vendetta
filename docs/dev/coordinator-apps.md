@@ -31,10 +31,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
   the same computer serves its `listen` port (target `coordinator`) and its app's
   (`coordinator-app`) from `coordinator.toml`, while `[plugins.tailscale] coordinator`
   is set.
-- `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` hands a coordinator
-  channel whose hello is `relay:NAME` to a `vendetta coordinator relay` helper the worker
-  trusts as `coordinator-NAME` (the shipped manifest), so the plugin's calls carry its
-  rights and see the fleet. `src/worker/app_devices.rs`: the merge of devices both ways, and a worker's own it tells.
+- `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` serves a coordinator
+  channel whose hello is `relay:NAME` in the worker's own process, as `coordinator-NAME`
+  (the shipped manifest), so the plugin's calls carry its rights and see the fleet.
+  `src/worker/app_devices.rs`: the merge of devices both ways, and a worker's own it tells.
 - `plugins/app/src/app_server/coordinator.rs`: `quiet` while the worker is linked (no
   push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
   coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`): every worker with its registry
@@ -62,9 +62,10 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   `[master.start]` (a coordinator's never does): the Master's chat is marked, and
   starting it is the relay worker's `launch_options` `master_start` to allow. Only chats
   the relay worker lists as its own take its name; a chat it does not list names none.
-- A relayed connection has the plugin's rights, never the owner's: the helper is a
-  process the worker trusts by pid and start time, as it trusts its own plugins. The
-  owner gate and pairing decide what a device may do, as on a worker.
+- A relayed connection has the plugin's rights, never the owner's: the worker serves it
+  in its own process as `coordinator-NAME`, a peer no other connection can be, one
+  thread per connection. The owner gate and pairing decide what
+  a device may do, as on a worker.
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels
   (`coordinator` in `serve_as`) see only the worker's own, and never relay.
 - Failover: when the relayed worker's link ends, the plugin's connection ends and it
@@ -72,10 +73,6 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   restart loses.
 - One push: a linked worker's own app and ntfy push nothing; the coordinator's push for
   all, from the merged `alerts`, `live`, and `notifications`.
-- The helper starts on its own, with no shell barrier: it connects only after the
-  worker trusted its pid and wrote `go` on its stdin. Every copy along the relay is a
-  read-and-write loop (`relay.rs` `pump`), never `io::copy`, whose splice between a pipe
-  and a socket held a frame back until more came, stalling the plugin's hello.
 - A worker's newer link closes its older one at once (`Router::add`), and a channel
   number used again belongs to the newest stream alone (`Link::open_stream`).
 

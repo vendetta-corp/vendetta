@@ -52,10 +52,7 @@ fn load_paths(
     let mut observed = Vec::new();
     let mut native: HashMap<(u32, String), (HookRecord, bool)> = HashMap::new();
     for path in paths {
-        let Ok(raw) = fs::read(&path) else {
-            continue;
-        };
-        let Ok(hook) = serde_json::from_slice::<HookRecord>(&raw) else {
+        let Some(hook) = parsed(&path) else {
             continue;
         };
         // Only absence proves death: permissions and transient read failures
@@ -98,6 +95,36 @@ fn load_paths(
         records.push(hook);
     }
     (hooks, observed)
+}
+
+/// The record at `path`, parsed again only once the file is rewritten: by
+/// its inode, size, and modification time. Most JSON files in the state
+/// directory are not records, and each listing reads every one.
+fn parsed(path: &std::path::Path) -> Option<HookRecord> {
+    use std::os::unix::fs::MetadataExt;
+    type Stamp = (u64, u64, i64, i64);
+    type Parsed = HashMap<PathBuf, (Stamp, Option<HookRecord>)>;
+    static PARSED: Mutex<Option<Parsed>> = Mutex::new(None);
+    let meta = fs::metadata(path).ok()?;
+    let stamp = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
+    let mut cache = PARSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if let Some((known, record)) = cache.get(path)
+        && *known == stamp
+    {
+        return record.clone();
+    }
+    let record = fs::read(path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<HookRecord>(&raw).ok());
+    // Bounded: a path no longer listed goes once the cache outgrows the folder.
+    if cache.len() > 4096 {
+        cache.retain(|path, _| path.exists());
+    }
+    cache.insert(path.to_owned(), (stamp, record.clone()));
+    record
 }
 
 /// An agent's pid, start, and conversation.

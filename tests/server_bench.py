@@ -16,6 +16,7 @@ Usage, after cargo build --release --locked:
                                   [--prose] [--claude-records N] [--peer] [--scan-ms MS]
                                   [--strace THREAD] [--perf THREAD] [--processes N]
                                   [--lifecycle N] [--peer-polls HZ] [--listers HZ]
+                                  [--connections N]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
 more keep status bursts from phase-locking with the worker's scan grid.
 
@@ -34,6 +35,8 @@ desktop's. --lifecycle N keeps N deletion requests. --peer-polls HZ (with --peer
 person's side open a link connection and list agents HZ times a second, as a person's
 worker resolving a stale handle does. --listers HZ has one process subscribe on a
 connection and list agents and history on another HZ times a second, as the app does.
+--connections N opens N more subscribed connections that each list agents once, and prints
+the worker's threads, memory and context switches a second before and after, idle.
 """
 import argparse
 import base64
@@ -180,6 +183,46 @@ def pss(pid):
     except OSError:
         pass
     return 0.0
+
+
+def footprint(pid):
+    """Threads, RSS and PSS in MB, and context switches of `pid`'s threads."""
+    tasks = list(Path(f'/proc/{pid}/task').iterdir())
+    switches = 0
+    for task in tasks:
+        try:
+            for line in (task / 'status').read_text().splitlines():
+                if 'ctxt_switches' in line:
+                    switches += int(line.split()[1])
+        except OSError:
+            pass
+    rss = next(int(line.split()[1]) for line in Path(f'/proc/{pid}/status').read_text().splitlines()
+               if line.startswith('VmRSS:')) / 1024
+    return len(tasks), rss, pss(pid), switches
+
+
+def connections_cost(pid, env, count, settle=10):
+    """Opens `count` connections that subscribe to agents and history and list
+    agents once, as the apps' do, and prints what they cost the worker while
+    they sit idle: threads, memory, and context switches a second."""
+    def idle_switches():
+        start = footprint(pid)
+        time.sleep(settle)
+        end = footprint(pid)
+        return end, (end[3] - start[3]) / settle
+    before, rate_before = idle_switches()
+    clients = []
+    for index in range(count):
+        client = owned_worker.Control(env, f'bench-connection-{index}')
+        client.call('subscribe', {'topics': ['agents', 'history']})
+        client.call('list_agents')
+        clients.append(client)
+    after, rate_after = idle_switches()
+    print(f'{count} connections: threads {before[0]} -> {after[0]}, RSS {before[1]:.1f} -> {after[1]:.1f} MB, '
+          f'PSS {before[2]:.1f} -> {after[2]:.1f} MB ({(after[2] - before[2]) * 1024 / count:.0f} KB each), '
+          f'context switches {rate_before:.0f} -> {rate_after:.0f}/s')
+    for client in clients:
+        client.socket.close()
 
 
 def tree_cpu(root):
@@ -347,6 +390,8 @@ def main():
                         help='with --peer: link connections listing agents, HZ a second')
     parser.add_argument('--listers', type=float, default=0, metavar='HZ',
                         help='listings on an unsubscribed connection of a subscribed process, HZ a second')
+    parser.add_argument('--connections', type=int, default=0, metavar='N',
+                        help="what N more subscribed control connections cost the worker, idle")
     parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
     parser.add_argument('--perf', metavar='THREAD',
                         help="sample the worker's threads so named while agents run, with perf; "
@@ -688,6 +733,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     if calls:
         print('load calls/s: ' + '  '.join(f'{k}={v / args.seconds:.2f}' for k, v in sorted(calls.items())))
         calls.clear()
+    if args.connections:
+        connections_cost(worker.pid, env, args.connections)
     idle.close()
 
     def run():

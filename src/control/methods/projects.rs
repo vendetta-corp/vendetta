@@ -51,13 +51,14 @@ fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result
             .and_then(|c| c["color"].as_u64())
             .unwrap_or(0) as u32
     };
+    let known = crate::projects::placing::Known::read();
     let projects = records
         .into_iter()
         .map(|mut record| {
             record.color = color_of(&record.name);
             ListedProject {
                 agents: agents.get(&record.id).copied().unwrap_or(0),
-                places: crate::projects::placing::places(&record),
+                places: crate::projects::placing::places(&record, &known),
                 record,
             }
         })

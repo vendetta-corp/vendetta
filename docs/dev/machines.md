@@ -40,8 +40,10 @@ Read with people.md, which points here. File notes for container machines (`src/
   writes `.updating` (its pid and start time) in the machine's folder; while that process
   lives the link reads the machine `updating`, whatever the runtime says, and refuses
   writes and starts (`machine_updating`).
-- `src/people/machines/link.rs` and `report.rs`: a host's link to each machine, the provisioner's
-  argv for `vendetta machine-report` inside, JSON lines (`LINK_PROTOCOL`) on `crates/link`'s
+- `src/people/machines/link.rs` and `report.rs`: a host's link to each machine, `vendetta
+  machine-report` inside, run through the runtime's Engine API socket the provisioner's
+  `endpoint` names (`engine.rs`, the worker holding the exec's stream, no CLI process per
+  machine) or else its `exec_command` argv, JSON lines (`LINK_PROTOCOL`) on `crates/link`'s
   envelope, the host its dialer: channels to its worker, tmux ops, and its proxy sockets
   (`sockets.rs`): the host scans each target folder's sockets (top
   and `shared/mcp`) and each provider's, and tells the reporter, which serves them under `/run/vendetta-link`; each connection is a pipe

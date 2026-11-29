@@ -425,6 +425,16 @@ impl Runtime {
         )
     }
 
+    /// The runtime's Engine API socket here, for a reporter with no CLI
+    /// process; none from a provisioner that serves none or knows no
+    /// `endpoint`.
+    pub fn engine_socket(&self) -> Option<std::path::PathBuf> {
+        self.driver
+            .call::<vendetta_provision::Endpoint>(Request::Endpoint, DEADLINE)
+            .ok()
+            .and_then(|endpoint| endpoint.socket)
+    }
+
     /// The reporter: a long-lived, binary-safe stdio pipe, no terminal.
     pub fn reporter_command(&self, container: &str) -> Result<Command> {
         self.driver.command(

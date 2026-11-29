@@ -178,6 +178,9 @@ pub enum Request {
         command: Vec<String>,
         terminal: Option<Terminal>,
     },
+    /// The runtime's Engine API socket on this computer, through which the
+    /// core runs the link's command itself (docs/plugins.md).
+    Endpoint,
 }
 
 impl Request {
@@ -206,6 +209,7 @@ impl Request {
             Self::SaveCommand { .. } => "save_command",
             Self::LoadCommand => "load_command",
             Self::ExecCommand { .. } => "exec_command",
+            Self::Endpoint => "endpoint",
         }
     }
 }
@@ -302,6 +306,13 @@ impl Ran {
         );
         Ok(self.stdout)
     }
+}
+
+/// The Engine API socket a local runtime answers on: none for a remote box
+/// or a runtime that serves none, whose link is `exec_command`'s argv.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Endpoint {
+    pub socket: Option<PathBuf>,
 }
 
 /// An argv the core runs itself.

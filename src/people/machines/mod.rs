@@ -8,6 +8,7 @@ pub mod attach;
 pub mod boxes;
 pub mod cli;
 pub mod container;
+pub(crate) mod engine;
 pub mod host_calls;
 pub mod inside;
 pub mod layers;
