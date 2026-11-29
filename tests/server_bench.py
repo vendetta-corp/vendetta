@@ -550,7 +550,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
              'managed agents listed', timeout=60)
     time.sleep(5)  # The router binds their chats.
     print(f'root {root}  agents {args.agents}  history {args.history}')
-    for method in ('list_agents', 'list_history'):
+    for method in ('list_agents', 'list_history', 'teams'):
         print(timed(control, method))
     print(timed(control, 'list_history', {'limit': 2000}, n=5))
     listed = control.call('list_agents')['agents']
