@@ -2184,6 +2184,7 @@ struct Observed {
     kept: Option<u64>,
     projects: Option<u64>,
     config: Option<u64>,
+    schedules: Option<u64>,
     scanned: Option<Instant>,
 }
 
@@ -2319,6 +2320,17 @@ fn fingerprint(value: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The scheduler's state and its record of itself, by inode, size, and
+/// modification time.
+fn schedules_stamp() -> u64 {
+    let directory = vendetta_protocol::state_directory().join("schedules");
+    fingerprint(&["state.json", "worker.json"].map(|name| {
+        fs::metadata(directory.join(name))
+            .ok()
+            .map(|meta| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec()))
+    }))
 }
 
 /// Hash names, sizes, and modification times of a directory's entries.
@@ -2463,6 +2475,11 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     let projects = changed(&mut observed.projects, crate::projects::file::generation());
     if projects {
         events.push(Event::ProjectFiles);
+    }
+    // The scheduler's records and runs, rewritten as they change, and its
+    // record of itself, written as it starts.
+    if changed(&mut observed.schedules, schedules_stamp()) {
+        events.push(Event::Schedules);
     }
     // A changed `[auto_delete]` dates exited conversations anew.
     let config = changed(
