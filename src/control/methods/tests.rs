@@ -134,7 +134,6 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
         unplaced: Vec::new(),
         processes: Arc::new(HashMap::new()),
         generation: scan_generation(),
-        statuses: statuses(),
     })
 }
 

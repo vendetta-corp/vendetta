@@ -141,15 +141,6 @@ struct Scan {
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
     /// The [`SCANS`] generation it was taken in.
     generation: u64,
-    /// What the agents' status records said as it began: a read reuses it
-    /// only while they still say so.
-    statuses: u64,
-}
-
-/// What the agents' status records say now: their states, questions, and
-/// sessions, read again only from a record rewritten since.
-fn statuses() -> u64 {
-    crate::control::server::status_stamp(&crate::agents::hooks::directory())
 }
 
 /// How old a scan a read reuses may be: the worker's watcher scans each
@@ -196,7 +187,8 @@ const CHANGES_AGENTS: &[&str] = &[
 
 /// The reads a connection serves on a recent scan ([`Control::read`]):
 /// they change nothing, and each checks again freshly what it then reads
-/// of one agent. Writes, and waits for an agent to appear, scan afresh.
+/// of one agent. Writes, waits for an agent to appear, and `read_agent`,
+/// which says whether an agent takes input now, scan afresh.
 pub(crate) fn reads_recent_scan(method: &str) -> bool {
     matches!(
         method,
@@ -210,7 +202,6 @@ pub(crate) fn reads_recent_scan(method: &str) -> bool {
             | "people_overview"
             | "idle_agent_status"
             | "project_colors"
-            | "read_agent"
             | "read_agent_history"
             | "read_agent_messages"
             | "read_agent_progress"
@@ -970,7 +961,6 @@ impl Control {
         }
         // Of the generation it starts in: a change while it runs makes it stale.
         let generation = scan_generation();
-        let statuses = statuses();
         let server = self.host.server_key()?;
         let mut panes = self.host.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
@@ -991,7 +981,6 @@ impl Control {
             unplaced: self.unplaced.clone(),
             processes: self.monitor.processes(),
             generation,
-            statuses,
         });
         if let Some(shared) = &self.shared {
             shared.offer(&scan);
@@ -2737,11 +2726,9 @@ impl Control {
         {
             self.recent = Some(scan);
         }
-        self.recent.clone().filter(|scan| {
-            scan.at.elapsed() < age
-                && scan.generation == scan_generation()
-                && scan.statuses == statuses()
-        })
+        self.recent
+            .clone()
+            .filter(|scan| scan.at.elapsed() < age && scan.generation == scan_generation())
     }
 
     /// That the processes a read reached are still the agent's: its own and
