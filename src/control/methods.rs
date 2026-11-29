@@ -2607,6 +2607,16 @@ impl Control {
     /// on one scan of /proc and the hosts instead of one per listing: the
     /// newest no older than `age`, or a fresh one. Never for a write: its
     /// guards scan freshly.
+    /// Runs `read` on one scan of this moment, or the open scope's: a
+    /// listing and what it adds, such as its machines' attach panes, take
+    /// one snapshot between them, not one each.
+    pub(crate) fn one_moment<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        if self.scope.is_some() {
+            return read(self);
+        }
+        self.one_scan(std::time::Duration::ZERO, read)
+    }
+
     fn one_scan<T>(&mut self, age: std::time::Duration, read: impl FnOnce(&mut Self) -> T) -> T {
         let since = self
             .recent_scan(age)
