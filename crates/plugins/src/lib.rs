@@ -542,22 +542,14 @@ fn has_program(name: &str) -> bool {
     let Some(program) = name.strip_prefix("harness-") else {
         return true;
     };
-    let found = std::env::var_os("PATH").is_some_and(|path| {
+    // Quietly: every `vendetta` command reads the plugins too.
+    std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|directory| {
             use std::os::unix::fs::PermissionsExt;
             std::fs::metadata(directory.join(program))
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
-    });
-    if !found {
-        static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
-        let mut said = SAID.lock().unwrap();
-        if !said.iter().any(|said| said == name) {
-            said.push(name.to_owned());
-            eprintln!("{name}: no {program} on PATH, so it does not run");
-        }
-    }
-    found
+    })
 }
 
 /// The enabled plugins, `exists` saying whether a binary is installed.
