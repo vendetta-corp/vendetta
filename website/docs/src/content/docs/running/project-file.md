@@ -154,6 +154,9 @@ again.
 `[defaults]` takes the same two keys for every agent in the file; an agent's own
 `idle_stop` or `idle_timeout` wins. Off unless set.
 
+- Its idle time counts once it has run for that long: one just started or woken, by a
+  schedule, a prompt, or a team update, gets its prompt before it can stop again.
+
 - It stops only when it is safe to: idle, no question or approval open, no prompt
   waiting, its terminal untouched and its transcript saved for that whole time, as
   the apps' idle timeout judges it. A manager also waits while any member of its
