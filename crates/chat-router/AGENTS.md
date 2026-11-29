@@ -78,6 +78,9 @@ topics or replay uncertain operations. A deleted conversation resumed by a new
 process, the deleted one confirmed exited, gets a new topic in its binding's place. Fences and notice intents still
 uncertain after 15 minutes retire without replay, with an audit receipt and
 an owner notice; an uncertain deletion settles as deleted.
+A request blocked while a listing still showed its exited process is looked at
+again: once its process is proven gone, its history entry deleted, and no
+listed agent names it, its chats are deleted as a ready one's are.
 
 ### Prompt receipts
 
