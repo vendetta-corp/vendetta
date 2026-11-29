@@ -436,9 +436,13 @@ pub fn read_table(table: &mut super::Table, fresh: &[u32]) -> HashMap<u32, (u32,
     let mut buffer = [0u8; 4096];
     let mut kept = HashMap::with_capacity(pids.len());
     for &pid in &pids {
-        let known = table.kept.get(&pid).filter(|(parent, _, start)| {
+        let known = table.kept.get(&pid).filter(|(parent, name, start)| {
             !whole
                 && !fresh.contains(&pid)
+                // What execs another program in place: a launch into a pane
+                // replaces its shell with the agent, so a shell is read each time.
+                && !crate::pane::is_shell(name)
+                && !matches!(name.as_str(), "env" | "sudo" | "doas" | "nohup" | "script")
                 && now.is_some_and(|now| now.saturating_sub(*start) >= settled)
                 && (*parent == 0 || pids.contains(parent))
         });
@@ -626,6 +630,31 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(!read_table(&mut table, &[]).contains_key(&pid));
+        // A shell is read each time, settled or not: it may exec an agent.
+        let mut table = super::super::Table::default();
+        read_table(&mut table, &[]);
+        let shell = std::process::Command::new("sh")
+            .args(["-c", "sleep 0.2; exec sleep 30"])
+            .spawn()
+            .unwrap();
+        let mut shell = shell;
+        assert_eq!(
+            read_table(&mut table, &[])
+                .get(&shell.id())
+                .map(|(_, n)| n.clone())
+                .as_deref(),
+            Some("sh")
+        );
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert_eq!(
+            read_table(&mut table, &[])
+                .get(&shell.id())
+                .map(|(_, n)| n.clone())
+                .as_deref(),
+            Some("sleep")
+        );
+        shell.kill().unwrap();
+        shell.wait().unwrap();
     }
     use super::*;
 
