@@ -163,7 +163,16 @@ struct Plugin {
     badge: Option<usize>,
     /// The last error said of each thing, so a lasting one is said once.
     said: HashMap<String, String>,
+    /// Since when each change's owner may hold a message the owner sent
+    /// through the worker, which marks ride in: its transcript is read for
+    /// them as it is written, and at its turn's end, until [`MARKS_FOR`]
+    /// passes. A transcript written with no such message holds none.
+    prompted: HashMap<String, Instant>,
 }
+
+/// How long after a prompt an owner's transcript is read for marks: a
+/// message sent while the agent works lands in it later.
+const MARKS_FOR: Duration = Duration::from_secs(10 * 60);
 
 impl Plugin {
     fn store_path(&self) -> PathBuf {
@@ -357,6 +366,12 @@ impl Plugin {
                 .cloned()
                 .collect();
             self.reread.extend(pages);
+            // A message sent mid-turn is in its transcript by the turn's end.
+            if self.prompted.remove(&key).is_some()
+                && let Err(error) = self.read_comments(&key)
+            {
+                eprintln!("vendetta-diff: comments of {key}: {error:#}");
+            }
             if let Err(error) = self.turn_ended(&key) {
                 eprintln!("vendetta-diff: checking {key}'s branch: {error:#}");
             }
@@ -1107,6 +1122,7 @@ fn run() -> Result<()> {
         Topic::Teams,
         Topic::UiCalls,
         Topic::Resync,
+        Topic::Prompts,
     ])?;
     let root = vendetta_protocol::state_directory().join("diff");
     let store = Store::load(&root.join("changes.json"))?;
@@ -1131,6 +1147,7 @@ fn run() -> Result<()> {
         texts: comments::Texts::default(),
         badge: None,
         said: HashMap::new(),
+        prompted: HashMap::new(),
     };
     plugin.read_context()?;
     let owners: Vec<String> = plugin
@@ -1187,6 +1204,13 @@ fn run() -> Result<()> {
                 Event::Agents | Event::History | Event::Teams | Event::Resync => {
                     context_dirty = true;
                 }
+                // A prompt sent: each change's owner may hold the owner's marks.
+                Event::Prompts => {
+                    let now = Instant::now();
+                    for change in plugin.store.changes.values() {
+                        plugin.prompted.insert(change.owner.clone(), now);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1196,10 +1220,15 @@ fn run() -> Result<()> {
             plugin.read_context()?;
             dirty = true;
         }
+        plugin
+            .prompted
+            .retain(|_, since| since.elapsed() < MARKS_FOR);
         let keys: Vec<String> = plugin
             .live
             .iter()
-            .filter(|(_, live)| transcripts.contains(&live.process_key))
+            .filter(|(key, live)| {
+                transcripts.contains(&live.process_key) && plugin.prompted.contains_key(*key)
+            })
             .map(|(key, _)| key.clone())
             .collect();
         for key in keys {
