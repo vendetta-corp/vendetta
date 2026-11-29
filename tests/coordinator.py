@@ -403,7 +403,7 @@ def main():
         assert 'a' not in listed()
         waiting.wait(lambda: a['control'].call('coordinator_status')['state'] == 'unreachable',
                      'A still reads linked after its removal', 30)
-        hello = {'hello': {'worker_id': a['id'], 'token': a_token, 'protocol': 2,
+        hello = {'hello': {'worker_id': a['id'], 'token': a_token, 'protocol': 3,
                            'version': welcome['version'], 'build': welcome['build']}}
         answer = link_line(port, hello)
         assert 'revoked' in answer['refused']['error'], answer
