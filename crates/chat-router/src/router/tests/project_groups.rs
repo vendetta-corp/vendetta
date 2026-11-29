@@ -178,12 +178,12 @@ fn invalid_category_receipts_remain_uncertain_without_creating_channels() {
 fn mismatched_channel_group_receipt_is_never_bound_or_replayed() {
     let (directory, harness, mut router) = grouped_fixture();
     harness.lock().destination_group = Some(Some("bogus".into()));
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert!(router.state.topics[0].destination.is_none());
     drop(router);
     harness.lock().destination_group = None;
     let mut router = reopen(&directory, &harness);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(harness.lock().group_creates, ["project"]);
     assert_eq!(harness.lock().creates, 1);
 }

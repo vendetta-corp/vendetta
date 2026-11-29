@@ -195,7 +195,7 @@ fn uncertain_reply_and_create_are_never_replayed() {
 
     let (directory, harness, mut router) = fixture("idle");
     harness.lock().fail_create = true;
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     drop(router);
     harness.lock().fail_create = false;
     let mut resumed = reopen(&directory, &harness);

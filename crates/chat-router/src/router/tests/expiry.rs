@@ -17,7 +17,7 @@ fn uncertain_topic_deletion_expires_as_deleted_without_another_request() {
     router.tick().unwrap();
     router.state.topics[0].pending = Some(Pending::DeleteTopic { sequence: 0 });
     router.save().unwrap();
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_some());
     backdate_fences(&mut router);
     router.tick().unwrap();
@@ -47,8 +47,8 @@ fn uncertain_input_expires_once_with_a_notice_and_is_never_resent() {
     router.tick().unwrap();
     router.state.topics[0].pending = Some(Pending::Input { sequence: 0 });
     router.save().unwrap();
-    assert!(router.tick().is_err());
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
+    router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_some());
     assert!(
         !sent_text(&harness)

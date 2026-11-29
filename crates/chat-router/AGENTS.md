@@ -149,7 +149,9 @@ pastes never meet provider paste dialogs; slash commands stay terminal input.
 Interrupts end only a running turn: native abort for Claude/OMP/OpenCode, one
 Ctrl+C in the pinned pane for others; refused while idle or a question or
 approval is open. An uncertain one settles, unrepeated, once its exact process
-leaves its turn.
+leaves its turn or history shows it exited; the owner's new Stop or interrupt
+supersedes it, and an app's Stop is never refused for it. An uncertain operation
+holds back only its own chat; messaging stays available for the others.
 Track question-menu receipts and remove their buttons after accepted answers,
 cancellation, or local resolution. A question still open whose menu the app lost
 to a restart is shown again once. Preserve failed/uncertain answer controls;
