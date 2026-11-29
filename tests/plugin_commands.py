@@ -84,8 +84,9 @@ def main():
         print('PASS a built-in wins over a plugin command, and config check reports the clash')
 
         tmux = ['tmux', '-S', str(socket)]
-        subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'home', '-x', '160', '-y', '44'],
-                       env=env, check=True)
+        # Outside any repository, as the chooser lists a session by its git project otherwise.
+        subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'home', '-x', '160', '-y', '44',
+                        '-c', str(temp)], env=env, check=True)
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
                 chooser = subprocess.check_output(
