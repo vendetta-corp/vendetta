@@ -76,9 +76,7 @@ pub(crate) fn build(
                 .is_some_and(|at| now_ms - at <= ENDED_WINDOW_MS)
         })
         .map(|entry| {
-            let project = entry["project"]
-                .as_str()
-                .filter(|project| !project.is_empty())
+            let project = shown_project(entry)
                 .or(entry["tmux_session"].as_str())
                 .unwrap_or_default();
             // Untitled, as history names it: by its tab.
@@ -168,7 +166,7 @@ pub(super) fn agent(entry: &Value) -> Value {
         .filter(|detail| native.is_empty() || !detail.starts_with(&native))
         .unwrap_or_default();
     let mut agent = json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
-        "project":entry["project"],"state":state,"detail":detail,
+        "project":shown_project(entry).unwrap_or_default(),"state":state,"detail":detail,
         "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
         "process_key":entry["process_key"],"conversation_key":entry["conversation_key"],
         "muted":entry["muted"] == true,"kept":entry["kept"] == true,"master":entry["master"] == true,
@@ -185,6 +183,15 @@ pub(super) fn agent(entry: &Value) -> Value {
 
 /// Each project with live agents, those needing the owner first, then the
 /// busiest: the order new projects take their colours in.
+/// The project an entry is shown in: its record's name, which a project's
+/// worktrees and terminal sessions share, else its session or folder.
+fn shown_project(entry: &Value) -> Option<&str> {
+    [&entry["project_name"], &entry["project"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find(|name| !name.is_empty())
+}
+
 pub(crate) fn live_projects(agents: &Value) -> Vec<String> {
     let live: Vec<Value> = agents["agents"]
         .as_array()
@@ -220,10 +227,16 @@ fn projects(live: &[Value]) -> Vec<String> {
 fn schedule_summary(snapshot: &vendetta_scheduler::Snapshot, now: DateTime<Utc>) -> Value {
     let describe = |record: &Record| {
         let schedule = &record.schedule;
-        let project = if schedule.tmux_session.is_empty() {
-            crate::agents::discovery::project(&schedule.cwd)
-        } else {
-            schedule.tmux_session.clone()
+        let named = schedule
+            .placement
+            .as_ref()
+            .and_then(|placement| crate::projects::registry::name_of(&placement.project_id));
+        let project = match named {
+            Some(name) => name,
+            None if schedule.tmux_session.is_empty() => {
+                crate::agents::discovery::project(&schedule.cwd)
+            }
+            None => schedule.tmux_session.clone(),
         };
         let prompt: String = schedule
             .prompt
@@ -305,6 +318,22 @@ mod tests {
         json!({"id":id,"title":id,"provider":"codex","project":project,"state":state,
             "detail":"","updated_ms":updated_ms,"pane":"%1","pid":1,"question_pending":false,
             "process_key":format!("key-{id}"),"conversation_key":""})
+    }
+
+    #[test]
+    fn a_worktrees_agents_are_shown_in_their_projects_record() {
+        let now = DateTime::from_timestamp_millis(10_000_000_000).unwrap();
+        let mut worktree = live("side", "running", "coord-proxies2", 5);
+        worktree["project_name"] = json!("vendetta");
+        let main = live("main", "question", "vendetta", 4);
+        let agents = json!({"agents":[worktree, main]});
+        let history = json!({"entries":[{"id":"gone","exited":true,
+            "project":"coord-proxies2","project_name":"vendetta",
+            "updated_ms":10_000_000_000_i64 - 60_000}]});
+        let overview = build(&agents, &history, None, no_tasks(None), now);
+        assert_eq!(overview["running"][0]["project"], "vendetta");
+        assert_eq!(overview["ended"][0]["project"], "vendetta");
+        assert_eq!(live_projects(&agents), ["vendetta"]);
     }
 
     #[test]

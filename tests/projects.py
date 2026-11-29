@@ -136,11 +136,31 @@ def main():
                       'a folder in no repository is in Chats')
                 events.expect('projects')
 
+                # A worktree's agent started by its folder alone opens in its project's session, and
+                # the overview (the Live Activity's and dashboard's source) names it by its record.
+                receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(temp / 'a/api-side')}, timeout=90)
+                assert receipt['project'] == 'api', receipt
+                bare = teams.wait_for(lambda: agents().get(receipt['pane']), 'The folder-only agent was not listed')
+                assert bare['tmux_session_name'] == 'api', bare
+                assert bare['tmux_session_id'] == main_agent['tmux_session_id'], (bare, main_agent)
+                # One in a session of another name is still shown in its project.
+                outside = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(temp / 'a/api-side'),
+                                                    'project': 'api-side-session'}, timeout=90)
+
+                def shown():
+                    overview = rpc.call('overview')
+                    lanes = [agent for lane in ('attention', 'running', 'ready') for agent in overview[lane]]
+                    found = {agent['pane']: agent['project'] for agent in lanes}
+                    return found if outside['pane'] in found and receipt['pane'] in found else None
+                found = teams.wait_for(shown, 'The overview did not list the worktree agents')
+                assert found[outside['pane']] == found[receipt['pane']] == 'api', found
+                print('PASS a worktree agent opens in its project session; the overview names agents by record')
+
                 projects = rpc.call('list_projects')['projects']
                 assert projects[0]['id'] == 'chats' and projects[0]['chats'] is True, projects[0]
                 by_id = {project['id']: project for project in projects}
                 mine = by_id[api_id]
-                assert mine['name'] == 'api' and mine['agents'] == 2, mine
+                assert mine['name'] == 'api' and mine['agents'] == 4, mine
                 assert sorted(c['path'] for c in mine['checkouts']) == [str(api), str(temp / 'a/api-side')], mine
                 assert mine['places'][0]['place'] == 'host' and mine['places'][0]['checkout'], mine['places']
                 assert by_id['git:github.com/else/api']['name'] == 'else/api', by_id
