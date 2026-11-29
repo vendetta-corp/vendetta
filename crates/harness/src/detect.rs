@@ -1,9 +1,121 @@
 //! Whether a process is a harness's agent, by the rules its declaration
 //! gives (`Detect`): the worker on every scan, and a harness plugin's `hook`
 //! finding the agent it reports for. Only runtime families are known here.
+//! A worker that runs a harness through a program of its own
+//! (`[harnesses.ID] command`) accepts that program's processes too: it
+//! writes each program to its state folder ([`write_programs`]), where the
+//! harness's hooks and helpers, running inside the agent, read it
+//! ([`own`]).
 
-use std::path::Path;
-use vendetta_protocol::{Detect, Runtime, Services};
+use crate::Plugin;
+use anyhow::Result;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use vendetta_protocol::{Detect, Runtime, Script, Services};
+
+/// The name the kernel keeps for a process from its executable's file name,
+/// cut as it cuts it.
+#[cfg(target_os = "linux")]
+const NAME_LIMIT: usize = 15;
+#[cfg(not(target_os = "linux"))]
+const NAME_LIMIT: usize = 32;
+
+/// The name a process started from `program` has: its file name, cut as the
+/// kernel cuts it.
+pub fn process_name(program: &str) -> Option<String> {
+    let name = Path::new(program).file_name()?.to_str()?;
+    let mut end = name.len().min(NAME_LIMIT);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    (end > 0).then(|| name[..end].to_owned())
+}
+
+/// `detect`, also accepting the processes `command` starts (its program,
+/// then its leading arguments): named as its program is, or, for a runtime
+/// such as `node`, running the script its first argument names; and a
+/// runtime running the program itself as a script, as a `#!` line does.
+pub fn accepting(detect: &Detect, command: &[String]) -> Detect {
+    let mut detect = detect.clone();
+    let Some(program) = command.first() else {
+        return detect;
+    };
+    let Some(name) = process_name(program) else {
+        return detect;
+    };
+    let script = |basename: &str, detect: &mut Detect| {
+        for runtime in [Runtime::Node, Runtime::Python] {
+            let rule = Script {
+                runtime,
+                basename: basename.to_owned(),
+                suffix: None,
+            };
+            if !detect.scripts.contains(&rule) {
+                detect.scripts.push(rule);
+            }
+        }
+    };
+    if Runtime::of(&name).is_some() {
+        if let Some(basename) = command
+            .get(1)
+            .and_then(|script| Path::new(script).file_name()?.to_str())
+        {
+            script(basename, &mut detect);
+        }
+        return detect;
+    }
+    if !detect.names.contains(&name) {
+        detect.names.push(name);
+    }
+    if let Some(basename) = Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+    {
+        script(basename, &mut detect);
+    }
+    detect
+}
+
+/// Where a worker keeps the commands its config runs harnesses through,
+/// under its state folder.
+fn programs_path(state: &Path) -> PathBuf {
+    state.join("harness-programs").join("programs.json")
+}
+
+/// Keeps `commands`, by harness id, in the state folder `state`; none
+/// removes the file.
+pub fn write_programs(state: &Path, commands: &BTreeMap<String, Vec<String>>) -> Result<()> {
+    let path = programs_path(state);
+    if commands.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        };
+    }
+    let folder = path.parent().expect("a folder");
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(folder)?;
+    vendetta_protocol::write_atomic(
+        &folder.join(".programs.tmp"),
+        &path,
+        &serde_json::to_vec(commands)?,
+        vendetta_protocol::Atomic::UNSYNCED,
+    )
+}
+
+/// The command the worker of state folder `state` runs harness `id` through.
+pub fn configured_command(state: &Path, id: &str) -> Option<Vec<String>> {
+    let raw = std::fs::read(programs_path(state)).ok()?;
+    let mut commands: BTreeMap<String, Vec<String>> = serde_json::from_slice(&raw).ok()?;
+    commands.remove(id).filter(|command| !command.is_empty())
+}
+
+/// `plugin`'s rules with the program its worker runs it through, when that
+/// worker, the one of this process's state folder, configured one.
+pub fn own(plugin: &dyn Plugin) -> Option<Detect> {
+    let command = configured_command(&vendetta_protocol::state_directory(), plugin.id())?;
+    Some(accepting(&plugin.declaration().detect, &command))
+}
 
 /// What a runtime runs: a script's path, or a Python module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,5 +262,53 @@ mod tests {
             b"python3\0-c\0echo_agent\0"
         ));
         assert!(!identifies(&detect, "bash", b"bash\0echo\0"));
+    }
+
+    fn command(argv: &[&str]) -> Vec<String> {
+        argv.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_configured_program_is_its_agent_by_name_or_as_a_script() {
+        let detect = accepting(&detect(), &command(&["/opt/b/bin/echo-b", "--lead"]));
+        assert!(identifies(&detect, "echo", b"echo\0"));
+        assert!(identifies(
+            &detect,
+            "echo-b",
+            b"/opt/b/bin/echo-b\0--lead\0"
+        ));
+        assert!(!identifies(&detect, "echo-b", b"echo-b\0serve\0"));
+        assert!(identifies(&detect, "node", b"node\0/opt/b/bin/echo-b\0"));
+        assert!(identifies(
+            &detect,
+            "python3",
+            b"python3\0/opt/b/bin/echo-b\0"
+        ));
+        assert!(!identifies(&detect, "echo-c", b"echo-c\0"));
+        // Its own name is kept as the kernel cuts a long one.
+        let long = accepting(&detect, &command(&["a-very-long-program-name"]));
+        let cut = process_name("a-very-long-program-name").unwrap();
+        assert!(cut.len() <= NAME_LIMIT && identifies(&long, &cut, b"x\0"));
+        // A runtime is no name of its: the script it runs is.
+        let script = accepting(&detect, &command(&["node", "/opt/b/agent-b.js"]));
+        assert!(!identifies(&script, "node", b"node\0/tmp/other.js\0"));
+        assert!(identifies(&script, "node", b"node\0/opt/b/agent-b.js\0"));
+        assert_eq!(accepting(&detect, &[]), detect);
+    }
+
+    #[test]
+    fn a_workers_programs_are_read_from_its_state_folder() {
+        let state = tempfile::tempdir().unwrap();
+        assert_eq!(configured_command(state.path(), "echo"), None);
+        let commands = BTreeMap::from([("echo".to_owned(), command(&["echo-b", "-x"]))]);
+        write_programs(state.path(), &commands).unwrap();
+        assert_eq!(
+            configured_command(state.path(), "echo"),
+            Some(command(&["echo-b", "-x"]))
+        );
+        assert_eq!(configured_command(state.path(), "other"), None);
+        write_programs(state.path(), &BTreeMap::new()).unwrap();
+        assert_eq!(configured_command(state.path(), "echo"), None);
+        write_programs(state.path(), &BTreeMap::new()).unwrap();
     }
 }

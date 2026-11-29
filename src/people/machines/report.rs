@@ -132,8 +132,9 @@ fn providers() -> Vec<String> {
     let mut ids: Vec<String> = registry::launchable()
         .map(|harness| harness.id().to_string())
         .collect();
-    if let Ok(config) = crate::config::Config::load(None) {
-        crate::plugins::identify_kept_harnesses(&config);
+    let config = crate::config::Config::load(None).ok();
+    if let Some(config) = &config {
+        crate::plugins::identify_kept_harnesses(config);
         for id in vendetta_plugins::installed_harness_ids(&config.plugins) {
             let launches = registry::get(&id).is_none_or(|harness| harness.capabilities.launchable);
             if launches && !ids.contains(&id) {
@@ -141,10 +142,17 @@ fn providers() -> Vec<String> {
             }
         }
     }
-    ids.retain(|program| {
-        std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|directory| directory.join(program).is_file())
-        })
+    // Each runs its configured program, else its id, found as a launch finds it.
+    ids.retain(|id| {
+        let configured = config
+            .as_ref()
+            .and_then(|config| config.harnesses.configured_program(id));
+        configured.map_or_else(
+            || vendetta_harness::find_executable(id, std::path::Path::new("/")).is_ok(),
+            |program| {
+                crate::agents::harnesses::program_resolves(program, std::path::Path::new("/"))
+            },
+        )
     });
     ids
 }

@@ -294,11 +294,6 @@ pub trait Plugin: Send + Sync {
         true
     }
 
-    /// Its executable on `PATH`, relative entries resolved against `cwd`.
-    fn executable(&self, cwd: &Path) -> Result<PathBuf> {
-        find_executable(self.id(), cwd)
-    }
-
     /// Its slash commands, and whether they came from the running agent.
     fn commands(
         &self,

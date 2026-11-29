@@ -2,9 +2,10 @@
 //! and what a launch asks its harness for: the flags of a model, an effort,
 //! a profile, or a name, a machine's unattended start, live model commands,
 //! and the models its picker offers.
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use vendetta_harness::wire::LaunchRequest;
@@ -15,6 +16,9 @@ use vendetta_harness::valid_model;
 
 #[derive(Clone, Debug)]
 pub(super) struct Harness {
+    /// The program its agents run, then its leading arguments; unset, the
+    /// harness's id on `PATH`.
+    command: Option<Vec<String>>,
     args: Vec<String>,
     // Precompute assignments at configuration time, not on every launch.
     environment: Vec<String>,
@@ -33,6 +37,7 @@ pub(crate) use vendetta_protocol::rpc::launch::Choice;
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Overrides {
+    command: Option<Vec<String>>,
     args: Option<Vec<String>>,
     env: Option<BTreeMap<String, String>>,
     models: Option<Vec<String>>,
@@ -109,6 +114,20 @@ impl<'de> Deserialize<'de> for Settings {
         for (name, overrides) in configuration.providers {
             let provider = provider(&name)?;
             let mut harness = settings.default_harness();
+            if let Some(command) = overrides.command {
+                let program = command.first().map(String::as_str).unwrap_or_default();
+                if program.is_empty() || command.iter().any(|arg| arg.contains('\0')) {
+                    return Err(D::Error::custom(format!(
+                        "harnesses.{provider}.command must be argv: a program, then its arguments, without NUL"
+                    )));
+                }
+                if program.contains('/') && !program.starts_with('/') {
+                    return Err(D::Error::custom(format!(
+                        "harnesses.{provider}.command: its program is a name on PATH or an absolute path, not {program:?}"
+                    )));
+                }
+                harness.command = Some(command);
+            }
             if let Some(args) = overrides.args {
                 if args.iter().any(|arg| arg.contains('\0')) {
                     return Err(D::Error::custom(format!(
@@ -227,6 +246,7 @@ impl Settings {
     /// What a harness launches with before its `[harnesses.ID]`.
     fn default_harness(&self) -> Harness {
         Harness {
+            command: None,
             args: Vec::new(),
             environment: Vec::new(),
             models: None,
@@ -245,6 +265,37 @@ impl Settings {
             Some(harness) => std::borrow::Cow::Borrowed(harness),
             None => std::borrow::Cow::Owned(self.default_harness()),
         })
+    }
+
+    /// The argv that starts `provider`'s agents in `cwd`: its configured
+    /// command, else its id, the program found on `PATH` unless absolute.
+    pub(crate) fn program(&self, provider: &str, cwd: &Path) -> Result<Vec<String>> {
+        let harness = self.harness(provider)?;
+        let Some(command) = &harness.command else {
+            let found = vendetta_harness::find_executable(provider, cwd)?;
+            return Ok(vec![
+                found.to_str().context("Non-UTF8 provider path")?.to_owned(),
+            ]);
+        };
+        let found =
+            resolve(&command[0], cwd).with_context(|| format!("harnesses.{provider}.command"))?;
+        let mut argv = vec![found.to_str().context("Non-UTF8 provider path")?.to_owned()];
+        argv.extend(command[1..].iter().cloned());
+        Ok(argv)
+    }
+
+    /// The program `provider`'s configured command runs, when it has one.
+    pub(crate) fn configured_program(&self, provider: &str) -> Option<&str> {
+        let harness = self.harnesses.get(provider)?;
+        harness.command.as_ref()?.first().map(String::as_str)
+    }
+
+    /// The command each configured harness runs through, by id.
+    pub(crate) fn commands(&self) -> BTreeMap<String, Vec<String>> {
+        self.harnesses
+            .iter()
+            .filter_map(|(id, harness)| Some((id.to_string(), harness.command.clone()?)))
+            .collect()
     }
 
     pub(crate) fn policy(&self, provider: &str) -> Result<LaunchPolicy> {
@@ -268,10 +319,11 @@ impl Settings {
 impl LaunchPolicy {
     /// Native flags precede managed profile/resume arguments, without interpretation.
     /// The generated profile marker goes last so configuration cannot override it.
+    /// `program` is the resolved program and its configured leading arguments.
     pub(super) fn append_command<'command>(
         &'command self,
         command: &mut Vec<&'command str>,
-        executable: &'command str,
+        program: &'command [String],
         profile_environment: Option<&'command str>,
     ) {
         if !self.environment.is_empty() || profile_environment.is_some() {
@@ -279,7 +331,7 @@ impl LaunchPolicy {
             command.extend(self.environment.iter().map(String::as_str));
             command.extend(profile_environment);
         }
-        command.push(executable);
+        command.extend(program.iter().map(String::as_str));
         command.extend(self.arguments.iter().map(String::as_str));
     }
 }
@@ -288,9 +340,18 @@ static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new()
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
 /// Configure from the selected config before starting workers or controls,
-/// and again when the worker reloads it.
+/// and again when the worker reloads it. The commands harnesses run through
+/// identify their agents: in discovery, and for their hooks and helpers,
+/// which read them from the state folder.
 pub(crate) fn configure(settings: &Settings) {
     CONFIGURATION.set(settings.clone());
+    let commands = settings.commands();
+    if let Err(error) =
+        vendetta_harness::detect::write_programs(&vendetta_protocol::state_directory(), &commands)
+    {
+        eprintln!("Could not keep the harnesses' commands for their hooks: {error:#}");
+    }
+    registry::commands(commands);
 }
 
 pub(crate) fn default_provider() -> Result<vendetta_protocol::ProviderId> {
@@ -298,7 +359,52 @@ pub(crate) fn default_provider() -> Result<vendetta_protocol::ProviderId> {
 }
 
 pub(super) fn policy(provider: &str) -> Result<LaunchPolicy> {
-    CONFIGURATION.get().unwrap_or(&DEFAULTS).policy(provider)
+    settings().policy(provider)
+}
+
+/// The argv that starts `provider`'s agents in `cwd`, its program resolved.
+pub(crate) fn program(provider: &str, cwd: &Path) -> Result<Vec<String>> {
+    settings().program(provider, cwd)
+}
+
+/// The arguments `provider`'s configured command gives its program.
+pub(crate) fn leading_arguments(provider: &str) -> Vec<String> {
+    settings()
+        .harnesses
+        .get(provider)
+        .and_then(|harness| Some(harness.command.as_ref()?[1..].to_vec()))
+        .unwrap_or_default()
+}
+
+/// Whether `provider`'s program resolves, as a launch from the worker's
+/// folder would find it.
+pub(crate) fn resolves(provider: &str) -> bool {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    settings().program(provider, &cwd).is_ok()
+}
+
+/// `program` as a launch in `cwd` runs it: an absolute path as it is, a
+/// name found on `PATH`.
+fn resolve(program: &str, cwd: &Path) -> Result<PathBuf> {
+    if Path::new(program).is_absolute() {
+        anyhow::ensure!(
+            executable_file(Path::new(program)),
+            "{program} is not an executable file"
+        );
+        return Ok(PathBuf::from(program));
+    }
+    vendetta_harness::find_executable(program, cwd)
+}
+
+/// Whether a launch in `cwd` finds `program`.
+pub(crate) fn program_resolves(program: &str, cwd: &Path) -> bool {
+    resolve(program, cwd).is_ok()
+}
+
+fn executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 fn settings() -> &'static Settings {
@@ -483,6 +589,9 @@ pub(crate) fn options() -> Result<serde_json::Value> {
         .filter_map(|registered| {
             let provider = registered.plugin.id();
             let harness = settings.harness(provider).ok()?;
+            if !resolves(provider) {
+                return None;
+            }
             Some(serde_json::json!({
                 "provider": provider,
                 "models": harness.offered(provider),
@@ -578,6 +687,10 @@ mod tests {
         }
     }
 
+    fn cwd() -> &'static Path {
+        Path::new("/")
+    }
+
     #[test]
     fn host_defaults_ask_for_approval_and_a_machine_keeps_yolo() {
         let host = Settings::defaults(false);
@@ -603,6 +716,69 @@ mod tests {
     fn unsupported_provider_fails_instead_of_getting_an_empty_policy() {
         for provider in ["gemini", "aider"] {
             assert!(Settings::default().policy(provider).is_err(), "{provider}");
+        }
+    }
+
+    #[test]
+    fn a_configured_command_runs_its_program_with_its_leading_arguments() {
+        let settings: Settings = toml::from_str(
+            "[fixture]\ncommand = [\"/bin/sh\", \"-c\", \"exec agent\"]\nargs = [\"--yolo\"]",
+        )
+        .unwrap();
+        let policy = settings.policy("fixture").unwrap();
+        let program = settings.program("fixture", cwd()).unwrap();
+        assert_eq!(program, ["/bin/sh", "-c", "exec agent"]);
+        let mut command = Vec::new();
+        policy.append_command(&mut command, &program, Some("MARK=1"));
+        assert_eq!(
+            command,
+            [
+                "env",
+                "--",
+                "MARK=1",
+                "/bin/sh",
+                "-c",
+                "exec agent",
+                "--yolo"
+            ]
+        );
+        assert_eq!(
+            settings.commands(),
+            BTreeMap::from([(
+                "fixture".to_owned(),
+                vec![
+                    "/bin/sh".to_owned(),
+                    "-c".to_owned(),
+                    "exec agent".to_owned()
+                ]
+            )])
+        );
+        assert_eq!(settings.configured_program("fixture"), Some("/bin/sh"));
+        // A name is found on PATH as the harness's own id is; `sh` is on every PATH.
+        let named: Settings = toml::from_str("[fixture]\ncommand = [\"sh\"]").unwrap();
+        let program = &named.program("fixture", cwd()).unwrap()[0];
+        assert!(
+            Path::new(program).is_absolute() && program.ends_with("/sh"),
+            "{program}"
+        );
+        // One that is not found leaves the harness unlaunchable, saying why.
+        let missing: Settings =
+            toml::from_str("[fixture]\ncommand = [\"vendetta-no-such-program\"]").unwrap();
+        let error = missing.program("fixture", cwd()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("harnesses.fixture.command"),
+            "{error:#}"
+        );
+        assert!(!program_resolves("/nonexistent/agent", cwd()));
+        assert!(Settings::default().commands().is_empty());
+        for bad in [
+            "[fixture]\ncommand = []",
+            "[fixture]\ncommand = [\"\"]",
+            "[fixture]\ncommand = [\"bin/agent\"]",
+            "[fixture]\ncommand = [\"agent\", \"a\\u0000b\"]",
+            "[fixture]\ncommand = \"agent\"",
+        ] {
+            assert!(toml::from_str::<Settings>(bad).is_err(), "{bad}");
         }
     }
 }

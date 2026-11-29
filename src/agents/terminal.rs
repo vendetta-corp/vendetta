@@ -69,8 +69,7 @@ pub(crate) fn launch(
         "Set [launch] terminal to start agents outside tmux"
     );
     let policy = crate::agents::harnesses::policy(provider)?;
-    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
-    let executable = executable.to_str().context("Non-UTF8 provider path")?;
+    let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     ensure!(
         profile.is_none_or(|profile| profile.model.is_none()) || choice.model.is_none(),
         "The session profile names the model already"
@@ -88,7 +87,7 @@ pub(crate) fn launch(
         .as_ref()
         .map(|token| format!("{}={token}", crate::agents::session_profiles::MARKER));
     let mut command = Vec::new();
-    policy.append_command(&mut command, executable, marker.as_deref());
+    policy.append_command(&mut command, &program, marker.as_deref());
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);

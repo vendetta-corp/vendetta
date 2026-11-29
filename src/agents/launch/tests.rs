@@ -407,6 +407,7 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
                 "high"
             ]),
             &strings(&["--model=sonnet", "--effort=max"]),
+            &[],
         ),
         Some(strings(&[
             "/bin/claude",
@@ -420,6 +421,7 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
         rechosen(
             &strings(&["env", "--", "A=1", "/bin/fixture", "--model=x", "--yolo"]),
             &strings(&["--thinking=low"]),
+            &[],
         ),
         Some(strings(&[
             "env",
@@ -437,8 +439,23 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
         rechosen(
             &strings(&["env", "--", &marker, "/bin/claude"]),
             &strings(&["--model=sonnet"]),
+            &[],
         ),
         None
+    );
+    // A configured command's leading arguments stay right after its program.
+    assert_eq!(
+        rechosen(
+            &strings(&["/bin/node", "/opt/agent.js", "--yolo"]),
+            &strings(&["--model=x"]),
+            &strings(&["/opt/agent.js"]),
+        ),
+        Some(strings(&[
+            "/bin/node",
+            "/opt/agent.js",
+            "--model=x",
+            "--yolo"
+        ]))
     );
 }
 
