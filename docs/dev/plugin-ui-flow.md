@@ -30,9 +30,11 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
   what the plugin published and passes its `on.action` and `on.args` as published, so a
   caller names a node and can't forge an action or its arguments. Its call registry is
   the provider calls' (`crates/plugins/src/calls.rs`). Everything ends with the plugin's connection.
-- **Messaging** keeps one copy of each page some device has open, its `agent` nodes made
-  the app's, with its own `rev`; it diffs again on the worker's `ui` event and every 2 s
-  for chats that changed (a todo, a chat linked), and queues each patch to the
+- **Messaging** keeps each page some device has open once, the worker's nodes as text
+  and a hash of each node as devices were sent it (its `agent` nodes made the app's),
+  with its own `rev`; on the worker's `ui` event it makes again the nodes that changed,
+  and every 2 s those that follow a chat (a todo, a chat linked), sending those whose hash
+  differs; a device opening a page already held brings the others up to date first, and queues each patch to the
   connections with the page open, outside the replayed event log. It checks an action's
   `context.topic` is this person's chat and adds its `conversation_key`.
 - **The app** applies patches with the kit (`ui::apply`), reopens on a gap, and treats a
