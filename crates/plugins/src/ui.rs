@@ -12,7 +12,7 @@ use std::{
     sync::{Mutex, OnceLock, mpsc::Receiver},
     time::Duration,
 };
-use vendetta_kit::ui::{Page, Patch, VERSION, diff};
+use vendetta_kit::ui::{Page, Patch, VERSION};
 
 const MAX_CONTRIBUTIONS: usize = 16;
 const MAX_PAGES: usize = 8;
@@ -44,11 +44,111 @@ pub const COMMAND_TIME: Duration = Duration::from_secs(30);
 pub const WANTED_TIME: Duration = Duration::from_secs(8);
 const MODES: [&str; 2] = ["simple", "advanced"];
 
+/// A page as the worker keeps it: each node as its JSON text. As a value
+/// tree every JSON object takes a map leaf of ~640 bytes, however few its
+/// fields, so a page of thousands of small nodes took megabytes; its text is
+/// a fraction of that. Nodes compare as text (serde_json's maps are sorted,
+/// so equal nodes write equal text) and turn back into values when read.
+struct Kept {
+    rev: u64,
+    title: String,
+    root: String,
+    nodes: BTreeMap<Box<str>, Box<str>>,
+}
+
+impl Kept {
+    fn of(page: &Page) -> Self {
+        Self {
+            rev: page.rev,
+            title: page.title.clone(),
+            root: page.root.clone(),
+            nodes: page
+                .nodes
+                .iter()
+                .map(|(key, node)| (key.as_str().into(), text_of(node)))
+                .collect(),
+        }
+    }
+
+    fn node(&self, key: &str) -> Option<Value> {
+        self.nodes.get(key).map(|text| value_of(text))
+    }
+
+    fn nodes(&self) -> Map<String, Value> {
+        self.nodes
+            .iter()
+            .map(|(key, text)| (key.to_string(), value_of(text)))
+            .collect()
+    }
+
+    /// The patch from this page to `new`, numbered `rev`, as [`diff`] makes it.
+    fn diff(&self, new: &Kept, rev: u64) -> Option<KeptPatch> {
+        let mut set = BTreeMap::new();
+        for (key, node) in &new.nodes {
+            if self.nodes.get(key) != Some(node) {
+                set.insert(key.clone(), Some(node.clone()));
+            }
+        }
+        for key in self.nodes.keys() {
+            if !new.nodes.contains_key(key) {
+                set.insert(key.clone(), None);
+            }
+        }
+        let root = (self.root != new.root).then(|| new.root.clone());
+        let title = (self.title != new.title).then(|| new.title.clone());
+        (!set.is_empty() || root.is_some() || title.is_some()).then_some(KeptPatch {
+            rev,
+            set,
+            root,
+            title,
+        })
+    }
+}
+
+/// A [`Patch`] as [`Kept`] keeps it: each node set as text, or removed.
+struct KeptPatch {
+    rev: u64,
+    set: BTreeMap<Box<str>, Option<Box<str>>>,
+    root: Option<String>,
+    title: Option<String>,
+}
+
+impl KeptPatch {
+    fn patch(&self) -> Patch {
+        Patch {
+            rev: self.rev,
+            set: self
+                .set
+                .iter()
+                .map(|(key, node)| {
+                    (
+                        key.to_string(),
+                        node.as_deref().map_or(Value::Null, value_of),
+                    )
+                })
+                .collect(),
+            root: self.root.clone(),
+            title: self.title.clone(),
+        }
+    }
+}
+
+fn text_of(node: &Value) -> Box<str> {
+    serde_json::to_string(node)
+        .unwrap_or_default()
+        .into_boxed_str()
+}
+
+/// A node written by [`text_of`] reads back whole.
+fn value_of(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or(Value::Null)
+}
+
 /// A page as published, with the patches that led to it.
 struct Held {
-    page: Page,
+    page: Kept,
     /// Each patch with the revision it applies to, oldest first.
-    log: VecDeque<(u64, Patch)>,
+    log: VecDeque<(u64, KeptPatch)>,
     /// How many times its plugin set it, changed or not.
     sets: u64,
 }
@@ -429,7 +529,7 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
         .as_str()
         .filter(|id| word(id))
         .context("A page's id is a lowercase word")?;
-    let mut new = page(params)?;
+    let new = page(params)?;
     let mut registry = registry().lock().unwrap();
     let next = registry.rev + 1;
     let published = published(&mut registry, connection, plugin);
@@ -449,10 +549,11 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
             ensure!(held < MAX_PAGES, "A plugin has at most {MAX_PAGES} pages");
         }
     }
+    let mut new = Kept::of(&new);
     let changed = match published.pages.get_mut(id) {
         Some(held) => {
             held.sets += 1;
-            match diff(&held.page, &new, next) {
+            match held.page.diff(&new, next) {
                 Some(patch) => {
                     let base = held.page.rev;
                     new.rev = next;
@@ -553,11 +654,11 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
             return Ok(json!({"rev": since, "patches": []}));
         }
         if let Some(start) = held.log.iter().position(|(base, _)| *base == since) {
-            let patches: Vec<&Patch> = held
+            let patches: Vec<Patch> = held
                 .log
                 .iter()
                 .skip(start)
-                .map(|(_, patch)| patch)
+                .map(|(_, patch)| patch.patch())
                 .collect();
             return Ok(json!({"rev": held.page.rev, "patches": patches}));
         }
@@ -566,7 +667,7 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
         "rev": held.page.rev,
         "title": held.page.title,
         "root": held.page.root,
-        "nodes": held.page.nodes,
+        "nodes": held.page.nodes(),
     }))
 }
 
@@ -629,15 +730,16 @@ pub fn connected_providers() -> Vec<(String, Value)> {
             let Some(held) = published.pages.get(page) else {
                 continue;
             };
-            let root = held.page.nodes.get(&held.page.root);
+            let root = held.page.node(&held.page.root);
             let node = root.filter(|node| node["kind"] == "provider").or_else(|| {
                 held.page
                     .nodes
                     .values()
+                    .map(|text| value_of(text))
                     .find(|node| node["kind"] == "provider")
             });
             if let Some(node) = node {
-                found.push((id.to_owned(), node.clone()));
+                found.push((id.to_owned(), node));
             }
         }
     }
@@ -746,8 +848,7 @@ pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Dura
         Some(page) => published
             .pages
             .get(page)
-            .and_then(|held| held.page.nodes.get(node))
-            .cloned(),
+            .and_then(|held| held.page.node(node)),
     }
     .with_context(|| format!("ui_unknown: no node {node}"))?;
     let time = if page.is_none() && found["slot"] == "new_project" {
@@ -801,11 +902,11 @@ pub fn worker_action(params: &Value) -> Result<(String, String, Value)> {
         .plugins
         .get(WORKER)
         .and_then(|published| published.pages.get(page))
-        .and_then(|held| held.page.nodes.get(node))
+        .and_then(|held| held.page.node(node))
         .with_context(|| format!("ui_unknown: no node {node}"))?;
     let picked = match params["item"].as_u64() {
         Some(item) => &found["actions"][usize::try_from(item)?],
-        None => found,
+        None => &found,
     };
     let on = match params["choice"].as_u64() {
         Some(choice) => &picked["ask"]["choices"][usize::try_from(choice)?]["on"],
