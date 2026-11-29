@@ -2428,6 +2428,9 @@ impl Control {
         if let Some(checkout) = located.checkout {
             described["checkout"] = json!(checkout);
         }
+        if let Some(branch) = located.branch {
+            described["branch"] = json!(branch);
+        }
         if let Some(pane) = pane {
             for (key, value) in [
                 ("project", json!(pane.project())),

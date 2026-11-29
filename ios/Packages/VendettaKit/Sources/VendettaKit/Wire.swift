@@ -2081,11 +2081,19 @@ public struct WireTopicCheckout: Codable, Equatable, Sendable {
 	public let path: String
 	/// Its folder's name, as lists show it.
 	public let name: String
+	/// The branch it has out, a detached one's short commit; absent when
+	/// unread.
+	public let branch: String?
+	/// The agent's own folder in it, the home folder written `~`, as rows
+	/// show it beside the branch.
+	public let cwd: String?
 
-	public init(place: String, path: String, name: String) {
+	public init(place: String, path: String, name: String, branch: String?, cwd: String?) {
 		self.place = place
 		self.path = path
 		self.name = name
+		self.branch = branch
+		self.cwd = cwd
 	}
 }
 

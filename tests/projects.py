@@ -129,6 +129,9 @@ def main():
                 assert listed[panes['plain']].get('project_name') == 'Chats', listed[panes['plain']]
                 assert main_agent['checkout'] == {'place': 'host', 'path': str(api)}, main_agent['checkout']
                 assert side_agent['checkout'] == {'place': 'host', 'path': str(temp / 'a/api-side')}, side_agent
+                # Each carries the branch its checkout has out, read from its own HEAD.
+                assert main_agent.get('branch') == 'main' and side_agent.get('branch') == 'side', (main_agent, side_agent)
+                assert 'branch' not in listed[panes['plain']], listed[panes['plain']]
                 assert listed[panes['namesake']]['project_id'] == 'git:github.com/else/api'
                 assert listed[panes['plain']]['project_id'] == 'chats', listed[panes['plain']]
                 assert 'checkout' not in listed[panes['plain']]
@@ -197,8 +200,8 @@ def main():
 
                 history = rpc.call('list_history', {'limit': 50})['entries']
                 assert any(entry.get('project_id') == api_id and entry.get('checkout', {}).get('path') == str(api)
-                           for entry in history), history
-                print('PASS history entries carry their project and checkout')
+                           and entry.get('branch') == 'main' for entry in history), history
+                print('PASS history entries carry their project, checkout, and branch')
 
                 events.drain()
                 renamed = rpc.call('project_set', {'id': api_id, 'name': 'service', 'color': 5})

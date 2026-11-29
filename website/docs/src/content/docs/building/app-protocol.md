@@ -99,7 +99,7 @@ Events (`type`):
   read `agents projects` again.
 - `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
-  `{place, path, name}` is the checkout or worktree its agent works in, `name` its folder's:
+  `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
   person's chats. `conversation` is
   the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH` and
