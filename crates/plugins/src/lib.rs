@@ -1203,10 +1203,14 @@ fn supervise(run: &Run) {
         }
         // A lost lease stops it on purpose: it waits for the lease again.
         if !leased() {
-            eprintln!(
-                "Plugin {}: this worker lost its lease; stopped",
-                launch.name
-            );
+            if supervision.runs_here(&launch.name) {
+                eprintln!(
+                    "Plugin {}: this worker lost its lease; stopped",
+                    launch.name
+                );
+            } else {
+                eprintln!("Plugin {}: runs elsewhere now; stopped", launch.name);
+            }
             delay = FIRST_RESTART;
             continue;
         }
