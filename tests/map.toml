@@ -406,7 +406,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_schedule_control.py --binary target/itest/vendetta"
-paths = ["crates/scheduler/**", "src/scheduling.rs", "src/scheduling/dispatch.rs", "src/agents/agent_cli.rs"]
+paths = ["crates/scheduler/**", "src/control/server.rs", "plugins/personal-hub/src/main.rs", "src/scheduling.rs", "src/scheduling/dispatch.rs", "src/agents/agent_cli.rs"]
 before = ["itest"]
 
 [[test]]

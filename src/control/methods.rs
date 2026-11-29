@@ -139,24 +139,82 @@ struct Scan {
     unplaced: Vec<Discovered>,
     /// The process table it read.
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
+    /// The [`SCANS`] generation it was taken in.
+    generation: u64,
 }
 
-/// How old a scan a listing reuses may be.
-const RECENT_SCAN: std::time::Duration = std::time::Duration::from_millis(250);
-/// How old a scan may be that only finds the process a read then checks again
-/// by its exact identity ([`Control::resolve_recent`], an idle status): the
-/// worker's watcher scans each agent scan interval while anyone listens, so
-/// its newest scan serves, and a read never scans just to find its agent.
+/// How old a scan a read reuses may be: the worker's watcher scans each
+/// agent scan interval while anyone listens, so its newest scan serves, and
+/// a read scans only when none is current. What changes agents makes the
+/// scans before it stale at once ([`invalidate_scans`]), so a just-launched
+/// agent shows in the next read.
 fn recent_read() -> std::time::Duration {
     crate::control::server::agent_scan() + std::time::Duration::from_millis(250)
 }
-/// How old a scan the overview may draw: the owner's clients
-/// reread it a moment after an `agents` event, so the watcher's scan that
-/// published it serves, and whatever changed since brings another event.
-const OVERVIEW_SCAN: std::time::Duration = std::time::Duration::from_millis(1250);
+
+/// Each launch, resume, create, or stop through the worker, and each change
+/// the watcher sees to agents' status records, names, teams, mutes, kept
+/// conversations, or project files, starts a new generation: no read reuses
+/// a scan of an earlier one.
+static SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn scan_generation() -> u64 {
+    SCANS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Makes every scan taken so far stale for reads.
+pub(crate) fn invalidate_scans() {
+    SCANS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// The methods that start, resume, or end agents: each makes the scans
+/// before it stale once it returns.
+const CHANGES_AGENTS: &[&str] = &[
+    "create_agent",
+    "resume_agent",
+    "close_agent",
+    "close_idle_agent",
+    "delete_agent",
+    "delete_selection",
+    "start_declared",
+    "adopt_declared",
+    "start_master",
+    "confirm_master_start",
+    "open_project",
+    "process_gone",
+    "process_replaced",
+];
+
+/// The reads a connection serves on a recent scan ([`Control::read`]):
+/// they change nothing, and each checks again freshly what it then reads
+/// of one agent. Writes, waits for an agent to appear, and `read_agent`,
+/// which says whether an agent takes input now, scan afresh.
+pub(crate) fn reads_recent_scan(method: &str) -> bool {
+    matches!(
+        method,
+        "list_agents"
+            | "list_history"
+            | "list_projects"
+            | "list_machines"
+            | "agent_info"
+            | "overview"
+            | "teams"
+            | "people_overview"
+            | "idle_agent_status"
+            | "project_colors"
+            | "read_agent_history"
+            | "read_agent_messages"
+            | "read_agent_progress"
+            | "read_agent_todos"
+            | "read_agent_question"
+            | "read_agent_approval"
+            | "read_agent_dialog"
+            | "read_agent_page"
+    )
+}
 
 /// The newest scan any of one worker's connections took. A read on another
-/// connection reuses it while it is younger than [`RECENT_SCAN`], so the
+/// connection reuses it while it is younger than [`recent_read`], so the
 /// subscribers an `agents` event wakes list the scan that published it
 /// instead of each scanning again. Writes never read it.
 #[derive(Clone, Default)]
@@ -475,10 +533,11 @@ impl Control {
         self
     }
 
-    /// Runs a read on the newest scan of the last [`RECENT_SCAN`], this
-    /// connection's or the worker's, or on one fresh scan. Never for a write.
+    /// Runs a read on the newest current scan of the last [`recent_read`],
+    /// this connection's or the worker's, or on one fresh scan. Never for a
+    /// write.
     pub(crate) fn read<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
-        self.one_scan(RECENT_SCAN, read)
+        self.one_scan(recent_read(), read)
     }
 
     /// Keeps this control to the host's own agents.
@@ -900,6 +959,8 @@ impl Control {
             self.unplaced = scan.unplaced.clone();
             return Ok((scan.server.clone(), scan.panes.clone()));
         }
+        // Of the generation it starts in: a change while it runs makes it stale.
+        let generation = scan_generation();
         let server = self.host.server_key()?;
         let mut panes = self.host.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
@@ -919,6 +980,7 @@ impl Control {
             panes: panes.clone(),
             unplaced: self.unplaced.clone(),
             processes: self.monitor.processes(),
+            generation,
         });
         if let Some(shared) = &self.shared {
             shared.offer(&scan);
@@ -2664,7 +2726,9 @@ impl Control {
         {
             self.recent = Some(scan);
         }
-        self.recent.clone().filter(|scan| scan.at.elapsed() < age)
+        self.recent
+            .clone()
+            .filter(|scan| scan.at.elapsed() < age && scan.generation == scan_generation())
     }
 
     /// That the processes a read reached are still the agent's: its own and
@@ -3659,6 +3723,9 @@ impl Control {
             self.call_host(name, arguments)
         };
         self.depth -= 1;
+        if CHANGES_AGENTS.contains(&name) {
+            invalidate_scans();
+        }
         result
     }
 

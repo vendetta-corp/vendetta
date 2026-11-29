@@ -945,7 +945,9 @@ progress reaches the terminal, an `exec_command` with `terminal` is an attach pa
 a binary-safe stdio pipe the core reads directly, so nothing sits between the worker
 and the machine. When `endpoint` names a socket, the core runs the link's command through
 it itself (an exec on the Docker Engine API, which Podman serves too) and needs no CLI
-process; with none, or if that fails, it runs `exec_command`'s argv. The link also carries every connection to the proxies' sockets (Claude,
+process; with none, or if that fails, it runs `exec_command`'s argv. It reads its
+machines' containers' states through that socket the same way, each poll, and asks
+`containers` only when there is none or it fails. The link also carries every connection to the proxies' sockets (Claude,
 git, providers, shared MCP servers), served inside at `/run/vendetta-link`: a machine
 needs no socket mounted, only that pipe. An attach pane's argv has `name` as one argument and ends one argument
 with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that

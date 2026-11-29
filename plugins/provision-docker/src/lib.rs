@@ -84,11 +84,7 @@ pub fn image_uid(kind: Kind) -> (u32, u32) {
 }
 
 fn status(text: &str) -> Status {
-    match text {
-        "running" => Status::Running,
-        "created" | "exited" | "stopped" | "configured" | "dead" => Status::Stopped,
-        _ => Status::Busy,
-    }
+    vendetta_provision::container_status(text)
 }
 
 const INSPECT_FORMAT: &str = "{{.Name}}\t{{.State.Status}}\t{{.Image}}\t{{json .Config.Labels}}";

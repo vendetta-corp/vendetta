@@ -173,6 +173,7 @@ impl Router {
                     self.observed.history = None;
                 }
                 Event::Tasks
+                | Event::Schedules
                 | Event::Dictation
                 | Event::Notifications
                 | Event::Activity { .. }

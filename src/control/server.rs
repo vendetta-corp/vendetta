@@ -852,12 +852,18 @@ fn serve_connection(
                         })
                     })()
                 }
-                // A subscriber's listing right after an `agents` event is of the
-                // watcher's scan that published it; whatever changed since, the
-                // next event tells. A connection that hears no events, such as a
-                // command run right after starting an agent, lists afresh.
-                "list_agents" | "list_history" if subscription.is_some() => {
-                    control.read(|control| control.call(&method, params))
+                // A subscriber's read is of the watcher's newest scan while it
+                // is current: a listing right after an `agents` event is of the
+                // scan that published it, and a launch or stop through the
+                // worker, or a changed status record as the watcher publishes
+                // its event, makes it stale. A connection that hears no events,
+                // such as a command run right after an agent reported, reads
+                // afresh.
+                method
+                    if subscription.is_some()
+                        && crate::control::methods::reads_recent_scan(method) =>
+                {
+                    control.read(|control| control.call(method, params))
                 }
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(peer.plugin(), supervision, params),
@@ -2183,6 +2189,7 @@ struct Observed {
     kept: Option<u64>,
     projects: Option<u64>,
     config: Option<u64>,
+    schedules: Option<u64>,
     scanned: Option<Instant>,
 }
 
@@ -2318,6 +2325,17 @@ fn fingerprint(value: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The scheduler's state and its record of itself, by inode, size, and
+/// modification time.
+fn schedules_stamp() -> u64 {
+    let directory = vendetta_protocol::state_directory().join("schedules");
+    fingerprint(&["state.json", "worker.json"].map(|name| {
+        fs::metadata(directory.join(name))
+            .ok()
+            .map(|meta| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec()))
+    }))
 }
 
 /// Hash names, sizes, and modification times of a directory's entries.
@@ -2463,11 +2481,20 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     if projects {
         events.push(Event::ProjectFiles);
     }
+    // The scheduler's records and runs, rewritten as they change, and its
+    // record of itself, written as it starts.
+    if changed(&mut observed.schedules, schedules_stamp()) {
+        events.push(Event::Schedules);
+    }
     // A changed `[auto_delete]` dates exited conversations anew.
     let config = changed(
         &mut observed.config,
         fingerprint(&crate::agents::auto_delete::stamp().ok()),
     );
+    // What changes a listing makes every scan before it stale for reads.
+    if statuses || names || teams || mutes || kept || projects {
+        crate::control::methods::invalidate_scans();
+    }
     if statuses {
         thread::sleep(STATUS_SETTLE);
         observed.statuses = Some(status_stamp(&crate::agents::hooks::directory()));

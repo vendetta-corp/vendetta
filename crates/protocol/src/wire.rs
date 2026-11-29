@@ -71,6 +71,9 @@ pub enum Event {
     Actions,
     /// A submitted prompt was read or dropped; reread `prompts`.
     Prompts,
+    /// A schedule's record or run changed, or the scheduler started;
+    /// reread `schedule_snapshot`.
+    Schedules,
     /// A project machine started or stopped, or its link or runtime changed;
     /// reread `list_machines`.
     Machines,
@@ -162,6 +165,7 @@ impl Event {
             Self::Teams => Topic::Teams,
             Self::Actions => Topic::Actions,
             Self::Prompts => Topic::Prompts,
+            Self::Schedules => Topic::Schedules,
             Self::Machines => Topic::Machines,
             Self::ProjectFiles => Topic::ProjectFiles,
             Self::People => Topic::People,
@@ -204,6 +208,7 @@ pub enum Topic {
     Teams,
     Actions,
     Prompts,
+    Schedules,
     Machines,
     ProjectFiles,
     People,
