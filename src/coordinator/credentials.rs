@@ -6,7 +6,7 @@
 //! names enrolled workers only, and, under a `refresh:NAME` lease, carries
 //! the epoch it holds.
 
-use super::{now_ms, write_private};
+use super::now_ms;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,15 +17,12 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use vendetta_secrets::sealed::{Sealed, valid_name};
+use vendetta_secrets::sealed::{Kept, Sealed, valid_name};
 
 /// The most credentials one coordinator keeps.
 const MAX_CREDENTIALS: usize = 128;
-/// The most bytes of one record.
-const MAX_RECORD: u64 = 256 * 1024;
-
 pub struct Credentials {
-    dir: PathBuf,
+    records: Kept,
     /// Held while a record is read and replaced.
     lock: Mutex<()>,
     /// Rises with each change, so links tell their workers.
@@ -59,7 +56,7 @@ impl Credentials {
     pub fn open(dir: PathBuf) -> Result<Self> {
         vendetta_protocol::private_state_directory(&dir)?;
         Ok(Self {
-            dir,
+            records: Kept::new(dir),
             lock: Mutex::default(),
             version: AtomicU64::new(1),
         })
@@ -79,50 +76,16 @@ impl Credentials {
         self.changed();
     }
 
-    fn file(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{name}.json"))
-    }
-
     pub fn get(&self, name: &str) -> Result<Option<Sealed>> {
-        ensure!(valid_name(name), "Not a credential name: {name:?}");
-        let file = format!("{name}.json");
-        let Some(bytes) = vendetta_protocol::read_state(
-            &self.dir,
-            &file,
-            MAX_RECORD,
-            "A credential is too large",
-        )?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(serde_json::from_slice(&bytes).with_context(|| {
-            format!("Read {}", self.file(name).display())
-        })?))
+        self.records.get(name)
     }
 
     pub fn all(&self) -> Vec<Sealed> {
-        let mut all: Vec<Sealed> = std::fs::read_dir(&self.dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry
-                    .file_name()
-                    .to_str()?
-                    .strip_suffix(".json")?
-                    .to_owned();
-                self.get(&name).ok().flatten()
-            })
-            .collect();
-        all.sort_by(|a, b| a.name.cmp(&b.name));
-        all
+        self.records.all()
     }
 
     fn save(&self, sealed: &Sealed) -> Result<()> {
-        write_private(
-            &self.file(&sealed.name),
-            &serde_json::to_vec_pretty(sealed)?,
-        )
+        self.records.put(sealed)
     }
 
     /// Worker `from`'s push of `sealed`. `enrolled` is every enrolled worker's id.
@@ -196,15 +159,12 @@ impl Credentials {
     }
 
     fn forget(&self, name: &str) -> Result<bool> {
-        ensure!(valid_name(name), "Not a credential name: {name:?}");
         let _lock = self.lock.lock().unwrap();
-        let file = self.file(name);
-        if !file.exists() {
-            return Ok(false);
+        let removed = self.records.remove(name)?;
+        if removed {
+            self.changed();
         }
-        std::fs::remove_file(&file)?;
-        self.changed();
-        Ok(true)
+        Ok(removed)
     }
 }
 

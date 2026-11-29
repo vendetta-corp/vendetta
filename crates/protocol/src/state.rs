@@ -280,6 +280,40 @@ pub fn write_state(dir: &Path, name: &str, temporary: &str, raw: &[u8]) -> Resul
     write_atomic(&dir.join(temporary), &dir.join(name), raw, Atomic::PRIVATE)
 }
 
+/// Writes `raw` to `path` whole, replacing it, private to this user: its
+/// folder made 0700 when missing, through a temporary beside it
+/// ([`write_atomic`] with [`Atomic::PRIVATE`]).
+pub fn write_private(path: &Path, raw: &[u8]) -> Result<()> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .with_context(|| format!("Make {}", parent.display()))?;
+    }
+    write_atomic(&path.with_extension("tmp"), path, raw, Atomic::PRIVATE)
+        .with_context(|| format!("Write {}", path.display()))
+}
+
+/// `path`'s JSON, a private state file of at most `max_bytes` ([`load_state`]):
+/// the default when it is missing.
+pub fn load_json<T: DeserializeOwned + Default>(path: &Path, max_bytes: u64) -> Result<T> {
+    let (dir, name) = path
+        .parent()
+        .zip(path.file_name().and_then(OsStr::to_str))
+        .with_context(|| format!("{} is no file's path", path.display()))?;
+    load_state(
+        dir,
+        name,
+        max_bytes,
+        format!("{} is too large", path.display()),
+        format!("Read {}", path.display()),
+    )
+}
+
 /// Try to take an exclusive lock on a state file. `None` means it is held.
 pub fn lock_state_file(dir: &Path, name: &str) -> Result<Option<File>> {
     let file = open_state_file(dir, name, true)?;

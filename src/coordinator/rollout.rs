@@ -10,7 +10,7 @@
 //! `update rollback`. The rollout is kept in `rollout.json`, so it carries on
 //! across the coordinator's own restarts.
 
-use super::{Line, Own, registry::Registry, write_private};
+use super::{Line, Own, registry::Registry};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{HashMap, HashSet},
@@ -24,6 +24,7 @@ use tungstenite::{Message, WebSocket};
 use vendetta_protocol::rpc::coordinator::{
     Release, ReleaseManifest, Rollout, RolloutPhase, RolloutWorker, UpdateState,
 };
+use vendetta_protocol::write_private;
 
 /// Releases kept per platform.
 const KEEP: usize = 2;
@@ -55,11 +56,7 @@ fn done(phase: RolloutPhase) -> bool {
 impl Rollouts {
     pub fn open(state: &Path, updates: String) -> Result<Self> {
         let file = state.join("rollout.json");
-        let rollout = match std::fs::read(&file) {
-            Ok(bytes) => Some(serde_json::from_slice(&bytes).context("Read rollout.json")?),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
+        let rollout = vendetta_protocol::load_json(&file, super::MAX_STATE)?;
         Ok(Self {
             releases: state.join("releases"),
             file,

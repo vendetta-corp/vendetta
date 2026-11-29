@@ -6,7 +6,6 @@
 //! (the `leases` line). Every write a lease guards carries its epoch, checked
 //! by [`Leases::fence`]: a stale one is refused `lease_stale`.
 
-use super::write_private;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,6 +18,7 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::rpc::coordinator::{LEASE_STALE, Lease, lease_expiry};
+use vendetta_protocol::write_private;
 
 /// How long a grant lasts unless renewed.
 pub fn ttl() -> Duration {
@@ -74,12 +74,7 @@ pub struct Leases {
 
 impl Leases {
     pub fn open(path: PathBuf, started_ms: i64) -> Result<Self> {
-        let file = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<File>(&bytes)
-                .with_context(|| format!("Read {}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::default(),
-            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
-        };
+        let file = vendetta_protocol::load_json::<File>(&path, super::MAX_STATE)?;
         let mut state = State {
             epochs: file.epochs,
             ..State::default()

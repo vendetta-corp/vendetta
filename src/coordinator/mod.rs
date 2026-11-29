@@ -427,31 +427,8 @@ pub fn digest(value: &str) -> String {
         .collect()
 }
 
-/// Writes `bytes` to `path` whole, replacing it, private to this user.
-pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .with_context(|| format!("Make {}", parent.display()))?;
-    }
-    let temporary = path.with_extension("tmp");
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temporary)
-        .with_context(|| format!("Write {}", temporary.display()))?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(&temporary, path).with_context(|| format!("Write {}", path.display()))?;
-    Ok(())
-}
-
-use std::os::unix::fs::DirBuilderExt;
+/// The most a coordinator's state file holds.
+pub const MAX_STATE: u64 = 64 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests {
