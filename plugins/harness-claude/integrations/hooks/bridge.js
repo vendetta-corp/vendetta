@@ -850,9 +850,11 @@ export class NativeBridge {
   // The owner's interrupt, as local Escape, of the main loop's running turn;
   // never while a question, permission check, or permission dialog is open. Aborting the turn
   // would move a running shell command to the background, so running tools
-  // are refused instead, which stops them as Escape does, and the turn ends at
-  // its next step: acceptance is that turn's completion. Without a running
-  // tool, it is the turn abort's return.
+  // are refused instead, which stops them as Escape does. The interrupt holds
+  // until the turn ends: a call Claude queued behind them, or one the model
+  // still streams, is refused before it starts, and the turn ends at its next
+  // step. Acceptance is that turn's completion; a turn still streaming when
+  // no tool runs any more is aborted, as one without a running tool is at once.
   async interrupt(api, command, socket) {
     const turnId = this.currentTurn;
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
@@ -862,25 +864,25 @@ export class NativeBridge {
     const running = [...this.tools.values()].filter(entry => entry.interrupt);
     let status = 'uncertain';
     try {
+      const ended = new Promise(resolve => { this.interruption = { turnId, ended: resolve }; });
+      let done = false;
       if (running.length) {
         let timer;
-        const ended = new Promise(resolve => {
-          this.interruption = { turnId, ended: resolve };
-          timer = api.clock.after(2000, () => resolve(false));
-        });
+        const waited = new Promise(resolve => { timer = api.clock.after(2000, () => resolve(false)); });
         for (const entry of running) entry.interrupt({ deny: INTERRUPTED });
-        status = await ended ? 'accepted' : 'uncertain';
+        done = await Promise.race([ended, waited]);
         timer.cancel();
-      } else {
+      }
+      if (!done && this.currentTurn === turnId && ![...this.tools.values()].some(entry => entry.interrupt)) {
         this.aborting = turnId;
         await api.turn.abort({ turnId });
-        status = 'accepted';
+        done = true;
       }
+      status = done ? 'accepted' : 'uncertain';
     } catch {
       // Claude refuses a turn that is no longer running, which aborts nothing.
-      if (this.currentTurn !== turnId) status = 'rejected';
+      if (this.currentTurn !== turnId) status = running.length ? 'accepted' : 'rejected';
     }
-    if (this.interruption?.turnId === turnId) this.interruption = null;
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
     void this.publish(api);
@@ -912,6 +914,11 @@ export class NativeBridge {
   // A step of the turn being interrupted ends it without a model request.
   interruptsStep(e) {
     return e.agentId === undefined && this.interruption?.turnId === e.turnId;
+  }
+  // A main-loop call of the turn being interrupted is refused before it runs.
+  refusesCall(e) {
+    return e.agentId === undefined && this.interruption !== null && this.interruption.turnId === this.currentTurn
+      ? { deny: INTERRUPTED } : null;
   }
   // A slash command runs as if typed: Claude queues it behind a running turn,
   // never folding it into the turn as text. Claude refuses mod prompts that
@@ -1184,7 +1191,10 @@ export class NativeBridge {
   completeTurn(api, e, epoch) {
     if (e.agentId !== undefined || epoch !== this.epoch) return Promise.resolve();
     if (this.currentTurn === e.turnId) this.currentTurn = null;
-    if (this.interruption?.turnId === e.turnId) this.interruption.ended(true);
+    if (this.interruption?.turnId === e.turnId) {
+      this.interruption.ended(true);
+      this.interruption = null;
+    }
     const cancellation = this.cancellation;
     if (!cancellation || cancellation.turnId !== e.turnId) return Promise.resolve();
     if (e.reason !== 'aborted' || e.isAborted !== true) return this.endCancellation(api, cancellation, 'uncertain');
