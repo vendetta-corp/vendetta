@@ -90,9 +90,8 @@ pub fn table() -> HashMap<u32, (u32, String)> {
 /// A process table kept from one read to the next, for a caller that reads
 /// it again and again (discovery): every pid is listed each time, so a new
 /// process is always read, while one already known, older than
-/// [`SETTLED_TABLE`], with its parent still there, and no shell or wrapper
-/// (which exec agents in place), keeps what it was read as; `fresh` pids,
-/// and every process each [`WHOLE_TABLE`], are read again.
+/// [`SETTLED_TABLE`] and with its parent still there, keeps what it was read
+/// as; `fresh` pids, and every process each [`WHOLE_TABLE`], are read again.
 /// What only discovery needs: authorization reads [`table`] whole.
 #[derive(Default)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
