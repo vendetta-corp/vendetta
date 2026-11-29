@@ -69,7 +69,7 @@ const TASKS_REUSE: std::time::Duration = std::time::Duration::from_secs(60);
 const OVERVIEW_REUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn build_overview(control: &mut Control) -> Result<Value> {
-    let (agents, history) = control.one_scan(OVERVIEW_SCAN, |this| {
+    let (agents, history) = control.one_scan(recent_read(), |this| {
         anyhow::Ok((
             this.call("list_agents", json!({}))?,
             this.call("list_history", json!({}))?,
@@ -136,7 +136,7 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
 fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
     empty(&arguments)?;
-    let agents = control.one_scan(OVERVIEW_SCAN, |this| this.call("list_agents", json!({})))?;
+    let agents = control.one_scan(recent_read(), |this| this.call("list_agents", json!({})))?;
     let mut live: Vec<String> = Vec::new();
     for project in std::iter::once(vendetta_protocol::CHATS.to_owned())
         .chain(crate::agents::overview::live_projects(&agents))

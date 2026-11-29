@@ -852,12 +852,13 @@ fn serve_connection(
                         })
                     })()
                 }
-                // A subscriber's listing right after an `agents` event is of the
-                // watcher's scan that published it; whatever changed since, the
-                // next event tells. A connection that hears no events, such as a
-                // command run right after starting an agent, lists afresh.
-                "list_agents" | "list_history" if subscription.is_some() => {
-                    control.read(|control| control.call(&method, params))
+                // A read is of the watcher's newest scan while it is current:
+                // a listing right after an `agents` event is of the scan that
+                // published it. A launch or stop through the worker, or a
+                // changed status record, makes it stale, so a command run right
+                // after starting an agent lists it.
+                method if crate::control::methods::reads_recent_scan(method) => {
+                    control.read(|control| control.call(method, params))
                 }
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(peer.plugin(), supervision, params),
@@ -2346,7 +2347,7 @@ fn changed(previous: &mut Option<u64>, current: u64) -> bool {
 
 /// Status records without their liveness heartbeats: a change here is an
 /// observed agent transition and warrants discovery before the next cadence.
-fn status_stamp(path: &Path) -> u64 {
+pub(crate) fn status_stamp(path: &Path) -> u64 {
     /// What a status record says that matters, by its file's inode, size,
     /// and modification time: a file not rewritten is not read again. None
     /// for a JSON file that is not a status record.
@@ -2468,6 +2469,10 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
         &mut observed.config,
         fingerprint(&crate::agents::auto_delete::stamp().ok()),
     );
+    // What changes a listing makes every scan before it stale for reads.
+    if statuses || names || teams || mutes || kept || projects {
+        crate::control::methods::invalidate_scans();
+    }
     if statuses {
         thread::sleep(STATUS_SETTLE);
         observed.statuses = Some(status_stamp(&crate::agents::hooks::directory()));
