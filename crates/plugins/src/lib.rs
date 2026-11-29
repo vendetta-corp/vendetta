@@ -542,7 +542,8 @@ fn has_program(name: &str) -> bool {
     let Some(program) = name.strip_prefix("harness-") else {
         return true;
     };
-    // Quietly: every `vendetta` command reads the plugins too.
+    // Not its `vendetta-ID` launcher: the install writes every one. Quietly:
+    // every `vendetta` command reads the plugins.
     std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|directory| {
             use std::os::unix::fs::PermissionsExt;
@@ -1494,6 +1495,11 @@ mod tests {
         unsafe { std::env::set_var("PATH", bin.path()) };
         assert!(has_program("harness-claude"));
         assert!(!has_program("harness-codex"));
+        assert!(!has_program("harness-aider"));
+        // Its launcher alone is no aider.
+        let launcher = bin.path().join("vendetta-aider");
+        std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!has_program("harness-aider"));
         assert!(has_program("dashboard"));
         // A table runs it whatever PATH holds.
