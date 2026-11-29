@@ -273,6 +273,11 @@ if provider == 'claude':
         fixture.write_text('import ctypes, os, sys, tty\n'
                            'provider, received = sys.argv[1:]\n'
                            'ctypes.CDLL(None).prctl(15, provider.encode(), 0, 0, 0)\n' + native_claude + raw_body)
+        # The rest are installed as far as PATH tells, which is when their
+        # harness plugins run; nothing here launches them.
+        for provider in PROVIDERS[4:]:
+            (fake_bin / provider).write_text('#!/bin/sh\nexit 1\n')
+            (fake_bin / provider).chmod(0o755)
         # Each executable is a real harmless file, not a symlink whose basename
         # changes when provider resolution canonicalizes it.
         for provider in PROVIDERS[:4]:
