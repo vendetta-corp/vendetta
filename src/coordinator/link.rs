@@ -35,6 +35,9 @@ const QUEUED_BYTES: usize = 128 * 1024 * 1024;
 /// A channel's local reader that takes nothing this long loses the channel:
 /// the link's one thread writes to it, and never waits longer on one.
 const LOCAL_WRITE: Duration = Duration::from_secs(5);
+/// Connections to the coordinator's proxies open at once on one link: as
+/// many as a worker's target takes of both (`plugins/claude-proxy`).
+pub const PIPES: usize = 192;
 
 enum Reply {
     Done(Value),
@@ -91,6 +94,9 @@ pub struct Link {
     seq: AtomicU64,
     /// Connections to the coordinator's proxies, the worker's end opening them.
     pipes: Arc<Pipes>,
+    /// Written whenever a line is queued, so [`drive`] sends it at once
+    /// rather than at its next look up from the socket.
+    wake: (UnixStream, UnixStream),
 }
 
 impl Link {
@@ -101,6 +107,10 @@ impl Link {
     fn bounded(side: Side, accept: Accept, on_event: OnEvent, bound: usize) -> (Arc<Self>, Lines) {
         let (out, lines) = mpsc::sync_channel(QUEUED);
         let queued = Arc::new(AtomicUsize::new(0));
+        let wake = UnixStream::pair().expect("a socket pair");
+        for end in [&wake.0, &wake.1] {
+            end.set_nonblocking(true).expect("a nonblocking socket");
+        }
         (
             Arc::new_cyclic(|this: &std::sync::Weak<Self>| Self {
                 out,
@@ -118,14 +128,16 @@ impl Link {
                 seq: AtomicU64::new(0),
                 pipes: {
                     let this = this.clone();
-                    Pipes::new(
+                    Pipes::with_most(
                         side,
                         Box::new(move |pipe| {
                             this.upgrade()
                                 .is_some_and(|link| link.send(&Line::Pipe(pipe)).is_ok())
                         }),
+                        PIPES,
                     )
                 },
+                wake,
             }),
             Lines { lines, queued },
         )
@@ -144,6 +156,8 @@ impl Link {
             self.close();
             bail!("coordinator_unreachable: the link stopped reading");
         }
+        // Full, it is awake already.
+        let _ = (&self.wake.1).write(&[0]);
         Ok(())
     }
 
@@ -503,23 +517,32 @@ fn waits(error: &std::io::Error) -> bool {
 
 /// Runs a link on `socket` until it ends: queued lines out, the peer's in,
 /// pings both ways. `own` takes the link's own lines; `tick` runs between
-/// reads and ends the link when it returns false. The socket's read and
-/// write timeouts must be short: they are how often each way is looked at.
+/// reads and ends the link when it returns false. Between reads the loop
+/// waits on `fd`, the socket's descriptor, and on a line being queued, at
+/// most `idle`, which is how often `tick` runs while nothing comes. The
+/// socket's read and write timeouts must be short: a read is tried once
+/// `fd` is readable or right after one that read a message.
 /// A write the peer is not reading yet waits in the socket's buffer while
 /// this end goes on reading, so two ends with much to send never wait on
 /// each other; the link ends only when the peer reads nothing for
 /// [`vendetta_link::WRITE_DEADLINE`].
 pub fn drive<S: Read + Write>(
     socket: &mut WebSocket<S>,
+    fd: std::os::fd::RawFd,
+    idle: Duration,
     link: &Arc<Link>,
     lines: &Lines,
     mut own: impl FnMut(Own) -> Result<()>,
     mut tick: impl FnMut() -> Result<bool>,
 ) -> Result<()> {
+    use std::os::fd::AsRawFd;
     let silence = super::silence();
     let (mut heard, mut pinged) = (Instant::now(), Instant::now());
     // Since when queued bytes have waited for the peer to read them.
     let mut stalled: Option<Instant> = None;
+    // The last read took a message: more may be buffered past the socket.
+    let mut busy = true;
+    let idle_ms = i32::try_from(idle.as_millis()).unwrap_or(i32::MAX);
     let result = (|| -> Result<()> {
         loop {
             ensure!(!link.closed(), "The link was closed");
@@ -551,26 +574,57 @@ pub fn drive<S: Read + Write>(
                 "The other side read nothing for {} s",
                 vendetta_link::WRITE_DEADLINE.as_secs()
             );
-            let result = socket.read();
-            match result {
-                Ok(Message::Text(text)) => {
-                    heard = Instant::now();
-                    let line = Line::parse(text.as_bytes()).context("Invalid link line")?;
-                    match link.received(line)? {
-                        Some(Own::Ping) => link.send(&Line::Other(Own::Pong))?,
-                        Some(Own::Pong) => {}
-                        Some(other) => own(other)?,
-                        None => {}
+            let readable = busy || {
+                // Wait for the peer, a line queued, or room to write once stalled.
+                let mut fds = [
+                    libc::pollfd {
+                        fd,
+                        events: libc::POLLIN | if stalled.is_some() { libc::POLLOUT } else { 0 },
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: link.wake.0.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                ];
+                let queued = stalled.is_none() && link.queued.load(Ordering::Acquire) > 0;
+                // SAFETY: two valid pollfds, for the length given.
+                unsafe { libc::poll(fds.as_mut_ptr(), 2, if queued { 0 } else { idle_ms }) };
+                // Every wake is for lines the next pass takes.
+                while (&link.wake.0)
+                    .read(&mut [0; 256])
+                    .is_ok_and(|read| read > 0)
+                {}
+                fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0
+            };
+            busy = false;
+            if readable {
+                match socket.read() {
+                    Ok(Message::Text(text)) => {
+                        heard = Instant::now();
+                        busy = true;
+                        let line = Line::parse(text.as_bytes()).context("Invalid link line")?;
+                        match link.received(line)? {
+                            Some(Own::Ping) => link.send(&Line::Other(Own::Pong))?,
+                            Some(Own::Pong) => {}
+                            Some(other) => own(other)?,
+                            None => {}
+                        }
                     }
+                    Ok(Message::Close(_)) => return Ok(()),
+                    Ok(_) => {
+                        heard = Instant::now();
+                        busy = true;
+                    }
+                    Err(tungstenite::Error::Io(error)) if waits(&error) => {}
+                    Err(
+                        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed,
+                    ) => {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.into()),
                 }
-                Ok(Message::Close(_)) => return Ok(()),
-                Ok(_) => heard = Instant::now(),
-                Err(tungstenite::Error::Io(error))
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                    return Ok(());
-                }
-                Err(error) => return Err(error.into()),
             }
             ensure!(heard.elapsed() < silence, "The other side went silent");
             if pinged.elapsed() >= super::ping_every() {
@@ -659,9 +713,12 @@ mod tests {
             thread::spawn(move || {
                 let (stream, _) = listener.accept().unwrap();
                 super::super::serve::prepare(&stream).unwrap();
+                let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
                 let mut socket = tungstenite::accept(stream).unwrap();
                 let result = drive(
                     &mut socket,
+                    fd,
+                    super::super::serve::TICK,
                     &link,
                     &lines,
                     |_| {
@@ -683,10 +740,13 @@ mod tests {
             thread::spawn(move || {
                 let stream = TcpStream::connect(address).unwrap();
                 crate::worker::coordinator::prepare(&stream).unwrap();
+                let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
                 let (mut socket, _) =
                     tungstenite::client(format!("ws://{address}/v1/worker"), stream).unwrap();
                 let result = drive(
                     &mut socket,
+                    fd,
+                    crate::worker::coordinator::IDLE,
                     &link,
                     &lines,
                     |_| {

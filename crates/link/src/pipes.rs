@@ -22,7 +22,7 @@ use std::{
 pub const WINDOW: usize = 256 * 1024;
 /// The most one `data` line carries.
 pub const CHUNK: usize = 32 * 1024;
-/// Pipes open at once on one link.
+/// Pipes open at once on one link, unless it says otherwise ([`Pipes::with_most`]).
 pub const MAX_PIPES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,6 +51,8 @@ pub struct Pipes {
     streams: Mutex<HashMap<u32, Arc<Stream>>>,
     /// The next number this end tries for a pipe it opens, within its range.
     next: Mutex<u32>,
+    /// Pipes open at once, either end's.
+    most: usize,
 }
 
 struct Stream {
@@ -75,11 +77,17 @@ struct State {
 
 impl Pipes {
     pub fn new(side: Side, send: Sender) -> Arc<Self> {
+        Self::with_most(side, send, MAX_PIPES)
+    }
+
+    /// Pipes taking at most `most` open at once; both ends of a link take the same.
+    pub fn with_most(side: Side, send: Sender, most: usize) -> Arc<Self> {
         Arc::new(Self {
             side,
             send,
             streams: Mutex::default(),
             next: Mutex::new(0),
+            most,
         })
     }
 
@@ -96,9 +104,9 @@ impl Pipes {
     /// number, for the line that tells the peer, which then accepts it.
     pub fn open(&self) -> anyhow::Result<u32> {
         let mut streams = self.streams.lock().unwrap();
-        anyhow::ensure!(streams.len() < MAX_PIPES, "Too many connections");
+        anyhow::ensure!(streams.len() < self.most, "Too many connections");
         let mut next = self.next.lock().unwrap();
-        // Fewer than MAX_PIPES are open, so a free number is near.
+        // Fewer than `most` are open, so a free number is near.
         let s = loop {
             let s = self.side.number(*next);
             *next = (*next + 1) % Side::RANGE;
@@ -116,7 +124,7 @@ impl Pipes {
         anyhow::ensure!(!self.side.owns(s), "Pipe {s} is not the peer's to open");
         let mut streams = self.streams.lock().unwrap();
         anyhow::ensure!(!streams.contains_key(&s), "Pipe {s} is open already");
-        anyhow::ensure!(streams.len() < MAX_PIPES, "Too many connections");
+        anyhow::ensure!(streams.len() < self.most, "Too many connections");
         Self::insert(&mut streams, s);
         Ok(())
     }
