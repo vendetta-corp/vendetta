@@ -2,7 +2,7 @@
 title: "Scheduling"
 description: "Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when you run it or a webhook does, without crontab or systemd timers."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/scheduling.md"
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 lead: false
 ---
 
