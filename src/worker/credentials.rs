@@ -10,28 +10,20 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Mutex, time::Duration};
+use std::{sync::Mutex, time::Duration};
 use vendetta_protocol::Event;
-use vendetta_secrets::sealed::{Sealed, public_key, valid_name};
+use vendetta_secrets::sealed::{Kept, Sealed, public_key, valid_name};
 
-const MAX_RECORD: u64 = 256 * 1024;
 const CALL_TIME: Duration = Duration::from_secs(20);
 
-fn dir() -> PathBuf {
-    vendetta_protocol::state_directory().join("coordinator/credentials")
+/// The sealed copies kept here.
+fn records() -> Kept {
+    Kept::new(vendetta_protocol::state_directory().join("coordinator/credentials"))
 }
 
 /// The sealed copy kept here of `name`, if any.
 fn kept(name: &str) -> Option<Sealed> {
-    let bytes = vendetta_protocol::read_state(
-        &dir(),
-        &format!("{name}.json"),
-        MAX_RECORD,
-        "A credential is too large",
-    )
-    .ok()
-    .flatten()?;
-    serde_json::from_slice(&bytes).ok()
+    records().get(name).ok().flatten()
 }
 
 /// The copy kept here of `name` when it is sealed to this worker's id now.
@@ -44,10 +36,7 @@ fn mine(name: &str) -> Option<Sealed> {
 }
 
 fn keep(sealed: &Sealed) -> Result<()> {
-    crate::coordinator::write_private(
-        &dir().join(format!("{}.json", sealed.name)),
-        &serde_json::to_vec_pretty(sealed)?,
-    )
+    records().put(sealed)
 }
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
@@ -186,22 +175,15 @@ fn fetch(name: &str) -> Result<bool> {
 
 /// The synced credentials sealed to this worker, by name.
 pub fn held() -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir())
+    let Ok(me) = me() else {
+        return Vec::new();
+    };
+    records()
+        .all()
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry
-                .file_name()
-                .to_str()?
-                .strip_suffix(".json")?
-                .to_owned();
-            mine(&name)?;
-            Some(name)
-        })
-        .collect();
-    names.sort();
-    names
+        .filter(|sealed| sealed.keys.contains_key(&me))
+        .map(|sealed| sealed.name)
+        .collect()
 }
 
 /// The value of synced credential `name`, opened here; `None` when it is not

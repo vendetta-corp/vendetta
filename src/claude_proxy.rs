@@ -246,15 +246,21 @@ pub fn current_targets() -> Result<Vec<Target>> {
     let reported = crate::proxies::reported_machines();
     let store = crate::people::sharing::store::read(&state)?;
     let mut targets = targets(&machines, &people, &reported, &store);
-    // A joined worker's own machines take the login from its coordinator's
-    // proxy (`worker::proxies`); this one serves them what is shared only.
+    // A joined worker's coordinator runs the proxy for all of them, and for
+    // its host's agents (`worker::proxies`).
     if crate::worker::proxies::claude() {
-        for target in targets
-            .iter_mut()
-            .filter(|target| target.instance.is_none())
-        {
-            target.claude = false;
-        }
+        let dir = crate::worker::proxies::dir();
+        targets.push(Target {
+            id: crate::coordinator::proxies::HOST.into(),
+            kind: "worker",
+            instance: None,
+            machine: None,
+            inside: dir.clone(),
+            dir,
+            claude: true,
+            shared: Default::default(),
+            bridge: None,
+        });
     }
     // A machine's own skill or server of a name wins: a person has their own only there.
     for target in &mut targets {

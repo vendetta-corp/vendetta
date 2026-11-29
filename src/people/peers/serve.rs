@@ -157,18 +157,7 @@ pub fn prompt_allowed(text: &str) -> bool {
 /// Binds `path`, a socket only this worker serves: a stale one from an
 /// earlier run is replaced; a live one means another worker holds it.
 fn bind(path: &std::path::Path) -> Result<UnixListener> {
-    if std::fs::symlink_metadata(path).is_ok() {
-        ensure!(
-            UnixStream::connect(path).is_err(),
-            "Another process serves the link socket {}",
-            path.display()
-        );
-        std::fs::remove_file(path)?;
-    }
-    let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    vendetta_protocol::bind_private_socket(path, "Another worker's link")
 }
 
 /// Connects to another worker's socket for this one, within [`IO_TIMEOUT`].
@@ -1036,10 +1025,7 @@ impl Session {
             (self.peers.context.publish)(&Event::ProxyTargets);
         }
         // Without the admin's git proxy serving, no git folder comes: the machine needs not wait for one.
-        let git_served = self
-            .control
-            .call("git_login", json!({}))
-            .is_ok_and(|status| crate::git_proxy::serving(&status));
+        let git_served = crate::git_proxy::serving(&crate::git_proxy::status());
         // Whether this machine's container takes the admin's Claude login,
         // as the resolver says now: asked at each create and recreate.
         let claude_login = crate::people::sharing::gets(

@@ -9,7 +9,6 @@
 //! Ids come from content (the origin's URL), so the union of what workers
 //! report is safe: a record new to one is the same record on another.
 
-use super::write_private;
 use crate::projects::registry::{Change, change_in, chats_record, free_name_in};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -26,6 +25,7 @@ use vendetta_protocol::rpc::{
     },
     projects::{CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
 };
+use vendetta_protocol::write_private;
 
 const MAX_RECORDS: usize = 2000;
 const MAX_CHECKOUTS: usize = 64;
@@ -138,12 +138,7 @@ impl View<'_> {
 
 impl Projects {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let file = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("Read {}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::default(),
-            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
-        };
+        let file = vendetta_protocol::load_json::<File>(&path, super::MAX_STATE)?;
         Ok(Self {
             path,
             file: Mutex::new(file),
