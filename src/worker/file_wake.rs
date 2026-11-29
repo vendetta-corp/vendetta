@@ -75,11 +75,19 @@ impl Wake {
     pub(crate) fn sleep(&mut self, earliest: Instant, deadline: Instant) -> bool {
         #[cfg(target_os = "linux")]
         if let Some(inner) = self.inner.as_mut() {
-            if inner.wait(deadline) {
+            loop {
+                if !inner.wait(deadline) {
+                    return false;
+                }
+                // A wake for one file sleeps on through every other file's
+                // change: the state folder's records are rewritten many
+                // times a second, and each woke the notification loop.
+                if inner.is_named() && !inner.drain() {
+                    continue;
+                }
                 sleep_until(earliest.min(deadline));
-                return inner.drain();
+                return inner.drain() || inner.is_named();
             }
-            return false;
         }
         let _ = earliest;
         sleep_until(deadline);
@@ -168,6 +176,10 @@ mod linux {
                 watches: HashMap::new(),
                 only: None,
             })
+        }
+
+        pub(super) fn is_named(&self) -> bool {
+            self.only.is_some()
         }
 
         pub(super) fn only(mut self, name: &str) -> Self {
@@ -336,6 +348,8 @@ mod tests {
             !wake.sleep(now, now + Duration::from_millis(300)),
             "another file counted"
         );
+        // Nor did it end the sleep early: it lasts to its deadline.
+        assert!(now.elapsed() >= Duration::from_millis(300));
         std::fs::write(dir.path().join("vendetta.toml"), "x").unwrap();
         let now = Instant::now();
         assert!(
