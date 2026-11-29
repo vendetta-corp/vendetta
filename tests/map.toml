@@ -150,6 +150,12 @@ run = "python3 tests/server_bench.py"
 paths = []
 note = "The worker's and messaging's costs under an owned load, after cargo build --release --locked; run before and after a performance change, with --seconds 300 for steady numbers."
 
+[[test]]
+run = "python3 tests/app_pages_bench.py"
+paths = ["plugins/app/src/app_server/ui.rs", "tests/app_pages_bench.py"]
+before = ["itest"]
+note = "What three open plugin pages of a busy owner's size cost the app plugin, and that a page opened anew is the one an open page holds after its patches; run before and after a change."
+
 # Agents, launches, teams (docs/dev/agents.md)
 
 [[test]]
