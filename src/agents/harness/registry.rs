@@ -156,10 +156,12 @@ impl Plugin for Declared {
     }
 }
 
+/// The command the worker's config runs each harness through, by id.
+type Commands = BTreeMap<String, Vec<String>>;
+
 /// What was last declared and configured: the plugins' declarations, and
-/// the command the worker's config runs each harness through, by id.
-static CURRENT: Mutex<(Vec<Declaration>, BTreeMap<String, Vec<String>>)> =
-    Mutex::new((Vec::new(), BTreeMap::new()));
+/// the commands.
+static CURRENT: Mutex<(Vec<Declaration>, Commands)> = Mutex::new((Vec::new(), BTreeMap::new()));
 
 /// The harnesses plugins declare now, after those of this process.
 pub(crate) fn declared(declarations: Vec<Declaration>) {
@@ -170,7 +172,7 @@ pub(crate) fn declared(declarations: Vec<Declaration>) {
 
 /// The commands the worker's config runs harnesses through, by id: their
 /// agents' processes are each harness's too.
-pub(crate) fn commands(commands: BTreeMap<String, Vec<String>>) {
+pub(crate) fn commands(commands: Commands) {
     let mut current = CURRENT.lock().unwrap();
     if current.1 == commands {
         return;
@@ -181,10 +183,7 @@ pub(crate) fn commands(commands: BTreeMap<String, Vec<String>>) {
 
 /// This process's harnesses, then those of `declarations`, each accepting
 /// the processes of the command `commands` runs it through.
-fn with_declared(
-    declarations: Vec<Declaration>,
-    commands: &BTreeMap<String, Vec<String>>,
-) -> Arc<[&'static Harness]> {
+fn with_declared(declarations: Vec<Declaration>, commands: &Commands) -> Arc<[&'static Harness]> {
     let mut kept = DECLARED.lock().unwrap();
     let mut known: Vec<&'static Harness> = Vec::new();
     for harness in HARNESSES.iter() {
