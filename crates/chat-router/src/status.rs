@@ -106,7 +106,12 @@ impl Router {
         }
         ensure!(
             !topic.superseded
-                && topic.pending.is_none()
+                // A new press supersedes an uncertain interrupt; its own replay never repeats it.
+                && match topic.pending {
+                    None => true,
+                    Some(Pending::Interrupt { sequence }) => sequence != update.sequence,
+                    Some(_) => false,
+                }
                 && !topic.question_pending
                 && !self.notice_pending(&update.destination),
             "Status control is blocked"

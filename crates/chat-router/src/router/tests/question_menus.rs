@@ -411,7 +411,7 @@ fn uncertain_question_answer_survives_restart_without_replay() {
     harness.lock().fail_input = false;
     let mut router = reopen(&directory, &harness);
     click(&harness, 2, destination, &data);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(native_answers(&harness).len(), 1);
 }
 

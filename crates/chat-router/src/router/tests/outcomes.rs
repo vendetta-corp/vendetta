@@ -617,8 +617,8 @@ fn send_now_whose_interrupt_fails_releases_the_chat_when_the_turn_ends() {
         router.state.topics[0].pending,
         Some(Pending::Interrupt { sequence: 43 })
     ));
-    // Still mid-turn: the fence holds.
-    assert!(router.tick().is_err());
+    // Still mid-turn: the fence holds its own chat, and messaging stays available.
+    router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_some());
     // The turn ends: the interrupt can do nothing more, so the chat is free
     // at once, its turn end delivered, and nothing is sent again.
@@ -627,4 +627,94 @@ fn send_now_whose_interrupt_fails_releases_the_chat_when_the_turn_ends() {
     assert!(router.state.topics[0].pending.is_none());
     assert!(router.state.topics[0].running.is_none());
     assert_eq!(interrupts(&harness), 1);
+}
+
+/// The chat bound to `conversation-b`, beside `conversation-a`'s.
+fn second_chat(router: &mut Router, harness: &Arc<Mutex<Harness>>) -> Destination {
+    let mut other = project_agent("project", "b");
+    other["provider"] = json!("omp");
+    harness.lock().agents.push(other);
+    router.tick().unwrap();
+    router
+        .state
+        .topics
+        .iter()
+        .find(|topic| topic.conversation_key == "conversation-b")
+        .and_then(|topic| topic.destination.clone())
+        .unwrap()
+}
+
+/// An uncertain interrupt, as on 2026-11-29: the worker's call errored.
+fn uncertain_interrupt(router: &mut Router, harness: &Arc<Mutex<Harness>>) {
+    harness.lock().fail_interrupt = true;
+    update(router, harness, 42, "/stop", false);
+    // That update's own tick reports it failed.
+    assert!(router.tick().is_err());
+    harness.lock().fail_interrupt = false;
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Interrupt { sequence: 42 })
+    ));
+}
+
+#[test]
+fn an_uncertain_interrupt_holds_back_only_its_own_chat() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    let other = second_chat(&mut router, &harness);
+    uncertain_interrupt(&mut router, &harness);
+    // Every tick stays healthy while the turn runs on, and another chat's
+    // prompt goes to its agent.
+    harness
+        .lock()
+        .updates
+        .push((43, "for the other agent".into(), other, true));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let sent: Vec<Value> = harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| args.clone())
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["id"], "live-b");
+    assert!(router.state.topics[0].pending.is_some());
+}
+
+#[test]
+fn the_owners_stop_supersedes_an_uncertain_interrupt() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    uncertain_interrupt(&mut router, &harness);
+    assert_eq!(interrupts(&harness), 1);
+    // Pressed again, /stop is sent again rather than refused, and settles.
+    update(&mut router, &harness, 43, "/stop", false);
+    router.tick().unwrap();
+    assert_eq!(interrupts(&harness), 2);
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(harness.lock().sent.iter().any(|message| {
+        message["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Interrupt sent"))
+    }));
+}
+
+#[test]
+fn an_uncertain_interrupt_settles_once_its_process_exited() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    uncertain_interrupt(&mut router, &harness);
+    // Gone from the list without word of its exit: the fence holds.
+    let gone = harness.lock().agents.remove(0);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_some());
+    // History says that exact process exited, as after the app's Stop.
+    let mut exited = gone;
+    exited["exited"] = json!(true);
+    harness.lock().history.push(exited);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(interrupts(&harness), 1, "never sent again");
 }

@@ -333,12 +333,8 @@ fn an_unconfirmed_reply_holds_back_only_its_chat() {
         Some(Pending::Reply { chunk: 1, .. })
     ));
     assert_eq!(harness.lock().send_attempts, sends);
-    // Any other uncertain operation still keeps messaging from saying so.
+    // Nor does any other uncertain operation mark messaging unavailable: only its chat waits.
     router.state.topics[0].pending = Some(Pending::Blocked);
     router.save().unwrap();
-    let error = router.tick().unwrap_err().to_string();
-    assert!(
-        error.contains("1 topics with a pending operation"),
-        "{error}"
-    );
+    router.tick().unwrap();
 }
