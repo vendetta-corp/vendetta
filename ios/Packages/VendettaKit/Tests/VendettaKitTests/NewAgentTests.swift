@@ -367,22 +367,56 @@ final class NewAgentTests: XCTestCase {
         XCTAssertFalse(ProjectSession.list(Self.records)[0].picksPlace)
     }
 
-    /// A project's chats group by checkout, a team with its head; one
-    /// checkout needs no heading.
+    /// A project's chats group by checkout, a team with its head, each
+    /// headed by its branch; one checkout needs no heading.
     func testChatsGroupByCheckout() {
-        func row(_ id: String, _ path: String?, place: String = "host", team: [TreeRow] = []) -> TreeRow {
-            let checkout = path.map { WireTopicCheckout(place: place, path: $0, name: ($0 as NSString).lastPathComponent) }
+        func row(
+            _ id: String, _ path: String?, place: String = "host", branch: String? = nil, team: [TreeRow] = []
+        ) -> TreeRow {
+            let checkout = path.map {
+                WireTopicCheckout(place: place, path: $0, name: ($0 as NSString).lastPathComponent, branch: branch, cwd: nil)
+            }
             return TreeRow(topic: Topic(id: id, title: id, checkout: checkout), team: team)
         }
-        let member = row("m", "/w/shop-wt/fix")
+        let member = row("m", "/w/shop-wt/fix", branch: "fix")
         let groups = CheckoutGroup.of([
-            row("a", "/w/shop", team: [member]), row("b", "/w/shop-wt/fix"), row("c", "/w/shop"), row("d", "/w/shop", place: "gpu"),
+            row("a", "/w/shop", branch: "main", team: [member]), row("b", "/w/shop-wt/fix", branch: "fix"), row("c", "/w/shop", branch: "main"),
+            row("d", "/w/shop", place: "gpu", branch: "fix"), row("e", nil),
         ])
-        XCTAssertEqual(groups.map(\.title), ["shop", "fix", "shop · gpu"])
-        XCTAssertEqual(groups.map { $0.rows.map(\.id) }, [["a", "c"], ["b"], ["d"]])
-        let one = CheckoutGroup.of([row("a", "/w/shop"), row("c", "/w/shop")])
+        // Two groups with one branch name their folders too; a place away from here follows.
+        XCTAssertEqual(groups.map(\.title), ["main", "fix · fix", "fix · shop · gpu", "Other"])
+        XCTAssertEqual(groups.map { $0.rows.map(\.id) }, [["a", "c"], ["b"], ["d"], ["e"]])
+        // No branch known: the folder, as before.
+        let folders = CheckoutGroup.of([row("a", "/w/shop"), row("b", "/w/shop-wt/fix"), row("c", "/w/shop", place: "gpu")])
+        XCTAssertEqual(folders.map(\.title), ["shop", "fix", "shop · gpu"])
+        // Two clones both on main.
+        let clones = CheckoutGroup.of([row("a", "/w/shop", branch: "main"), row("b", "/x/shop2", branch: "main")])
+        XCTAssertEqual(clones.map(\.title), ["main · shop", "main · shop2"])
+        let one = CheckoutGroup.of([row("a", "/w/shop", branch: "main"), row("c", "/w/shop", branch: "main")])
         XCTAssertEqual(one.map(\.title), [nil])
         XCTAssertEqual(CheckoutGroup.of([]), [])
+    }
+
+    /// A chat row's checkout line: its folder, cut from the start a folder
+    /// at a time, and its branch whole.
+    func testCheckoutLine() {
+        func line(_ cwd: String?, _ branch: String?) -> CheckoutLine? {
+            CheckoutLine(WireTopicCheckout(place: "host", path: "/p", name: "p", branch: branch, cwd: cwd))
+        }
+        let worktree = line("~/projects/vendetta-wt/coord-proxies2", "coord-proxies2")
+        XCTAssertEqual(worktree?.text(), "~/projects/vendetta-wt/coord-proxies2 · coord-proxies2")
+        XCTAssertEqual(worktree?.folders, ["~/projects/vendetta-wt/coord-proxies2", "…/vendetta-wt/coord-proxies2", "…/coord-proxies2"])
+        XCTAssertEqual(worktree?.text(folder: 1), "…/vendetta-wt/coord-proxies2 · coord-proxies2")
+        XCTAssertEqual(worktree?.text(folder: 9), "…/coord-proxies2 · coord-proxies2")
+        XCTAssertEqual(line("~/projects/vendetta", "main")?.text(), "~/projects/vendetta · main")
+        XCTAssertEqual(line("/srv/x/y/", nil)?.folders, ["/srv/x/y", "…/x/y", "…/y"])
+        XCTAssertEqual(line("~", nil)?.folders, ["~"])
+        // Only one known: that one.
+        XCTAssertEqual(line(nil, "main")?.text(), "main")
+        XCTAssertEqual(line("~/p", nil)?.text(), "~/p")
+        XCTAssertNil(line(nil, nil))
+        XCTAssertNil(line("", ""))
+        XCTAssertNil(CheckoutLine(nil))
     }
 
     func testAProjectSharedBeforeAnyAgentRanIsOfferedByItsGroupWhileLinked() {

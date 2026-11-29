@@ -52,6 +52,45 @@ public enum ProjectPlace {
     }
 }
 
+/// What a chat row says of its checkout: the agent's folder and its branch,
+/// as `~/projects/vendetta-wt/fix · fix`.
+public struct CheckoutLine: Equatable, Sendable {
+    /// The agent's folder, longest first: in full, then cut from its start a
+    /// folder at a time (`…/vendetta-wt/fix`), down to its last folder
+    /// (`…/fix`). A row shows the first that fits. Empty when unknown.
+    public var folders: [String]
+    /// Its branch, which a row never cuts.
+    public var branch: String?
+
+    /// The line for a chat's checkout; nil without a folder or a branch.
+    public init?(_ checkout: WireTopicCheckout?) {
+        let cwd = checkout?.cwd.flatMap { $0.isEmpty ? nil : $0 }
+        let branch = checkout?.branch.flatMap { $0.isEmpty ? nil : $0 }
+        guard cwd != nil || branch != nil else { return nil }
+        self.folders = cwd.map(Self.folders) ?? []
+        self.branch = branch
+    }
+
+    /// `cwd` from in full to its last folder, each shorter than the one before.
+    public static func folders(_ cwd: String) -> [String] {
+        var path = Substring(cwd)
+        while path.count > 1, path.hasSuffix("/") { path = path.dropLast() }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        var folders = [String(path)]
+        for drop in stride(from: 1, to: parts.count, by: 1) {
+            let cut = "…/" + parts[drop...].joined(separator: "/")
+            if cut.count < folders[folders.count - 1].count { folders.append(cut) }
+        }
+        return folders
+    }
+
+    /// The line with its folder cut to `folder` (an index into `folders`).
+    public func text(folder: Int = 0) -> String {
+        let cwd = folders.isEmpty ? nil : folders[min(max(folder, 0), folders.count - 1)]
+        return [cwd, branch].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 /// A project's chats in one checkout or worktree, as its list groups them.
 public struct CheckoutGroup: Equatable, Sendable, Identifiable {
     /// Its place and path; empty for chats that name none.
@@ -59,20 +98,31 @@ public struct CheckoutGroup: Equatable, Sendable, Identifiable {
     /// Its folder's name; nil when the project shows a single group, which
     /// needs no heading.
     public var name: String?
+    /// The branch it has out, when known.
+    public var branch: String?
     /// Its place, when not this computer.
     public var place: String?
+    /// Another group of the project has the same branch out, so its
+    /// heading names its folder too.
+    public var sharesBranch: Bool
     public var rows: [TreeRow]
 
-    public init(id: String, name: String?, place: String?, rows: [TreeRow]) {
+    public init(id: String, name: String?, branch: String? = nil, place: String?, sharesBranch: Bool = false, rows: [TreeRow]) {
         self.id = id
         self.name = name
+        self.branch = branch
         self.place = place
+        self.sharesBranch = sharesBranch
         self.rows = rows
     }
 
-    /// Its heading: the folder, and its place when away from this computer.
+    /// Its heading: the branch, else the folder; the branch and folder when
+    /// another group has the same branch; and its place when away from this
+    /// computer.
     public var title: String? {
-        name.map { name in place.map { "\(name) · \($0)" } ?? name }
+        guard let name else { return nil }
+        let label = branch.map { sharesBranch ? "\($0) · \(name)" : $0 } ?? name
+        return place.map { "\(label) · \($0)" } ?? label
     }
 
     /// `rows` by their chat's checkout, each group where its first row is, a
@@ -85,13 +135,20 @@ public struct CheckoutGroup: Equatable, Sendable, Identifiable {
             let key = checkout.map { "\($0.place)\u{0}\($0.path)" } ?? ""
             if let index = groups.firstIndex(where: { $0.id == key }) {
                 groups[index].rows.append(row)
+                if groups[index].branch == nil { groups[index].branch = checkout?.branch.flatMap { $0.isEmpty ? nil : $0 } }
             } else {
                 let place = checkout.map(\.place).flatMap { $0 == ProjectPlace.host ? nil : $0 }
-                groups.append(CheckoutGroup(id: key, name: checkout?.name ?? "Other", place: place, rows: [row]))
+                groups.append(CheckoutGroup(
+                    id: key, name: checkout?.name ?? "Other", branch: checkout?.branch.flatMap { $0.isEmpty ? nil : $0 },
+                    place: place, rows: [row]))
             }
         }
         if groups.count <= 1 {
             return groups.map { CheckoutGroup(id: $0.id, name: nil, place: nil, rows: $0.rows) }
+        }
+        for index in groups.indices {
+            guard let branch = groups[index].branch else { continue }
+            groups[index].sharesBranch = groups.indices.contains { $0 != index && groups[$0].branch == branch }
         }
         return groups
     }
