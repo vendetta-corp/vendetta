@@ -1911,8 +1911,8 @@ goes to that worker's own, `worker:ID/NAME` to that person's. `claude_sync` is
 
 The `welcome` carries `proxies: {claude, git}`, whether the Claude proxy runs and the git
 proxy's hosts. A joined worker keeps it, holds its own proxy plugins in standby, and
-mirrors each of its targets' folders, which the coordinator sends at the link's start and
-whenever one changes as `{"proxy_folders": {"folders": [{target, sockets, files?}]}}`:
+mirrors each of its targets' folders, which the coordinator sends once it knows the
+worker's targets and whenever one changes as `{"proxy_folders": {"folders": [{target, sockets, files?}]}}`:
 `sockets` the folder's (`claude.sock`, `git.sock`, `shared/mcp/NAME.sock`), `files`, only
 when they changed, each `{path, mode, data?, link?}` (base64 contents, a link's target, or
 neither for a folder) under `shared/` or the `gitconfig`. Each connection to a mirrored

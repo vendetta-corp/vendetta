@@ -251,6 +251,11 @@ impl Targets {
             .collect()
     }
 
+    /// Whether worker `worker`'s targets were asked since the coordinator started.
+    fn knows(&self, worker: &str) -> bool {
+        self.known.lock().unwrap().contains_key(worker)
+    }
+
     fn has(&self, worker: &str, git: bool, id: &str) -> bool {
         let known = self.known.lock().unwrap();
         known.get(worker).is_some_and(|known| {
@@ -725,8 +730,12 @@ pub struct Told {
 
 impl Told {
     /// The `proxy_folders` line for worker `id`, when anything changed
-    /// since this link last told it; always once at first.
+    /// since this link last told it; always once at first, once its targets
+    /// are known, so a coordinator just started never tells it it has none.
     pub fn next(&mut self, coordinator: &Coordinator, id: &str) -> Option<super::Own> {
+        if !coordinator.proxy_targets.knows(id) {
+            return None;
+        }
         let ids = coordinator.proxy_targets.ids(id);
         let mut now = BTreeMap::new();
         for target in ids {
@@ -744,7 +753,11 @@ impl Told {
             let before = self.folders.get(&target);
             let mut files = None;
             let mut kept = stamp.clone();
-            if before.is_none_or(|(_, before)| *before != stamp) {
+            // A folder the proxies have not made yet leaves the worker's files as they are.
+            let made = folder(id, &target).is_dir();
+            if !made {
+                kept = before.map(|(_, before)| before.clone()).unwrap_or_default();
+            } else if before.is_none_or(|(_, before)| *before != stamp) {
                 let size: u64 = stamp
                     .lines()
                     .filter_map(|line| line.split('\0').nth(2)?.parse::<u64>().ok())
