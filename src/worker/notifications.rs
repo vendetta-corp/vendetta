@@ -650,6 +650,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                         &entry.process_start,
                         &entry.session_id,
                     );
+                    // Named by its project's record, which a worktree shares.
+                    let shown = crate::projects::registry::shown_name(&entry.cwd)
+                        .unwrap_or_else(|| entry.project.clone());
                     let happened = Happened {
                         process: vendetta_protocol::process_key(
                             &entry.boot,
@@ -661,7 +664,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                         provider: &entry.provider,
                         activity,
                         title: &entry.title,
-                        project: &entry.project,
+                        project: &shown,
                         master: crate::agents::master_start::is_master(
                             router.master,
                             &entry.project,
@@ -1210,7 +1213,7 @@ impl Transitions {
                             process: process.to_owned(),
                             provider: provider.to_owned(),
                             session: agent["session_id"].as_str().unwrap_or("").to_owned(),
-                            project: agent["project"].as_str().unwrap_or("").to_owned(),
+                            project: shown_project(agent),
                             master: agent["master"] == true,
                             activity,
                             title: agent["title"].as_str().unwrap_or("").to_owned(),
@@ -1232,7 +1235,7 @@ impl Transitions {
                     process: process.to_owned(),
                     provider: provider.to_owned(),
                     session: agent["session_id"].as_str().unwrap_or("").to_owned(),
-                    project: agent["project"].as_str().unwrap_or("").to_owned(),
+                    project: shown_project(agent),
                     master: agent["master"] == true,
                     activity: Activity::Stopped,
                     title: agent["title"].as_str().unwrap_or("").to_owned(),
@@ -1479,6 +1482,17 @@ fn latest_reply(provider: &str, session_id: &str, hint: Option<&Path>) -> Option
 
 /// Characters of a reply the HUD shows, all of it but the longest.
 const HUD_CHARS: usize = 4000;
+
+/// The project a listed agent is shown in: its record's name, else its
+/// session or folder.
+fn shown_project(agent: &serde_json::Value) -> String {
+    [&agent["project_name"], &agent["project"]]
+        .into_iter()
+        .filter_map(serde_json::Value::as_str)
+        .find(|name| !name.is_empty())
+        .unwrap_or_default()
+        .to_owned()
+}
 
 /// What the HUD shows of an alert: which agent, in which project and pane,
 /// what happened, and all it said or asks, in its Markdown. The worker keeps it

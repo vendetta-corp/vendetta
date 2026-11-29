@@ -297,14 +297,21 @@ extension MockSocket {
     /// The record a group is, by its name.
     static func record(named name: String) -> MockRecord? { records.first { $0.name == name } }
 
-    /// A chat's checkout, as the plugin gives it: its project's folder, or for
-    /// some of vendetta's under `MUX_CHECKOUTS=1` its worktree.
+    /// A chat's checkout, as the plugin gives it: its project's folder on
+    /// main, or for some of vendetta's under `MUX_CHECKOUTS=1` its worktree on
+    /// its own branch; the agent's folder is the checkout's, one deeper in.
     static func checkout(_ id: String, group: String) -> JSON? {
         let names = ["g-mux": "vendetta", "g-shop": "shop", "g-coach": "peak-coach"]
         guard let name = names[group], let record = record(named: name), let home = record.checkouts.first else { return nil }
         let checkouts = ProcessInfo.processInfo.environment["MUX_CHECKOUTS"] == "1"
         let checkout = checkouts && name == "vendetta" && inWorktree.contains(id) ? worktree : home
-        return ["place": "host", "path": .string(checkout.path), "name": .string(checkout.name)]
+        // The worktree has its own branch out; every other checkout main.
+        let branch = checkout.path == worktree.path ? worktree.name : "main"
+        return [
+            "place": "host", "path": .string(checkout.path), "name": .string(checkout.name), "branch": .string(branch),
+            // One works deeper in, so a narrow row cuts its folder.
+            "cwd": .string(ProjectPlace.shortPath(checkout.path + (id == "t-starting" && checkout.path == worktree.path ? "/crates/chat-router/src" : ""))),
+        ]
     }
 
     static var projectChoices: JSON {

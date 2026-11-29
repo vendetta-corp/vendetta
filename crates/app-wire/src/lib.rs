@@ -2516,6 +2516,14 @@ pub struct TopicCheckout {
     pub path: String,
     /// Its folder's name, as lists show it.
     pub name: String,
+    /// The branch it has out, a detached one's short commit; absent when
+    /// unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The agent's own folder in it, the home folder written `~`, as rows
+    /// show it beside the branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 /// A model and effort; `None` leaves the provider's own default.

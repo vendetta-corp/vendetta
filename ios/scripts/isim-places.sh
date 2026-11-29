@@ -1,7 +1,7 @@
 #!/bin/bash
 # Projects across places in isim, on the app's own mock (-UITestScenario paired), with some of
 # vendetta's chats in its worktree (MUX_CHECKOUTS=1): home and vendetta's screen group its chats
-# by checkout; a new agent in shop offers its default place, gpu-box, which clones it first, and
+# by checkout, headed by branch, each row with its folder and branch; a new agent in shop offers its default place, gpu-box, which clones it first, and
 # its place picker lists every place with its system, tags, and checkout, mac-mini refusing with
 # why; peak-coach's default refuses, so Start waits; shop's settings show its name, colour, and
 # default place, its Default badge on one line on the narrowest iPhone; a file waiting for trust
@@ -31,7 +31,7 @@ home() { until_has checkout-places; look home; to "shot $out/home.png"; }
 checkouts() {
   until_says Master; to "openurl vendetta://project/vendetta"
   until_has project-checkout-places
-  look checkouts; to "shot $out/checkouts.png"
+  look "$case_name"; to "shot $out/$case_name.png"
 }
 # A new agent from the project's + on home.
 new_in() {
@@ -71,6 +71,8 @@ manager() {
 drive manager manager
 drive home home MUX_CHECKOUTS=1 MUX_PINS=vendetta
 drive checkouts checkouts MUX_CHECKOUTS=1
+# The narrowest iPhone: a row's folder is cut from its start, its branch whole.
+ISIM_DEVICE=iphonese drive narrow-checkouts checkouts MUX_CHECKOUTS=1
 drive clone clone
 # The narrowest iPhone: the place picker's Default badge keeps its word whole.
 ISIM_DEVICE=iphonese drive narrow clone
@@ -85,13 +87,16 @@ drive refused refused
 drive settings settings
 cases_done
 
-# Home: vendetta's chats under each checkout's folder, shop's (one checkout) under none.
+# Home: vendetta's chats under each checkout's branch, shop's (one checkout) under none.
 check has home checkout-vendetta
 check has home checkout-places
 not has home checkout-shop
-# vendetta's screen: a section per checkout.
+# vendetta's screen: a section per checkout, headed by its branch; each row its folder and branch.
 check has checkouts project-checkout-vendetta
 check has checkouts project-checkout-places
+check says checkouts "~/projects/vendetta · main"
+check says checkouts "~/projects/vendetta-wt/places · places"
+check says narrow-checkouts "…/.*chat-router/src · places"
 # shop starts on gpu-box, cloning first; the picker lists every place, mac-mini with why.
 check says clone "gpu-box"
 check says clone "On gpu-box"

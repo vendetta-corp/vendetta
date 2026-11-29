@@ -99,6 +99,10 @@ pub struct AgentInfo {
     /// project's agents; absent in Chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout: Option<crate::rpc::projects::CheckoutRef>,
+    /// The branch its checkout has out (a detached one's short commit);
+    /// empty in Chats or when unread.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
     #[serde(default)]
     pub pane: String,
     #[serde(default)]

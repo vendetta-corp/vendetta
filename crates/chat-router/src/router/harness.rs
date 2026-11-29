@@ -1207,7 +1207,7 @@ pub fn open_with(
                         ) | (
                             DeletionState::Uncertain,
                             DeletionState::Deleted | DeletionState::Blocked
-                        )
+                        ) | (DeletionState::Blocked, DeletionState::Uncertain)
                     ),
                     "Invalid deletion receipt transition"
                 );

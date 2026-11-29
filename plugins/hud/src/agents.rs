@@ -206,6 +206,7 @@ mod tests {
             project: "vendetta".into(),
             project_id: String::new(),
             project_name: String::new(),
+            branch: String::new(),
             checkout: None,
             pane: format!("%{pid}"),
             window: format!("@{pid}"),

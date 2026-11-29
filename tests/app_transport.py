@@ -311,12 +311,19 @@ def delete_history(client, env, root, binary):
     # A live idle agent is stopped first, then deleted with its chat.
     led = next(item for item in agents('history')['value']['entries']
                if f'app-delete-{lead}' in item['conversation_key'])
+    led_chat = wait_for(lambda: (entry(led['conversation_key']) or {}).get('topic'), 'the lead got no app chat')
     deleted = agents('delete', {'conversation_key': led['conversation_key']})
     if not deleted['ok']:
         os.kill(lead, signal.SIGTERM)
     assert deleted['ok'] and deleted['value'] == {'conversation_key': led['conversation_key']}, deleted
     wait_for(lambda: not Path(f'/proc/{lead}').exists(), 'the deleted agent kept running')
     assert entry(led['conversation_key']) is None, 'the deleted live conversation stayed in history'
+    # Its chat goes too, even when a listing still showed the process as the request was read.
+    if not any(f['type'] == 'topic_deleted' and f['topic'] == led_chat for f in seen):
+        client.until(lambda f: f['type'] == 'topic_deleted' and f['topic'] == led_chat, 'the live chat was kept')
+    wait_for(lambda: [receipt for path in lifecycle.glob('*.json')
+                      if (receipt := json.loads(path.read_text()))['conversation_key'] == led['conversation_key']
+                      and receipt['state'] == 'deleted'], "the live agent's deletion did not settle")
     print('PASS delete removes an exited conversation with its app chat and stops and deletes an idle one, '
           'sending nothing into the chat; it refuses a kept one and a replay, and leaves its team')
 

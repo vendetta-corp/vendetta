@@ -1234,6 +1234,16 @@ export interface TopicCheckout {
 	path: string;
 	/** Its folder's name, as lists show it. */
 	name: string;
+	/**
+	 * The branch it has out, a detached one's short commit; absent when
+	 * unread.
+	 */
+	branch?: string;
+	/**
+	 * The agent's own folder in it, the home folder written `~`, as rows
+	 * show it beside the branch.
+	 */
+	cwd?: string;
 }
 
 /** Where a new agent's start is. */

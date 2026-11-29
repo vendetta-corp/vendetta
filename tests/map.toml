@@ -339,7 +339,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/projects.py"
-paths = ["src/projects/registry.rs", "src/projects/identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py"]
+paths = ["src/projects/registry.rs", "src/projects/identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/control/methods/launch.rs", "src/agents/overview.rs", "src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py"]
 before = ["itest"]
 
 [[test]]
@@ -475,7 +475,7 @@ needs = "Chrome"
 
 [[test]]
 run = "python3 tests/app_transport.py"
-paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**", "src/worker/origin.rs"]
+paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**", "src/worker/origin.rs", "crates/chat-router/src/reset.rs", "src/agents/lifecycle.rs"]
 before = ["itest"]
 
 [[test]]

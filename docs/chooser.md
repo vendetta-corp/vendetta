@@ -24,6 +24,9 @@ one project, whatever tmux session shows them. An agent outside every repository
 **Chats**, whichever session it runs in. When its agents run in more than one
 checkout, each checkout gets a row of its own beneath the project (its folder's name,
 after the machine's name when it is not this computer), which **Enter** folds.
+Each agent's row ends with its folder and branch, such as
+`~/projects/api · main`, where the row has room: a narrow row shortens the folder from
+its start, then leaves it out, and shows the branch whole or not at all.
 
 **n** starts a new agent in the selected project. Its **Place** is the project's default
 place; **←** and **→** pick another, each shown with its OS, its tags, and its checkout

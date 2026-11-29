@@ -4915,3 +4915,75 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
     app.selected = row_of(&app, "project");
     assert!(!app.opens_new_agent());
 }
+
+#[test]
+fn an_agent_row_shows_its_folder_and_branch_where_it_has_room() {
+    let mut app = records_fixture();
+    let home = std::env::var("HOME").unwrap();
+    for pane in &mut app.panes {
+        for agent in &mut pane.agents {
+            agent.cwd = match agent.pid {
+                400 => format!("{home}/projects/vendetta-wt/coord-proxies2"),
+                401 => "/home/u".into(),
+                _ => format!("{home}/projects/vendetta"),
+            };
+        }
+    }
+    let mut listed: Vec<_> = [100, 101, 102]
+        .into_iter()
+        .map(|pid| {
+            serde_json::json!({"provider": "codex", "pid": pid, "branch": "main",
+                "project_id": "git:https://git.example.dev/u/repo",
+                "checkout": {"place": "host", "path": "/r/main"}})
+        })
+        .collect();
+    listed.push(serde_json::json!({"provider": "codex", "pid": 400,
+        "branch": "coord-proxies2", "project_id": "git:https://git.example.dev/u/repo",
+        "checkout": {"place": "host", "path": "/r/wt/feature"}}));
+    // Chats: no checkout, no branch, so only its folder.
+    listed.push(serde_json::json!({"provider": "codex", "pid": 401, "project_id": "chats"}));
+    app.teams.read_projects(&listed, &[]);
+    app.rebuild();
+    let line = |screen: &str, title: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(title))
+            .unwrap_or_else(|| panic!("{title}: {screen}"))
+            .to_owned()
+    };
+    let wide = rendered(&mut app, 200, 30);
+    assert!(
+        line(&wide, "Feature work")
+            .contains("~/projects/vendetta-wt/coord-proxies2 · coord-proxies2"),
+        "{wide}"
+    );
+    assert!(
+        line(&wide, "Agent task").contains("~/projects/vendetta · main"),
+        "{wide}"
+    );
+    let dotfiles = line(&wide, "0: Dotfiles");
+    assert!(
+        dotfiles.contains("/home/u") && !dotfiles.contains(" · "),
+        "{dotfiles:?}"
+    );
+    // Narrower, the folder loses its start; the branch stays whole.
+    let narrow = rendered(&mut app, 76, 30);
+    let feature = line(&narrow, "Feature work");
+    assert!(
+        feature.contains("…/coord-proxies2 · coord-proxies2")
+            && !feature.contains("~/projects/vendetta-wt"),
+        "{narrow}"
+    );
+    // A phone: the branch alone, or nothing, never a cut branch.
+    let phone = rendered(&mut app, 44, 30);
+    let feature = line(&phone, "Feature work");
+    assert!(
+        !feature.contains("coord-prox") || feature.contains("coord-proxies2"),
+        "{phone}"
+    );
+    if let Ok(folder) = std::env::var("VENDETTA_TEST_SHOTS_DIR") {
+        for (name, screen) in [("wide", &wide), ("narrow", &narrow), ("phone", &phone)] {
+            std::fs::write(format!("{folder}/chooser-rows-{name}.txt"), screen).unwrap();
+        }
+    }
+}
