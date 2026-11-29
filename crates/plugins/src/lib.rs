@@ -15,7 +15,7 @@ pub mod services;
 mod supervision;
 pub mod ui;
 
-pub use supervision::{HarnessHooks, LeaseGate, Supervision};
+pub use supervision::{HarnessHooks, LeaseGate, Supervised, Supervision};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -40,6 +40,87 @@ const LAST_RESTART: Duration = Duration::from_secs(60);
 /// A plugin that stayed up this long starts its backoff over.
 const STABLE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(100);
+/// How long a supervising thread sleeps with nothing to wake it: its plugin's
+/// exit and a stop or restart wake it at once.
+const IDLE_CHECK: Duration = Duration::from_secs(5);
+
+/// Wakes a supervising thread when its plugin's stop or restart changes:
+/// an eventfd on Linux, a sleep of [`POLL`] elsewhere.
+struct Bell(Option<std::os::fd::OwnedFd>);
+
+impl Bell {
+    fn new() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::FromRawFd;
+            // SAFETY: eventfd takes no pointers; a new descriptor has one owner.
+            let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+            if fd >= 0 {
+                return Self(Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }));
+            }
+        }
+        Self(None)
+    }
+
+    fn ring(&self) {
+        if let Some(fd) = &self.0 {
+            use std::os::fd::AsRawFd;
+            let one = 1u64;
+            // SAFETY: writes the eight bytes of `one` to the eventfd it owns.
+            unsafe { libc::write(fd.as_raw_fd(), (&raw const one).cast(), 8) };
+        }
+    }
+
+    /// Until rung, `exits` ends, or `most` passes; a sleep of at most
+    /// [`POLL`] without an eventfd.
+    fn wait(&self, exits: Option<&Exits>, most: Duration) {
+        use std::os::fd::AsRawFd;
+        let Some(fd) = &self.0 else {
+            thread::sleep(most.min(POLL));
+            return;
+        };
+        let mut fds = vec![libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        if let Some(exits) = exits {
+            fds.push(libc::pollfd {
+                fd: exits.0.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+        let timeout = i32::try_from(most.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: `fds` lives across the call and holds its length.
+        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+        let mut count = 0u64;
+        // SAFETY: reads eight bytes into `count`; nonblocking, so an unrung bell returns at once.
+        unsafe { libc::read(fd.as_raw_fd(), (&raw mut count).cast(), 8) };
+    }
+}
+
+/// A child's pidfd, readable once it exits (Linux).
+struct Exits(std::os::fd::OwnedFd);
+
+impl Exits {
+    fn of(pid: u32) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::FromRawFd;
+            let pid = libc::pid_t::try_from(pid).ok()?;
+            // SAFETY: pidfd_open takes no pointers; the child is ours and unreaped.
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+            if fd >= 0 {
+                return Some(Self(unsafe {
+                    std::os::fd::OwnedFd::from_raw_fd(fd as i32)
+                }));
+            }
+        }
+        let _ = pid;
+        None
+    }
+}
 /// Time for a plugin to finish in-flight work after stdin closes and SIGTERM.
 const SHUTDOWN: Duration = Duration::from_secs(20);
 
@@ -755,6 +836,8 @@ struct Entry {
     launch: Arc<Mutex<Launch>>,
     stop: Arc<AtomicBool>,
     restart: Arc<AtomicBool>,
+    /// Rung with each change to `stop` or `restart`.
+    bell: Arc<Bell>,
     slot: Arc<Mutex<Slot>>,
     thread: JoinHandle<()>,
 }
@@ -857,12 +940,14 @@ impl Supervisor {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
         );
+        let bell = Arc::new(Bell::new());
         let run = Run {
             launch: launch.clone(),
             supervision: self.supervision.clone(),
             slot: slot.clone(),
             stop: [self.stop.clone(), stop.clone()],
             restart: restart.clone(),
+            bell: bell.clone(),
         };
         let thread = thread::Builder::new()
             .name(format!("plugin-{name}"))
@@ -878,6 +963,7 @@ impl Supervisor {
             launch,
             stop,
             restart,
+            bell,
             slot,
             thread,
         });
@@ -904,6 +990,7 @@ impl Supervisor {
             let Some(plugin) = configured(plugins, &name).filter(|plugin| plugin.enabled) else {
                 let entry = self.plugins.remove(index);
                 entry.stop.store(true, Ordering::Release);
+                entry.bell.ring();
                 self.retiring.push((name.clone(), entry.thread));
                 changes.stopped.push(name);
                 continue;
@@ -916,6 +1003,7 @@ impl Supervisor {
                         *entry.launch.lock().unwrap() = launch;
                         entry.table = table;
                         entry.restart.store(true, Ordering::Release);
+                        entry.bell.ring();
                         changes.restarted.push(name);
                     }
                     Err(error) => errors.push(format!("plugins.{name}: {error:#}")),
@@ -992,6 +1080,9 @@ fn table(raw: &toml::Table, name: &str, manifest: Manifest) -> Option<toml::Valu
 impl Drop for Supervisor {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        for plugin in &self.plugins {
+            plugin.bell.ring();
+        }
         for plugin in self.plugins.drain(..) {
             let _ = plugin.thread.join();
         }
@@ -1021,6 +1112,7 @@ struct Run {
     /// The worker's stop, and this plugin's own.
     stop: [Arc<AtomicBool>; 2],
     restart: Arc<AtomicBool>,
+    bell: Arc<Bell>,
 }
 
 impl Run {
@@ -1060,7 +1152,13 @@ fn supervise(run: &Run) {
                     slot.spawned = true;
                     slot.running = true;
                 }
-                let deliberate = wait(&mut child, stdin, || {
+                // A lease changes with no bell: a leased plugin looks each POLL.
+                let check = if launch.lease.is_some() {
+                    POLL
+                } else {
+                    IDLE_CHECK
+                };
+                let deliberate = wait(&mut child, stdin, &run.bell, check, || {
                     run.stopping() || run.restart.load(Ordering::Acquire) || !leased()
                 });
                 supervision.revoke(pid, &start);
@@ -1095,7 +1193,12 @@ fn supervise(run: &Run) {
         }
         let until = Instant::now() + delay;
         while Instant::now() < until && !run.stopping() && !run.restart.load(Ordering::Acquire) {
-            thread::sleep(POLL);
+            run.bell.wait(
+                None,
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(IDLE_CHECK),
+            );
         }
         delay = (delay * 2).min(LAST_RESTART);
     }
@@ -1140,7 +1243,14 @@ fn spawn(launch: &Launch, supervision: &Supervision) -> Result<(Child, ChildStdi
 /// Wait for the plugin to exit. On shutdown, close its stdin, ask it to
 /// terminate, and kill it only after the grace period. Returns whether the
 /// plugin was stopped on purpose.
-fn wait(child: &mut Child, stdin: ChildStdin, stop: impl Fn() -> bool) -> bool {
+fn wait(
+    child: &mut Child,
+    stdin: ChildStdin,
+    bell: &Bell,
+    check: Duration,
+    stop: impl Fn() -> bool,
+) -> bool {
+    let exits = Exits::of(child.id());
     loop {
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
             return false;
@@ -1148,7 +1258,10 @@ fn wait(child: &mut Child, stdin: ChildStdin, stop: impl Fn() -> bool) -> bool {
         if stop() {
             break;
         }
-        thread::sleep(POLL);
+        match &exits {
+            Some(exits) => bell.wait(Some(exits), check),
+            None => thread::sleep(POLL),
+        }
     }
     drop(stdin);
     unsafe extern "C" {

@@ -96,9 +96,18 @@ pub fn started_ms(start: &str) -> Option<i64> {
     (hertz > 0).then(|| boot * 1000 + ticks * 1000 / hertz)
 }
 
+/// A small `/proc` file whole, in one buffer: `fs::read_to_string` asks its
+/// size, which `/proc` reports as 0, then reads it 32 bytes and up, several
+/// calls each, and listings read thousands.
+fn read_small(path: &str) -> Option<String> {
+    let mut text = String::with_capacity(4096);
+    fs::File::open(path).ok()?.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
 /// The fields after the command name in `stat`.
 fn stat(pid: u32) -> Option<Vec<String>> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = read_small(&format!("/proc/{pid}/stat"))?;
     let (_, tail) = stat.rsplit_once(')')?;
     Some(tail.split_whitespace().map(str::to_owned).collect())
 }
@@ -230,8 +239,7 @@ fn made_by_sshd(parent: u32, process: impl Fn(u32) -> Option<(u32, String, u32)>
 
 fn comm(pid: u32) -> Option<String> {
     Some(
-        fs::read_to_string(format!("/proc/{pid}/comm"))
-            .ok()?
+        read_small(&format!("/proc/{pid}/comm"))?
             .trim_end()
             .to_owned(),
     )
@@ -239,8 +247,7 @@ fn comm(pid: u32) -> Option<String> {
 
 /// The real user in `status`, readable for every process.
 fn real_uid(pid: u32) -> Option<u32> {
-    fs::read_to_string(format!("/proc/{pid}/status"))
-        .ok()?
+    read_small(&format!("/proc/{pid}/status"))?
         .lines()
         .find_map(|line| line.strip_prefix("Uid:"))?
         .split_whitespace()
@@ -374,7 +381,7 @@ pub fn table() -> HashMap<u32, (u32, String)> {
 /// `pid (comm) state ppid ...`. Processes may retitle comm with spaces (such
 /// as `agent daemon broker`); the first word names the program.
 pub fn info(pid: u32) -> Option<(u32, String)> {
-    parse_info(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    parse_info(&read_small(&format!("/proc/{pid}/stat"))?)
 }
 
 fn parse_info(stat: &str) -> Option<(u32, String)> {
@@ -404,12 +411,7 @@ fn pid_namespace_depth(status: &str) -> Option<usize> {
 /// when both namespace links are readable and differ. A link a process
 /// hides, as a non-dumpable one does, proves nothing.
 pub fn same_pid_namespace(pid: u32) -> bool {
-    let depth = |path: String| {
-        fs::read_to_string(path)
-            .ok()
-            .as_deref()
-            .and_then(pid_namespace_depth)
-    };
+    let depth = |path: String| read_small(&path).as_deref().and_then(pid_namespace_depth);
     let namespace = |path: String| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
     // This process's own never change: read once.
     type Namespace = (Option<usize>, Option<(u64, u64)>);
@@ -420,15 +422,13 @@ pub fn same_pid_namespace(pid: u32) -> bool {
             namespace("/proc/self/ns/pid".to_owned()),
         )
     });
-    if let (Some(ours), Some(theirs)) = (our_depth, depth(format!("/proc/{pid}/status")))
-        && ours != theirs
-    {
-        return false;
+    // Both links readable decide it at one stat; `status` is read only for
+    // a process that hides its link.
+    if let (Some(ours), Some(theirs)) = (our_namespace, namespace(format!("/proc/{pid}/ns/pid"))) {
+        return ours == theirs;
     }
-    match (our_namespace, namespace(format!("/proc/{pid}/ns/pid"))) {
-        (Some(ours), Some(theirs)) => ours == theirs,
-        _ => true,
-    }
+    !matches!((our_depth, depth(format!("/proc/{pid}/status"))),
+        (Some(ours), Some(theirs)) if ours != theirs)
 }
 
 /// Only absence proves death; a failed read for any other reason does not.
@@ -440,7 +440,13 @@ pub fn alive(pid: u32) -> bool {
 }
 
 pub fn command_line(pid: u32) -> Option<Vec<u8>> {
-    fs::read(format!("/proc/{pid}/cmdline")).ok()
+    // As `read_small`: most command lines fit one read.
+    let mut line = Vec::with_capacity(4096);
+    fs::File::open(format!("/proc/{pid}/cmdline"))
+        .ok()?
+        .read_to_end(&mut line)
+        .ok()?;
+    Some(line)
 }
 
 pub fn environment(pid: u32) -> Option<Vec<u8>> {

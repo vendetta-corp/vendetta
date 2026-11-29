@@ -74,9 +74,6 @@ pub enum Command {
     },
     /// Leave this worker's coordinator: its token is revoked, and it works alone.
     Leave,
-    /// A coordinator's plugin on this worker: started by the worker, never by hand.
-    #[command(hide = true)]
-    Relay,
     /// Pair a device with the coordinator's app: a one-time code, as `vendetta app pair`.
     Pair {
         #[arg(long)]
@@ -137,7 +134,6 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             tags,
         } => crate::worker::coordinator::join(config, &url, &code, name, tags),
         Command::Leave => crate::worker::coordinator::leave(config),
-        Command::Relay => crate::worker::relay::helper(),
         Command::Pair { json } => plugins::pair(json),
         Command::Status { json } => status::command(json),
         Command::Devices => plugins::devices(),
