@@ -525,7 +525,39 @@ pub fn installed_harness_ids(plugins: &Plugins) -> Vec<String> {
 
 /// The plugins the worker runs: enabled, and serving more than commands.
 pub fn enabled_plugins(plugins: &Plugins) -> impl Iterator<Item = (&String, &Plugin)> {
-    enabled_where(plugins, Path::exists)
+    enabled_where(plugins, Path::exists).filter(|(name, _)| serves(plugins, name))
+}
+
+/// A plugin with a table, or a shipped harness whose program is here.
+fn serves(plugins: &Plugins, name: &str) -> bool {
+    plugins.contains_key(name) || has_program(name)
+}
+
+/// Whether a shipped harness without a table has its program to serve: the
+/// harness's own executable (`claude` for `harness-claude`) on `PATH`. One
+/// with none, such as Aider where it is not installed, does not run, so no
+/// process waits with nothing to do; a table runs it whatever `PATH` holds.
+/// The check is made as the plugins start and at each config reload.
+fn has_program(name: &str) -> bool {
+    let Some(program) = name.strip_prefix("harness-") else {
+        return true;
+    };
+    let found = std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|directory| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(directory.join(program))
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+    });
+    if !found {
+        static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let mut said = SAID.lock().unwrap();
+        if !said.iter().any(|said| said == name) {
+            said.push(name.to_owned());
+            eprintln!("{name}: no {program} on PATH, so it does not run");
+        }
+    }
+    found
 }
 
 /// The enabled plugins, `exists` saying whether a binary is installed.
@@ -1455,6 +1487,33 @@ mod tests {
         );
         assert!(load("[plugins.shortcuts]\nlive_keys = true\n").is_err());
         load("[plugins.pager]\ncommand = ['pager']\nlive_keys = true\n").unwrap();
+    }
+
+    #[test]
+    fn a_harness_with_no_table_runs_only_with_its_program_on_path() {
+        let bin = tempfile::tempdir().unwrap();
+        let path = bin.path().join("claude");
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Not executable: not a program.
+        std::fs::write(bin.path().join("codex"), "").unwrap();
+        // This test's own process: nextest runs each test in one.
+        unsafe { std::env::set_var("PATH", bin.path()) };
+        assert!(has_program("harness-claude"));
+        assert!(!has_program("harness-codex"));
+        assert!(!has_program("harness-aider"));
+        assert!(has_program("dashboard"));
+        // A table runs it whatever PATH holds.
+        let config = load("[plugins.harness-aider]\n").unwrap();
+        let named = |config: &Plugins| -> Vec<String> {
+            enabled_where(config, |_| true)
+                .filter(|(name, _)| serves(config, name))
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
+        assert_eq!(named(&config), ["harness-aider", "harness-claude"]);
+        assert_eq!(named(&load("").unwrap()), ["harness-claude"]);
     }
 
     #[test]
