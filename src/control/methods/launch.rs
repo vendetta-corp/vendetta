@@ -237,8 +237,17 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             args.cwd = crate::agents::chats::new_folder(args.name.as_deref())?;
         }
     } else {
+        let named = !args.project.is_empty();
         (args.project, args.cwd) =
             crate::agents::chats::place(&args.project, &args.cwd, args.name.as_deref())?;
+        // Started by its folder alone, it opens in its project record's
+        // session, which the repository's worktrees share.
+        if !named
+            && args.project != vendetta_protocol::CHATS
+            && let Some(name) = crate::projects::registry::shown_name(&args.cwd)
+        {
+            args.project = name;
+        }
     }
     ensure!(
         !args.ephemeral
