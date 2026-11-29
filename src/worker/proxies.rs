@@ -107,6 +107,12 @@ pub fn elsewhere(name: &str) -> bool {
     }
 }
 
+/// Whether a proxy's report counts: the coordinator's for a proxy it runs
+/// for this worker, else this worker's own plugin's.
+pub fn counts(as_proxy: Option<&str>, plugin: &str) -> bool {
+    as_proxy.is_some() || !elsewhere(plugin)
+}
+
 /// The coordinator's `proxy_call {method, params}` on its link: the
 /// question of a proxy it runs for this worker, and the plugin whose it is.
 pub fn proxy_call(coordinator: bool, params: Value) -> Result<(String, Value, &'static str)> {
@@ -387,7 +393,7 @@ struct Listening {
 static SERVED: Mutex<BTreeMap<(String, String), Listening>> = Mutex::new(BTreeMap::new());
 /// The coordinator's latest word on the sockets, else what was kept of it.
 static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
-/// The proxies the last [`sync`] mirrored: one no longer run forgets its reports.
+/// The proxies the last [`sync`] mirrored: one that moved forgets its reports.
 static MIRRORED: Mutex<(bool, bool)> = Mutex::new((false, false));
 
 fn wanted() -> Wanted {
@@ -415,14 +421,14 @@ pub fn sync() {
     let proxies = told().unwrap_or_default();
     let (claude, git) = (proxies.claude, !proxies.git.is_empty());
     {
+        // A proxy that moved, to the coordinator or back: the reports of
+        // whichever ran it go, and the other's come.
         let mut mirrored = MIRRORED.lock().unwrap();
-        // Proxies no longer run there: their reports go, and this
-        // worker's own run again.
-        if mirrored.0 && !claude {
+        if mirrored.0 != claude {
             crate::claude_proxy::forget();
             crate::claude_proxy::shared_tools::forget();
         }
-        if mirrored.1 && !git {
+        if mirrored.1 != git {
             crate::git_proxy::forget();
         }
         *mirrored = (claude, git);

@@ -1294,6 +1294,12 @@ fn serve_connection(
                 })(),
                 "proxy_report" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "proxy_report")?;
+                    if !crate::worker::proxies::counts(
+                        as_proxy,
+                        crate::worker::proxies::CLAUDE_PLUGIN,
+                    ) {
+                        return Ok(json!({}));
+                    }
                     let in_use = crate::claude_proxy::mcp_in_use_all();
                     let changed = crate::claude_proxy::report(params)?;
                     proxy_reported = as_proxy.is_none();
@@ -1309,6 +1315,12 @@ fn serve_connection(
                 // MCP servers; never a definition.
                 "share_items_report" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "share_items_report")?;
+                    if !crate::worker::proxies::counts(
+                        as_proxy,
+                        crate::worker::proxies::CLAUDE_PLUGIN,
+                    ) {
+                        return Ok(json!({}));
+                    }
                     let changed = crate::claude_proxy::shared_tools::report(params)?;
                     shares_reported = as_proxy.is_none();
                     if changed {
@@ -1326,6 +1338,10 @@ fn serve_connection(
                 })(),
                 "git_report" => (|| -> Result<Value> {
                     git_proxy_role(&peer, as_proxy, "git_report")?;
+                    if !crate::worker::proxies::counts(as_proxy, crate::worker::proxies::GIT_PLUGIN)
+                    {
+                        return Ok(json!({}));
+                    }
                     crate::git_proxy::report(params)?;
                     git_reported = as_proxy.is_none();
                     Ok(json!({}))
@@ -1358,6 +1374,12 @@ fn serve_connection(
                 })(),
                 "share_clashes_report" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "share_clashes_report")?;
+                    if !crate::worker::proxies::counts(
+                        as_proxy,
+                        crate::worker::proxies::CLAUDE_PLUGIN,
+                    ) {
+                        return Ok(json!({}));
+                    }
                     // A clash changes what a target gets and what its list shows.
                     if crate::claude_proxy::shared_tools::clashes_report(&params)? {
                         let mut hub = hub.lock().unwrap();
@@ -1539,13 +1561,15 @@ fn serve_connection(
     // A dictation outlives no plugin that reported it, nor do its keys, nor
     // does its hold on alerts, nor the proxy's status.
     let mut hub = hub.lock().unwrap();
-    if proxy_reported {
+    // Never the reports of a proxy the coordinator runs for this worker now.
+    let claude_here = !crate::worker::proxies::elsewhere(crate::worker::proxies::CLAUDE_PLUGIN);
+    if proxy_reported && claude_here {
         crate::claude_proxy::forget();
     }
-    if git_reported {
+    if git_reported && !crate::worker::proxies::elsewhere(crate::worker::proxies::GIT_PLUGIN) {
         crate::git_proxy::forget();
     }
-    if shares_reported && crate::claude_proxy::shared_tools::forget() {
+    if shares_reported && claude_here && crate::claude_proxy::shared_tools::forget() {
         hub.publish(&Event::People);
     }
     if tailnet_reported {
