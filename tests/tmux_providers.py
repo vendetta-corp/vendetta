@@ -2,6 +2,7 @@
 """Provider discovery, identity isolation, filters, and labels on an owned tmux server."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,6 +46,15 @@ while True:
     time.sleep(.05)
 ''')
     providers = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
+    # A harness plugin runs only while its program is on PATH: one this
+    # computer lacks stands in, never launched.
+    stand_ins = temp / 'bin'
+    stand_ins.mkdir()
+    for provider in providers:
+        if not shutil.which(provider, path=ENV['PATH']):
+            (stand_ins / provider).write_text('#!/bin/sh\nexit 1\n')
+            (stand_ins / provider).chmod(0o755)
+    ENV['PATH'] = f"{ENV['PATH']}{os.pathsep}{stand_ins}"
     panes = {}
     worker = listing = None
     try:

@@ -137,6 +137,11 @@ struct Plugin {
     gate: Mutex<gate::Gate>,
     /// The owner's projection, as the hub last gave it.
     projection: Mutex<gate::Cached>,
+    /// The Master as the last listing found it, listed again only once an
+    /// `agents` event says something changed: a listing walks `/proc`.
+    master: Mutex<Option<Option<[String; 3]>>>,
+    /// An `agents` event came since that listing.
+    agents_changed: std::sync::atomic::AtomicBool,
 }
 
 impl Plugin {
@@ -232,13 +237,24 @@ impl Plugin {
     /// What a pass reads besides the clock: the vault, the hub's state, the
     /// Master, the plugin's schedules, and its own state.
     fn inputs(&self, control: &Client) -> Result<u64> {
-        let listed = control.call("list_agents", json!({}))?;
-        let agents = listed["agents"].as_array().cloned().unwrap_or_default();
-        let master = match hub::unique_master(&agents, &self.project) {
-            Ok(master) => master.map(|master| {
-                ["provider", "session_id", "cwd"].map(|name| master[name].to_string())
-            }),
-            Err(error) => Some([format!("{error:#}"), String::new(), String::new()]),
+        let changed = self
+            .agents_changed
+            .swap(false, std::sync::atomic::Ordering::AcqRel);
+        let cached = self.master.lock().unwrap().clone().filter(|_| !changed);
+        let master = match cached {
+            Some(master) => master,
+            None => {
+                let listed = control.call("list_agents", json!({}))?;
+                let agents = listed["agents"].as_array().cloned().unwrap_or_default();
+                let master = match hub::unique_master(&agents, &self.project) {
+                    Ok(master) => master.map(|master| {
+                        ["provider", "session_id", "cwd"].map(|name| master[name].to_string())
+                    }),
+                    Err(error) => Some([format!("{error:#}"), String::new(), String::new()]),
+                };
+                *self.master.lock().unwrap() = Some(master.clone());
+                master
+            }
         };
         let records = serde_json::to_string(&own_records(control)?)?;
         let state = serde_json::to_string(&*self.state.lock().unwrap())?;
@@ -412,6 +428,8 @@ fn run() -> Result<()> {
         path,
         gate: Mutex::default(),
         projection: Mutex::default(),
+        master: Mutex::default(),
+        agents_changed: std::sync::atomic::AtomicBool::new(false),
     });
     // Calls are read and answered here; the passes use their own connection,
     // so a slow one never holds a call back.
@@ -432,7 +450,11 @@ fn run() -> Result<()> {
             !service.closed() && !control.closed(),
             "Control connection closed"
         );
-        while control.next_event(Duration::ZERO)?.is_some() {}
+        while control.next_event(Duration::ZERO)?.is_some() {
+            plugin
+                .agents_changed
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         while let Some(event) = service.next_event(VAULT_TICK)? {
             if let Event::ServiceCall { call, .. } = event {
                 let (service, plugin) = (service.clone(), plugin.clone());
