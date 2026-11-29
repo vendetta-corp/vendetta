@@ -2718,6 +2718,11 @@ impl Control {
     /// connection's, or the worker's when newer. Within a read's scope it
     /// stays the scope's, so every listing it composes is of one moment.
     fn recent_scan(&mut self, age: std::time::Duration) -> Option<Arc<Scan>> {
+        // A status record written before this read makes every earlier scan
+        // stale for it, whether or not the watcher has looked yet.
+        if crate::agents::status_watch::changed() {
+            invalidate_scans();
+        }
         if self.adopts
             && self.scope.is_none()
             && let Some(scan) = self.shared.as_ref().and_then(SharedScan::latest)
