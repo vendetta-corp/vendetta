@@ -15,7 +15,7 @@ pub mod services;
 mod supervision;
 pub mod ui;
 
-pub use supervision::{HarnessHooks, LeaseGate, Supervised, Supervision};
+pub use supervision::{Elsewhere, HarnessHooks, LeaseGate, Supervised, Supervision};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -1159,8 +1159,10 @@ fn supervise(run: &Run) {
                 .lease
                 .as_deref()
                 .is_none_or(|job| supervision.leased(job))
+                && supervision.runs_here(&launch.name)
         };
-        // Another worker holds its job: it waits, not started, until this one does.
+        // Another worker holds its job, or another process runs it for this
+        // worker: it waits, not started, until it runs here.
         if !leased() {
             run.slot.lock().unwrap().standby = true;
             while !leased() && !run.stopping() && !run.restart.load(Ordering::Acquire) {
@@ -1178,7 +1180,8 @@ fn supervise(run: &Run) {
                     slot.running = true;
                 }
                 // A lease changes with no bell: a leased plugin looks each POLL.
-                let check = if launch.lease.is_some() {
+                let check = if launch.lease.is_some() || supervision.may_run_elsewhere(&launch.name)
+                {
                     POLL
                 } else {
                     IDLE_CHECK
@@ -1751,6 +1754,42 @@ mod tests {
         wait_for("it did not start again", || count() == 2);
         // Without a gate, as without a coordinator, it just runs.
         assert!(Supervision::default().leased("forges"));
+    }
+
+    #[test]
+    fn a_plugin_run_elsewhere_waits_in_standby_until_it_runs_here() {
+        let directory = tempfile::tempdir().unwrap();
+        let runs = directory.path().join("runs");
+        let config = supervised_config(
+            directory.path(),
+            &format!("echo run >> {}; exec sleep 600", runs.display()),
+        );
+        let elsewhere = Arc::new(AtomicBool::new(true));
+        let supervision = Supervision::default().with_elsewhere(&["fake"], {
+            let elsewhere = elsewhere.clone();
+            Arc::new(move |_: &str| elsewhere.load(Ordering::Acquire))
+        });
+        assert!(supervision.runs_here("other") && !supervision.may_run_elsewhere("other"));
+        let supervisor = Supervisor::start(
+            &config,
+            &toml::Table::new(),
+            &directory.path().join("control.sock"),
+            None,
+            &supervision,
+            Vec::new(),
+        )
+        .unwrap();
+        let count = || fs::read_to_string(&runs).map_or(0, |text| text.lines().count());
+        wait_for("it did not wait in standby", || {
+            supervisor.states()["fake"] == "standby"
+        });
+        assert_eq!(count(), 0);
+        elsewhere.store(false, Ordering::Release);
+        wait_for("it did not start here", || count() == 1);
+        elsewhere.store(true, Ordering::Release);
+        wait_for("it did not stop once run elsewhere", || {
+            supervisor.states()["fake"] == "standby"
+        });
     }
 
     #[test]

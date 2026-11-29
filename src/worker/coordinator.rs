@@ -481,6 +481,7 @@ fn linked(
                     }
                 }
                 Own::Schedules { version, records } => schedules_told(version, records),
+                Own::ProxyFolders { folders } => super::proxies::folders(folders),
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }

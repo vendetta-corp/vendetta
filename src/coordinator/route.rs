@@ -148,6 +148,8 @@ impl Router {
                 Some(process_key) => Event::Transcript { process_key },
                 None => return,
             },
+            // The coordinator's proxies' own to hear (`proxies.rs`).
+            Event::ProxyTargets => return,
             event if crate::worker::fleet::passed_on(&event) => event,
             _ => return,
         };
@@ -221,7 +223,7 @@ impl Router {
             .as_str()
             .context("fleet_call names a method")?;
         anyhow::ensure!(
-            method != "hello" && !method.starts_with("fleet_"),
+            method != "hello" && !method.starts_with("fleet_") && method != "proxy_call",
             "Not a call for an agent: {method}"
         );
         let history = params["history"] == true;

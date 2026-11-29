@@ -199,13 +199,14 @@ impl Link {
         self.pipes.shut_all();
     }
 
-    /// Carries `stream`, a local connection, to the peer's `socket`: a pipe
-    /// of this end's, which the peer joins to its socket of that name or
-    /// shuts. Refused, the stream ends.
-    pub fn open_pipe(&self, socket: &str, stream: UnixStream) -> Result<()> {
+    /// Carries `stream`, a local connection, to the peer's `socket` of
+    /// proxy target `target`: a pipe of this end's, which the peer joins to
+    /// its socket of that name or shuts. Refused, the stream ends.
+    pub fn open_pipe(&self, target: &str, socket: &str, stream: UnixStream) -> Result<()> {
         let s = self.pipes.open()?;
         let told = self.send(&Line::Other(Own::Connect {
             s,
+            target: target.to_owned(),
             socket: socket.to_owned(),
         }));
         if let Err(error) = told {
@@ -981,9 +982,10 @@ mod tests {
             thread::spawn(move || {
                 while let Some(line) = worker_out.recv() {
                     match Line::parse(&line).unwrap() {
-                        Line::Other(Own::Connect { s, socket }) => {
-                            coordinator.join_pipe(s, (socket == "claude").then(|| path.clone()))
-                        }
+                        Line::Other(Own::Connect { s, target, socket }) => coordinator.join_pipe(
+                            s,
+                            (target == "host" && socket == "claude.sock").then(|| path.clone()),
+                        ),
                         line => {
                             let _ = coordinator.received(line);
                         }
@@ -995,7 +997,7 @@ mod tests {
         let clients: Vec<_> = (0..8)
             .map(|n| {
                 let (client, near) = UnixStream::pair().unwrap();
-                worker.open_pipe("claude", near).unwrap();
+                worker.open_pipe("host", "claude.sock", near).unwrap();
                 client
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();
@@ -1012,7 +1014,7 @@ mod tests {
         assert_eq!(worker.pipes(), 8);
         // A socket the peer has none of: refused, the client sees its end.
         let (refused, near) = UnixStream::pair().unwrap();
-        worker.open_pipe("other", near).unwrap();
+        worker.open_pipe("host", "other.sock", near).unwrap();
         refused
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -1026,7 +1028,7 @@ mod tests {
         }
         assert_eq!((worker.pipes(), coordinator.pipes()), (0, 0));
         let (_late, near) = UnixStream::pair().unwrap();
-        assert!(worker.open_pipe("claude", near).is_err());
+        assert!(worker.open_pipe("host", "claude.sock", near).is_err());
     }
 
     #[test]

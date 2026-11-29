@@ -45,6 +45,7 @@ pub fn passed_on(event: &Event) -> bool {
             | Event::Live
             | Event::Notifications
             | Event::Transcript { .. }
+            | Event::ProxyTargets
     )
 }
 
