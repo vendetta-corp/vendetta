@@ -133,10 +133,10 @@ pub fn revoke(id: &str) -> Result<()> {
     // The oldest go first, once there are more than a fleet's devices can be.
     let excess = list.len().saturating_sub(MAX_REVOKED);
     list.drain(..excess);
-    super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)?;
+    vendetta_protocol::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)?;
     // An id may begin with `-`: never read as a flag.
     if let Err(error) = app(&["revoke", "--", id]) {
-        super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&before)?)?;
+        vendetta_protocol::write_private(&revoked_file(), &serde_json::to_vec_pretty(&before)?)?;
         return Err(error);
     }
     Ok(())
@@ -386,7 +386,7 @@ pub fn adopt(
             })
         });
         if current.as_ref() != Some(theirs) && !bound {
-            super::write_private(&path, &serde_json::to_vec(file)?)?;
+            vendetta_protocol::write_private(&path, &serde_json::to_vec(file)?)?;
             eprintln!("Coordinator: the app's web push key is the Master's worker's");
         }
     }

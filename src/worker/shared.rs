@@ -238,7 +238,7 @@ pub fn merge(upload: Vec<(&'static str, Value)>) {
         }
     }
     let marker = vendetta_protocol::state_directory().join("coordinator/shared-merged");
-    if let Err(error) = crate::coordinator::write_private(&marker, b"") {
+    if let Err(error) = vendetta_protocol::write_private(&marker, b"") {
         eprintln!("Coordinator link: {error:#}");
     }
 }

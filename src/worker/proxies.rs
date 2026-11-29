@@ -147,7 +147,7 @@ pub fn remember(proxies: &Proxies) {
     let path = coordinator_dir().join(FILE);
     let written = serde_json::to_vec(proxies)
         .map_err(anyhow::Error::from)
-        .and_then(|bytes| crate::coordinator::write_private(&path, &bytes));
+        .and_then(|bytes| vendetta_protocol::write_private(&path, &bytes));
     if let Err(error) = written {
         eprintln!("Coordinator: keeping its proxies: {error:#}");
     }
@@ -256,7 +256,7 @@ pub fn folders(told: Vec<Folder>) {
     let entries: Vec<_> = wanted.iter().collect();
     let kept = serde_json::to_vec(&entries)
         .map_err(anyhow::Error::from)
-        .and_then(|bytes| crate::coordinator::write_private(&path, &bytes));
+        .and_then(|bytes| vendetta_protocol::write_private(&path, &bytes));
     if let Err(error) = kept {
         eprintln!("Coordinator proxies: keeping its sockets: {error:#}");
     }

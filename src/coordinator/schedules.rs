@@ -15,7 +15,6 @@
 //! project schedule with no place, the Master's worker, on the project's
 //! default place there.
 
-use super::write_private;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,6 +23,7 @@ use std::{
     sync::Mutex,
 };
 use vendetta_protocol::rpc::coordinator::LEASE_STALE;
+use vendetta_protocol::write_private;
 use vendetta_scheduler::{Committed, Record, Target};
 
 /// A change worker asked for was made from a record that has changed since.
@@ -94,12 +94,7 @@ fn bare(record: &Record) -> Record {
 
 impl Schedules {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let file = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("Read {}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::default(),
-            Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
-        };
+        let file = vendetta_protocol::load_json::<File>(&path, super::MAX_STATE)?;
         Ok(Self {
             path,
             file: Mutex::new(file),

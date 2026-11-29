@@ -5,7 +5,7 @@
 //! backoff when the link ends. With no `[coordinator]` table it never dials,
 //! and `coordinator_status` reads `off`: a worker alone works as it did.
 
-use crate::coordinator::{Line, Own, endpoint, now_ms, serve, write_private};
+use crate::coordinator::{Line, Own, endpoint, now_ms, serve};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tungstenite::{WebSocket, stream::MaybeTlsStream};
+use vendetta_protocol::write_private;
 use vendetta_protocol::{
     Event,
     rpc::coordinator::{CoordinatorStatusReply, Join, Joined, LINK_PROTOCOL, LinkHello, LinkState},
