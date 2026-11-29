@@ -181,8 +181,10 @@ A project's containers can run on another computer you reach over SSH, which nee
 Docker or Podman. To link computers that each run Vendetta, set up a coordinator on one
 that stays on and join the others with a one-time code: every worker, the apps, and the
 bots then list and control the agents of all of them, a new agent picks the computer it
-runs on, and one `vendetta coordinator rollout` updates them together. When the
-coordinator is down, each computer keeps its agents and the apps connect to one directly.
+runs on, and one `vendetta coordinator rollout` updates them together. Run the Claude
+and git proxies beside the coordinator, and no other computer needs a login of its own.
+When the coordinator is down, each computer keeps its agents and the apps connect to one
+directly.
 
 [Coordinator](https://docs.vendetta.sh/running/coordinator/) · [Machines on another computer](https://docs.vendetta.sh/running/machines/#on-another-computer)
 

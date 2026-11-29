@@ -4,11 +4,12 @@ Rules for the coordinator (Forgejo #39) and a worker's side of it:
 `crates/protocol/src/rpc/coordinator.rs` (the wire types), `worker_key` in
 `crates/protocol/src/keys.rs`, and `src/control/methods/coordinator.rs` (what a worker
 answers). The contract is docs/protocol.md, "Coordinator". Read with `worker.md`,
-`agents.md`, `projects.md`, and, for machines and people, `people.md`. Four more files
+`agents.md`, `projects.md`, and, for machines and people, `people.md`. Five more files
 hold the rest: `coordinator-state.md` (projects, schedules, teams, mutes),
 `coordinator-apps.md` (its app and ntfy, their relay, devices, pushes, the apps'
-fallback), `coordinator-updates.md` (releases, updates, rollouts), and
-`coordinator-credentials.md` (synced credentials, sealed per worker).
+fallback), `coordinator-updates.md` (releases, updates, rollouts),
+`coordinator-credentials.md` (synced credentials, sealed per worker), and
+`coordinator-proxies.md` (the Claude and git proxies beside it).
 
 ## Behavior to preserve
 
@@ -67,7 +68,11 @@ turns uncertain (the worker then closes that control connection). So its socket 
 short read and write timeouts once the link runs (`serve::prepare`,
 `worker::coordinator::prepare`); a write the peer has not read yet stays in the socket's
 buffer while the loop reads on, no more lines are queued until it drains, and the link
-ends only after the peer read nothing for `WRITE_DEADLINE`. Its writes to a channel's
+ends only after the peer read nothing for `WRITE_DEADLINE`. Between reads it waits in
+`poll` on the socket and on a wake fd every queued line writes, at most its idle step
+(the worker's 50 ms, the coordinator's 500 ms): a line goes out at once, never at the next
+step, and a read is tried only once the socket has bytes or right after one that took a
+message. Its writes to a channel's
 local stream time out after `LOCAL_WRITE`, which ends that channel, never the link.
 What waits to be sent is bounded twice, by `QUEUED` lines and by `QUEUED_BYTES` (128 MiB,
 a few of the largest lines): past either, the link closes, so a peer slow to read costs
@@ -78,9 +83,9 @@ more at once than the sockets hold.
 ## Files
 
 - `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
-  (`[coordinator]` and `[plugins.app|ntfy]` only), its state and socket paths,
+  (`[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy]` only), its state and socket paths,
   and the link's own lines (`Own`: hello, join, leave, welcome, joined, left, refused,
-  ping, pong) on `crates/link`'s envelope.
+  ping, pong, connect) on `crates/link`'s envelope.
 - `src/coordinator/setup.rs`: `coordinator setup`: a minimal `coordinator.toml`, never
   over one without `--force`, then the service enabled and restarted, its file
   (`integrations/vendetta-coordinator.service`, `dev.vendetta.coordinator.plist`)
@@ -112,8 +117,9 @@ more at once than the sockets hold.
 - `crates/plugins`: `Manifest::lease` and a table's `lease`, `Plugin::lease_job`, and the
   supervisor's `standby` while the gate is shut.
 - `src/coordinator/link.rs`: one link as either end runs it: leases on channels this end
-  opens, channels the other opens served by a local stream, events on channel 0, and
-  `drive`, the one thread that owns the WebSocket. Everything on a live link goes
+  opens, channels the other opens served by a local stream, events on channel 0, pipes to
+  the coordinator's proxies (`coordinator-proxies.md`), and `drive`, the one thread that
+  owns the WebSocket. Everything on a live link goes
   through it: fleet calls, lease calls, `leases` grants, and `update` and `rollback`.
 - `src/coordinator/route.rs`: the coordinator's sessions, `fleet_list` (the others'
   listings, wrapped), `fleet_call` (one worker's agent, its handle that worker's own

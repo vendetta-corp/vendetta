@@ -36,6 +36,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   `push = false`), drops the client's credentials and the host's cookies, and never answers
   `401`. A machine's `/etc/gitconfig` includes the mounted one; a person with `--git own` gets
   none.
+- On a coordinator (owner, #53, `docs/dev/coordinator-proxies.md`) it serves one target
+  per enrolled worker, the token on the coordinator's computer only; a joined worker
+  serves its `git.sock` and a `gitconfig` for its agents and machines, carrying bytes
+  over its link, and its own git proxy serves only its people's machines.
 - The git proxy and the Claude proxy are independent: each runs, and each target gets its folder
   and socket, without the other. A person's machine never fails to start because the admin's git
   proxy is off: its folder is made empty and served once the plugin runs.
@@ -50,4 +54,5 @@ host, the host's cookies kept back, a rotated token loaded again, a failing toke
 status, the target's removal, and no token in any log; `tests/machines.py` pushes from inside a
 machine, `tests/sharing.py` makes a person's machine a target, and `tests/instances.py` checks the
 git step. `crates/git-proxy` changes also run `python3 tests/github.py` and
-`python3 tests/claude_proxy.py`, whose plugins serve on it.
+`python3 tests/claude_proxy.py`, whose plugins serve on it, and
+`python3 tests/coordinator_proxies.py`, a coordinator's.
