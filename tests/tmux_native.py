@@ -21,7 +21,7 @@ import termios
 import time
 
 import tmux_control
-from fixtures import openai_model, omp_extension
+from fixtures import git_env, openai_model, omp_extension
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,8 +45,13 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix='vendetta-native-') as temporary:
         root = Path(temporary)
-        for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
+        for name in ('agent', 'native-project', 'chooser-home', 'state', 'data', 'cache', 'config',
+                     'sessions', 'bin'):
             (root / name).mkdir()
+        # A project is a repository: the agent's, and the chooser's own, name theirs, never a
+        # tmux session, and the checkout this test runs from would name both instead.
+        for name in ('native-project', 'chooser-home'):
+            subprocess.run(['git', 'init', '-q', str(root / name)], check=True, env=git_env.clean())
         server = openai_model.serve(reply, 'owned-native', errors)
         (root / 'agent/config.yml').write_text('startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         (root / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {
@@ -150,7 +155,7 @@ def main():
 
         def launch():
             receipt = call('create_agent', {'provider': 'omp', 'project': 'native-project',
-                                           'cwd': str(root / 'project')})
+                                           'cwd': str(root / 'native-project')})
             assert tmux_control.physical_tmux(receipt)[-1] == socket
             assert receipt['tmux_session_id'] == project_session
             assert tmux('display-message', '-p', '-t', receipt['pane'],
@@ -203,7 +208,7 @@ def main():
                 assert tmux('display-message', '-p', '-t', receipt['pane'], '#{pane_start_command}').find('attach-session') == -1
 
         try:
-            user_pane = tmux('new-session', '-d', '-s', 'native-project', '-n', 'Agents',
+            user_pane = tmux('new-session', '-d', '-s', 'native-project', '-n', 'Agents', '-c', str(root / 'native-project'),
                              '-x', '140', '-y', '40', '-P', '-F', '#{pane_id}', '/bin/sleep', '600')
             project_session, user_window, user_pid = tmux('display-message', '-p', '-t', user_pane,
                 '#{session_id}\t#{window_id}\t#{pane_pid}').split('\t')
@@ -217,7 +222,8 @@ def main():
             tmux('set-option', '-g', 'prefix', 'C-b')
             tmux('set-hook', '-g', 'client-session-changed[7]', 'set-option -g @owned-user-hook yes')
             user_hook = tmux('show-hooks', '-g', 'client-session-changed[7]')
-            chooser = tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'chooser', '-x', '140', '-y', '40',
+            chooser = tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'chooser', '-c', str(root / 'chooser-home'),
+                           '-x', '140', '-y', '40',
                            '-P', '-F', '#{pane_id}', '/bin/sleep', '600')
             tmux('set-option', '-p', '-t', chooser, 'remain-on-exit', 'on')
             client, client_fd = attach('native-project')
