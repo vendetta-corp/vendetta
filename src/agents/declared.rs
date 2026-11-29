@@ -35,7 +35,8 @@ pub(crate) fn logo_of(declaration: &Declaration) -> Option<Variants> {
 /// is up.
 fn info(declaration: &Declaration, logo: Option<&Variants>, running: bool) -> HarnessInfo {
     let launchable = declaration.has(Capability::Launch)
-        && super::harnesses::launchable(Some(declaration.id.as_str())).is_ok();
+        && super::harnesses::launchable(Some(declaration.id.as_str())).is_ok()
+        && super::harnesses::resolves(declaration.id.as_str());
     HarnessInfo {
         id: declaration.id.clone(),
         name: declaration.name.clone(),
@@ -123,7 +124,12 @@ mod tests {
         use crate::agents::harness::registry::{BRIDGED, STRICT};
         assert_eq!(ids, ["fixture", BRIDGED, STRICT]);
         for harness in &listed {
-            assert_eq!(harness.launchable, harness.has(Capability::Launch));
+            // Launchable only while its program, here its id, is on PATH.
+            assert_eq!(
+                harness.launchable,
+                harness.has(Capability::Launch)
+                    && crate::agents::harnesses::resolves(harness.id.as_str())
+            );
             assert!(harness.running);
             if [BRIDGED, STRICT].contains(&harness.id.as_str()) {
                 assert!(harness.icon.logo.is_none(), "the fixtures declare none");

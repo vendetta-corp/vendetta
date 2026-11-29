@@ -321,13 +321,12 @@ struct Host {
 const ID: &str = "claude";
 
 /// Whether process `name` with arguments `args` is a Claude this helper serves.
+/// Claude's own rules first, then the program its worker runs it through.
 fn is_claude(name: &str, args: &[u8]) -> bool {
-    use vendetta_harness::Plugin;
-    vendetta_harness::detect::identifies(
-        &vendetta_harness_claude::Claude.declaration().detect,
-        name,
-        args,
-    )
+    use vendetta_harness::{Plugin, detect};
+    let claude = &vendetta_harness_claude::Claude;
+    detect::identifies(&claude.declaration().detect, name, args)
+        || detect::own(claude).is_some_and(|detect| detect::identifies(&detect, name, args))
 }
 
 /// This helper is the exact direct child of the Claude root `root` started at `start`.

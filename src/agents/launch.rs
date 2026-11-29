@@ -264,7 +264,8 @@ pub(crate) fn rechoose(
         if saved.provider != provider || saved.session.as_deref().is_some_and(|id| id != session) {
             continue;
         }
-        let Some(command) = rechosen(&saved.command, &chosen) else {
+        let leading = crate::agents::harnesses::leading_arguments(provider);
+        let Some(command) = rechosen(&saved.command, &chosen, &leading) else {
             continue;
         };
         validate_launch(
@@ -280,8 +281,9 @@ pub(crate) fn rechoose(
 
 /// `command` with `chosen`'s `--name=value` flags in place of the same
 /// flags, `=` or two-argument, where the first of those stood or right
-/// after the executable; `None` under a session profile.
-fn rechosen(command: &[String], chosen: &[String]) -> Option<Vec<String>> {
+/// after the executable and the `leading` arguments its configured command
+/// gives it; `None` under a session profile.
+fn rechosen(command: &[String], chosen: &[String], leading: &[String]) -> Option<Vec<String>> {
     let marker = format!("{}=", crate::agents::session_profiles::MARKER);
     if command.iter().any(|arg| arg.starts_with(&marker)) {
         return None;
@@ -299,6 +301,12 @@ fn rechosen(command: &[String], chosen: &[String]) -> Option<Vec<String>> {
             .0
     } else {
         0
+    };
+    let executable = match command.get(executable + 1..) {
+        Some(rest) if !leading.is_empty() && rest.starts_with(leading) => {
+            executable + leading.len()
+        }
+        _ => executable,
     };
     let mut kept = Vec::with_capacity(command.len() + chosen.len());
     let mut at = None;
@@ -545,6 +553,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
     let provider = crate::agents::harness::registry::id_of(&entry.provider)
         .with_context(|| format!("Cannot restore unknown provider: {}", entry.provider))?;
     let policy = crate::agents::harnesses::policy(provider)?;
+    let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;
     let profile = crate::agents::session_profiles::restore(&entry)?;
     let profile_arguments = profile
         .as_ref()
@@ -554,13 +563,8 @@ pub(crate) fn restore<H: Host + ?Sized>(
     let profile_environment = profile
         .as_ref()
         .map(|(token, _)| format!("{}={token}", crate::agents::session_profiles::MARKER));
-    let executable = crate::agents::harness::provider_executable(provider, Path::new(&entry.cwd))?;
     let mut command = Vec::new();
-    policy.append_command(
-        &mut command,
-        executable.to_str().context("Non-UTF8 provider path")?,
-        profile_environment.as_deref(),
-    );
+    policy.append_command(&mut command, &program, profile_environment.as_deref());
     command.extend(profile_arguments.iter().map(String::as_str));
     let base_len = command.len();
     command.extend(resume.iter().map(String::as_str));
@@ -623,8 +627,8 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
         .map(|id| crate::agents::session_profiles::lookup(provider, id, None))
         .transpose()?
         .flatten();
-    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     let policy = crate::agents::harnesses::policy(provider)?;
+    let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     let environment = profile
         .as_ref()
         .map(|(token, _)| format!("{}={token}", crate::agents::session_profiles::MARKER));
@@ -639,11 +643,7 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
             + profile_arguments.len()
             + arguments.len(),
     );
-    policy.append_command(
-        &mut command,
-        executable.to_str().context("Non-UTF8 provider path")?,
-        environment.as_deref(),
-    );
+    policy.append_command(&mut command, &program, environment.as_deref());
     command.extend(profile_arguments.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(arguments);
@@ -681,14 +681,10 @@ pub(crate) fn declared<H: Host + ?Sized>(
     let file = located.path.to_str().context("Non-UTF8 session file")?;
     let resume = crate::agents::harnesses::resume(provider, session_id, file, &located.cwd)?;
     let policy = crate::agents::harnesses::policy(provider)?;
+    let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
-    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     let mut command = Vec::new();
-    policy.append_command(
-        &mut command,
-        executable.to_str().context("Non-UTF8 provider path")?,
-        None,
-    );
+    policy.append_command(&mut command, &program, None);
     command.extend(chosen.iter().map(String::as_str));
     let base_len = command.len();
     command.extend(resume.iter().map(String::as_str));
@@ -722,16 +718,12 @@ pub(crate) fn agent<H: Host + ?Sized>(
     arguments: &[&str],
 ) -> Result<LaunchReceipt> {
     let policy = crate::agents::harnesses::policy(provider)?;
+    let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
-    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     let mut command = Vec::with_capacity(
         3 + policy.environment.len() + policy.arguments.len() + chosen.len() + arguments.len(),
     );
-    policy.append_command(
-        &mut command,
-        executable.to_str().context("Non-UTF8 provider path")?,
-        None,
-    );
+    policy.append_command(&mut command, &program, None);
     command.extend(chosen.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(arguments);
@@ -758,7 +750,7 @@ pub(crate) fn profile<H: Host + ?Sized>(
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let arguments = crate::agents::session_profiles::arguments(profile)?;
     let policy = crate::agents::harnesses::policy(provider)?;
-    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
+    let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     // Persist before any launch side effect. A lost receipt must never erase
     // the launch contract; the inherited marker is recorded by lifecycle discovery.
     let token = crate::agents::session_profiles::prepare(profile)?;
@@ -770,11 +762,7 @@ pub(crate) fn profile<H: Host + ?Sized>(
             + arguments.len()
             + extra.len(),
     );
-    policy.append_command(
-        &mut command,
-        executable.to_str().context("Non-UTF8 provider path")?,
-        Some(&environment),
-    );
+    policy.append_command(&mut command, &program, Some(&environment));
     // The profile's arguments end the restored command, which checks them.
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
@@ -1014,8 +1002,8 @@ fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
             && **arg != "--"
             && Path::new(arg).file_name().is_none_or(|name| name != "env")
     })?;
-    let name = Path::new(executable).file_name()?.to_str()?;
-    crate::agents::harness::detect::named(name).map(|harness| harness.id().clone())
+    let name = vendetta_harness::detect::process_name(executable)?;
+    crate::agents::harness::detect::named(&name).map(|harness| harness.id().clone())
 }
 
 #[cfg(test)]

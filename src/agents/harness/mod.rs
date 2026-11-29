@@ -13,7 +13,7 @@ pub(crate) mod registry;
 
 pub(crate) use registry::capabilities;
 
-pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
+pub(crate) use sessions::{recover_metadata, resolve_session_file};
 pub(crate) use vendetta_harness::safe_session_id;
 
 use crate::chooser::history::Recorded as _;

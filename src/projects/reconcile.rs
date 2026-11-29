@@ -1259,7 +1259,7 @@ impl Reconciler {
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
         // any error after that may have started it.
-        crate::agents::harness::provider_executable(&spec.provider, Path::new(&spec.cwd))
+        crate::agents::harnesses::program(&spec.provider, Path::new(&spec.cwd))
             .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let args = create_args(spec, project, choice);

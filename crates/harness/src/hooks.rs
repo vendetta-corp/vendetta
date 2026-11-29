@@ -63,7 +63,14 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
     };
     let declaration = plugin.declaration();
     let tree = vendetta_protocol::process::table();
-    let Some(pid) = ancestor(std::process::id(), &tree, plugin, &declaration.detect) else {
+    // Its own rules first; the program its worker runs it through only when
+    // they find none, so most hooks read no file.
+    let Some(pid) =
+        ancestor(std::process::id(), &tree, plugin, &declaration.detect).or_else(|| {
+            let detect = detect::own(plugin)?;
+            ancestor(std::process::id(), &tree, plugin, &detect)
+        })
+    else {
         return Ok(None);
     };
     let start = vendetta_protocol::process::process_start(pid);

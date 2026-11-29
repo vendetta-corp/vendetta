@@ -1,10 +1,7 @@
 //! Finding a conversation's saved session file and the provider executable.
 use super::registry;
-use anyhow::{Context, Result, bail, ensure};
-use std::{
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use anyhow::{Context, Result, ensure};
+use std::path::{Path, PathBuf};
 use vendetta_harness::wire::{Located, SessionRef};
 
 /// A history entry's working directory and transcript, from the transcript
@@ -71,20 +68,6 @@ pub(crate) fn resolve_session_file(
     hint: Option<&Path>,
 ) -> Result<Option<PathBuf>> {
     Ok(locate(provider, id, hint)?.map(|found| found.path))
-}
-
-pub(crate) fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&path) {
-            let candidate = cwd.join(directory).join(provider);
-            if candidate.metadata().is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-            }) {
-                return Ok(candidate);
-            }
-        }
-    }
-    bail!("The {provider} executable is not available in PATH")
 }
 
 #[cfg(test)]

@@ -3,8 +3,9 @@
 //! declaration read and checked once. Adding a harness is its crate and one
 //! line in `PLUGINS`, or a plugin that declares it (`harness_plugins`).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
-use vendetta_harness::{Capabilities, Plugin};
+use vendetta_harness::{Capabilities, Plugin, detect};
 use vendetta_protocol::{Declaration, ProviderId};
 
 /// The harnesses of this process: none in the worker, whose harnesses are
@@ -155,17 +156,62 @@ impl Plugin for Declared {
     }
 }
 
+/// What was last declared and configured: the plugins' declarations, and
+/// the command the worker's config runs each harness through, by id.
+static CURRENT: Mutex<(Vec<Declaration>, BTreeMap<String, Vec<String>>)> =
+    Mutex::new((Vec::new(), BTreeMap::new()));
+
 /// The harnesses plugins declare now, after those of this process.
 pub(crate) fn declared(declarations: Vec<Declaration>) {
-    let known = with_declared(declarations);
-    *KNOWN.write().unwrap() = known;
+    let mut current = CURRENT.lock().unwrap();
+    current.0 = declarations;
+    *KNOWN.write().unwrap() = with_declared(current.0.clone(), &current.1);
 }
 
-/// This process's harnesses, then those of `declarations`.
-fn with_declared(declarations: Vec<Declaration>) -> Arc<[&'static Harness]> {
+/// The commands the worker's config runs harnesses through, by id: their
+/// agents' processes are each harness's too.
+pub(crate) fn commands(commands: BTreeMap<String, Vec<String>>) {
+    let mut current = CURRENT.lock().unwrap();
+    if current.1 == commands {
+        return;
+    }
+    current.1 = commands;
+    *KNOWN.write().unwrap() = with_declared(current.0.clone(), &current.1);
+}
+
+/// This process's harnesses, then those of `declarations`, each accepting
+/// the processes of the command `commands` runs it through.
+fn with_declared(
+    declarations: Vec<Declaration>,
+    commands: &BTreeMap<String, Vec<String>>,
+) -> Arc<[&'static Harness]> {
     let mut kept = DECLARED.lock().unwrap();
-    let mut known: Vec<&'static Harness> = HARNESSES.iter().collect();
-    for declaration in declarations {
+    let mut known: Vec<&'static Harness> = Vec::new();
+    for harness in HARNESSES.iter() {
+        let Some(command) = commands.get(harness.id().as_str()) else {
+            known.push(harness);
+            continue;
+        };
+        let mut declaration = harness.declaration.clone();
+        declaration.detect = detect::accepting(&declaration.detect, command);
+        let configured = match kept.iter().find(|kept| kept.declaration == declaration) {
+            Some(kept) => *kept,
+            None => {
+                let configured: &'static Harness = Box::leak(Box::new(Harness {
+                    plugin: harness.plugin,
+                    capabilities: harness.capabilities,
+                    declaration,
+                }));
+                kept.push(configured);
+                configured
+            }
+        };
+        known.push(configured);
+    }
+    for mut declaration in declarations {
+        if let Some(command) = commands.get(declaration.id.as_str()) {
+            declaration.detect = detect::accepting(&declaration.detect, command);
+        }
         let harness = match kept
             .iter()
             .find(|harness| harness.declaration == declaration)
@@ -317,10 +363,13 @@ mod tests {
 
     #[test]
     fn plugin_declared_harnesses_are_identified_after_this_processs_own() {
-        let declared = with_declared(vec![
-            declaration("gemini", &["fixture-agent"]),
-            declaration("not-a-provider", &["other-agent"]),
-        ]);
+        let declared = with_declared(
+            vec![
+                declaration("gemini", &["fixture-agent"]),
+                declaration("not-a-provider", &["other-agent"]),
+            ],
+            &BTreeMap::new(),
+        );
         let ids: Vec<_> = declared
             .iter()
             .map(|harness| harness.id().as_str())
@@ -341,10 +390,52 @@ mod tests {
         let other = detect::harness_in(&declared, "other-agent", b"other-agent\0").unwrap();
         assert_eq!(other.plugin.id(), "not-a-provider");
         // The same declaration is the same harness; a changed one is new.
-        let again = with_declared(vec![declaration("gemini", &["fixture-agent"])]);
+        let again = with_declared(
+            vec![declaration("gemini", &["fixture-agent"])],
+            &BTreeMap::new(),
+        );
         assert!(std::ptr::eq(again[3], found));
-        let changed = with_declared(vec![declaration("gemini", &["renamed"])]);
+        let changed = with_declared(vec![declaration("gemini", &["renamed"])], &BTreeMap::new());
         assert!(!std::ptr::eq(changed[3], found));
-        assert_eq!(with_declared(Vec::new()).len(), all().len());
+        assert_eq!(
+            with_declared(Vec::new(), &BTreeMap::new()).len(),
+            all().len()
+        );
+    }
+
+    #[test]
+    fn a_configured_command_is_its_harness_and_its_own_name_still_is() {
+        let commands = BTreeMap::from([
+            ("gemini".to_owned(), vec!["/opt/b/gemini-b".to_owned()]),
+            (
+                "fixture".to_owned(),
+                vec!["fixture-b".to_owned(), "--x".to_owned()],
+            ),
+        ]);
+        let declared = with_declared(vec![declaration("gemini", &["gemini"])], &commands);
+        let id = |name: &str, line: &[u8]| {
+            detect::harness_in(&declared, name, line).map(|harness| harness.id().as_str())
+        };
+        assert_eq!(id("gemini-b", b"/opt/b/gemini-b\0"), Some("gemini"));
+        assert_eq!(id("gemini", b"gemini\0"), Some("gemini"));
+        assert_eq!(id("fixture-b", b"fixture-b\0--x\0"), Some("fixture"));
+        assert_eq!(id("fixture", b"fixture\0"), Some("fixture"));
+        // A configured name keeps the harness's service rules.
+        assert_eq!(id("fixture-b", b"fixture-b\0browser-relay\0"), None);
+        assert_eq!(id("other-b", b"other-b\0"), None);
+        // A configured in-process harness answers as its own plugin.
+        let fixture = detect::harness_in(&declared, "fixture-b", b"fixture-b\0").unwrap();
+        assert_eq!(fixture.plugin.id(), "fixture");
+        assert!(fixture.capabilities.launchable);
+        // Unchanged commands give the same harnesses; with none, the declared.
+        let again = with_declared(vec![declaration("gemini", &["gemini"])], &commands);
+        assert!(
+            again
+                .iter()
+                .zip(declared.iter())
+                .all(|(a, b)| std::ptr::eq(*a, *b))
+        );
+        let plain = with_declared(vec![declaration("gemini", &["gemini"])], &BTreeMap::new());
+        assert!(detect::harness_in(&plain, "gemini-b", b"gemini-b\0").is_none());
     }
 }
