@@ -209,6 +209,7 @@ pub(crate) fn transition(directory: &Path, id: &str, expected: State, next: Stat
                     State::Uncertain | State::Blocked | State::Deleted
                 )
                 | (State::Uncertain, State::Deleted | State::Blocked)
+                | (State::Blocked, State::Uncertain)
         ),
         "Invalid deletion receipt transition"
     );
