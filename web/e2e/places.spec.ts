@@ -1,7 +1,7 @@
 // Projects across places, at phone width, as iOS shows them: a new agent offers its project's
 // default place, with a sheet of every place and why one refuses; a project's settings set its
 // name, colour, and default place; and a project in several checkouts lists each one's chats
-// under its folder (mock/projects.ts).
+// under its branch, each row naming its folder and branch (mock/projects.ts).
 import { expect } from "@playwright/test";
 import { MOCK, agentsSent, launched, open, recordId, test } from "./helpers";
 
@@ -94,25 +94,63 @@ test("a project's settings set its record's name, colour, and default place", as
   await expect(page.getByRole("dialog", { name: "Project settings" }).getByRole("option", { name: /gpu-box/ })).toContainText("Default");
 });
 
-test("a project in several checkouts lists each one's chats under its folder", async ({ page }) => {
+const SHOTS = process.env.E2E_SHOTS_DIR ?? "test-results";
+
+/** Home and vendetta's page with two of its chats in its worktree, on its branch, the rest in its own folder on main. */
+async function checkouts(page: Page, width: string) {
   await open(page, "#/");
   // After open, which resets the mock: the reload's snapshot has them.
   await fetch(`${MOCK}/checkouts`);
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
-  // Home: a caption above each checkout's chats; a project in one checkout has none.
+  // Home: a caption naming each checkout's branch above its chats; a project in one checkout has none.
   const home = page.locator(".sidebar");
   await expect(home.getByRole("heading", { name: "places" })).toBeInViewport();
   await expect(home.locator(".checkout-caption")).toHaveCount(2);
-  await expect(home.locator(".checkout-caption", { hasText: "vendetta" })).toBeVisible();
-  await page.screenshot({ path: `test-results/places-home-${test.info().project.name}.png` });
-  // Its page: a section per checkout.
+  await expect(home.locator(".checkout-caption", { hasText: "main" })).toBeVisible();
+  // Each row: its folder and branch, the folder cut from its start on a narrow row, the branch whole.
+  const where = home.locator(".row__where", { hasText: "places · places" }).first();
+  await expect(where).toHaveAttribute("title", "~/projects/vendetta-wt/places · places");
+  await expect(where.locator(".row__where-last")).toHaveText("places");
+  await expect(where.locator(".row__where-branch")).toHaveText("places");
+  await expect(home.locator(".row__where", { hasText: "vendetta · main" }).first()).toHaveAttribute("title", "~/projects/vendetta · main");
+  await page.screenshot({ path: `${SHOTS}/places-home-${width}-${test.info().project.name}.png` });
+  // Its page: a section per checkout, by branch.
   await page.evaluate(() => (location.hash = "#/project/vendetta"));
   const places = page.getByRole("region", { name: "places" });
   await expect(places).toBeVisible();
   await expect(places.getByRole("heading")).toContainText("places");
-  await expect(page.getByRole("region", { name: "vendetta", exact: true })).toBeVisible();
-  await page.screenshot({ path: `test-results/places-checkouts-${test.info().project.name}.png` });
+  const main = page.getByRole("region", { name: "main", exact: true });
+  await expect(main).toBeVisible();
+  await expect(main.locator(".row__where").first()).toContainText("vendetta · main");
+  await page.screenshot({ path: `${SHOTS}/places-checkouts-${width}-${test.info().project.name}.png` });
+  return { home, places };
+}
+
+test("a project in several checkouts lists each one's chats under its branch, each row with its folder and branch", async ({ page }) => {
+  await checkouts(page, "phone");
+  // At phone width the worktree's folder fits whole.
+  const head = page.getByRole("region", { name: "places" }).locator(".row__where-head").first();
+  expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test("a narrow row cuts its folder from its start, never its branch", async ({ page }) => {
+  await page.setViewportSize({ width: 300, height: 700 });
+  const { places } = await checkouts(page, "narrow");
+  const where = places.locator(".row__where").first();
+  // The folder's head is cut; its last folder, the dot, and the branch are whole and inside the row.
+  const head = where.locator(".row__where-head");
+  expect(await head.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  const box = (await where.boundingBox())!;
+  const branch = (await where.locator(".row__where-branch").boundingBox())!;
+  expect(branch.x + branch.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+});
+
+test("a wide window shows each row's folder and branch whole", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { places } = await checkouts(page, "wide");
+  const head = places.locator(".row__where-head").first();
+  expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 test("a new manager for chosen chats offers its project's places, its refusing default holding Start", async ({ page }) => {

@@ -452,6 +452,30 @@
   flex: 1;
   line-height: 1.4;
 }
+/* Where its agent works, folder · branch: a narrow row cuts the folder from its start, keeping its last folder and the branch. */
+.row__where {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--q-meta);
+  line-height: 1.4;
+  color: var(--q-faint);
+}
+.row__where-head {
+  flex: 0 1 auto;
+  min-width: 1.2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* The ellipsis takes the folder's start. */
+  direction: rtl;
+}
+.row__where-last,
+.row__where-dot,
+.row__where-branch {
+  flex: none;
+  white-space: pre;
+}
 /* What a row needing the owner waits on, when the client has it: the question, or the call to approve. */
 .row__ask {
   display: -webkit-box;
