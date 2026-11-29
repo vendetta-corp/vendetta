@@ -31,6 +31,7 @@ pub(crate) mod plans;
 pub(crate) mod prompts;
 pub(crate) mod relay;
 pub(crate) mod session_profiles;
+pub(crate) mod status_watch;
 pub(crate) mod teams;
 pub(crate) mod terminal;
 pub(crate) mod transcripts;
