@@ -391,6 +391,10 @@ pub struct MasterRequest {
     /// The transcript file a Master schedule resumes exactly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<PathBuf>,
+    /// The program the worker's config runs the harness through, resolved,
+    /// then its leading arguments; empty, the harness's own name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub program: Vec<String>,
 }
 
 /// The command a host launches for a [`MasterRequest`]: its argv and

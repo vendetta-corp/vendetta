@@ -94,6 +94,8 @@ def main():
         resume = session_arguments(
             agent_dir, workspace, state_dir / 'vendetta/notifications', explicit)
         subprocess.run(['systemctl', '--user', 'start', 'vendetta-auth-broker.service'], check=True)
+        # The program the worker's config runs omp through, else omp.
+        program = json.loads(os.environ.pop('VENDETTA_MASTER_PROGRAM', '["omp"]'))
         env = dict(os.environ, OMP_PROFILE='vendetta-master',
                    OMP_AUTH_BROKER_URL='http://127.0.0.1:18765')
         env.pop('PI_CONFIG_FILES', None)
@@ -138,7 +140,7 @@ def main():
                         'Never answer worker permission or trust dialogs. '
                         'Report approvals and blockers. Do not blindly retry writes. Vendetta owns messaging independently '
                         'of this conversation. Never expose tokens, credentials, or unrelated private terminal content.')
-        command = ['omp', '--profile', 'vendetta-master', '--cwd', str(workspace),
+        command = [*program, '--profile', 'vendetta-master', '--cwd', str(workspace),
                    '--config', str(agent_dir / 'config.yml'), '--no-extensions']
         observer = home / '.omp/agent/extensions/vendetta.ts'
         if observer.is_file():

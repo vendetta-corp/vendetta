@@ -523,6 +523,7 @@ mod tests {
                 cwd: cwd.into(),
                 arguments: arguments.iter().map(|part| (*part).to_owned()).collect(),
                 resume: None,
+                program: Vec::new(),
             };
             assert_eq!(
                 harness.master_command(&request(&[], "/master")).unwrap(),

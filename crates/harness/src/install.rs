@@ -81,11 +81,20 @@ fn master_command_in(
         let resume = resume.to_str().context("Non-UTF-8 resume path")?;
         argv.extend(["--resume".to_owned(), resume.to_owned()]);
     }
-    Ok(crate::wire::MasterCommand {
-        argv,
-        env: Vec::new(),
-    })
+    // The launcher runs the configured program, given as JSON, in place of
+    // the harness's own name.
+    let mut env = Vec::new();
+    if !request.program.is_empty() {
+        env.push(format!(
+            "{MASTER_PROGRAM}={}",
+            serde_json::to_string(&request.program)?
+        ));
+    }
+    Ok(crate::wire::MasterCommand { argv, env })
 }
+
+/// What a Master launcher reads for the program it runs: a JSON argv.
+pub const MASTER_PROGRAM: &str = "VENDETTA_MASTER_PROGRAM";
 
 fn launcher_in(state: &Path, name: &str, contents: &str) -> Result<PathBuf> {
     written_in(state, name, contents, 0o755)
@@ -468,9 +477,11 @@ mod tests {
                 cwd: "/master".into(),
                 arguments: vec!["--model".into(), "opus".into()],
                 resume: Some("/sessions/a.jsonl".into()),
+                program: Vec::new(),
             },
         )
         .unwrap();
+        assert!(command.env.is_empty());
         let launcher = state.path().join("launchers/test-master");
         assert_eq!(
             command.argv,
@@ -483,5 +494,22 @@ mod tests {
             ]
         );
         assert_eq!(fs::read_to_string(launcher).unwrap(), "#!/bin/sh\n");
+        // A configured program reaches the launcher, which runs it.
+        let command = super::master_command_in(
+            state.path(),
+            "test-master",
+            "#!/bin/sh\n",
+            &crate::wire::MasterRequest {
+                cwd: "/master".into(),
+                arguments: Vec::new(),
+                resume: None,
+                program: vec!["/opt/b/agent-b".into(), "--lead".into()],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            command.env,
+            [r#"VENDETTA_MASTER_PROGRAM=["/opt/b/agent-b","--lead"]"#]
+        );
     }
 }
