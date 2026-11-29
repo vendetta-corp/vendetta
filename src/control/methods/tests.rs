@@ -680,9 +680,12 @@ fn each_method_has_one_handler() {
 #[test]
 fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods() {
     let (_dir, mut control) = plugin_control(true);
+    // Off, holding nothing; which worker runs the Master is the enrollment's,
+    // which a computer that joined a coordinator keeps whatever its link says.
+    let status = control.call("coordinator_status", json!({})).unwrap();
     assert_eq!(
-        control.call("coordinator_status", json!({})).unwrap(),
-        json!({"state": "off", "leases": []})
+        (&status["state"], &status["leases"]),
+        (&json!("off"), &json!([]))
     );
     assert!(control.call("coordinator_status", json!({"x": 1})).is_err());
     for (method, arguments) in [

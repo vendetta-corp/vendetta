@@ -85,9 +85,9 @@ pub use services::{
 pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use state::{
-    Atomic, launch_lock, load_state, lock_state_file, notifications_directory, open_state_file,
-    private_state_directory, read_state, runtime_directory, state_directory, state_directory_of,
-    write_atomic, write_state,
+    Atomic, StateCache, launch_lock, load_state, lock_state_file, notifications_directory,
+    open_state_file, private_state_directory, read_state, runtime_directory, state_directory,
+    state_directory_of, write_atomic, write_state,
 };
 pub use supervised::{control_socket, idle, run_main, supervise, terminating, watch_termination};
 pub use watchdog::{Heartbeat, few_arenas};

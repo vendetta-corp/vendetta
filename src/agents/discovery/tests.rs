@@ -323,3 +323,25 @@ fn a_stale_bridge_reads_stale_since_its_first_stale_heartbeat_until_it_is_fresh(
     assert_eq!(stale_since(pid, start, "s", None), None);
     assert_eq!(stale_since(pid, start, "s", Some(9_000)), Some(9_000));
 }
+
+#[test]
+fn a_reused_table_reads_only_the_processes_records_name_and_their_ancestors() {
+    let mut monitor = Monitor::default();
+    let (whole, reused) = monitor.table(std::iter::empty());
+    assert!(!reused && whole.contains_key(&std::process::id()));
+    // A table the last read found, without this process or its parent.
+    let me = std::process::id();
+    let parent = whole[&me].0;
+    let mut last = whole.clone();
+    last.remove(&me);
+    last.remove(&parent);
+    monitor.processes = std::sync::Arc::new(last);
+    monitor.reuse_table(Some(std::time::Duration::from_secs(60)));
+    let (table, reused) = monitor.table([me].into_iter());
+    assert!(reused);
+    assert_eq!(table[&me], whole[&me]);
+    assert!(table.contains_key(&parent), "its ancestors too");
+    // Off again: read whole.
+    monitor.reuse_table(None);
+    assert!(!monitor.table(std::iter::empty()).1);
+}

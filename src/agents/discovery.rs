@@ -97,6 +97,11 @@ pub(super) struct Signal {
 pub(crate) struct Monitor {
     /// The process table of the last discovery.
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
+    /// When that table was read from `/proc` whole.
+    read_at: Option<std::time::Instant>,
+    /// While set, a discovery reuses a table read whole this recently; see
+    /// [`Self::reuse_table`].
+    reuse_within: Option<std::time::Duration>,
 }
 
 /// Parent and command name of every process, read from /proc in-process:
@@ -253,11 +258,59 @@ impl Monitor {
         without_nested(self.all_agents())
     }
 
+    /// Lets discoveries reuse the last whole process table while it is
+    /// younger than `within`, reading afresh only the processes status
+    /// records name and their ancestors: the watcher's passes for a changed
+    /// status record, between its scans of all of `/proc`. `None` reads whole.
+    pub(crate) fn reuse_table(&mut self, within: Option<std::time::Duration>) {
+        self.reuse_within = within;
+    }
+
+    /// The process table a discovery works from: `/proc` read whole, or
+    /// the last one, completed with `wanted` and their ancestors (see
+    /// [`Self::reuse_table`]). Whether it is the last one.
+    /// Whether the next discovery may reuse the last table.
+    fn reusable(&self) -> bool {
+        matches!((self.reuse_within, self.read_at),
+            (Some(within), Some(at)) if at.elapsed() < within && !self.processes.is_empty())
+    }
+
+    fn table(&mut self, wanted: impl Iterator<Item = u32>) -> (HashMap<u32, (u32, String)>, bool) {
+        if self.reusable() {
+            let mut table = (*self.processes).clone();
+            for pid in wanted {
+                let mut current = pid;
+                for _ in 0..128 {
+                    if current == 0 || table.contains_key(&current) {
+                        break;
+                    }
+                    let Some(info) = vendetta_protocol::process::info(current) else {
+                        break;
+                    };
+                    let parent = info.0;
+                    table.insert(current, info);
+                    current = parent;
+                }
+            }
+            return (table, true);
+        }
+        self.read_at = Some(std::time::Instant::now());
+        (processes(), false)
+    }
+
     /// Every agent process, including those another agent started.
     fn all_agents(&mut self) -> Vec<Discovered> {
-        let processes = processes();
+        // A whole read takes the table before the records, as a process
+        // reports only once it runs; a reused table is completed from them.
+        let (processes, hooks, reused) = if self.reusable() {
+            let hooks = crate::agents::hooks::load();
+            let (processes, reused) = self.table(hooks.keys().copied());
+            (processes, hooks, reused)
+        } else {
+            let (processes, reused) = self.table(std::iter::empty());
+            (processes, crate::agents::hooks::load(), reused)
+        };
         let uid = Some(vendetta_protocol::process::uid());
-        let hooks = crate::agents::hooks::load();
         let state = vendetta_protocol::state_directory();
         let mut watched: BTreeMap<String, Vec<Watched>> = BTreeMap::new();
         let mut titled = HashSet::new();
@@ -277,6 +330,10 @@ impl Monitor {
             }
             let start = process_start(pid);
             if start.is_empty() {
+                continue;
+            }
+            // A reused table may name a pid that since ran something else.
+            if reused && vendetta_protocol::process::info(pid).is_none_or(|(_, now)| now != *name) {
                 continue;
             }
             let command_line = if needs_command_line(name) {
