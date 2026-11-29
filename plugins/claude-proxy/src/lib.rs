@@ -7,7 +7,7 @@ pub mod mcp_bridge;
 pub mod share;
 pub mod token;
 
-pub use vendetta_git_proxy::listen;
+pub use vendetta_git_proxy::{listen, on_coordinator};
 
 /// A product timer, shortened for a test's own proxy and bridges by
 /// `VENDETTA_TEST_<NAME>_MS`, which only tests set; `real` otherwise.

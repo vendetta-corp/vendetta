@@ -1770,7 +1770,7 @@ and its own methods below, and refuses the rest.
 
 | Method | Callers | Result |
 |---|---|---|
-| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases, master?: {id, name}}`: its link, the [leases](#leases) it holds, and the worker that runs the Master as the coordinator last said. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
+| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}}`: its link, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, and the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
 | `list_workers {}` | any, on the coordinator | `{workers: [{id, name, os, workstation, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, machines: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a machine's, another than its worker's (recreate it to update). Event `workers`. |
 | `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. `{}`. |
@@ -1797,7 +1797,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 1); another is
+Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 2); another is
 refused.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -1805,7 +1805,7 @@ first line is the worker's:
 
 | First line | Answer |
 |---|---|
-| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}}}`, and the link stays open. |
+| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git}}}`, and the link stays open. |
 | `{"join": {code, name, …}}` (`join`) | `{"joined": {worker_id, token}}`, then the connection closes. |
 | `{"leave": {worker_id, token}}` (`leave`) | `"left"`, then the connection closes. |
 
@@ -1901,6 +1901,20 @@ pending there is kept. While a worker is linked, its own app and
 ntfy send no push and no Live Activity, but for those subscriptions: the coordinator's
 do, for every worker. Unlinked,
 it pushes its own again.
+
+### The coordinator's proxies
+
+`coordinator.toml`'s `[plugins.claude-proxy]` and `[plugins.git-proxy]` run on the
+coordinator once a first worker links, and the coordinator answers their calls itself:
+`proxy_targets` and `git_targets` give one target per enrolled worker (`id`
+`worker:ID`, `kind` `worker`), `claude_sync` `{synced: false}`, `people` none; their
+reports are taken and dropped. The `welcome` carries `proxies: {claude, git}`, whether
+the Claude proxy runs and the git proxy's hosts. A joined worker keeps it and serves
+`coordinator/proxies/claude.sock`, `git.sock`, and `gitconfig`; each connection to one
+is a pipe the worker opens (`crates/link`'s `{"pipe": …}` lines, a window of 256 KiB
+each way, at most 192 at once) and names with `{"connect": {"s": S, "socket":
+"claude"|"git"}}`. The coordinator joins it to that worker's own target's socket, or
+answers `{"pipe": {"shut": {"s": S, "error": …}}}`. A link's end shuts its pipes.
 
 ### Teams and mutes
 

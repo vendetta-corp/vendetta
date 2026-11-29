@@ -172,6 +172,7 @@ pub fn status() -> CoordinatorStatusReply {
     let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
     status.leases = super::leases::held();
     status.master = enrollment().and_then(|_| told_master());
+    status.proxies = super::proxies::told().filter(|proxies| proxies.any());
     status
 }
 
@@ -193,6 +194,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 since_ms: (state != LinkState::Off).then(now_ms),
                 leases: Vec::new(),
                 master: None,
+                proxies: None,
             });
             true
         }
@@ -228,6 +230,8 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
     let mut last: Option<(String, Enrollment)> = None;
     loop {
         heartbeat.beat();
+        // The coordinator's proxies served while joined, gone once not.
+        super::proxies::sync();
         let Some((url, enrolled)) = target(path) else {
             super::leases::enrolled(None);
             set(publish, LinkState::Off, None, None);
@@ -335,10 +339,15 @@ fn tick(socket: &Socket, every: Duration) -> Result<()> {
 /// The connection as the link runs on it once welcome: short reads and
 /// writes, which `link::drive` takes turns with.
 pub(crate) fn prepare(stream: &TcpStream) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+    // Short: `drive` waits on the socket, and reads only once it has bytes.
+    stream.set_read_timeout(Some(Duration::from_millis(5)))?;
     stream.set_write_timeout(Some(Duration::from_millis(50)))?;
     Ok(())
 }
+
+/// How often the link's loop runs its pass while nothing comes: lease
+/// calls, events, and devices are taken there.
+pub(crate) const IDLE: Duration = Duration::from_millis(50);
 
 /// The first line a coordinator answers, within `timeout`.
 fn answer(socket: &mut Socket, timeout: Duration) -> Result<Own> {
@@ -388,8 +397,15 @@ fn linked(
     let deliver = |event: &Event| (hooks.deliver)(event);
     match answer(&mut socket, Duration::from_secs(10))? {
         Own::Welcome {
-            worker_id, master, ..
-        } if worker_id == enrolled.worker_id => remember_master(master, &deliver),
+            worker_id,
+            master,
+            proxies,
+            ..
+        } if worker_id == enrolled.worker_id => {
+            remember_master(master, &deliver);
+            // Its proxies serve this worker's agents and machines from now on.
+            super::proxies::remember(&proxies);
+        }
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
     }
@@ -419,8 +435,11 @@ fn linked(
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
     let mut devices_told = None;
+    let fd = std::os::fd::AsRawFd::as_raw_fd(tcp(&socket)?);
     let result = crate::coordinator::link::drive(
         &mut socket,
+        fd,
+        IDLE,
         &link,
         &lines,
         |own| {
@@ -506,6 +525,7 @@ fn linked(
                 checked = Instant::now();
                 // Claims made while the coordinator could not hear them.
                 sync_claims();
+                super::proxies::sync();
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }
@@ -837,6 +857,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
             .with_context(|| format!("Write {}", path.display()))?;
     }
     let _ = std::fs::remove_file(directory().join(MASTER_FILE));
+    let _ = std::fs::remove_file(directory().join("proxies.json"));
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled
         && let Err(error) = vendetta_scheduler::left(&enrolled.worker_id)

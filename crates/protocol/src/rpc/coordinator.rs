@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 
 /// The worker ↔ coordinator link's protocol. Every link of a coordinator
 /// speaks this one: a rollout updates the coordinator and all its workers
-/// together, so there is never a second.
-pub const LINK_PROTOCOL: u32 = 1;
+/// together, so there is never a second. 2: the coordinator's proxies, as
+/// pipes (`connect`) and the welcome's `proxies`.
+pub const LINK_PROTOCOL: u32 = 2;
 
 /// A worker method that needs a coordinator, called on a worker with none.
 pub const COORDINATOR_OFF: &str = "coordinator_off";
@@ -166,6 +167,27 @@ pub struct CoordinatorStatusReply {
     /// while `off` or before it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master: Option<MasterWorker>,
+    /// The coordinator's proxies this worker uses, as it last said; absent
+    /// while `off` or while it serves none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxies: Option<Proxies>,
+}
+
+/// The proxies a coordinator runs for its workers (docs/dev/coordinator-proxies.md):
+/// the owner's Claude login, and git for these hosts. Told at each welcome.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Proxies {
+    #[serde(default)]
+    pub claude: bool,
+    #[serde(default)]
+    pub git: Vec<String>,
+}
+
+impl Proxies {
+    pub fn any(&self) -> bool {
+        self.claude || !self.git.is_empty()
+    }
 }
 
 /// The worker that runs the Master: `[coordinator] master_worker`, else the
@@ -595,6 +617,10 @@ mod tests {
             master: Some(MasterWorker {
                 id: "00112233aabbccdd".into(),
                 name: "desk".into(),
+            }),
+            proxies: Some(Proxies {
+                claude: true,
+                git: vec!["git.example.dev".into()],
             }),
         });
     }

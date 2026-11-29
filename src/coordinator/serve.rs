@@ -31,8 +31,8 @@ use vendetta_protocol::{
 
 /// How long a new connection has to say its first line.
 const FIRST_LINE: Duration = Duration::from_secs(10);
-/// How often a link's loop looks up from its socket.
-const TICK: Duration = Duration::from_millis(500);
+/// How often a link's loop looks up from its socket while nothing comes.
+pub(crate) const TICK: Duration = Duration::from_millis(500);
 /// A client that reads nothing this long loses its connection.
 const WRITE_DEADLINE: Duration = Duration::from_secs(5);
 /// Control connections at once.
@@ -53,6 +53,8 @@ pub struct Coordinator {
     pub shared: super::shared::Stores,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
+    /// The proxies `coordinator.toml` runs, told each worker at its welcome.
+    pub proxies: super::Proxies,
 }
 
 impl Coordinator {
@@ -151,6 +153,7 @@ pub fn run() -> Result<()> {
         supervision: vendetta_plugins::Supervision::default(),
         shared: super::shared::Stores::open(&state)?,
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
+        proxies: super::proxies::offered(&config.plugins),
     });
     {
         let coordinator = coordinator.clone();
@@ -317,7 +320,7 @@ fn accept_control(
 
 fn control_connection(
     stream: UnixStream,
-    coordinator: &Coordinator,
+    coordinator: &Arc<Coordinator>,
     subscribers: &Subscribers,
 ) -> Result<()> {
     let (peer, uid) = vendetta_protocol::process::peer(&stream)?;
@@ -327,6 +330,12 @@ fn control_connection(
         && crate::worker::relay::relayed(&plugin).is_some()
     {
         return super::plugins::relay(stream, &plugin, coordinator);
+    }
+    // The coordinator's Claude and git proxies: answered here.
+    if let Some(plugin) = coordinator.supervision.plugin(peer)
+        && super::proxies::is_proxy(&plugin)
+    {
+        return super::proxies::serve(stream, &plugin, coordinator);
     }
     stream.set_write_timeout(Some(WRITE_DEADLINE))?;
     let connection = Arc::new(Connection {
@@ -549,7 +558,8 @@ pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
 /// A worker's connection as its link runs on it: short reads and writes,
 /// which `link::drive` takes turns with.
 pub fn prepare(stream: &TcpStream) -> Result<()> {
-    stream.set_read_timeout(Some(TICK))?;
+    // Short: `drive` waits on the socket, and reads only once it has bytes.
+    stream.set_read_timeout(Some(Duration::from_millis(5)))?;
     stream.set_write_timeout(Some(Duration::from_millis(50)))?;
     stream.set_nodelay(true)?;
     Ok(())
@@ -831,6 +841,7 @@ fn session_loop(
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
+            proxies: coordinator.proxies.clone(),
         }),
     )?;
     socket
@@ -874,8 +885,11 @@ fn session_loop(
         coordinator.router.event(id, event);
     }
     prepare(socket.get_ref())?;
+    let fd = std::os::fd::AsRawFd::as_raw_fd(socket.get_ref());
     let result = super::link::drive(
         socket,
+        fd,
+        TICK,
         &link,
         &lines,
         |other| match other {
@@ -885,6 +899,15 @@ fn session_loop(
                 {
                     eprintln!("Coordinator: {name}'s devices: {error:#}");
                 }
+                Ok(())
+            }
+            // A connection to its own proxy target, never another's.
+            Own::Connect { s, socket } => {
+                let path = super::proxies::socket(id, &socket).filter(|_| match socket.as_str() {
+                    "claude" => coordinator.proxies.claude,
+                    _ => !coordinator.proxies.git.is_empty(),
+                });
+                link.join_pipe(s, path);
                 Ok(())
             }
             other => bail!("Unexpected line from a linked worker: {other:?}"),

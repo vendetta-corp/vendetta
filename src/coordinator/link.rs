@@ -1,7 +1,9 @@
 //! One worker ↔ coordinator link, as either end runs it, over
 //! `crates/link`'s envelope: channels this end opens to call the other
 //! (`lease`), channels the other opens into this end, each served by a local
-//! stream of control frames (`accept`), and events on channel 0 both ways.
+//! stream of control frames (`accept`), events on channel 0 both ways, and
+//! pipes, each a connection to one of the coordinator's proxies
+//! (`proxies.rs`), windowed as `vendetta_link::pipes` carries them.
 //! One thread owns the WebSocket ([`drive`]); everything else queues lines.
 
 use super::{Line, Own};
@@ -11,6 +13,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -20,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tungstenite::{Message, WebSocket};
-use vendetta_link::{Channels, EVENTS, Side};
+use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side};
 use vendetta_protocol::{Event, Frame, Uncertain};
 
 /// Lines queued for the peer at most; past it, the link closes.
@@ -32,6 +35,9 @@ const QUEUED_BYTES: usize = 128 * 1024 * 1024;
 /// A channel's local reader that takes nothing this long loses the channel:
 /// the link's one thread writes to it, and never waits longer on one.
 const LOCAL_WRITE: Duration = Duration::from_secs(5);
+/// Connections to the coordinator's proxies open at once on one link: as
+/// many as a worker's target takes of both (`plugins/claude-proxy`).
+pub const PIPES: usize = 192;
 
 enum Reply {
     Done(Value),
@@ -86,6 +92,11 @@ pub struct Link {
     accept: Accept,
     on_event: OnEvent,
     seq: AtomicU64,
+    /// Connections to the coordinator's proxies, the worker's end opening them.
+    pipes: Arc<Pipes>,
+    /// Written whenever a line is queued, so [`drive`] sends it at once
+    /// rather than at its next look up from the socket.
+    wake: (UnixStream, UnixStream),
 }
 
 impl Link {
@@ -96,8 +107,12 @@ impl Link {
     fn bounded(side: Side, accept: Accept, on_event: OnEvent, bound: usize) -> (Arc<Self>, Lines) {
         let (out, lines) = mpsc::sync_channel(QUEUED);
         let queued = Arc::new(AtomicUsize::new(0));
+        let wake = UnixStream::pair().expect("a socket pair");
+        for end in [&wake.0, &wake.1] {
+            end.set_nonblocking(true).expect("a nonblocking socket");
+        }
         (
-            Arc::new(Self {
+            Arc::new_cyclic(|this: &std::sync::Weak<Self>| Self {
                 out,
                 queued: queued.clone(),
                 bound,
@@ -111,6 +126,18 @@ impl Link {
                 accept,
                 on_event,
                 seq: AtomicU64::new(0),
+                pipes: {
+                    let this = this.clone();
+                    Pipes::with_most(
+                        side,
+                        Box::new(move |pipe| {
+                            this.upgrade()
+                                .is_some_and(|link| link.send(&Line::Pipe(pipe)).is_ok())
+                        }),
+                        PIPES,
+                    )
+                },
+                wake,
             }),
             Lines { lines, queued },
         )
@@ -129,6 +156,8 @@ impl Link {
             self.close();
             bail!("coordinator_unreachable: the link stopped reading");
         }
+        // Full, it is awake already.
+        let _ = (&self.wake.1).write(&[0]);
         Ok(())
     }
 
@@ -167,6 +196,57 @@ impl Link {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         self.channels.clear();
+        self.pipes.shut_all();
+    }
+
+    /// Carries `stream`, a local connection, to the peer's `socket`: a pipe
+    /// of this end's, which the peer joins to its socket of that name or
+    /// shuts. Refused, the stream ends.
+    pub fn open_pipe(&self, socket: &str, stream: UnixStream) -> Result<()> {
+        let s = self.pipes.open()?;
+        let told = self.send(&Line::Other(Own::Connect {
+            s,
+            socket: socket.to_owned(),
+        }));
+        if let Err(error) = told {
+            self.pipes.shut(s, None, false);
+            return Err(error);
+        }
+        self.pipes.start(s, stream);
+        Ok(())
+    }
+
+    /// The peer's pipe `s`, joined to the local socket at `path`; none, or
+    /// one that does not answer, shuts it with the reason.
+    pub fn join_pipe(self: &Arc<Self>, s: u32, path: Option<PathBuf>) {
+        let refuse = |error: String| {
+            let _ = self.send(&Line::Pipe(Pipe::Shut {
+                s,
+                error: Some(error),
+            }));
+        };
+        let Some(path) = path else {
+            return refuse("No such socket".into());
+        };
+        if let Err(error) = self.pipes.accept(s) {
+            return refuse(format!("{error:#}"));
+        }
+        let pipes = self.pipes.clone();
+        let spawned = thread::Builder::new()
+            .name("pipe connect".into())
+            .spawn(move || match UnixStream::connect(&path) {
+                Ok(stream) => pipes.start(s, stream),
+                Err(error) => pipes.shut(s, Some(error.to_string()), true),
+            });
+        if spawned.is_err() {
+            self.pipes.shut(s, Some("Could not connect".into()), true);
+        }
+    }
+
+    /// Pipes open now, either end's.
+    #[cfg(test)]
+    pub fn pipes(&self) -> usize {
+        self.pipes.len()
     }
 
     fn fail_channel(&self, c: u32, error: &str) {
@@ -336,8 +416,7 @@ impl Link {
                 self.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
                 self.channels.reuse(c);
             }
-            // No pipes cross this link yet.
-            Line::Pipe(_) => {}
+            Line::Pipe(pipe) => self.pipes.receive(pipe),
         }
         Ok(None)
     }
@@ -438,23 +517,32 @@ fn waits(error: &std::io::Error) -> bool {
 
 /// Runs a link on `socket` until it ends: queued lines out, the peer's in,
 /// pings both ways. `own` takes the link's own lines; `tick` runs between
-/// reads and ends the link when it returns false. The socket's read and
-/// write timeouts must be short: they are how often each way is looked at.
+/// reads and ends the link when it returns false. Between reads the loop
+/// waits on `fd`, the socket's descriptor, and on a line being queued, at
+/// most `idle`, which is how often `tick` runs while nothing comes. The
+/// socket's read and write timeouts must be short: a read is tried once
+/// `fd` is readable or right after one that read a message.
 /// A write the peer is not reading yet waits in the socket's buffer while
 /// this end goes on reading, so two ends with much to send never wait on
 /// each other; the link ends only when the peer reads nothing for
 /// [`vendetta_link::WRITE_DEADLINE`].
 pub fn drive<S: Read + Write>(
     socket: &mut WebSocket<S>,
+    fd: std::os::fd::RawFd,
+    idle: Duration,
     link: &Arc<Link>,
     lines: &Lines,
     mut own: impl FnMut(Own) -> Result<()>,
     mut tick: impl FnMut() -> Result<bool>,
 ) -> Result<()> {
+    use std::os::fd::AsRawFd;
     let silence = super::silence();
     let (mut heard, mut pinged) = (Instant::now(), Instant::now());
     // Since when queued bytes have waited for the peer to read them.
     let mut stalled: Option<Instant> = None;
+    // The last read took a message: more may be buffered past the socket.
+    let mut busy = true;
+    let idle_ms = i32::try_from(idle.as_millis()).unwrap_or(i32::MAX);
     let result = (|| -> Result<()> {
         loop {
             ensure!(!link.closed(), "The link was closed");
@@ -486,26 +574,57 @@ pub fn drive<S: Read + Write>(
                 "The other side read nothing for {} s",
                 vendetta_link::WRITE_DEADLINE.as_secs()
             );
-            let result = socket.read();
-            match result {
-                Ok(Message::Text(text)) => {
-                    heard = Instant::now();
-                    let line = Line::parse(text.as_bytes()).context("Invalid link line")?;
-                    match link.received(line)? {
-                        Some(Own::Ping) => link.send(&Line::Other(Own::Pong))?,
-                        Some(Own::Pong) => {}
-                        Some(other) => own(other)?,
-                        None => {}
+            let readable = busy || {
+                // Wait for the peer, a line queued, or room to write once stalled.
+                let mut fds = [
+                    libc::pollfd {
+                        fd,
+                        events: libc::POLLIN | if stalled.is_some() { libc::POLLOUT } else { 0 },
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: link.wake.0.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                ];
+                let queued = stalled.is_none() && link.queued.load(Ordering::Acquire) > 0;
+                // SAFETY: two valid pollfds, for the length given.
+                unsafe { libc::poll(fds.as_mut_ptr(), 2, if queued { 0 } else { idle_ms }) };
+                // Every wake is for lines the next pass takes.
+                while (&link.wake.0)
+                    .read(&mut [0; 256])
+                    .is_ok_and(|read| read > 0)
+                {}
+                fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0
+            };
+            busy = false;
+            if readable {
+                match socket.read() {
+                    Ok(Message::Text(text)) => {
+                        heard = Instant::now();
+                        busy = true;
+                        let line = Line::parse(text.as_bytes()).context("Invalid link line")?;
+                        match link.received(line)? {
+                            Some(Own::Ping) => link.send(&Line::Other(Own::Pong))?,
+                            Some(Own::Pong) => {}
+                            Some(other) => own(other)?,
+                            None => {}
+                        }
                     }
+                    Ok(Message::Close(_)) => return Ok(()),
+                    Ok(_) => {
+                        heard = Instant::now();
+                        busy = true;
+                    }
+                    Err(tungstenite::Error::Io(error)) if waits(&error) => {}
+                    Err(
+                        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed,
+                    ) => {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.into()),
                 }
-                Ok(Message::Close(_)) => return Ok(()),
-                Ok(_) => heard = Instant::now(),
-                Err(tungstenite::Error::Io(error))
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                    return Ok(());
-                }
-                Err(error) => return Err(error.into()),
             }
             ensure!(heard.elapsed() < silence, "The other side went silent");
             if pinged.elapsed() >= super::ping_every() {
@@ -594,9 +713,12 @@ mod tests {
             thread::spawn(move || {
                 let (stream, _) = listener.accept().unwrap();
                 super::super::serve::prepare(&stream).unwrap();
+                let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
                 let mut socket = tungstenite::accept(stream).unwrap();
                 let result = drive(
                     &mut socket,
+                    fd,
+                    super::super::serve::TICK,
                     &link,
                     &lines,
                     |_| {
@@ -618,10 +740,13 @@ mod tests {
             thread::spawn(move || {
                 let stream = TcpStream::connect(address).unwrap();
                 crate::worker::coordinator::prepare(&stream).unwrap();
+                let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
                 let (mut socket, _) =
                     tungstenite::client(format!("ws://{address}/v1/worker"), stream).unwrap();
                 let result = drive(
                     &mut socket,
+                    fd,
+                    crate::worker::coordinator::IDLE,
                     &link,
                     &lines,
                     |_| {
@@ -827,6 +952,81 @@ mod tests {
                 .is_err()
         );
         assert!(coordinator.lease().is_err());
+    }
+
+    #[test]
+    fn a_pipe_carries_a_connection_to_the_peers_socket_until_the_link_ends() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proxy.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                thread::spawn(move || {
+                    let mut writer = stream.try_clone().unwrap();
+                    let _ = std::io::copy(&mut stream, &mut writer);
+                });
+            }
+        });
+        let (to_worker, _worker_events) = mpsc::sync_channel(8);
+        let (to_coordinator, _coordinator_events) = mpsc::sync_channel(8);
+        let (worker, worker_out) = end(Side::Dialer, "worker", to_worker);
+        let (coordinator, coordinator_out) = end(Side::Listener, "coordinator", to_coordinator);
+        // The coordinator joins each pipe the worker names to its socket, as
+        // `serve.rs` does for `connect`.
+        {
+            let coordinator = coordinator.clone();
+            let path = path.clone();
+            thread::spawn(move || {
+                while let Some(line) = worker_out.recv() {
+                    match Line::parse(&line).unwrap() {
+                        Line::Other(Own::Connect { s, socket }) => {
+                            coordinator.join_pipe(s, (socket == "claude").then(|| path.clone()))
+                        }
+                        line => {
+                            let _ = coordinator.received(line);
+                        }
+                    }
+                }
+            });
+        }
+        pump(coordinator_out, worker.clone());
+        let clients: Vec<_> = (0..8)
+            .map(|n| {
+                let (client, near) = UnixStream::pair().unwrap();
+                worker.open_pipe("claude", near).unwrap();
+                client
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let sent = vec![n as u8; 300 * 1024];
+                let mut writer = client.try_clone().unwrap();
+                let body = sent.clone();
+                thread::spawn(move || writer.write_all(&body).unwrap());
+                let mut echoed = vec![0; sent.len()];
+                (&client).read_exact(&mut echoed).unwrap();
+                assert!(echoed == sent, "connection {n} got other bytes back");
+                client
+            })
+            .collect();
+        assert_eq!(worker.pipes(), 8);
+        // A socket the peer has none of: refused, the client sees its end.
+        let (refused, near) = UnixStream::pair().unwrap();
+        worker.open_pipe("other", near).unwrap();
+        refused
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        assert_eq!((&refused).read(&mut [0; 1]).unwrap(), 0);
+        // The link ends: every connection ends with it, on both ends.
+        worker.close();
+        coordinator.close();
+        for client in &clients {
+            let mut rest = Vec::new();
+            assert_eq!((&*client).read_to_end(&mut rest).unwrap(), 0);
+        }
+        assert_eq!((worker.pipes(), coordinator.pipes()), (0, 0));
+        let (_late, near) = UnixStream::pair().unwrap();
+        assert!(worker.open_pipe("claude", near).is_err());
     }
 
     #[test]

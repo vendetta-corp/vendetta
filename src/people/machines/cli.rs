@@ -1382,6 +1382,19 @@ pub fn proxies_ready(machine: &Machine) -> Result<bool> {
             wanted.push((dir.join(crate::git_proxy::CONFIG), "git"));
         }
     }
+    // A joined worker's own machines take Claude and git from its
+    // coordinator's proxies: the link serves those sockets, never this folder.
+    if admin {
+        if crate::worker::proxies::claude() {
+            wanted.retain(|(_, proxy)| *proxy != "claude");
+        }
+        if crate::worker::proxies::git()
+            && let Some(dir) = &machine.git_dir
+        {
+            crate::worker::proxies::write_machine_gitconfig(dir)?;
+            wanted.retain(|(_, proxy)| *proxy != "git");
+        }
+    }
     let deadline = std::time::Instant::now() + wait;
     while wanted
         .iter()

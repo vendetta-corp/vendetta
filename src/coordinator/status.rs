@@ -69,6 +69,19 @@ fn text(status: &CoordinatorStatusReply, now_ms: i64) -> String {
         Some(master) => lines.push(format!("master     {}", master.name)),
         None => lines.push("master     not said yet".into()),
     }
+    if let Some(proxies) = &status.proxies {
+        let mut served = Vec::new();
+        if proxies.claude {
+            served.push("Claude".to_owned());
+        }
+        if !proxies.git.is_empty() {
+            served.push(format!("git ({})", proxies.git.join(", ")));
+        }
+        lines.push(format!(
+            "proxies    {} from the coordinator",
+            served.join(", ")
+        ));
+    }
     if status.leases.is_empty() {
         lines.push("leases     none held".into());
     }
@@ -102,7 +115,7 @@ fn ago(ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::rpc::coordinator::{Lease, MasterWorker};
+    use vendetta_protocol::rpc::coordinator::{Lease, MasterWorker, Proxies};
 
     #[test]
     fn the_text_names_the_link_the_master_and_each_lease() {
@@ -122,12 +135,17 @@ mod tests {
                 id: "aa".into(),
                 name: "desk".into(),
             }),
+            proxies: Some(Proxies {
+                claude: true,
+                git: vec!["git.example.dev".into()],
+            }),
         };
         assert_eq!(
             text(&status, 181_000),
             "linked to https://fleet.example for 3 min\n\
              worker id  aa\n\
              master     desk (this worker)\n\
+             proxies    Claude, git (git.example.dev) from the coordinator\n\
              leases     telegram (epoch 3, 1 min left)\n"
         );
     }

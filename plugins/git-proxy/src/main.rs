@@ -35,6 +35,12 @@ const LIMITS: Limits = Limits {
 /// person's change), and this often besides.
 const RESYNC: Duration = Duration::from_secs(10);
 const ACTIVE: u64 = 2 * 60 * 1000;
+/// On a coordinator, each target is a whole worker (docs/dev/coordinator-proxies.md).
+const COORDINATOR_LIMITS: Limits = Limits {
+    per_target: 32,
+    per_person: 32,
+    in_all: 128,
+};
 
 #[derive(Parser)]
 #[command(
@@ -229,7 +235,11 @@ fn run() -> Result<()> {
     if hosts.is_empty() {
         eprintln!("vendetta-git-proxy: no [plugins.git-proxy.hosts]; serving none");
     }
-    let slots = Slots::new(LIMITS);
+    let slots = Slots::new(if vendetta_git_proxy::on_coordinator() {
+        COORDINATOR_LIMITS
+    } else {
+        LIMITS
+    });
     client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
