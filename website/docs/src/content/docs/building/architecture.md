@@ -114,7 +114,11 @@ The apps hold no logic of their own about agents. The app plugin turns the worke
 
 ## People and machines
 
-A person you add gets a Vendetta of their own on your computer: their own worker, plugins, chats, and Master. A project machine is a container that runs a project's agents on a private clone. Both link back to a worker over sockets, and neither changes the picture above. See [People](/running/people/) and [Project machines](/running/machines/).
+A person you add gets a Vendetta of their own on your computer: their own worker, plugins, chats, and Master. A project machine is a container that runs a project's agents on a private clone. Both link back to a worker over sockets, and neither changes the picture above. A machine on another computer links back the same way, over SSH. See [People](/running/people/) and [Project machines](/running/machines/).
+
+## Several computers
+
+Each computer runs its own worker. A coordinator, the same binary with its own config and state, links them: each worker keeps one connection to it, and it routes calls for another worker's agents, holds the state they share (projects, schedules, teams, leases for jobs that run on one worker), and serves the apps for all of them. A worker that loses it keeps serving its own agents. See [Coordinator](/running/coordinator/).
 
 ## Where the code is
 

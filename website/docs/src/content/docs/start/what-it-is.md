@@ -29,6 +29,11 @@ You can also restore ended conversations, run prompts on a
 and [add people](/running/people/), who each get a Vendetta of their own on your
 computer.
 
+Agents can run on more than one computer. A project's
+[containers](/running/machines/) run on this computer or on another one reached over SSH,
+and a [coordinator](/running/coordinator/) links the Vendetta on each of your computers,
+so every screen lists all their agents and a new agent picks where it runs.
+
 Agents can use passwords and tokens from your password manager when you allow it: an
 agent asks, you answer on a card, and the value goes to the command that needs it and
 nowhere the agent can read ([Secrets](/using/secrets/)). The

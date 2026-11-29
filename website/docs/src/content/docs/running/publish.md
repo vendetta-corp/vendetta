@@ -52,7 +52,7 @@ The plugin serves the app port, and each [person](/running/people/)'s, with no `
 
 ### A name of its own
 
-On a tagged machine, the plugin also offers the endpoint as a Tailscale Service at its own name on port 443: `vendetta-HOST`, and `vendetta-HOST-NAME` for each person, where HOST is this machine's tailnet name. A name answers only after a tailnet admin has defined its Service and approved this machine as its host. Until then devices keep the port address, and `vendetta instance list` and People in the apps say what each name waits for.
+On a tagged machine, the plugin also offers the endpoint as a Tailscale Service at its own name on port 443: `vendetta-HOST`, and `vendetta-HOST-NAME` for each person, where HOST is this machine's tailnet name. A name answers only after a tailnet admin has defined its Service and approved this machine as its host. Until then devices keep the port address, and `vendetta people list` and People in the apps say what each name waits for.
 
 When a name answers, the worker makes it the address in use: new pairing codes, QR links, page links, and web addresses carry it. The port stays served, so devices paired at it keep working. A name that stops answering goes back to the port.
 
@@ -86,7 +86,7 @@ A plugin of your own can take over the exposing job from the Tailscale plugin (t
 | --- | --- | --- | --- |
 | The worker's control socket | A private Unix socket | The chooser, plugins, and `vendetta` commands, as you | `vendetta notify start` |
 | App endpoint: WebSocket `/v1`, the web client, `/media/` | `127.0.0.1:8743` | Whatever you put in front of it | `[plugins.app]` |
-| Each person's app endpoint | A loopback port of their own, from 8744 | The same, per person | `vendetta instance add` |
+| Each person's app endpoint | A loopback port of their own, from 8744 | The same, per person | `vendetta people add` |
 | Webhooks: `/hooks/NAME` | `127.0.0.1:8787` | Whatever you put in front of it | `[plugins.webhooks]` |
 | Claude and git proxies for machines | Unix sockets, one per machine | That machine's container | `[plugins.claude-proxy]` |
 

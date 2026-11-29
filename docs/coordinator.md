@@ -12,9 +12,16 @@ and projects beside its own, and can prompt, answer, stop, or rename another wor
 agent. A worker that can't be reached drops out of the others' lists, and keeps serving
 its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it)).
 
+Each worker is a [place](projects.md#where-agents-run) for your projects. To run
+containers on another computer without a Vendetta of its own there, use a
+[box](machines.md#on-another-computer) instead.
+
 ## Set up a coordinator
 
-Pick an always-on computer; it can also run a worker. `install.sh` places the
+Pick an always-on computer you trust; it can also run a worker. Prompts, replies, and
+what the apps show pass through it between workers and to your devices, over TLS but not
+sealed from it. [Synced credentials](#synced-credentials) are the exception: it cannot
+open them. `install.sh` places the
 coordinator's service there (a systemd user unit, or the launchd agent
 `dev.vendetta.coordinator` on macOS) but leaves it off.
 
@@ -54,62 +61,6 @@ To undo it, run `vendetta coordinator leave` on each worker, then stop the servi
 `systemctl --user disable --now vendetta-coordinator.service`, or on macOS
 `launchctl bootout gui/$(id -u)/dev.vendetta.coordinator` and
 `launchctl disable gui/$(id -u)/dev.vendetta.coordinator`.
-
-### Claude on another worker
-
-- **Claude agents started on a worker**, any computer you enroll, a VM included, run
-  that worker's own `claude` with that worker's own login: run `claude` there once and
-  `/login`. A synced credential does not log them in.
-- **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
-  the machine link ([Your Claude login](machines.md#your-claude-login)). The proxy uses the
-  worker's own login, or a synced `claude` credential: `vendetta secret sync add claude`,
-  approved on each worker that joins later ([Synced credentials](#synced-credentials)).
-  It is sealed end to end, and one worker at a time holds the lease that refreshes it.
-
-A VM you enroll as a worker needs its own Claude login for the agents you start on it;
-its machines can use a synced credential. A VM you add as a box uses its worker's proxy.
-
-## Run one by hand
-
-The coordinator is the same `vendetta` binary, with its own config and state, so it can
-share a computer with a worker:
-
-```toml
-# ~/.config/vendetta/coordinator.toml
-[coordinator]
-listen = "127.0.0.1:8760"     # loopback only
-# public_url = "https://coordinator.example.ts.net"
-```
-
-```sh
-vendetta coordinator run
-```
-
-`listen` takes loopback addresses only. To reach the coordinator from other
-computers, put TLS in front of it, with the Tailscale plugin's `coordinator` target
-(above), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
-Workers then join with the `https://` URL.
-
-`coordinator.toml` takes `[coordinator]` and `[plugins.app]` and `[plugins.ntfy]`; any
-other section is refused.
-
-| Key | Default | |
-|---|---|---|
-| `listen` | `127.0.0.1:8760` | Where workers dial. |
-| `public_url` | none | The URL workers join with. |
-| `master_worker` | none | The worker that runs the [Master](#the-master); the first enrolled when unset. |
-| `updates` | `notify` | `auto` starts a [rollout](#update-every-computer) when a release arrives; `notify` waits for you. |
-
-State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
-name, public keys, and a digest of its token, never the token.
-
-## When the coordinator is down
-
-Agents keep running on their workers. An app paired through the coordinator connects to
-one of its workers directly once the coordinator has been silent for 10 seconds, with
-the same pairing: the worker that served it last, else the first that answers. The app
-shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
-moves back once it answers.
 
 ## Add a worker
 
@@ -194,6 +145,20 @@ A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinat
 `coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
 
+## Claude on another worker
+
+- **Claude agents started on a worker**, any computer you enroll, a VM included, run
+  that worker's own `claude` with that worker's own login: run `claude` there once and
+  `/login`. A synced credential does not log them in.
+- **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
+  the machine link ([Your Claude login](machines.md#your-claude-login)). The proxy uses the
+  worker's own login, or a synced `claude` credential: `vendetta secret sync add claude`,
+  approved on each worker that joins later ([Synced credentials](#synced-credentials)).
+  It is sealed end to end, and one worker at a time holds the lease that refreshes it.
+
+A VM you enroll as a worker needs its own Claude login for the agents you start on it;
+its machines can use a synced credential. A VM you add as a box uses its worker's proxy.
+
 ## Synced credentials
 
 A credential stays on the computer where you set it up, and the coordinator never sees
@@ -229,21 +194,26 @@ On each worker a synced credential is `synced://synced/NAME`, read like any pass
 manager's item: agents and machines take it with `vendetta secret exec`, under the same
 grants and approvals, never as a file.
 
-## Jobs that run once
+## Projects
 
-Telegram, Discord, forges, and the Personal Hub run on one worker at a time, the one
-holding the job's lease ([Plugins](plugins.md#leases)). The Master's worker
-(`master_worker`, else the first enrolled) gets each job first; on the others the plugin
-reads `standby`. `vendetta coordinator workers --json` and `coordinator_status` show who
-holds what.
+A [project](projects.md) is one record for every worker: the coordinator keeps the
+records, and each worker keeps a copy in `~/.local/state/vendetta/projects.json`. Each
+checkout is named by its worker: on worker `b`, its own checkout is on `host`, worker
+`a`'s on place `a`, and `a`'s machines' on `a/MACHINE`. So the place picker on any worker
+offers every linked worker's places, a launch can name one
+(`vendetta agent create --place a`), and a project file's
+`on = { machine = "a" }` places an agent on worker `a`.
 
-- A worker that stops answering keeps its jobs for a minute; then another worker that
-  runs the plugin takes them.
-- While the coordinator is down, Telegram, Discord, and forges keep running where they
-  were; the Personal Hub stops within a minute and resumes once the coordinator is back.
-- A restarted coordinator gives its holders a minute to renew before it moves any job.
+One worker runs a project file's agents: the Master's worker when it has a checkout,
+else the first by name among those that do. It starts them on whichever worker their
+`on` picks, and keeps them there. Which agent is which conversation is kept with the
+project, so when another worker comes to run the file (the Master moved, say), it takes
+over the running agents instead of starting them again.
 
-The coordinator keeps the grants in `leases.json` in its state.
+Trust is the coordinator's too: trusting a project file on one worker trusts it on all.
+While the coordinator is down, a renamed project or new trust is refused
+(`coordinator_unreachable`), declared agents keep running, and a worker records the new
+projects and checkouts it sees, to send once it is back.
 
 ## Schedules
 
@@ -268,6 +238,70 @@ runs its own schedules, and the coordinator hears what ran once it is back; addi
 changing, or removing one waits for it. Each worker keeps the history of the runs it
 made. Joining, a worker's schedules become the coordinator's; leaving, it keeps
 those it ran.
+
+## Teams and mutes
+
+While a worker is joined, the coordinator holds every team and mute, so a manager on one
+computer can lead members on another: a member it starts there (`vendetta agent create --place
+WORKER`, or `WORKER/MACHINE`; `vendetta agent options` lists the places) joins its team,
+muted, and runs with the team's model and effort;
+`vendetta agent team` lists them all; and their finished turns, questions, and approvals
+reach it as team updates. A mute made on any worker counts on every worker.
+
+Each worker keeps the coordinator's copy, so teams and mutes still show while the
+coordinator is down. Changes wait for it: muting, assigning, or releasing then fails with
+`coordinator_unreachable`. On its first link, a worker adds the teams and mutes it held
+alone to the coordinator's. One that leaves keeps its last copy as its own.
+
+## The Master
+
+One worker runs the Master: `master_worker` in `coordinator.toml`, by name, else the
+first worker enrolled. The coordinator tells every worker which one when it links and
+whenever that changes, and each keeps it in `~/.local/state/vendetta/coordinator/master.json`.
+The other workers start no Master, not even while the coordinator is down. Starting
+the Master from any worker's apps or chooser starts it on its worker, and every worker's
+apps list it as the Master; a worker's command feed goes to it.
+
+To move it, set `master_worker` to another worker's name; the coordinator rereads its
+config within seconds, and the new worker starts a Master when asked. A Master still
+running on the old worker is left alone, marked `master_moved` in its listing: stop it
+yourself when you no longer need it. A worker that has left its coordinator runs its
+own Master again.
+
+## Jobs that run once
+
+Telegram, Discord, forges, and the Personal Hub run on one worker at a time, the one
+holding the job's lease ([Plugins](plugins.md#leases)). The Master's worker
+(`master_worker`, else the first enrolled) gets each job first; on the others the plugin
+reads `standby`. `vendetta coordinator workers --json` and `coordinator_status` show who
+holds what.
+
+- A worker that stops answering keeps its jobs for a minute; then another worker that
+  runs the plugin takes them.
+- While the coordinator is down, Telegram, Discord, and forges keep running where they
+  were; the Personal Hub stops within a minute and resumes once the coordinator is back.
+- A restarted coordinator gives its holders a minute to renew before it moves any job.
+
+The coordinator keeps the grants in `leases.json` in its state.
+
+## When the coordinator is down
+
+Agents keep running on their workers. An app paired through the coordinator connects to
+one of its workers directly once the coordinator has been silent for 10 seconds, with
+the same pairing: the worker that served it last, else the first that answers. The app
+shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
+moves back once it answers.
+
+Everything else keeps working on each worker:
+
+- Each worker still lists its own agents and runs its own schedules; the coordinator hears
+  what ran once it is back.
+- Telegram, Discord, and forges keep running where they were; the Personal Hub stops
+  within a minute ([Jobs that run once](#jobs-that-run-once)).
+- Teams, mutes, schedules, and projects still show from each worker's copy. Changing
+  them, a project's name, or its trust needs the coordinator; teams, mutes, and projects
+  refuse with `coordinator_unreachable` until it is back.
+- No worker starts a Master that is not already its own ([The Master](#the-master)).
 
 ## Update every computer
 
@@ -307,51 +341,36 @@ how that went (`machines done`, or why not), which never rolls an update back, a
 `vendetta coordinator workers --json` marks a machine still on the old image `outdated`.
 The coordinator keeps the two newest releases of each platform.
 
-## Projects
+## The coordinator's config
 
-With a coordinator, a project is one record for every worker: the coordinator keeps
-the records, and each worker keeps a copy in `~/.local/state/vendetta/projects.json`.
-Each checkout is named by its worker: on worker `b`, its own checkout is on `host`, and
-worker `a`'s on place `a` (its machines' on `a/MACHINE`). Projects list every linked
-worker's places, so a launch can name one (`create_agent {project_id, place: "a"}`),
-and a project file's `on = { machine = "a" }` places an agent on worker `a`.
+The coordinator is the same `vendetta` binary, with its own config and state, so it can
+share a computer with a worker:
 
-One worker runs a project file's agents: the Master's worker when it has a checkout,
-else the first by name among those that do. It starts them on whichever worker their
-`on` picks, and keeps them there. Which agent is which conversation is kept with the
-project, so when another worker comes to run the file (the Master moved, say), it takes
-over the running agents instead of starting them again.
+```toml
+# ~/.config/vendetta/coordinator.toml
+[coordinator]
+listen = "127.0.0.1:8760"     # loopback only
+# public_url = "https://coordinator.example.ts.net"
+```
 
-Trust is the coordinator's too: trusting a project file on one worker trusts it on all.
-While the coordinator is down, a renamed project or new trust is refused
-(`coordinator_unreachable`), declared agents keep running, and a worker records the new
-projects and checkouts it sees, to send once it is back.
+```sh
+vendetta coordinator run
+```
 
-## The Master
+`listen` takes loopback addresses only. To reach the coordinator from other
+computers, put TLS in front of it, with the Tailscale plugin's `coordinator` target
+([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
+Workers then join with the `https://` URL.
 
-One worker runs the Master: `master_worker` in `coordinator.toml`, by name, else the
-first worker enrolled. The coordinator tells every worker which one when it links and
-whenever that changes, and each keeps it in `~/.local/state/vendetta/coordinator/master.json`.
-The other workers start no Master, not even while the coordinator is down. Starting
-the Master from any worker's apps or chooser starts it on its worker, and every worker's
-apps list it as the Master; a worker's command feed goes to it.
+`coordinator.toml` takes `[coordinator]` and `[plugins.app]` and `[plugins.ntfy]`; any
+other section is refused.
 
-To move it, set `master_worker` to another worker's name; the coordinator rereads its
-config within seconds, and the new worker starts a Master when asked. A Master still
-running on the old worker is left alone, marked `master_moved` in its listing: stop it
-yourself when you no longer need it. A worker that has left its coordinator runs its
-own Master again.
+| Key | Default | |
+|---|---|---|
+| `listen` | `127.0.0.1:8760` | Where workers dial. |
+| `public_url` | none | The URL workers join with. |
+| `master_worker` | none | The worker that runs the [Master](#the-master); the first enrolled when unset. |
+| `updates` | `notify` | `auto` starts a [rollout](#update-every-computer) when a release arrives; `notify` waits for you. |
 
-## Teams and mutes
-
-While a worker is joined, the coordinator holds every team and mute, so a manager on one
-computer can lead members on another: a member it starts there (`vendetta agent create --place
-WORKER`, or `WORKER/MACHINE`; `vendetta agent options` lists the places) joins its team,
-muted, and runs with the team's model and effort;
-`vendetta agent team` lists them all; and their finished turns, questions, and approvals
-reach it as team updates. A mute made on any worker counts on every worker.
-
-Each worker keeps the coordinator's copy, so teams and mutes still show while the
-coordinator is down. Changes wait for it: muting, assigning, or releasing then fails with
-`coordinator_unreachable`. On its first link, a worker adds the teams and mutes it held
-alone to the coordinator's. One that leaves keeps its last copy as its own.
+State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
+name, public keys, and a digest of its token, never the token.

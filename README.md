@@ -175,6 +175,17 @@ their chats by project, and one switch in Settings for the rest.
 
 [People](https://docs.vendetta.sh/running/people/) · [Simple and Advanced](https://docs.vendetta.sh/using/simple-advanced/) · [Machines](https://docs.vendetta.sh/running/machines/)
 
+### Several computers
+
+A project's containers can run on another computer you reach over SSH, which needs only
+Docker or Podman. To link computers that each run Vendetta, set up a coordinator on one
+that stays on and join the others with a one-time code: every worker, the apps, and the
+bots then list and control the agents of all of them, a new agent picks the computer it
+runs on, and one `vendetta coordinator rollout` updates them together. When the
+coordinator is down, each computer keeps its agents and the apps connect to one directly.
+
+[Coordinator](https://docs.vendetta.sh/running/coordinator/) · [Machines on another computer](https://docs.vendetta.sh/running/machines/#on-another-computer)
+
 ### Schedules, webhooks, and changes
 
 Send a prompt on a cron schedule, once at a set time, or when a

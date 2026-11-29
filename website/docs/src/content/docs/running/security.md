@@ -15,10 +15,12 @@ What Vendetta does on your computer and what leaves it, for whoever decides whet
 | Provider integrations (hooks, the omp extension, Claude's Mod) | Inside each agent | They report status and deliver input through the provider's own APIs |
 | Agents in a [project machine](/running/machines/) | A user inside a container | Docker or Podman, on a private clone |
 | A [person](/running/people/)'s Vendetta | Your account | Their own folder; their agents only in containers in your rootless Podman |
+| Machines on a [box](/running/machines/#on-another-computer) | A user inside a container | The box's Docker or Podman, driven from your worker over SSH |
+| A [coordinator](/running/coordinator/) | You, on the computer you pick | Its own config and state, beside or apart from a worker |
 
 Enable only plugins you trust: a plugin can ask the worker to act, and the worker makes every check, but the plugin's own process has your permissions.
 
-A project's `vendetta.toml` can declare agents and schedules. Nothing in it runs until you trust that folder.
+A project's `vendetta.toml` can declare agents and schedules. Nothing in it runs until you trust that project.
 
 ## What listens
 
@@ -137,6 +139,17 @@ Agents and plugins reach your password manager only through the worker, and only
 Messages in the apps live in the app plugin's memory and on each paired device. The speech plugin keeps neither audio nor transcripts. Conversations themselves are the providers' files, in the providers' folders.
 
 Desktop and ntfy alerts leave out conversation titles and reply text unless you opt in with `[notifications] include_title` and `include_reply`.
+
+## Several computers
+
+A box needs only SSH and Docker or Podman. Your worker uses your SSH agent and known hosts, refuses an unknown or changed host key, and never writes to `~/.ssh`. Nothing of your computer is mounted there, and your Claude and git logins reach its machines through their link, so no token is ever on the box.
+
+A coordinator links workers you enroll with a single-use code; each holds its own key, and the coordinator keeps only a digest of each worker's token. While workers are linked:
+
+- prompts, replies, and what the apps show pass through the coordinator over TLS. They are not sealed from it, so run it on a computer you trust;
+- it keeps your projects, their trust, schedules with their prompts, teams, mutes, and paired devices;
+- a credential you sync is sealed end to end: only the workers it was given to can open it, and a worker that joins later gets it only once you approve it on one that holds it;
+- each worker installs only releases signed by a key it trusts.
 
 ## People
 

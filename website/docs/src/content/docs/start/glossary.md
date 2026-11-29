@@ -77,8 +77,9 @@ skills, the bots, and the protocol pages use this word.
 
 ## Places you look
 
-**Worker.** The background process everything talks to, one per user. Start it with
-`vendetta notify start`.
+**Worker.** The background process everything talks to, one per user on each computer. Start it
+with `vendetta notify start`. With a coordinator, each computer's worker lists and controls the
+others' agents too.
 
 **Scheduler.** The process that runs schedules at their time. `install.sh` sets it to run at login.
 
@@ -112,8 +113,12 @@ the keyboard.
 
 **Tab labels.** Agent states shown in the names of tmux tabs.
 
-**Project.** A group of agents that work in one place, usually a git repository. With tmux, a
-project is a tmux session.
+**Project.** A git repository, known by its `origin` remote. Every checkout and worktree of it, on
+any computer or machine, is one project, and its agents are listed together. Agents outside every
+repository are in Chats.
+
+**Place.** Where an agent of a project can run: this computer (`host`), one of the project's
+machines, or another worker. Each project has a default place, and a new agent can pick another.
 
 **Agents tab.** The pinned tmux window in each project where managed agents run.
 
@@ -227,10 +232,17 @@ pause, reads the reply aloud, and listens again.
 account.
 
 **Person.** Someone the admin adds. They get a Vendetta of their own on the same computer, with
-their own chats and paired devices. The command line calls this an instance.
+their own chats and paired devices. The command line is `vendetta people`.
 
 **Machine.** One container that runs a project's agents on a private clone of the project. Also
-written project machine.
+written project machine. It runs on this computer or on a box.
+
+**Box.** Another computer whose Docker or Podman your worker reaches over SSH, to run machines
+there. It needs no Vendetta of its own.
+
+**Coordinator.** A small service on one always-on computer that links your workers: it enrolls
+them, keeps the projects, schedules, and teams they share, and updates them together. Agents
+keep running on their own workers when it is down.
 
 **Container project.** A project whose agents run in a machine. Inside, Claude Code runs without asking for
 approvals, and the container is the boundary. Machines run Claude Code only, and a container project has no Master inside it.

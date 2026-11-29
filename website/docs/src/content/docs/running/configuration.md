@@ -63,7 +63,12 @@ finished turn, question, or error it was told of in a team update and has not ac
 on since: no prompt, answer, rename, release, or deletion of that member from it, and
 no prompt from you. Each level of nested teams is reminded the same way. Use a
 duration such as `"15m"`, `"1h"`, or `"30s"`; `"off"` or `"0"` turns reminders off.
-`[machines]` runs listed projects' agents in containers; see [Machines](/running/machines/).
+`[machines]` runs listed projects' agents in containers, here or on the boxes
+`[machines.boxes.NAME]` names; see [Machines](/running/machines/). `[worker] tags` are this
+computer's tags as a [place](/using/projects/#places). `[coordinator] url`, which
+`vendetta coordinator join` writes, links this worker to a
+[coordinator](/running/coordinator/), and `[updates] release_keys` lists the keys of releases it
+installs besides its own.
 
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
 your terminal runs on another machine.

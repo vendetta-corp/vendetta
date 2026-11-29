@@ -43,7 +43,7 @@ enabled = true
 ```
 
 ```console
-$ vendetta instance add ani
+$ vendetta people add ani
 folder     ok
 workers    ok
 address    https://workstation.example.ts.net/
@@ -80,7 +80,7 @@ launchctl kickstart gui/$UID/sh.vendetta.worker
 In the app, open Settings, then People, and add a person with the name they'll see.
 
 ```console
-$ vendetta instance add ani
+$ vendetta people add ani
 pairing    7K2M-Q9
 ```
 

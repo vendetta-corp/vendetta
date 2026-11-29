@@ -262,9 +262,9 @@ and a sub-manager's brief names its manager. Agents cannot reach it.
 
 In the state directory, each 0600 with a `.lock`, written atomically, bounded:
 
-- `project-trust.json`: `{folders: {CANONICAL_PATH: {dev, ino, trusted_ms, approved}}}`,
-  at most 256 live ones. A folder whose `(dev, ino)` differs is untrusted. `approved`
-  holds `agent:ID` and `schedule:ID`: the file's ids when it was trusted, then each one
+- `project-trust.json`: `{projects: {PROJECT_ID: {trusted_ms, approved, versions}}}`,
+  by [project id](/using/projects/#what-makes-one-project), at most 256. With a coordinator it
+  is the coordinator's copy. `approved` holds `agent:ID` and `schedule:ID`: the file's ids when it was trusted, then each one
   the owner approved; a valid file that drops an id drops its approval. `versions` holds
   each one's content digest as approved, or as applied while the project is not shared.
 - `project-agents.json`: `{agents: [Declared]}`, at most 1024, one per

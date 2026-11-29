@@ -107,7 +107,7 @@ A file with an error changes nothing: the worker keeps the last good config, log
 | "That isn't a Vendetta pairing code." | What you pasted is not a code or a pairing link |
 | Nothing connects | The device cannot reach `public_url`. Check that the port is served and that the device is on your tailnet or behind your proxy. See [Publish](/running/publish/). |
 
-For a person's device, the code comes from their Vendetta: `vendetta instance pair NAME`.
+For a person's device, the code comes from their Vendetta: `vendetta people connect NAME`.
 
 ### The address shows no web client
 
@@ -200,7 +200,7 @@ Unix socket paths hold at most 107 bytes. Keep `XDG_STATE_HOME` short.
 
 ### A person's name on the tailnet does not answer
 
-A name works only once a tailnet admin has defined its Service and approved this machine as its host, and only on a tagged machine. `vendetta instance list` says what each name waits for; the port address works meanwhile. See [Plugins](/running/plugins/#tailscale).
+A name works only once a tailnet admin has defined its Service and approved this machine as its host, and only on a tagged machine. `vendetta people list` says what each name waits for; the port address works meanwhile. See [Plugins](/running/plugins/#tailscale).
 
 ### Machines are gone after a reboot with Podman
 

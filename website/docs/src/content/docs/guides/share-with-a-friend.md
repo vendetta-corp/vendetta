@@ -52,8 +52,8 @@ others see, such as `Tom`). The app shows each step as your worker runs it.
 From a shell, the same is:
 
 ```sh
-vendetta instance add tom --display-name "Tom"
-vendetta instance add rui --display-name "Rui"
+vendetta people add tom --display-name "Tom"
+vendetta people add rui --display-name "Rui"
 ```
 
 Each friend now has a Vendetta of their own on your computer: their own chats,
@@ -82,7 +82,7 @@ address** of their web client. Send them the code and the address. The code work
 once and expires; **New pairing code** on their row makes another, as does:
 
 ```sh
-vendetta instance pair tom
+vendetta people connect tom
 ```
 
 A friend with an iPhone installs the app from the TestFlight link on
@@ -175,5 +175,5 @@ The project's chats leave their devices at once. A turn they started runs on. A
 friend can also leave a share themselves, with **Leave** in the project's menu.
 
 To remove a person altogether, with their Vendetta and their own projects, use
-**Remove** in People or `vendetta instance remove NAME`. See
+**Remove** in People or `vendetta people remove NAME`. See
 [People](/running/people/).
