@@ -263,7 +263,7 @@ struct GlyphCounts: View {
 struct SectionLabel<Trailing: View>: View {
     var title: String
     var counts: [StateCount] = []
-    /// A checkout or worktree's section: a branch mark leads its folder.
+    /// A checkout or worktree's section: a branch mark leads its branch.
     var branch = false
     @ViewBuilder var trailing: Trailing
 

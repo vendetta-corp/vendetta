@@ -277,9 +277,9 @@ struct TopicListView: View {
                         // Folded teams unfold while the titles filter the list, so matches show.
                         let folds = FoldedTeams(foldedRaw)
                         let filtered = !query.trimmingCharacters(in: .whitespaces).isEmpty
-                        // A project in several checkouts or worktrees shows each under its folder.
+                        // A project in several checkouts or worktrees shows each under its branch.
                         ForEach(CheckoutGroup.of(Array(section.rows.prefix(limit)))) { checkout in
-                            if let title = checkout.title { CheckoutCaption(title: title) }
+                            if let title = checkout.title { CheckoutCaption(title: title, folder: checkout.name ?? title) }
                             ForEach(checkout.rows) { row in
                                 // A manager's team beneath it, a sub-manager's beneath that.
                                 ForEach(row.lines(folded: folds, searching: filtered)) { line in
@@ -1960,6 +1960,9 @@ struct TopicRow: View {
                     Text(words).font(Quiet.Fonts.rowSecondary)
                         .foregroundStyle(stateWords(words) ? state.tone : secondaryInk(unread)).lineLimit(3)
                 }
+                if let line = CheckoutLine(topic.checkout) {
+                    Text(line.text()).font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
+                }
                 if let latest { age(latest.date) }
             }
             .padding(.vertical, Quiet.Metrics.rowPad)
@@ -2037,6 +2040,7 @@ struct TopicRow: View {
                     StaleFor(staleMs: topic.staleMs, font: Quiet.Fonts.meta)
                     if let latest { age(latest.date) }
                 }
+                if let line = CheckoutLine(topic.checkout) { CheckoutLineText(line: line) }
                 if let body = asked?.body { questionInset(body).padding(.top, 4) }
             }
         }
@@ -3002,10 +3006,38 @@ struct ProjectRow: View {
     }
 }
 
-/// The folder of a checkout or worktree whose chats follow, in a project
-/// that runs in more than one.
+/// A chat row's folder and branch: the folder cut from its start a folder at
+/// a time until the line fits, down to its last folder; the branch whole.
+struct CheckoutLineText: View {
+    var line: CheckoutLine
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(line.folders.indices.dropLast(), id: \.self) { folder in
+                Text(line.text(folder: folder)).lineLimit(1).fixedSize()
+            }
+            // The last folder, then cut itself, beside the whole branch.
+            HStack(spacing: 0) {
+                if let last = line.folders.last {
+                    Text(last).lineLimit(1).truncationMode(.head)
+                    if line.branch != nil { Text(" · ").fixedSize() }
+                }
+                if let branch = line.branch { Text(branch).lineLimit(1).fixedSize() }
+            }
+        }
+        .font(Quiet.Fonts.meta)
+        .foregroundStyle(Quiet.faint)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(line.text())
+        .accessibilityIdentifier("checkout-line")
+    }
+}
+
+/// The branch, or folder, of a checkout or worktree whose chats follow, in a
+/// project that runs in more than one; named by its folder.
 struct CheckoutCaption: View {
     var title: String
+    var folder: String
 
     var body: some View {
         HStack(spacing: 5) {
@@ -3019,6 +3051,6 @@ struct CheckoutCaption: View {
         .listRowInsets(TopicRow.insets)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("checkout-\(title)")
+        .accessibilityIdentifier("checkout-\(folder)")
     }
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Projects across places in isim, on the app's own mock (-UITestScenario paired), with some of
 # vendetta's chats in its worktree (MUX_CHECKOUTS=1): home and vendetta's screen group its chats
-# by checkout; a new agent in shop offers its default place, gpu-box, which clones it first, and
+# by checkout, headed by branch, each row with its folder and branch; a new agent in shop offers its default place, gpu-box, which clones it first, and
 # its place picker lists every place with its system, tags, and checkout, mac-mini refusing with
 # why; peak-coach's default refuses, so Start waits; shop's settings show its name, colour, and
 # default place, its Default badge on one line on the narrowest iPhone; a file waiting for trust
@@ -85,13 +85,15 @@ drive refused refused
 drive settings settings
 cases_done
 
-# Home: vendetta's chats under each checkout's folder, shop's (one checkout) under none.
+# Home: vendetta's chats under each checkout's branch, shop's (one checkout) under none.
 check has home checkout-vendetta
 check has home checkout-places
 not has home checkout-shop
-# vendetta's screen: a section per checkout.
+# vendetta's screen: a section per checkout, headed by its branch; each row its folder and branch.
 check has checkouts project-checkout-vendetta
 check has checkouts project-checkout-places
+check says checkouts "~/projects/vendetta · main"
+check says checkouts "~/projects/vendetta-wt/places · places"
 # shop starts on gpu-box, cloning first; the picker lists every place, mac-mini with why.
 check says clone "gpu-box"
 check says clone "On gpu-box"
