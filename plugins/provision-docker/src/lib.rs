@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 use vendetta_provision::{
-    Argv, Bind, Call, Container, Description, ImageEntry, ImageInfo, ImageUser, Provisioner, Ran,
-    Request, Spec, Status, VolumeInfo, arch_name, bounded, find_on_path, strings,
+    Argv, Bind, Call, Container, Description, Endpoint, ImageEntry, ImageInfo, ImageUser,
+    Provisioner, Ran, Request, Spec, Status, VolumeInfo, arch_name, bounded, find_on_path, strings,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +180,43 @@ impl Runtime {
         command.push(self.program.display().to_string());
         command.extend(arguments);
         command
+    }
+
+    /// The runtime's Engine API socket on this computer, as its own CLI
+    /// would reach it: `DOCKER_HOST` or the context's host for Docker,
+    /// `CONTAINER_HOST` or its remote socket for Podman. None over ssh, for
+    /// a TCP host, or for a socket nothing listens on.
+    fn endpoint(&self, deadline: Duration) -> Option<PathBuf> {
+        if self.ssh.is_some() {
+            return None;
+        }
+        let (variable, arguments) = match self.kind {
+            Kind::Docker => (
+                "DOCKER_HOST",
+                strings(&[
+                    "context",
+                    "inspect",
+                    "--format",
+                    "{{.Endpoints.docker.Host}}",
+                ]),
+            ),
+            Kind::Podman => (
+                "CONTAINER_HOST",
+                strings(&["info", "--format", "{{.Host.RemoteSocket.Path}}"]),
+            ),
+        };
+        let host = match std::env::var(variable) {
+            Ok(host) if !host.is_empty() => host,
+            _ => self
+                .checked(&arguments, "Reading the runtime's socket", deadline)
+                .ok()?,
+        };
+        let host = host.trim();
+        let path = PathBuf::from(host.strip_prefix("unix://").unwrap_or(host));
+        // Something must answer on it: Podman names its socket whether or not
+        // its service listens.
+        (path.is_absolute() && std::os::unix::net::UnixStream::connect(&path).is_ok())
+            .then_some(path)
     }
 
     /// Runs one runtime call, killing it past `deadline`.
@@ -355,6 +392,9 @@ impl Runtime {
             }),
             Request::LoadCommand => json!(Argv {
                 argv: self.argv(strings(&["load"]), false)
+            }),
+            Request::Endpoint => json!(Endpoint {
+                socket: self.endpoint(deadline),
             }),
             Request::ExecCommand {
                 name,

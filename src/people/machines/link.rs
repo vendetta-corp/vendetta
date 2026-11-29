@@ -53,8 +53,39 @@ enum Reply {
 }
 
 /// One running reporter.
+/// What carries a link: the runtime's exec stream, or a process whose
+/// stdio is the pipe.
+enum Carrier {
+    Process(Child),
+    Stream(std::os::unix::net::UnixStream),
+}
+
+impl Carrier {
+    /// Ends the pipe: the reporter inside reads the end of its input.
+    fn end(&mut self) {
+        match self {
+            Self::Process(child) => {
+                let _ = child.kill();
+            }
+            Self::Stream(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+
+    /// Reaps a process carrier; a stream has nothing to reap.
+    fn reap(&mut self) {
+        if let Self::Process(child) = self {
+            let _ = child.wait();
+        }
+    }
+}
+
+/// What the link reads its reporter from.
+type Reading = Box<dyn std::io::Read + Send>;
+
 struct Conn {
-    child: Mutex<Child>,
+    carrier: Mutex<Carrier>,
     /// Lines for the writer thread, the only one that touches stdin, so no
     /// caller ever blocks on a reporter that stopped reading.
     writer: Writer,
@@ -120,7 +151,7 @@ impl Conn {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
-        let _ = self.child.lock().unwrap().kill();
+        self.carrier.lock().unwrap().end();
         self.pipes.shut_all();
         for (_, waiter) in self.pending.lock().unwrap().drain() {
             let _ = waiter.try_send(Reply::Uncertain("The machine's link ended".into()));
@@ -763,13 +794,29 @@ impl Link {
     }
 }
 
-fn spawn(runtime: &Runtime, container: &str) -> Result<(Arc<Conn>, std::process::ChildStdout)> {
+/// The reporter, through the runtime's Engine API socket when it serves
+/// one (no CLI process per machine), else its `exec_command`.
+fn spawn(runtime: &Runtime, container: &str) -> Result<(Arc<Conn>, Reading)> {
+    if let Some(socket) = runtime.engine_socket() {
+        match super::engine::exec(
+            &socket,
+            container,
+            &[super::provisioner::VENDETTA, "machine-report"],
+        ) {
+            Ok(stream) => {
+                let reading = super::engine::Output::new(stream.try_clone()?);
+                let writing = stream.try_clone()?;
+                return Ok(open(Carrier::Stream(stream), writing, Box::new(reading)));
+            }
+            Err(error) => eprintln!(
+                "Machine {container}: the runtime's socket did not run the reporter, so its CLI does: {error:#}"
+            ),
+        }
+    }
     spawn_command(runtime.reporter_command(container)?)
 }
 
-fn spawn_command(
-    mut command: std::process::Command,
-) -> Result<(Arc<Conn>, std::process::ChildStdout)> {
+fn spawn_command(mut command: std::process::Command) -> Result<(Arc<Conn>, Reading)> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -778,8 +825,16 @@ fn spawn_command(
         .context("Starting the machine's reporter")?;
     let stdin = child.stdin.take().context("No reporter stdin")?;
     let stdout = child.stdout.take().context("No reporter stdout")?;
+    Ok(open(Carrier::Process(child), stdin, Box::new(stdout)))
+}
+
+fn open(
+    carrier: Carrier,
+    stdin: impl std::io::Write + Send + 'static,
+    reading: Reading,
+) -> (Arc<Conn>, Reading) {
     let conn = Arc::new_cyclic(|conn: &Weak<Conn>| Conn {
-        child: Mutex::new(child),
+        carrier: Mutex::new(carrier),
         writer: {
             let conn = conn.clone();
             Writer::spawn(stdin, move || {
@@ -807,11 +862,11 @@ fn spawn_command(
         },
         served: Mutex::default(),
     });
-    Ok((conn, stdout))
+    (conn, reading)
 }
 
 /// Reads one reporter until it ends.
-fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::process::ChildStdout) {
+fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
     let name = link.machine.name.clone();
     let mut reader = BufReader::new(stdout);
     let mismatched = AtomicBool::new(false);
@@ -956,7 +1011,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
         Ok(())
     })();
     conn.close();
-    let _ = conn.child.lock().unwrap().wait();
+    conn.carrier.lock().unwrap().reap();
     if mismatched.load(Ordering::Acquire) {
         // Nothing changes until its image does: tried again only now and then.
         link.retry.lock().unwrap().hold();
@@ -1592,7 +1647,10 @@ for line in sys.stdin:
             );
             assert!(conn.closed.load(Ordering::Acquire));
             // Its reporter ended, and none is started again for the longest wait.
-            assert!(conn.child.lock().unwrap().try_wait().unwrap().is_some());
+            let Carrier::Process(child) = &mut *conn.carrier.lock().unwrap() else {
+                panic!("a test's reporter is a process");
+            };
+            assert!(child.try_wait().unwrap().is_some());
             let retry = link.retry.lock().unwrap();
             assert!(!retry.ready() && retry.wait() == vendetta_link::BACKOFF_MOST);
         }

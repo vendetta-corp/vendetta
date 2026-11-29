@@ -926,6 +926,7 @@ goes to the caller's. Nothing is retried.
 | `save_command` | `reference` | `{argv}`: the image as a tar stream on stdout |
 | `load_command` | | `{argv}`: loads a tar stream from stdin |
 | `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
+| `endpoint` | | `{socket}`: the runtime's Engine API socket on this computer, or `null` |
 
 A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
 `volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`
@@ -937,7 +938,9 @@ A `*_command` answer is an argv the core runs itself, with its own stdio: a buil
 progress reaches the terminal, an `exec_command` with `terminal` is an attach pane or
 `vendetta machine shell`, and the link is `exec_command` of `vendetta machine-report`,
 a binary-safe stdio pipe the core reads directly, so nothing sits between the worker
-and the machine. The link also carries every connection to the proxies' sockets (Claude,
+and the machine. When `endpoint` names a socket, the core runs the link's command through
+it itself (an exec on the Docker Engine API, which Podman serves too) and needs no CLI
+process; with none, or if that fails, it runs `exec_command`'s argv. The link also carries every connection to the proxies' sockets (Claude,
 git, providers, shared MCP servers), served inside at `/run/vendetta-link`: a machine
 needs no socket mounted, only that pipe. An attach pane's argv has `name` as one argument and ends one argument
 with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that

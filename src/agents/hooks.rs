@@ -103,7 +103,8 @@ fn load_paths(
 fn parsed(path: &std::path::Path) -> Option<HookRecord> {
     use std::os::unix::fs::MetadataExt;
     type Stamp = (u64, u64, i64, i64);
-    static PARSED: Mutex<Option<HashMap<PathBuf, (Stamp, Option<HookRecord>)>>> = Mutex::new(None);
+    type Parsed = HashMap<PathBuf, (Stamp, Option<HookRecord>)>;
+    static PARSED: Mutex<Option<Parsed>> = Mutex::new(None);
     let meta = fs::metadata(path).ok()?;
     let stamp = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
     let mut cache = PARSED
