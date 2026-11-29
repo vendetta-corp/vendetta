@@ -299,7 +299,7 @@ extension MockSocket {
 
     /// A chat's checkout, as the plugin gives it: its project's folder on
     /// main, or for some of vendetta's under `MUX_CHECKOUTS=1` its worktree on
-    /// its own branch; the agent's folder is the checkout's.
+    /// its own branch; the agent's folder is the checkout's, one deeper in.
     static func checkout(_ id: String, group: String) -> JSON? {
         let names = ["g-mux": "vendetta", "g-shop": "shop", "g-coach": "peak-coach"]
         guard let name = names[group], let record = record(named: name), let home = record.checkouts.first else { return nil }
@@ -309,7 +309,8 @@ extension MockSocket {
         let branch = checkout.path == worktree.path ? worktree.name : "main"
         return [
             "place": "host", "path": .string(checkout.path), "name": .string(checkout.name), "branch": .string(branch),
-            "cwd": .string(ProjectPlace.shortPath(checkout.path)),
+            // One works deeper in, so a narrow row cuts its folder.
+            "cwd": .string(ProjectPlace.shortPath(checkout.path + (id == "t-starting" && checkout.path == worktree.path ? "/crates/chat-router/src" : ""))),
         ]
     }
 
