@@ -55,7 +55,7 @@ const AGENT_SCAN: Duration = Duration::from_secs(2);
 
 /// How often agents are discovered: [`AGENT_SCAN`], shortened or lengthened
 /// for an owned test worker by `VENDETTA_TEST_AGENT_SCAN_MS`.
-fn agent_scan() -> Duration {
+pub(crate) fn agent_scan() -> Duration {
     static SCAN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *SCAN.get_or_init(|| crate::worker::timer("AGENT_SCAN", AGENT_SCAN))
 }
