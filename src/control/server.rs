@@ -852,12 +852,17 @@ fn serve_connection(
                         })
                     })()
                 }
-                // A read is of the watcher's newest scan while it is current:
-                // a listing right after an `agents` event is of the scan that
-                // published it. A launch or stop through the worker, or a
-                // changed status record, makes it stale, so a command run right
-                // after starting an agent lists it.
-                method if crate::control::methods::reads_recent_scan(method) => {
+                // A subscriber's read is of the watcher's newest scan while it
+                // is current: a listing right after an `agents` event is of the
+                // scan that published it, and a launch or stop through the
+                // worker, or a changed status record as the watcher publishes
+                // its event, makes it stale. A connection that hears no events,
+                // such as a command run right after an agent reported, reads
+                // afresh.
+                method
+                    if subscription.is_some()
+                        && crate::control::methods::reads_recent_scan(method) =>
+                {
                     control.read(|control| control.call(method, params))
                 }
                 "send_image" => send_image(&mut control, params),
