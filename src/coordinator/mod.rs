@@ -405,18 +405,8 @@ pub fn endpoint(url: &str) -> Result<String> {
     Ok(format!("{scheme}://{rest}/v1/worker"))
 }
 
-pub fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
-pub fn random<const N: usize>() -> Result<[u8; N]> {
-    use ring::rand::SecureRandom;
-    let mut bytes = [0; N];
-    ring::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| anyhow::anyhow!("No random bytes"))?;
-    Ok(bytes)
-}
+pub use vendetta_protocol::now_ms_i64 as now_ms;
+pub use vendetta_secrets::sealed::random;
 
 /// Lowercase hex SHA-256.
 pub fn digest(value: &str) -> String {

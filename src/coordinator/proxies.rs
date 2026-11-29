@@ -525,19 +525,8 @@ fn answer(coordinator: &Coordinator, plugin: &str, method: &str, params: Value) 
 /// change in the enrolled workers or in a worker's targets is told as
 /// `proxy_targets`, so a new target is served within a moment.
 pub fn serve(stream: UnixStream, plugin: &str, coordinator: &Arc<Coordinator>) -> Result<()> {
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let writer = Arc::new(Mutex::new(stream.try_clone()?));
+    let connection = super::serve::Connection::new(&stream)?;
     let done = Arc::new(AtomicBool::new(false));
-    let seq = Arc::new(AtomicU64::new(0));
-    let write = {
-        let writer = writer.clone();
-        move |frame: &Frame| {
-            let mut writer = writer.lock().unwrap();
-            if vendetta_protocol::write_frame(&mut *writer, frame).is_err() {
-                let _ = writer.shutdown(std::net::Shutdown::Both);
-            }
-        }
-    };
     let mut reader = BufReader::new(stream);
     let mut watching = false;
     let result = (|| -> Result<()> {
@@ -546,11 +535,11 @@ pub fn serve(stream: UnixStream, plugin: &str, coordinator: &Arc<Coordinator>) -
                 continue;
             };
             let result = answer(coordinator, plugin, &method, params);
-            write(&Frame::response(id, result, "The answer is too large"));
+            connection.write(&Frame::response(id, result, "The answer is too large"));
             if method == "subscribe" && !watching {
                 watching = true;
                 let mut told = watched(coordinator);
-                let (write, done, seq) = (write.clone(), done.clone(), seq.clone());
+                let (connection, done) = (connection.clone(), done.clone());
                 let coordinator = Arc::downgrade(coordinator);
                 thread::Builder::new()
                     .name("proxy targets".into())
@@ -563,11 +552,7 @@ pub fn serve(stream: UnixStream, plugin: &str, coordinator: &Arc<Coordinator>) -
                             let now = watched(&coordinator);
                             if now != told {
                                 told = now;
-                                let seq = seq.fetch_add(1, Ordering::Relaxed) + 1;
-                                write(&Frame::Event {
-                                    seq,
-                                    event: Event::ProxyTargets,
-                                });
+                                connection.event(Event::ProxyTargets);
                             }
                         }
                     })

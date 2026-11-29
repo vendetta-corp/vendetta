@@ -314,6 +314,25 @@ pub fn load_json<T: DeserializeOwned + Default>(path: &Path, max_bytes: u64) -> 
     )
 }
 
+/// Binds `path`, a socket only this process serves, mode 0600: a stale one
+/// from an earlier run is replaced; one that answers means `what` runs
+/// already, and is refused.
+pub fn bind_private_socket(path: &Path, what: &str) -> Result<std::os::unix::net::UnixListener> {
+    use std::os::unix::fs::PermissionsExt;
+    if fs::symlink_metadata(path).is_ok() {
+        ensure!(
+            std::os::unix::net::UnixStream::connect(path).is_err(),
+            "{what} runs already on {}",
+            path.display()
+        );
+        fs::remove_file(path)?;
+    }
+    let listener = std::os::unix::net::UnixListener::bind(path)
+        .with_context(|| format!("Bind {}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
 /// Try to take an exclusive lock on a state file. `None` means it is held.
 pub fn lock_state_file(dir: &Path, name: &str) -> Result<Option<File>> {
     let file = open_state_file(dir, name, true)?;
