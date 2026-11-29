@@ -1601,8 +1601,36 @@ test('an interrupt refuses running tools and ends the turn at its next step, nev
     assert.deepEqual(aborts, [], 'aborting the turn would background a running shell');
     const statuses = calls.filter(call => call.url.endsWith('/settle')).map(call => call.body.status);
     assert.deepEqual(statuses, [ends ? 'accepted' : 'uncertain']);
+    // Uncertain, the interrupt still holds the turn until it ends.
+    assert.equal(bridge.interruptsStep({ turnId: 'root-turn', index: 2 }), !ends);
+    if (!ends) await bridge.completeTurn($, { turnId: 'root-turn', reason: 'completed' }, bridge.epoch);
     assert.equal(bridge.interruptsStep({ turnId: 'root-turn', index: 2 }), false, 'the next turn runs');
+    assert.equal(bridge.refusesCall({ tool_use_id: 'later' }), null);
   }
+});
+
+test('an interrupt refuses the calls Claude queued behind the running one, and those still streamed', async () => {
+  const { bridge, $, calls } = fixture();
+  const aborts = [];
+  let expire;
+  $.turn = { abort: async args => { aborts.push(args); } };
+  $.clock = { after: (ms, callback) => { expire = callback; return { cancel: () => {} }; } };
+  bridge.currentTurn = 'root-turn';
+  bridge.state = 'running';
+  assert.equal(bridge.refusesCall({ tool_use_id: 'first' }), null, 'nothing is refused before an interrupt');
+  bridge.tools.set('first', { tool: 'mcp__printer__print', interrupt: () => bridge.tools.delete('first') });
+  const dispatching = bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt' }, bridge.socket);
+  assert.deepEqual(bridge.refusesCall({ tool_use_id: 'queued' }), { deny: 'The owner interrupted this turn from Vendetta.' });
+  assert.equal(bridge.refusesCall({ tool_use_id: 'queued', agentId: 'sub' }), null, 'a subagent\'s call is its own');
+  // The model is still streaming: with no tool running, the turn is aborted.
+  expire();
+  await dispatching;
+  assert.deepEqual(aborts, [{ turnId: 'root-turn' }]);
+  assert.deepEqual(calls.filter(call => call.url.endsWith('/settle')).map(call => call.body.status), ['accepted']);
+  assert.deepEqual(bridge.refusesCall({ tool_use_id: 'streamed' }), { deny: 'The owner interrupted this turn from Vendetta.' });
+  await bridge.completeTurn($, { turnId: 'root-turn', reason: 'aborted', isAborted: true }, bridge.epoch);
+  bridge.currentTurn = 'next-turn';
+  assert.equal(bridge.refusesCall({ tool_use_id: 'next' }), null, 'the next turn runs its calls');
 });
 
 

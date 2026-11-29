@@ -2,8 +2,10 @@
 
 `serve(answer)` starts it; `answer(text, request)` gets each request's raw
 body and its JSON and returns what the model says: a string,
-`tool(id, name, input)` for one tool call, or None to leave the request
-unanswered. Each reply has its own message ID and reports the `usage` given.
+`tool(id, name, input)` for one tool call, a list of them for calls Claude
+runs one after another, `held(said, until)` for a reply that stops after its
+blocks and ends only once the event `until` is set, or None to leave the
+request unanswered. Each reply has its own message ID and reports the `usage` given.
 Model listings answer empty and token counts answer 1, as every Claude test
 needs.
 """
@@ -26,6 +28,13 @@ class tool:
         self.id, self.name, self.input = id, name, input
 
 
+class held:
+    """A reply whose blocks arrive, then nothing more until `until` is set."""
+
+    def __init__(self, said, until):
+        self.said, self.until = said, until
+
+
 replies = itertools.count(1)
 
 
@@ -36,25 +45,36 @@ def message(input_tokens, output_tokens):
 
 
 def stream(said, input_tokens=1, output_tokens=1):
-    """A streamed reply saying `said`: text, or a `tool` call."""
-    if isinstance(said, tool):
-        block = {'type': 'tool_use', 'id': said.id, 'name': said.name, 'input': {}}
-        delta = {'type': 'input_json_delta', 'partial_json': json.dumps(said.input)}
+    """A streamed reply saying `said`: text, a `tool` call, or a list of them."""
+    return b''.join(stream_parts(said, input_tokens, output_tokens))
+
+
+def stream_parts(said, input_tokens=1, output_tokens=1):
+    """`stream`'s reply as its blocks and then its end."""
+    calls = said if isinstance(said, list) else [said] if isinstance(said, tool) else None
+    if calls:
+        blocks = [({'type': 'tool_use', 'id': call.id, 'name': call.name, 'input': {}},
+                   {'type': 'input_json_delta', 'partial_json': json.dumps(call.input)}) for call in calls]
         stop = 'tool_use'
     else:
-        block = {'type': 'text', 'text': ''}
-        delta = {'type': 'text_delta', 'text': said}
+        blocks = [({'type': 'text', 'text': ''}, {'type': 'text_delta', 'text': said})]
         stop = 'end_turn'
-    return b''.join([
+    content = []
+    for index, (block, delta) in enumerate(blocks):
+        content += [
+            event('content_block_start', {'type': 'content_block_start', 'index': index, 'content_block': block}),
+            event('content_block_delta', {'type': 'content_block_delta', 'index': index, 'delta': delta}),
+            event('content_block_stop', {'type': 'content_block_stop', 'index': index}),
+        ]
+    return (b''.join([
         event('message_start', {'type': 'message_start', 'message': {
             **message(input_tokens, output_tokens), 'content': [], 'stop_reason': None}}),
-        event('content_block_start', {'type': 'content_block_start', 'index': 0, 'content_block': block}),
-        event('content_block_delta', {'type': 'content_block_delta', 'index': 0, 'delta': delta}),
-        event('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
+        *content,
+    ]), b''.join([
         event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
                                 'usage': {'output_tokens': output_tokens}}),
         event('message_stop', {'type': 'message_stop'}),
-    ])
+    ]))
 
 
 def whole(said, input_tokens=1, output_tokens=1):
@@ -93,6 +113,22 @@ def handler(answer, usage=(1, 1), headers=None):
             said = answer(text, request)
             if said is None:
                 return
+            if isinstance(said, held) and request.get('stream'):
+                blocks, end = stream_parts(said.said, *usage)
+                self.send_response(200)
+                self.send_header('content-type', 'text/event-stream')
+                self.send_header('connection', 'close')
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(blocks)
+                self.wfile.flush()
+                self.close_connection = True
+                if said.until.wait(120):
+                    self.wfile.write(end)
+                return
+            if isinstance(said, held):
+                said = said.said
             if request.get('stream'):
                 self.reply('text/event-stream', stream(said, *usage))
             else:

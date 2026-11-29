@@ -3,7 +3,9 @@
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model. One turn is interrupted while the model is still
-answering, one while its tool runs; an idle session refuses the interrupt, and
+answering, one while its tool runs, and one while the first of two tools it asked
+for at once runs: the second never starts; and one whose tool runs while the model
+still streams its reply. An idle session refuses the interrupt, and
 the next prompt runs as usual. Then Escape typed in the session's own terminal
 stops a running tool: Claude drops prompts from Mods until someone types there,
 so Vendetta's next prompt is refused with that reason, and once a prompt is
@@ -45,6 +47,16 @@ DROPPED = 'SYNTHETIC PROMPT held when Escape stops an answer'
 TYPED_REPLY = 'SYNTHETIC REPLY to the typed prompt'
 MARKER = f'vendetta-interrupt-{os.getpid()}'
 SLOW_TOOL = f'python3 -c "import time; time.sleep(120)" {MARKER}'
+# Two calls in one reply, which Claude runs one after the other.
+PAIR = 'SYNTHETIC TWO TOOLS PROMPT for the owned fixture'
+PAIR_IDS = ('toolu_owned_first', 'toolu_owned_second')
+# A call Claude runs while the model's reply still streams.
+STREAMING = 'SYNTHETIC STREAMING TOOL PROMPT for the owned fixture'
+STREAMING_ID = 'toolu_owned_streaming'
+QUEUED = f'vendetta-interrupt-queued-{os.getpid()}'
+# The queued call leaves a file once it starts, however briefly it runs.
+QUEUED_STARTED = Path(tempfile.gettempdir()) / f'{QUEUED}.started'
+QUEUED_TOOL = f'python3 -c "import sys, time; open(sys.argv[1], \'w\'); time.sleep(120)" {QUEUED_STARTED}'
 # The Mod's own title request, as plugins/harness-claude/integrations/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
 kinds = []
@@ -87,6 +99,21 @@ def reply(text, request):
     elif AFTER in last:
         kinds.append('after')
         answer = REPLY
+    elif STREAMING_ID in last:
+        kinds.append('streaming-result')
+        answer = 'The streaming turn went on, which an interrupt should have prevented.'
+    elif STREAMING in last:
+        kinds.append('streaming')
+        return anthropic_model.held(
+            anthropic_model.tool(STREAMING_ID, 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'}),
+            released)
+    elif PAIR_IDS[0] in last or PAIR_IDS[1] in last:
+        kinds.append('pair-result')
+        answer = 'The interrupted pair went on, which an interrupt should have prevented.'
+    elif PAIR in last:
+        kinds.append('pair')
+        return [anthropic_model.tool(PAIR_IDS[0], 'Bash', {'command': SLOW_TOOL, 'description': 'Owned slow fixture'}),
+                anthropic_model.tool(PAIR_IDS[1], 'Bash', {'command': QUEUED_TOOL, 'description': 'Owned queued fixture'})]
     elif TOOL_ID in last:
         kinds.append('tool-result')
         answer = 'The slow tool finished, which an interrupt should have prevented.'
@@ -108,6 +135,10 @@ def reply(text, request):
 
 def slow_tool_running():
     return subprocess.run(['pgrep', '-f', MARKER], capture_output=True).returncode == 0
+
+
+def queued_tool_ran():
+    return QUEUED_STARTED.exists()
 
 
 def main():
@@ -186,6 +217,34 @@ def main():
         assert 'tool-result' not in kinds, f'The interrupted tool turn went on: {kinds}'
         print(f'PASS a running tool stops at the interrupt, idle {time.monotonic() - started:.1f}s later')
 
+        # The owner's 2026-11-29 turn: the interrupt refused the running call, the
+        # next one Claude had queued ran, and the turn went on to the model.
+        receipt = call('send_message', {'id': agent['id'], 'text': PAIR})
+        assert receipt.get('submitted') is True, receipt
+        wait(slow_tool_running, lambda: f'The first tool never started:\n{screen()}\n{kinds}', timeout=60)
+        agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+        started = time.monotonic()
+        receipt = call('interrupt_agent', {'id': agent['id']})
+        assert receipt == {'id': agent['id'], 'interrupt_sent': True}, receipt
+        wait(lambda: queued_tool_ran() or claude('idle'),
+             lambda: f'The interrupted pair stayed busy:\n{screen()}\n{kinds}')
+        assert not queued_tool_ran(), f'The queued tool started after the interrupt:\n{screen()}\n{kinds}'
+        agent = claude('idle')
+        assert 'pair-result' not in kinds, f'The interrupted pair went on: {kinds}'
+        print(f'PASS the tool queued behind an interrupted one never starts, idle {time.monotonic() - started:.1f}s later')
+
+        receipt = call('send_message', {'id': agent['id'], 'text': STREAMING})
+        assert receipt.get('submitted') is True, receipt
+        wait(slow_tool_running, lambda: f'The streamed tool never started:\n{screen()}\n{kinds}', timeout=60)
+        agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
+        started = time.monotonic()
+        receipt = call('interrupt_agent', {'id': agent['id']})
+        assert receipt == {'id': agent['id'], 'interrupt_sent': True}, receipt
+        agent = wait(lambda: claude('idle'), lambda: f'The streaming turn stayed busy:\n{screen()}\n{kinds}')
+        wait(lambda: not slow_tool_running(), lambda: f'The streamed tool kept running:\n{screen()}')
+        assert 'streaming-result' not in kinds, f'The streaming turn went on: {kinds}'
+        print(f'PASS a tool run while the model still streams stops, and the turn with it, idle {time.monotonic() - started:.1f}s later')
+
         receipt = call('send_message', {'id': agent['id'], 'text': AFTER})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: REPLY in screen(), lambda: f'The next prompt did not run:\n{screen()}\n{kinds}', timeout=60)
@@ -247,6 +306,8 @@ def main():
             rpc.close()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         subprocess.run(['pkill', '-f', MARKER], capture_output=True)
+        subprocess.run(['pkill', '-f', QUEUED], capture_output=True)
+        QUEUED_STARTED.unlink(missing_ok=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)
 

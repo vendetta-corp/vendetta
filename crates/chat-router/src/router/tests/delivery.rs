@@ -208,7 +208,8 @@ fn uncertain_history_submission_never_replays_or_unblocks_on_restart() {
         historical_update(3, destination, 102, "must not bypass uncertainty"),
     ];
     let mut router = reopen(&directory, &harness);
-    assert!(router.tick().is_err());
+    // Refused in its own chat; messaging stays available.
+    router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     assert!(matches!(
         router.state.topics[0].pending,

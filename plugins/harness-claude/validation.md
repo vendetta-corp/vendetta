@@ -58,6 +58,7 @@ which checks an agent moves to another model and effort idle and mid-turn, passe
 switch check once a reply warmed its cache, and that a dialog the Mod cannot settle is told
 as `terminal_prompt` and holds input until answered in the terminal.
 Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
-turn is interrupted while its model answers and while its tool runs (the command
-stops, as with Escape), and the session takes its next prompt; and after Escape in
+turn is interrupted while its model answers, while its tool runs (the command
+stops, as with Escape), while the first of two calls runs (the second never starts),
+and while a tool runs as the model still streams, and the session takes its next prompt; and after Escape in
 its terminal, a prompt is refused as Claude holds it, then runs once one is typed there.

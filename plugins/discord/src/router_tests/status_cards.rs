@@ -538,6 +538,22 @@ fn status_intents_are_durable_before_io_and_uncertain_interrupt_is_not_repeated(
             .count(),
         1
     );
+    // The owner's new press supersedes it and is sent.
+    harness.lock().fail_interrupt = false;
+    harness.lock().status_state_path = None;
+    let mut again = update.clone();
+    again.sequence = 501;
+    router.status_callback(&again).unwrap();
+    assert_eq!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "interrupt_agent")
+            .count(),
+        2
+    );
+    assert!(router.state.topics[0].pending.is_none());
 }
 
 #[test]

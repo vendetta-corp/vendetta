@@ -22,31 +22,58 @@ pub fn label(pending: &Pending) -> &'static str {
 
 impl Router {
     /// An uncertain interrupt only ever ends a running turn. Once its exact
-    /// process is seen out of that turn, it can do nothing more: it settles
-    /// at once, never repeated, instead of holding the chat's replies and
-    /// turn end until the fence timeout.
+    /// process is seen out of that turn, or exited (the owner's Stop from an
+    /// app ends it), it can do nothing more: it settles at once, never
+    /// repeated, instead of holding the chat's replies, turn end, and prompts
+    /// until the fence timeout.
     pub(super) fn settle_interrupts(&mut self, agents: &[Agent]) -> Result<()> {
-        let mut settled = false;
-        for index in 0..self.state.topics.len() {
-            let topic = &self.state.topics[index];
+        let mut ended = Vec::new();
+        let mut unlisted = Vec::new();
+        for (index, topic) in self.state.topics.iter().enumerate() {
             if !matches!(topic.pending, Some(Pending::Interrupt { .. }))
                 || !recovery::supported(&self.state, topic)
             {
                 continue;
             }
-            // Only the exact process seen idle settles it; one gone or
-            // replaced keeps the fence until its timeout.
-            let ended = agents.iter().any(|agent| {
-                agent.process_key == topic.process_key
-                    && agent.conversation_key == topic.conversation_key
-                    && !matches!(agent.state, AgentState::Running | AgentState::Unknown)
-            });
-            if ended {
-                recovery::retire_fence(&mut self.state, index, recovery::Disposition::TurnEnded)?;
-                settled = true;
+            let listed = agents
+                .iter()
+                .find(|agent| agent.process_key == topic.process_key);
+            match listed {
+                Some(agent)
+                    if agent.conversation_key == topic.conversation_key
+                        && !matches!(agent.state, AgentState::Running | AgentState::Unknown) =>
+                {
+                    ended.push(index)
+                }
+                Some(_) => {}
+                None => unlisted.push(index),
             }
         }
-        if settled {
+        // A process no longer listed settles only once history says that exact
+        // one exited; one gone from view otherwise keeps the fence until its timeout.
+        if !unlisted.is_empty()
+            && let Ok(history) = self.call("list_history", json!({}))
+            && let Some(entries) = history["entries"].as_array()
+        {
+            for index in unlisted {
+                let topic = &self.state.topics[index];
+                let mut matching = entries.iter().filter(|entry| {
+                    entry["conversation_key"] == topic.conversation_key.as_str()
+                        && entry["process_key"] == topic.process_key.as_str()
+                        && entry["provider"] == topic.provider.as_str()
+                });
+                if let Some(entry) = matching.next()
+                    && entry["exited"] == true
+                    && matching.next().is_none()
+                {
+                    ended.push(index);
+                }
+            }
+        }
+        for &index in &ended {
+            recovery::retire_fence(&mut self.state, index, recovery::Disposition::TurnEnded)?;
+        }
+        if !ended.is_empty() {
             self.save()?;
         }
         Ok(())

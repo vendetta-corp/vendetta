@@ -129,8 +129,8 @@ fn worker_reset_keeps_destination_and_followup_uses_new_session_after_restart() 
         true,
         Arc::new(AtomicBool::new(false)),
     );
-    // The tick reports the pending checkpoint observed before reconciliation.
-    assert!(router.tick().is_err());
+    // The pending checkpoint holds its own topic; messaging stays available.
+    router.tick().unwrap();
     assert_eq!(router.state.topics.len(), 1);
     assert_eq!(router.state.topics[0].destination, destination);
     assert_eq!(router.state.topics[0].process_key, process);
@@ -160,7 +160,7 @@ fn worker_reset_uncertainty_blocks_replay_not_other_workers_in_the_project() {
     other["process_key"] = json!("other-process");
     other["pane"] = json!("%2");
     harness.lock().agents.push(other);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(harness.lock().creates, 2);
     for (sequence, text) in [(2, "/new"), (3, "follow-up")] {
         update(&mut router, &harness, sequence, text, false);
