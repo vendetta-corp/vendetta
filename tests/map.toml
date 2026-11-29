@@ -258,6 +258,11 @@ paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/age
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/harness_command.py"
+paths = ["src/agents/harnesses.rs", "src/agents/harness/registry.rs", "src/agents/harness/detect.rs", "src/agents/declared.rs", "src/agents/launch.rs", "src/agents/discovery.rs", "src/agents/hooks.rs", "crates/harness/src/detect.rs", "crates/harness/src/hooks.rs", "plugins/harness-codex/**", "tests/harness_command.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/harness_race.py"
 paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/agents/harnesses.rs", "src/agents/harness/registry.rs", "src/control/methods/agents.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "plugins/harness-codex/**", "tests/harness_race.py"]
 before = ["itest"]
