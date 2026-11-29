@@ -337,15 +337,6 @@ fn tick(socket: &Socket, every: Duration) -> Result<()> {
     Ok(())
 }
 
-/// The connection as the link runs on it once welcome: short reads and
-/// writes, which `link::drive` takes turns with.
-pub(crate) fn prepare(stream: &TcpStream) -> Result<()> {
-    // Short: `drive` waits on the socket, and reads only once it has bytes.
-    stream.set_read_timeout(Some(Duration::from_millis(5)))?;
-    stream.set_write_timeout(Some(Duration::from_millis(50)))?;
-    Ok(())
-}
-
 /// How often the link's loop runs its pass while nothing comes: lease
 /// calls, events, and devices are taken there.
 pub(crate) const IDLE: Duration = Duration::from_millis(50);
@@ -410,7 +401,7 @@ fn linked(
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
     }
-    prepare(tcp(&socket)?)?;
+    serve::prepare(tcp(&socket)?)?;
     let accept = {
         let hooks = hooks.clone();
         Box::new(move || (hooks.connect)())

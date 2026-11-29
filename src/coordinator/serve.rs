@@ -96,27 +96,38 @@ impl Subscribers {
             if topics.contains(&topic)
                 && let Some(connection) = connection.upgrade()
             {
-                let seq = connection.seq.fetch_add(1, Ordering::Relaxed) + 1;
-                connection.write(&Frame::Event {
-                    seq,
-                    event: event.clone(),
-                });
+                connection.event(event.clone());
             }
         }
     }
 }
 
-struct Connection {
+/// A control connection's writing half: answers, and events numbered in
+/// order. A write that fails ends the connection.
+pub(super) struct Connection {
     writer: Mutex<UnixStream>,
     seq: AtomicU64,
 }
 
 impl Connection {
-    fn write(&self, frame: &Frame) {
+    pub(super) fn new(stream: &UnixStream) -> Result<Arc<Self>> {
+        stream.set_write_timeout(Some(WRITE_DEADLINE))?;
+        Ok(Arc::new(Self {
+            writer: Mutex::new(stream.try_clone()?),
+            seq: AtomicU64::new(0),
+        }))
+    }
+
+    pub(super) fn write(&self, frame: &Frame) {
         let mut writer = self.writer.lock().unwrap();
         if vendetta_protocol::write_frame(&mut *writer, frame).is_err() {
             let _ = writer.shutdown(std::net::Shutdown::Both);
         }
+    }
+
+    pub(super) fn event(&self, event: Event) {
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.write(&Frame::Event { seq, event });
     }
 }
 
@@ -277,7 +288,7 @@ fn stopping() -> Option<&'static str> {
     }
 }
 
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
 
 /// The control socket, unless a coordinator of this state answers on it already.
 fn bind_control(path: &std::path::Path) -> Result<UnixListener> {
@@ -286,13 +297,7 @@ fn bind_control(path: &std::path::Path) -> Result<UnixListener> {
         .recursive(true)
         .mode(0o700)
         .create(parent)?;
-    if UnixStream::connect(path).is_ok() {
-        bail!("A coordinator runs already on {}", path.display());
-    }
-    let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    vendetta_protocol::bind_private_socket(path, "A coordinator")
 }
 
 fn accept_control(
@@ -342,11 +347,7 @@ fn control_connection(
     {
         return super::proxies::serve(stream, &plugin, coordinator);
     }
-    stream.set_write_timeout(Some(WRITE_DEADLINE))?;
-    let connection = Arc::new(Connection {
-        writer: Mutex::new(stream.try_clone()?),
-        seq: AtomicU64::new(0),
-    });
+    let connection = Connection::new(&stream)?;
     let gate = crate::control::owner::Gate::new(peer);
     let mut reader = BufReader::new(stream);
     while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
@@ -560,8 +561,8 @@ pub fn first(socket: &mut WebSocket<TcpStream>) -> Result<Line> {
     }
 }
 
-/// A worker's connection as its link runs on it: short reads and writes,
-/// which `link::drive` takes turns with.
+/// A link's connection as either end runs it once welcome: short reads
+/// and writes, which `link::drive` takes turns with.
 pub fn prepare(stream: &TcpStream) -> Result<()> {
     // Short: `drive` waits on the socket, and reads only once it has bytes.
     stream.set_read_timeout(Some(Duration::from_millis(5)))?;

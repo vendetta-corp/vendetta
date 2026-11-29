@@ -740,7 +740,7 @@ mod tests {
             let (link, lines, got, errors) = end(Side::Dialer, got[1].clone(), errors.clone());
             thread::spawn(move || {
                 let stream = TcpStream::connect(address).unwrap();
-                crate::worker::coordinator::prepare(&stream).unwrap();
+                crate::coordinator::serve::prepare(&stream).unwrap();
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
                 let (mut socket, _) =
                     tungstenite::client(format!("ws://{address}/v1/worker"), stream).unwrap();
