@@ -334,6 +334,12 @@ fn unknown_unreachable<'de, D: serde::Deserializer<'de>>(
 /// tools once idle: `true` in any plugin's annotations is pending.
 pub const RELOAD_PENDING: &str = "reload_pending";
 
+/// The annotation keys, from any plugin, that name a conversation's current
+/// change: its `vendetta://` link and its title. Team updates carry them on
+/// the member's finished turn.
+pub const CHANGE: &str = "change";
+pub const CHANGE_TITLE: &str = "change_title";
+
 impl AgentInfo {
     /// It reloads for new tools once idle: some plugin annotates it
     /// [`RELOAD_PENDING`].

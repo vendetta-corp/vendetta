@@ -179,7 +179,7 @@ For agents that always run and schedules that live in a repository, an agent wri
 
 ## Changes
 
-The owner reads an agent's committed work in the apps as a change. The agent works on a branch and opens one:
+The owner reads an agent's committed work in the apps as a change. The agent works on a branch, and a turn that commits on it opens one; to title or split it, the agent opens it first:
 
 ```sh
 vendetta diff open "Retry fix"

@@ -255,7 +255,9 @@ whose `conversation_key` is named carry them as `annotations.{PLUGIN}.{key}`. Th
 the worker's memory and go when the connection that set them ends; a restarted plugin sets
 them again. A change publishes `agents` and `history`. One key has a meaning clients read
 from any plugin: `reload_pending: true` is a session that reloads for new tools once idle
-(the apps' chat `reload_pending`). Clients show no other: a plugin that annotates says what its
+(the apps' chat `reload_pending`); `change`, a `vendetta://` link, with `change_title`, is
+the conversation's current change, which the manager relay's team updates link on its
+finished turns (the diff plugin sets them). Clients show no other: a plugin that annotates says what its
 keys mean to whichever client reads them.
 
 `agent_note {conversation_key, text}`, text one line of at most 200 characters, adds a note

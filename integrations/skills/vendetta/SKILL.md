@@ -245,18 +245,18 @@ prompt = "Review last week's work."
 The owner reads your committed work in the apps as changes, without a push or a forge.
 Commit as you go: only committed code is shown.
 
-- Work on a branch of your own, and open a change for each feature or fix:
-  `vendetta diff open "TITLE"` in its work tree (`--base B` when it is not
-  `origin/HEAD`, `main`, or `master`). It follows the branch: every new commit,
+- Work on a branch of your own for each feature or fix. A turn that ends with new
+  commits on a branch none of your changes follows opens a change for it, titled as
+  your chat is (else by its first commit). It follows the branch: every new commit,
   rebase, or squash is a new revision, and earlier ones stay.
-- `vendetta diff update` reads it now; `vendetta diff show` lists its commits, merged
-  state, and the owner's comments, numbered; `vendetta diff list` your changes
-  (`--team` your members'). `vendetta diff addressed ID N…` marks comments you
-  dealt with; `vendetta diff close ID` closes a change you abandon.
+- To name it yourself, split a branch, or use another base, open it first:
+  `vendetta diff open "TITLE"` (`--base B`, `--range FROM..TO`); `vendetta diff update
+  --title T` renames it.
+- `vendetta diff show` lists its commits, merged state, and the owner's comments,
+  numbered; `vendetta diff list` your changes. `vendetta diff addressed ID N…` marks
+  comments you dealt with; `vendetta diff close ID` closes a change you abandon.
 - Send the change's link instead of a forge link, as a Markdown link with words that
   say what it is: `[Retry fix, 3 commits](vendetta://page/diff/change-ID)`.
-- Ending a turn with commits on your branch in no change gets you one reminder per
-  tip: open a change or update yours.
 
 ## Plugins' services
 
@@ -448,9 +448,8 @@ question (see In a team).
 Keep one Progress item per owner request and per delegated task, marked in progress or
 done as members report, with `vendetta agent plan` so each links to the member doing it
 and, once done, to its reply and change.
-Make members keep changes (see Changes): each feature on its own branch with an open
-change, kept current, and its link in the report. Before you report, check
-`vendetta diff list --team` and send the owner change links, not forge links.
+Make members work each feature on its own branch (see Changes); team updates carry
+each member's change link. Send the owner change links, not forge links.
 Giving an existing member new work, rename it to match (`vendetta agent rename KEY "NAME"`),
 so the owner reads what each agent does now.
 

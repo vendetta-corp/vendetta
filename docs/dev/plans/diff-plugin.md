@@ -204,16 +204,20 @@ and shown in place on its own.
 
 ## Enforcement
 
-- Skill (`integrations/skills/vendetta`): commit as you work; open a change for each
-  feature with `vendetta diff open`; keep it current; send its `vendetta://page/…`
-  link in your reply instead of a forge link; answer comment marks with new commits
-  on the same change and `vendetta diff addressed`.
-- Manager rule (agents.md team brief): managers check each member's `vendetta diff
-  list --team` before reporting, and send the owner change links.
-- Vendetta checks: when a conversation's turn ends, its repo's current branch has
-  commits beyond the base not in any open change of that conversation → a notice on
-  its `agent:` page and the team page ("3 commits not in a change"), and, once per tip,
-  a quiet prompt to the agent. Uncommitted work is never checked.
+- Skill (`integrations/skills/vendetta`): commit as you work, a branch per feature;
+  send the change's `vendetta://page/…` link in your reply instead of a forge link;
+  answer comment marks with new commits on the same change and `vendetta diff addressed`.
+- When a conversation's turn ends, its repo's current branch, not the base, has commits
+  beyond the base in none of that conversation's changes not closed: when one was
+  committed during that turn (its committer time no earlier than the turn's start, as
+  the plugin saw it, less 2 s) and none of those changes follows the branch, the
+  plugin opens one for it, titled as the agent is listed (not its project or folder),
+  else by the branch's first commit. Otherwise (a split's later commits, a turn that
+  committed nothing) a notice on its `agent:` page and the team page ("3 commits not
+  in a change"). Uncommitted work is never checked.
+- Each live agent's newest active change not closed is its `change` and
+  `change_title` annotation; the manager relay links it on the member's finished turn,
+  so managers need no `diff list --team`.
 
 ## Phases
 

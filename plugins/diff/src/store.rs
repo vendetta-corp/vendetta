@@ -360,10 +360,6 @@ fn merged(
 pub struct Store {
     #[serde(default)]
     pub changes: BTreeMap<String, Change>,
-    /// The tip each conversation's branch was last told of commits in no
-    /// change at (`KEY\nBRANCH`): told once per tip.
-    #[serde(default)]
-    pub nudged: BTreeMap<String, String>,
 }
 
 impl Store {
