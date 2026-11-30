@@ -1289,8 +1289,10 @@ ends, the call is cancelled; either way the worker publishes `service_cancelled
 {call}`, and a late `service_reply` gets `service_call_unknown`. A result over
 `max_result` fails the call with `service_too_large`, which the plugin's reply also
 gets. When the plugin's connection ends, its calls fail with `service_gone` and its
-services go. Other errors: `service_unknown`, `service_refused` (not a caller the
-method names), `service_too_large` (args), and `service_busy` (`max_calls` under way).
+services go. Other errors: `service_unknown`, `service_starting` (no plugin serves
+it yet, but the enabled plugin of its name will once it starts; wait or call again),
+`service_refused` (not a caller the method names), `service_too_large` (args), and
+`service_busy` (`max_calls` under way).
 
 ### Calls across workers
 

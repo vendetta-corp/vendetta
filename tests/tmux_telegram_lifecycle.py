@@ -27,6 +27,7 @@ import shlex
 import signal
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 import termios
@@ -47,6 +48,12 @@ TEST = 'lifecycle_smoke::telegram_owned_lifecycle_smoke'
 # The plugin's album quiet window here (2 s in the product).
 ALBUM_QUIET = 3
 MASTER_TEST = 'lifecycle_smoke::telegram_owned_master_reset_smoke'
+# Runs the speech plugin (argv[2:]) once the gate file (argv[1]) exists.
+SPEECH_GATE = '''import os, sys, time
+while not os.path.exists(sys.argv[1]):
+    time.sleep(.05)
+os.execv(sys.argv[2], sys.argv[2:])
+'''
 WIZARD_TEST = 'lifecycle_smoke::telegram_owned_session_wizard_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
 TODO_PROMPT = 'OWNED_NATIVE_TODO_SEQUENCE'
@@ -601,8 +608,17 @@ def main():
                 transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
                 assert transcripts, 'No saved OMP transcripts'
                 # The owned worker transcribes voice notes through a loopback codex-lb route.
+                # The speech plugin starts only once its gate is open, so a test can have
+                # it start late, as after a worker restart, while the router already runs.
+                speech_gate = root / 'speech-gate'
+                speech_gate.touch()
+                gated_speech = root / 'gated-speech.py'
+                gated_speech.write_text(SPEECH_GATE)
+                speech = [sys.executable, str(gated_speech), str(speech_gate),
+                          str(tmux_control.BINARY.with_name('vendetta-speech'))]
                 with (root / 'config/vendetta/config.toml').open('a') as config:
-                    config.write('[plugins.speech.transcription]\nprovider = "codex-lb"\n'
+                    config.write(f'[plugins.speech]\ncommand = {json.dumps(speech)}\n'
+                                 '[plugins.speech.transcription]\nprovider = "codex-lb"\n'
                                  f'endpoint = "http://127.0.0.1:{servers[1].server_port}/backend-api/transcribe"\n'
                                  'token = { env = "VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN" }\n')
                 smoke_env = {**env, 'VENDETTA_LIFECYCLE_SOCKET': socket,
@@ -1568,6 +1584,8 @@ def main():
                     tmux + ['display-message', '-p', '-t', '=wizard-project:',
                             '#{session_id}'], env=env, text=True).strip()
                 project_windows = manual_windows(project_session_id)
+                # Its worker's speech plugin starts late: the voice note below arrives first.
+                speech_gate.unlink()
                 smoke = start_wizard_router()
                 wait_for(bound_master, 'Wizard startup lost original Master')
                 master_topic = thread_id
@@ -1725,7 +1743,7 @@ def main():
                     before_topics = sum(m == 'createForumTopic' for m, _ in api_requests)
                     if voice:
                         wait_for(lambda: status().get('transcription'),
-                                 'The router never had the worker\'s transcription')
+                                 'The router had no transcription while speech was starting')
                     first_sequence = inject(None if voice else first_message, voice=voice)
                     picker = wait_for(lambda: menu('wizard-project', destination),
                                       'First message did not open running-session picker')
@@ -1769,6 +1787,13 @@ def main():
                 inject(confirmation=wrong_bot, choice='Yes')
                 assert len(model_requests) == auto_baseline, 'Mismatched confirmation submitted prompt'
                 inject(confirmation=accepted, choice='Yes')
+                # Taken while speech is still starting: it waits, never refused as unset.
+                assert len(model_requests) == auto_baseline, 'Submitted before transcription'
+                assert not any(m == 'sendMessage' and p.get('message_thread_id') == 7001
+                               and 'not configured' in p.get('text', '') for m, p in api_requests), (
+                    'A voice note was refused while speech was starting')
+                assert not transcription_requests, 'Transcribed before speech started'
+                speech_gate.touch()
                 wait_for(lambda: len(model_requests) == auto_baseline + 1,
                          'Yes did not submit retained first message')
                 user_messages = [m for m in model_requests[-1]['messages'] if m['role'] == 'user']

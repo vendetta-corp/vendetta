@@ -242,7 +242,9 @@ replayed later; send it again.
 
 **Voice transcription** uses the speech plugin's [transcription](/using/voice/#transcription).
 Without `[plugins.speech.transcription]`, voice notes are refused, unless this is a person's
-Vendetta that takes the admin's services ([voice for people](/using/voice/#for-people)).
+Vendetta that takes the admin's services ([voice for people](/using/voice/#for-people)). One that
+arrives while the speech plugin is still starting, as just after the worker restarts, waits
+for it, up to 30 seconds.
 
 ```toml
 [plugins.telegram.voice]   # and the same in [plugins.discord] and [plugins.app]
