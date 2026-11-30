@@ -467,7 +467,10 @@ own IDs for them, unique on that device. The server saves each with what it
 does, before it runs, so the same one sent again by that device, as after a
 dropped link, runs nothing: a send is answered with its first `sent`, a request
 with its first `agents_result`, or with that once it ends. `sent` means the
-message is saved and on its way to the agent, not that the agent has read it.
+message is on its way to the agent, not that the agent has read it. Until the
+server has passed it on, it is held in memory only, as message text is never
+saved: if the server restarts before then, the send is forgotten and the same
+send again runs.
 A send refused (`send_failed`) is not kept, so it may go again under the same
 ID. A `press` needs no ID: once the first press is taken its buttons go, and the
 same press again is refused, having run nothing. IDs are kept for a day.

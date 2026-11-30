@@ -436,6 +436,12 @@ impl Transport for App {
         let deadline = Instant::now() + POLL_WAIT;
         self.hub.dispatch_queued();
         let mut state = self.hub.lock();
+        // After a restart, sends the router took are done and those lost with
+        // the memory they waited in are forgotten.
+        if !state.sends_settled {
+            state.sends_settled = true;
+            state.settle_sends(offset);
+        }
         let seq = state.seq;
         state.watch_pins();
         if state.seq != seq {
@@ -453,6 +459,7 @@ impl Transport for App {
                     .collect();
                 state.incoming.retain(|update| update.sequence >= offset);
                 if state.incoming.len() != before {
+                    state.settle_sends(Some(offset));
                     for id in consumed {
                         state.emit(json!({"type": "delivered", "id": id}));
                     }
