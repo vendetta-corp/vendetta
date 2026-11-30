@@ -98,39 +98,62 @@ export function assistantText(message: unknown): string {
   return content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n");
 }
 
-// A final reply's `vendetta://` links that open nothing, as the worker finds
-// them through `vendetta agent check-links`; past 3 s, or on any failure, none.
-export function brokenLinks(text: string, argv = ["vendetta", "agent", "check-links"]): Promise<Array<{ link: string; reason: string }>> {
-  if (!/vendetta:\/\//i.test(text)) return Promise.resolve([]);
+// What a `vendetta` command prints as JSON, given `input` on stdin; null
+// past 3 s, or on any failure.
+function vendettaJson(argv: string[], input = ""): Promise<any> {
   return new Promise((resolve) => {
     let out = "";
     let done = false;
     let child: ReturnType<typeof spawn> | undefined;
-    const finish = (value: Array<{ link: string; reason: string }>) => {
+    const finish = (value: any) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       try { child?.kill(); } catch { /* gone */ }
       resolve(value);
     };
-    const timer = setTimeout(() => finish([]), 3000);
+    const timer = setTimeout(() => finish(null), 3000);
     try {
       child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "ignore"] });
-    } catch { finish([]); return; }
-    child.on("error", () => finish([]));
-    child.stdout?.on("data", (chunk) => { out += chunk; if (out.length > 65536) finish([]); });
-    child.on("close", () => {
-      try {
-        const unresolved = JSON.parse(out).unresolved;
-        finish(Array.isArray(unresolved)
-          ? unresolved.filter((item) => typeof item?.link === "string" && typeof item?.reason === "string").slice(0, 32)
-          : []);
-      } catch { finish([]); }
-    });
+    } catch { finish(null); return; }
+    child.on("error", () => finish(null));
+    child.stdout?.on("data", (chunk) => { out += chunk; if (out.length > 65536) finish(null); });
+    child.on("close", () => { try { finish(JSON.parse(out)); } catch { finish(null); } });
     child.stdin?.on("error", () => {});
-    child.stdin?.end(text.slice(0, 262144));
+    child.stdin?.end(input);
   });
 }
+
+// A final reply's `vendetta://` links that open nothing, as the worker finds
+// them through `vendetta agent check-links`; past 3 s, or on any failure, none.
+export async function brokenLinks(text: string, argv = ["vendetta", "agent", "check-links"]): Promise<Array<{ link: string; reason: string }>> {
+  if (!/vendetta:\/\//i.test(text)) return [];
+  const unresolved = (await vendettaJson(argv, text.slice(0, 262144)))?.unresolved;
+  return Array.isArray(unresolved)
+    ? unresolved.filter((item) => typeof item?.link === "string" && typeof item?.reason === "string").slice(0, 32)
+    : [];
+}
+
+// The vendetta.toml a write or edit just wrote, by its absolute path.
+export function writtenProjectFile(toolName: string, input: Record<string, unknown>, cwd: string): string | null {
+  if (toolName !== "write" && toolName !== "edit") return null;
+  const named = [input.path, input.file_path].find((value): value is string => typeof value === "string");
+  if (!named) return null;
+  const path = named.startsWith("/") ? named : join(cwd, named);
+  return path.split("/").at(-1) === "vendetta.toml" ? path : null;
+}
+
+// Why a vendetta.toml as written does not check, as the worker checks one it
+// reads from the default branch (`vendetta project check`); null when it checks.
+export async function projectFileError(path: string, argv = ["vendetta", "project", "check"]): Promise<string | null> {
+  const error = (await vendettaJson([...argv, path]))?.error;
+  return typeof error === "string" && error ? error.slice(0, 4000) : null;
+}
+
+// Keep in step with plugins/harness-claude/integrations/hooks/bridge.js.
+const projectFileNotice = (path: string, error: string) =>
+  `Vendetta: ${path} does not check: ${error}\n` +
+  "Fix it before you commit and push it: Vendetta reads it from the default branch, and an invalid one changes nothing.";
 
 export default function vendetta(pi: ExtensionAPI) {
   const owner = {};
@@ -494,6 +517,16 @@ export default function vendetta(pi: ExtensionAPI) {
     detail = phase === "error" ? "Agent error · needs attention" : "Turn complete · ready for you";
     publish();
   });
+  // A vendetta.toml the agent just wrote is checked as the worker will check
+  // it: an error goes back with the tool's result; a file that checks adds nothing.
+  pi.on("tool_result", async (event, ctx) => {
+    const path = writtenProjectFile(event.toolName, event.input ?? {}, ctx.cwd);
+    if (!path || event.isError) return;
+    const error = await projectFileError(path);
+    if (!error) return;
+    return { content: [...event.content, { type: "text", text: projectFileNotice(path, error) }] };
+  });
+
   // A final reply whose `vendetta://` links open nothing goes back to the
   // agent once, within the same turn, so the owner never gets it; omp then
   // ends the loop with willContinue, and the turn's one end comes after.

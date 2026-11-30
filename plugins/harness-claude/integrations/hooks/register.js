@@ -1,4 +1,4 @@
-import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation, brokenLinks, linksNotice } from './bridge.js';
+import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation, brokenLinks, linksNotice, writtenProjectFile, projectFileError, projectFileNotice } from './bridge.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -257,6 +257,17 @@ export const register = on => {
     const unresolved = await brokenLinks(nativeApi($), e.last_assistant_message);
     if (!unresolved.length) return result;
     return { ...result, block: linksNotice(unresolved) };
+  });
+
+  // A vendetta.toml the agent just wrote is checked as the worker will check
+  // it: an error goes back with the tool's result; a file that checks adds nothing.
+  on('classic.PostToolUse', async ($, e, next) => {
+    const result = await next(e);
+    const path = writtenProjectFile(e);
+    if (!path) return result;
+    const error = await projectFileError(nativeApi($), path);
+    if (!error) return result;
+    return { ...result, additionalContext: [...(result.additionalContext ?? []), projectFileNotice(path, error)] };
   });
 
   on('classic.StopFailure', async ($, e, next) => {

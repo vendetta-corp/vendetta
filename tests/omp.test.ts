@@ -862,3 +862,40 @@ test("a final reply with broken vendetta links goes back once, and its turn ends
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a vendetta.toml the agent writes is checked, and only an error goes back with the result", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-toml-"));
+  const previous = { state: process.env.XDG_STATE_HOME, path: process.env.PATH, tmux: process.env.TMUX, pane: process.env.TMUX_PANE };
+  process.env.XDG_STATE_HOME = dir;
+  process.env.TMUX = `/tmp/test-socket,${process.pid},0`;
+  process.env.TMUX_PANE = "%97";
+  // A stand-in `vendetta project check PATH`: logs the path, says the answer file holds.
+  const bin = join(dir, "bin");
+  require("node:fs").mkdirSync(bin);
+  writeFileSync(join(bin, "vendetta"), `#!/bin/sh\necho "$3" >> ${join(dir, "checked")}\ncat ${join(dir, "answer")}\n`);
+  chmodSync(join(bin, "vendetta"), 0o755);
+  process.env.PATH = `${bin}:${previous.path}`;
+  const handlers = new Map<string, Function>();
+  const ctx = { hasUI: true, cwd: join(dir, "project"), isIdle: () => true, sessionManager: { getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl") } };
+  const emit = async (name: string, event = {}) => handlers.get(name)!(event, ctx);
+  try {
+    extension({ on: (event: string, handler: Function) => handlers.set(event, handler) } as unknown as ExtensionAPI);
+    await emit("session_start");
+    writeFileSync(join(dir, "answer"), JSON.stringify({ error: "agents.lead: unknown field `brif`" }));
+    const content = [{ type: "text", text: "Wrote it." }];
+    const told = await emit("tool_result", { toolName: "write", input: { path: "vendetta.toml" }, content, isError: false });
+    expect(told.content[0]).toEqual(content[0]);
+    expect(told.content[1].text).toStartWith(`Vendetta: ${join(dir, "project", "vendetta.toml")} does not check: agents.lead: unknown field \`brif\`\n`);
+    // Another file, a failed write, or one that checks: nothing added.
+    expect(await emit("tool_result", { toolName: "edit", input: { path: "README.md" }, content, isError: false })).toBeUndefined();
+    expect(await emit("tool_result", { toolName: "write", input: { path: "vendetta.toml" }, content, isError: true })).toBeUndefined();
+    writeFileSync(join(dir, "answer"), JSON.stringify({ error: null }));
+    expect(await emit("tool_result", { toolName: "edit", input: { file_path: "/abs/vendetta.toml" }, content, isError: false })).toBeUndefined();
+    expect(readFileSync(join(dir, "checked"), "utf8")).toBe(`${join(dir, "project", "vendetta.toml")}\n/abs/vendetta.toml\n`);
+  } finally {
+    for (const [key, value] of [["XDG_STATE_HOME", previous.state], ["PATH", previous.path], ["TMUX", previous.tmux], ["TMUX_PANE", previous.pane]] as const) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

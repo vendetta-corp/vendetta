@@ -276,6 +276,49 @@ export async function brokenLinks(api, text) {
   }
 }
 
+// The vendetta.toml a Write or Edit of Claude's just wrote, by its absolute path.
+const WRITES = new Set(['Write', 'Edit', 'MultiEdit']);
+export function writtenProjectFile(e) {
+  const path = e?.tool_input?.file_path;
+  if (!WRITES.has(e?.tool_name) || typeof path !== 'string' || !path.startsWith('/')) return null;
+  return path.split('/').at(-1) === 'vendetta.toml' ? path : null;
+}
+
+// Why a vendetta.toml as written does not check, as the worker checks one
+// it reads from the default branch; null when it checks, or the check cannot
+// answer within LINKS_MS.
+export async function projectFileError(api, path) {
+  let child;
+  let timer;
+  try {
+    child = api.process.spawn({ argv: [executable, 'check-project', path] });
+    let out = '';
+    const read = (async () => {
+      for await (const chunk of child) {
+        if (chunk.stream !== 'stdout') continue;
+        out += chunk.text;
+        if (out.length > MAX_LINKS_OUT) return null;
+      }
+      return out;
+    })();
+    const late = new Promise(resolve => { timer = api.clock.after(LINKS_MS, () => resolve(null)); });
+    const answer = await Promise.race([read, late]);
+    if (typeof answer !== 'string') return null;
+    const error = JSON.parse(answer).error;
+    return typeof error === 'string' && error ? error.slice(0, 4000) : null;
+  } catch { return null; }
+  finally {
+    timer?.cancel?.();
+    void child?.return?.().catch(() => {});
+  }
+}
+
+// What the agent is told of it, with the tool's result.
+export function projectFileNotice(path, error) {
+  return `Vendetta: ${path} does not check: ${error}\n` +
+    'Fix it before you commit and push it: Vendetta reads it from the default branch, and an invalid one changes nothing.';
+}
+
 // What the agent is told of them, to fix before its turn ends.
 export function linksNotice(unresolved) {
   return 'Vendetta: these links in your reply open nothing:\n' +

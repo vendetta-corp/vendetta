@@ -24,6 +24,11 @@ fn main() -> ExitCode {
         Some("install") => install::install(),
         // The Mod's link check on a final reply (hooks/register.js).
         Some("check-links") => vendetta_harness::native::check_links(),
+        // The Mod's check of a vendetta.toml its agent wrote.
+        Some("check-project") => match std::env::args().nth(2) {
+            Some(path) => vendetta_harness::native::check_project(&path),
+            None => Err(anyhow::anyhow!("check-project takes a path")),
+        },
         Some("complete") => complete::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         // Served to the worker: the harness, and beside it the shared tools.
         None => {

@@ -220,7 +220,7 @@ prompt = "Review last week's work."
   chooser; only they can. Tell them to open the project and trust its
   `vendetta.toml` there. An id added later waits for their approval too.
 - `vendetta project status` shows each file, its project, and whether it waits
-  for trust or has an error; check it after writing one.
+  for trust or has an error.
 - To change a schedule or agent, edit the file and push it: Vendetta applies
   it within 5 minutes.
 - `on` picks where an agent runs: `os`, a place's `tag`, or a `machine` name

@@ -2057,3 +2057,29 @@ test('a final reply with broken vendetta links is sent back once, and its turn e
     assert.equal(checked.length, 1);
   } finally { await harness.close(); }
 });
+
+test('a vendetta.toml the agent writes is checked, and only an error goes back with the result', { timeout: 4000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const checked = [];
+    let answer = { error: 'agents.lead: unknown field `brif`' };
+    harness.$.process.spawn = async function* ({ argv }) {
+      assert.equal(argv.at(-2), 'check-project');
+      checked.push(argv.at(-1));
+      yield { stream: 'stdout', text: JSON.stringify({ path: argv.at(-1), ...answer }) };
+      return { code: 0, signal: null };
+    };
+    const write = (tool_name, file_path) => harness.invoke('classic.PostToolUse',
+      { hook_event_name: 'PostToolUse', tool_name, tool_input: { file_path }, tool_response: {} },
+      async () => ({ additionalContext: ['another hook'] }));
+    const told = await write('Write', '/project/vendetta.toml');
+    assert.equal(told.additionalContext[0], 'another hook');
+    assert.match(told.additionalContext[1], /^Vendetta: \/project\/vendetta.toml does not check: agents.lead: unknown field `brif`\n/);
+    // Another file, or a relative path, is not checked; one that checks adds nothing.
+    assert.deepEqual(await write('Edit', '/project/README.md'), { additionalContext: ['another hook'] });
+    assert.deepEqual(await write('Read', '/project/vendetta.toml'), { additionalContext: ['another hook'] });
+    answer = { error: null };
+    assert.deepEqual(await write('Edit', '/project/vendetta.toml'), { additionalContext: ['another hook'] });
+    assert.deepEqual(checked, ['/project/vendetta.toml', '/project/vendetta.toml']);
+  } finally { await harness.close(); }
+});

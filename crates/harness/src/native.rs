@@ -374,6 +374,24 @@ fn remaining(deadline: Instant) -> io::Result<std::time::Duration> {
 /// (plugins/harness-claude/integrations/hooks/bridge.js, plugins/harness-omp/integrations/omp.ts).
 pub const LINKS_NOTICE: &str = "Vendetta: these links in your reply open nothing:";
 
+/// `check-project PATH`, run by a harness's integration after its agent
+/// writes a `vendetta.toml`: the worker's `check_project_file` answer on
+/// stdout, `{path, error}`. Without a worker, nothing is said.
+pub fn check_project(path: &str) -> anyhow::Result<()> {
+    let answer = vendetta_protocol::socket_path()
+        .and_then(|socket| vendetta_protocol::Client::connect(&socket, "check-project"))
+        .and_then(|client| {
+            client.call_timeout(
+                "check_project_file",
+                serde_json::json!({ "path": path }),
+                std::time::Duration::from_secs(3),
+            )
+        })
+        .unwrap_or_else(|_| serde_json::json!({ "path": path, "error": null }));
+    println!("{answer}");
+    Ok(())
+}
+
 /// `check-links`, run by a harness's integration on a final reply before its
 /// turn ends: the reply's text on stdin, the worker's `check_links` answer
 /// on stdout. Without a worker, nothing is broken.
