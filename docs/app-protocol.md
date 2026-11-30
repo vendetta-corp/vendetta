@@ -599,9 +599,13 @@ The message's `text` is the card in plain words.
 ### Photos, videos, and audio
 
 An agent's final reply that links local images (as before) or videos, `.mp4`,
-`.m4v`, or `.mov` (absolute, `file://`, or relative to its working directory; at
-most 10 of each), brings each as an `image` or `video` message after the reply's
-text. A video's one blob is `{id,mime,size,width,height,duration_ms,frame_rate?,file_name}`:
+`.m4v`, `.mov`, `.webm`, `.mkv`, or `.avi` (absolute, `file://`, or relative to its
+working directory; at most 10 of each), brings each as an `image` or `video` message
+after the reply's text. A video that is not H.264 or HEVC with AAC, or is past
+256 MiB, is converted with the plugin's ffmpeg (H.264 and AAC MP4, named after it,
+up to 2 GiB in and 256 MiB out, one at a time, four waiting, 15 minutes each): the
+reply says it follows, and its `video` message comes once kept, or a plain message
+saying why not. Without ffmpeg it stays a link, as before. A video's one blob is `{id,mime,size,width,height,duration_ms,frame_rate?,file_name}`:
 `video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio, up to 256 MiB
 (1 GiB for a reply's videos together), `width` and `height` as displayed
 (rotation applied). `frame_rate` is its first video track's frames a second, its

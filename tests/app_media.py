@@ -48,6 +48,7 @@ FIXTURE = ROOT / 'fixtures/media/tiny.mp4'
 MEDIA_PROMPT = 'OWNED_MEDIA_PLEASE'
 AUDIO_PROMPT = 'OWNED_AUDIO_PLEASE'
 TRACKS_PROMPT = 'OWNED_TRACKS_PLEASE'
+CONVERT_PROMPT = 'OWNED_CONVERT_PLEASE'
 # What the stand-in transcriber hears in a clip, by its length in tenths of a
 # second: a failure, or a wait for the gate file.
 HEARD = {2: 'slow this down', 4: 'make the intro calmer', 8: 'late but fine'}
@@ -132,6 +133,13 @@ def main():
         shutil.copyfile(ROOT / 'fixtures/media/tiny.narration.srt', srt_path)
         shutil.copyfile(ROOT / 'fixtures/media/tiny.onscreen.vtt', vtt_path)
         tracks_reply = f'New cut: [cut]({cut_path}) with [narration]({srt_path}) and [On screen]({vtt_path})'
+        # A WebM (VP9 and Opus), which phones and browsers do not all play: converted.
+        webm_path = out / 'clip.webm'
+        if shutil.which('ffmpeg'):
+            subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+                            'testsrc=size=161x91:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=440',
+                            '-t', '1', '-c:v', 'libvpx-vp9', '-c:a', 'libopus', str(webm_path)], check=True)
+        convert_reply = f'The clip: [clip]({webm_path})'
 
         class Model(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -150,6 +158,8 @@ def main():
                     reply = audio_reply
                 elif TRACKS_PROMPT in text:
                     reply = tracks_reply
+                elif CONVERT_PROMPT in text:
+                    reply = convert_reply
                 else:
                     reply = 'Owned short reply.'
                 self.send_response(200)
@@ -292,6 +302,20 @@ def main():
             anchor = reply['anchor']
             assert len(video['same']) == 1 and video['same'][0].startswith('r'), video
             print('PASS a final reply sends its photo and video as messages with kept copies')
+
+            # A video that cannot play as it is: the reply says it follows; it comes converted.
+            if webm_path.exists():
+                client.send({'type': 'send', 'client_id': 'owned-convert', 'topic': chat, 'text': CONVERT_PROMPT})
+                message(lambda m: m.get('topic') == chat and 'clip.webm is being converted to play here; it follows.'
+                        in m['text'], 'the reply did not say its video follows')
+                converted = message(lambda m: m.get('topic') == chat and m['kind'] == 'video'
+                                    and m['blobs'][0].get('file_name') == 'clip.mp4', 'no converted video', timeout=120)
+                blob = converted['blobs'][0]
+                # The odd-sized source keeps its shape: a display width of 159 to 161.
+                assert blob['mime'] == 'video/mp4' and blob['height'] == 90 and 159 <= blob['width'] <= 161, blob
+                print('PASS a WebM reply video is converted to H.264 and AAC and follows its reply')
+            else:
+                print('SKIP converting a video: ffmpeg is not installed')
 
             # Images still come whole; videos stream.
             def fetch(blob):

@@ -31,6 +31,8 @@ watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
   pages each connection follows (16 at most), one thread that watches the pages folder with
   inotify only while some page is followed (elsewhere, the followed files' times each second),
   and `page_state` frames to followers, never to the connection whose save it was.
+- `plugins/app/src/app/convert.rs`: a reply's video the app cannot play as it is, converted with
+  ffmpeg off the router thread, one at a time; it follows the reply, which says so and never waits.
 - `plugins/app/src/media_store.rs`, `app_media.rs`, and the router's `marks.rs`: the app's kept photos, videos, and audio by
   content hash, their byte-range URLs, and the owner's marks: checks, the prompt block, and reading it back.
 

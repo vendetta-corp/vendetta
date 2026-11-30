@@ -389,7 +389,7 @@ fn a_reply_decides_its_videos_once() {
             &broken
         )
         .unwrap_err(),
-        vendetta_media::video::Refusal::Unsupported
+        vendetta_media::video::Refusal::NoConverter
     );
     // Between attempts, after a restart: the kept one is removed, the broken
     // one fixed. The reply still renders as it first did.
@@ -414,7 +414,7 @@ fn a_reply_decides_its_videos_once() {
             &broken
         )
         .unwrap_err(),
-        vendetta_media::video::Refusal::Unsupported
+        vendetta_media::video::Refusal::NoConverter
     );
     assert_eq!(
         app.pin_media(
@@ -426,6 +426,122 @@ fn a_reply_decides_its_videos_once() {
         .unwrap_err(),
         vendetta_media::video::Refusal::ReplyTooLarge
     );
+}
+
+/// The video messages and plain notes the conversion thread added, waited for.
+fn converted(hub: &Arc<Hub>, count: usize) -> Vec<wire::Message> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let found: Vec<wire::Message> = hub
+            .lock()
+            .messages
+            .values()
+            .flatten()
+            .filter(|m| m.kind == Kind::Video || m.text.contains("could not be converted"))
+            .cloned()
+            .collect();
+        if found.len() >= count || std::time::Instant::now() > deadline {
+            return found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_video_that_cannot_play_is_converted_and_follows_its_reply() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let files = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media");
+    // A stand-in ffmpeg: writes the tiny MP4 where it is told to, or fails for "bad".
+    let script = files.path().join("ffmpeg");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *bad*) exit 1;; esac\nfor last; do :; done\ncp {} \"$last\"\n",
+            fixtures.join("tiny.mp4").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    *super::super::convert::TEST_CONVERTER.lock().unwrap() =
+        Some(Box::leak(script.into_boxed_path()));
+    let clip = files.path().join("clip.webm");
+    let bad = files.path().join("bad.mkv");
+    fs::write(&clip, b"webm bytes").unwrap();
+    fs::write(&bad, b"mkv bytes").unwrap();
+    let anchor = "0123456789abcdef";
+    let video = vendetta_media::video::Linked::Video;
+    assert_eq!(
+        app.pin_media(&destination, anchor, video, &clip)
+            .unwrap_err(),
+        vendetta_media::video::Refusal::Converting
+    );
+    let sent = converted(&hub, 1);
+    let [shown] = sent.as_slice() else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(shown.kind, Kind::Video);
+    assert_eq!(shown.blobs[0].mime, "video/mp4");
+    assert_eq!(shown.blobs[0].file_name.as_deref(), Some("clip.mp4"));
+    assert_eq!(shown.same, [wire::media_key(anchor, &shown.blobs[0].id)]);
+    // Kept as the reply's: decided again, as a history copy is, it is that copy.
+    let mut again = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+    assert_eq!(
+        again
+            .pin_media(&destination, anchor, video, &clip)
+            .unwrap()
+            .id,
+        shown.blobs[0].id
+    );
+    // One that fails is said below, and stays a link.
+    assert_eq!(
+        app.pin_media(&destination, anchor, video, &bad)
+            .unwrap_err(),
+        vendetta_media::video::Refusal::Converting
+    );
+    let sent = converted(&hub, 2);
+    assert!(
+        sent[1]
+            .text
+            .starts_with("Video bad.mkv could not be converted: "),
+        "{sent:?}"
+    );
+    assert_eq!(
+        again
+            .pin_media(&destination, anchor, video, &bad)
+            .unwrap_err(),
+        vendetta_media::video::Refusal::NotConverted
+    );
+}
+
+#[test]
+fn a_conversion_a_restart_cut_off_is_tried_once_more() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let files = tempfile::tempdir().unwrap();
+    let clip = files.path().join("clip.webm");
+    fs::write(&clip, b"webm bytes").unwrap();
+    let anchor = "0123456789abcdef";
+    let topic = App::topic_key(&destination).unwrap();
+    hub.media()
+        .record_reply_refusal(
+            topic.as_deref(),
+            anchor,
+            &clip,
+            vendetta_media::video::Refusal::Converting,
+        )
+        .unwrap();
+    // No converter now: it is refused, never tried again.
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    super::super::convert::resume(&reopened);
+    assert_eq!(
+        reopened
+            .media()
+            .reply_refusal(topic.as_deref(), anchor, &clip),
+        Some(vendetta_media::video::Refusal::NotConverted)
+    );
+    assert!(reopened.media().converting().is_empty());
 }
 
 #[test]

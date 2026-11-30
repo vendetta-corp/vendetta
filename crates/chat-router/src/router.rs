@@ -3272,6 +3272,9 @@ impl Router {
                         notify,
                     });
                 }
+                Err(Refusal::Converting) => notes.push(format!(
+                    "{noun} {name} is being converted to play here; it follows."
+                )),
                 Err(refusal) => notes.push(format!("{noun} {name} was not attached: {refusal}.")),
             }
         }

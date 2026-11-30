@@ -575,6 +575,7 @@ pub(crate) struct App {
 
 mod avatars;
 mod command;
+mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
 pub(crate) mod live;
