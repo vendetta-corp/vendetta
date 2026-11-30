@@ -269,6 +269,60 @@ fn an_endpoint_switch_keeps_a_chats_messages_under_its_new_id() {
 }
 
 #[test]
+fn an_endpoint_switch_keeps_a_chats_messages_until_a_topic_names_its_key() {
+    // Back on a just-started coordinator: its snapshot names the chat t1 without a
+    // fleet_key yet, and leaves out the messages the hello listed as known.
+    let topic = |id: &str, fleet_key: Option<&str>| {
+        let mut topic = json!({"id": id, "title": "t", "state": "idle", "group": "g",
+               "master": false, "manager": false, "read": "0", "created_ms": 1,
+               "muted": false, "kept": false, "ephemeral": false, "reload_pending": false});
+        if let Some(fleet_key) = fleet_key {
+            topic["fleet_key"] = json!(fleet_key);
+        }
+        topic
+    };
+    let frame = |epoch: &str, topic: Value, messages: Vec<Value>| {
+        json!({"type": "snapshot", "epoch": epoch, "seq": 1, "device": "d1", "features": {},
+               "groups": [], "topics": [topic], "messages": messages, "root_read": "0",
+               "queues": [], "older": []})
+    };
+    let mut held = Vec::new();
+    for m in 100..103 {
+        let mut m = message(m);
+        m["topic"] = json!("t9");
+        held.push(m);
+    }
+    let mut chat = Chat::new();
+    chat.apply(&frame("desk", topic("t9", Some("conversation-a")), held));
+    chat.apply(&frame("coordinator", topic("t1", None), vec![]));
+    assert!(!chat.state.messages.contains_key("t9"));
+    assert!(!chat.state.messages.contains_key("t1"));
+    chat.take_changes();
+    chat.apply(&json!({"type": "topic", "seq": 2, "topic": topic("t1", Some("conversation-a"))}));
+    let carried: Vec<(&str, &str)> = chat.state.messages["t1"]
+        .iter()
+        .map(|m| (m.id.as_str(), m.topic.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(carried, [("100", "t1"), ("101", "t1"), ("102", "t1")]);
+    assert!(chat.take_changes().messages.contains_key("t1"));
+    assert!(chat.state.unclaimed.is_empty());
+
+    // A later snapshot that names the key takes them the same way.
+    let mut chat = Chat::new();
+    let mut m = message(100);
+    m["topic"] = json!("t9");
+    chat.apply(&frame("desk", topic("t9", Some("conversation-a")), vec![m]));
+    chat.apply(&frame("coordinator", topic("t1", None), vec![]));
+    chat.apply(&frame(
+        "coordinator2",
+        topic("t1", Some("conversation-a")),
+        vec![],
+    ));
+    assert_eq!(chat.state.messages["t1"][0].id, "100");
+    assert!(chat.state.unclaimed.is_empty());
+}
+
+#[test]
 fn an_endpoint_switch_reports_every_carried_message() {
     // Carried messages are appended to the new id first; a snapshot message older than
     // them then reorders that chat, and the report must still hand the app each one,

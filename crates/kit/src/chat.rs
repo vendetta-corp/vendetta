@@ -84,6 +84,10 @@ pub struct State {
     /// before it: `older` pages fill it down to there.
     #[serde(default)]
     pub gaps: BTreeMap<String, u64>,
+    /// Messages of chats a snapshot left out, by `fleet_key`, while this endpoint
+    /// names no chat by that key: the first chat it names by it takes them.
+    #[serde(skip)]
+    pub unclaimed: HashMap<String, Vec<Message>>,
 }
 
 /// What one chat's list did.
@@ -625,7 +629,9 @@ impl Chat {
         // Topics missing from a snapshot were deleted on the server, but for one
         // this endpoint names by another id, after a switch between a coordinator
         // and its worker (`fleet_key`): its messages move to that chat, since the
-        // `known` the hello listed kept them out of this snapshot.
+        // `known` the hello listed kept them out of this snapshot. One this endpoint
+        // names by no key yet (a just-started coordinator learns a chat's key after
+        // its snapshot) keeps them until a `topic` names that key.
         let by_fleet_key: HashMap<&str, &str> = topics
             .values()
             .filter_map(|t| Some((t.fleet_key.as_deref()?, t.id.as_str())))
@@ -648,12 +654,23 @@ impl Chat {
                 .map(|to| (*to).to_owned());
             let held = self.state.messages.remove(&k).unwrap_or_default();
             if let Some(to) = to {
-                moved.extend(held.into_iter().map(|mut message| {
-                    message.topic = Some(to.clone());
-                    message
-                }));
+                moved.extend(retopic(held, &to));
+            } else if let Some(fleet_key) =
+                self.state.topics.get(&k).and_then(|t| t.fleet_key.clone())
+                && !held.is_empty()
+            {
+                self.state
+                    .unclaimed
+                    .entry(fleet_key)
+                    .or_default()
+                    .extend(held);
             }
             self.changes.chat(&k).reordered = true;
+        }
+        for (fleet_key, to) in &by_fleet_key {
+            if let Some(held) = self.state.unclaimed.remove(*fleet_key) {
+                moved.extend(retopic(held, to));
+            }
         }
         self.state.topics = topics;
         self.upsert_all(moved);
@@ -863,7 +880,15 @@ impl Chat {
                         .read
                         .max(self.state.topics.get(&topic.id).map_or(0, |t| t.read));
                     self.changes.topics.insert(topic.id.clone());
+                    let held = topic
+                        .fleet_key
+                        .as_deref()
+                        .and_then(|fleet_key| self.state.unclaimed.remove(fleet_key))
+                        .map(|held| retopic(held, &topic.id).collect::<Vec<_>>());
                     self.state.topics.insert(topic.id.clone(), topic);
+                    if let Some(held) = held {
+                        self.upsert_all(held);
+                    }
                 }
             }
             "project_files" => return vec![Effect::ProjectFiles(index)],
@@ -1535,4 +1560,12 @@ impl Chat {
             _ => false,
         }
     }
+}
+
+/// Messages moved to the chat `to`.
+fn retopic(messages: Vec<Message>, to: &str) -> impl Iterator<Item = Message> + '_ {
+    messages.into_iter().map(move |mut message| {
+        message.topic = Some(to.to_owned());
+        message
+    })
 }
