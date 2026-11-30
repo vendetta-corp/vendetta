@@ -2090,11 +2090,17 @@ impl Control {
         };
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
+        let teams = crate::agents::teams::current();
+        // A conversation that never took a prompt is in no listing once it
+        // ended, only in its team.
         let conversation = conversation_of(key, &live["agents"])
             .or_else(|| conversation_of(key, &history["entries"]))
             .transpose()?
+            .or_else(|| {
+                (teams.is_manager(key) || !teams.managers_of(key).is_empty())
+                    .then(|| key.to_owned())
+            })
             .with_context(|| format!("Unknown agent {key}"))?;
-        let teams = crate::agents::teams::current();
         if let Some(caller) = &caller {
             if !teams.manages(caller, &conversation) {
                 return Ok(rejected("A manager deletes only members of its own team"));
@@ -2155,8 +2161,10 @@ impl Control {
     /// then deletes the exited conversation, its chats and topics, as the
     /// owner's deletion does. Its files stay. `settled`: an agent listed
     /// idle or Unknown with no question open, which the guarded stop
-    /// refuses, is closed regardless. The number of chats and topics; why,
-    /// when it left the conversation alone.
+    /// refuses, is closed regardless. One that never took a prompt, which
+    /// the history never records, leaves only Vendetta's own state, its
+    /// teams and mutes among it, to forget. The number of chats and topics;
+    /// why, when it left the conversation alone.
     pub(crate) fn stop_and_delete(
         &mut self,
         conversation: &str,
@@ -2195,6 +2203,18 @@ impl Control {
             });
             match exited {
                 Some(entry) if !live => break entry,
+                // One that never took a prompt wrote no transcript, so the
+                // history keeps nothing of it once stopped: only its place
+                // in teams and the rest of Vendetta's own state remain.
+                None if !live => {
+                    let processes: Vec<String> = running
+                        .iter()
+                        .filter_map(|agent| agent["process_key"].as_str())
+                        .map(str::to_owned)
+                        .collect();
+                    crate::agents::deletion::forget(&[conversation.to_owned()], &processes);
+                    return Ok(Ok(0));
+                }
                 _ if Instant::now() >= deadline => {
                     bail!(
                         "It stopped, but its conversation was not seen exited in time; it was not deleted. Inspect it before trying again"

@@ -839,6 +839,13 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_team_delete.py"
+paths = ["src/agents/deletion.rs", "src/agents/agent_cli.rs", "src/agents/teams.rs", "tests/claude_team_delete.py"]
+before = ["itest"]
+needs = "claude"
+note = "Real Claude members on an owned worker that never took a prompt, so have no transcript or history: deleting a live one drops it from its team, and an ended one is released or deleted by its key."
+
+[[test]]
 run = "python3 tests/claude_master_start.py"
 paths = ["plugins/harness-claude/integrations/master", "plugins/harness-claude/src/lib.rs", "crates/harness/src/install.rs", "integrations/master-prompt.md", "src/agents/master_start.rs", "tests/claude_master_start.py"]
 before = ["itest"]

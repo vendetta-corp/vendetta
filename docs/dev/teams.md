@@ -36,7 +36,9 @@ These rules are the owner's: change them only when asked, and add new ones here.
   caller becoming a manager if it was not one: a manager it creates is a sub-manager; a member's events reach its
   direct managers only. An agent releases only its own members; the owner may name any
   manager, or none (every team). `delete_agent` refuses a member another manager
-  leads. Teams are kept by conversation key (process key until
+  leads. A member that never took a prompt has no transcript, so no history entry:
+  deleting it drops it from its team once stopped, and `delete` and `release` take a
+  key only a team holds. Teams are kept by conversation key (process key until
   the provider names one) and follow resumes. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team
   changes through `send_message`'s guards. A refused or failed notice never undoes the

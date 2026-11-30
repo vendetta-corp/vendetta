@@ -293,12 +293,24 @@ pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Re
     );
     fresh.validate_members(&panes)?;
     fresh.execute(hosts, chooser)?;
-    // A deleted conversation leaves its team; a deleted manager's members are free.
     let gone: Vec<String> = fresh
         .entries
         .iter()
         .map(|(entry, _)| crate::agents::lifecycle::conversation(entry))
         .collect();
+    let processes: Vec<String> = fresh
+        .entries
+        .iter()
+        .map(|(entry, _)| crate::agents::lifecycle::process(entry))
+        .collect();
+    forget(&gone, &processes);
+    Ok(())
+}
+
+/// Forgets what Vendetta holds of deleted conversations `gone`, run by
+/// `processes`: their teams, mutes, notes, grants, keeps, and declarations.
+pub(crate) fn forget(gone: &[String], processes: &[String]) {
+    // A deleted conversation leaves its team; a deleted manager's members are free.
     let _ = crate::agents::teams::update(|teams| {
         teams.forget(|key| gone.iter().any(|deleted| deleted == key));
         Ok(())
@@ -307,27 +319,21 @@ pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Re
         crate::agents::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
         Ok(())
     });
-    for key in &gone {
+    for key in gone {
         crate::people::peers::notes::forget(key);
     }
     // A deleted conversation's grants end with it.
     crate::secrets::worker().forget(|key| gone.iter().any(|deleted| deleted == key));
-    let processes: Vec<String> = fresh
-        .entries
-        .iter()
-        .map(|(entry, _)| crate::agents::lifecycle::process(entry))
-        .collect();
     for store in [&crate::agents::kept::KEPT, &crate::agents::kept::EPHEMERAL] {
         let _ = store.update(|kept| {
             crate::agents::kept::forget(kept, |key| {
-                gone.iter().chain(&processes).any(|deleted| deleted == key)
+                gone.iter().chain(processes).any(|deleted| deleted == key)
             });
             Ok(())
         });
     }
     // A declared agent whose conversation the owner deleted is paused,
     // and starts fresh when they start it again.
-    let deleted: Vec<String> = gone.iter().chain(&processes).cloned().collect();
+    let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
     let _ = crate::projects::file::forget_conversations(&deleted);
-    Ok(())
 }
