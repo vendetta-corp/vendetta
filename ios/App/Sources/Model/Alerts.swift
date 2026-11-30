@@ -26,6 +26,15 @@ struct AlertNotice: Identifiable, Equatable {
     var chat: String
 }
 
+/// A push for another chat that came while the app was open, shown in the
+/// app in place of the system's banner.
+struct PushNotice: Identifiable, Equatable {
+    let id = UUID()
+    var topic: String?
+    var chat: String
+    var text: String
+}
+
 /// Sounds an agent's alert aloud, even with the ring switch on silent, and
 /// buzzes. Narration, voice mode, and voice notes keep their own session: an
 /// alert plays within it. Otherwise it takes the session as playback, ducking

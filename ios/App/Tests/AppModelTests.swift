@@ -599,6 +599,25 @@ final class AppModelTests: XCTestCase {
         await model.setMuted(topic: "t-running", true)
     }
 
+    func testAPushWhileOpenShowsInTheAppNeverAsTheSystemBanner() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        // Its own chat open: nothing at all.
+        model.show(.topic("t-lead"))
+        XCTAssertEqual(model.presentPush(topic: "t-lead", title: "Lead", body: "Done", alert: false), [])
+        XCTAssertNil(model.pushNotice)
+        // Another chat's: in the app, with the chat's name.
+        XCTAssertEqual(model.presentPush(topic: "t-coach", title: "Coach", body: "Rest is over", alert: false), [])
+        XCTAssertEqual(model.pushNotice?.topic, "t-coach")
+        XCTAssertEqual(model.pushNotice?.chat, model.state.topics["t-coach"]?.title)
+        XCTAssertEqual(model.pushNotice?.text, "Rest is over")
+        // An alert already showed through the live connection.
+        model.pushNotice = nil
+        XCTAssertEqual(model.presentPush(topic: "t-coach", title: "Coach", body: "Alarm", alert: true), [])
+        XCTAssertNil(model.pushNotice)
+    }
+
     func testAReferenceOpensItsChatAndTheReplyItNames() async throws {
         let model = model()
         model.start()

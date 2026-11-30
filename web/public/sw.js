@@ -10,9 +10,9 @@ function route(topic) {
   return topic ? `#/topic/${encodeURIComponent(topic)}` : "#/root";
 }
 
-/** A focused tab showing that chat: like the iPhone app in front on it, it shows nothing. */
-function viewing(client, topic) {
-  return client.focused && client.visibilityState === "visible" && new URL(client.url).hash === route(topic);
+/** A tab in front: like the iPhone app open, it shows the notice in the page, or nothing in that chat. */
+function inFront(client) {
+  return client.focused && client.visibilityState === "visible";
 }
 
 /** Shows the unread count on the app's icon, or none. */
@@ -34,7 +34,7 @@ self.addEventListener("push", (event) => {
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       badge(notice.badge);
-      if (windows.some((client) => viewing(client, topic))) return;
+      if (windows.some(inFront)) return;
       await self.registration.showNotification(notice.title || "Vendetta", {
         body: notice.body || "New message",
         // A chat's newer message replaces its older one, as the page's own notifications do.

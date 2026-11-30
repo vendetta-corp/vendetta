@@ -287,6 +287,10 @@ a banner tinted by its sound shows the alert for 8 seconds: tap it to open the c
 or swipe it up. Pending
 alerts live in the worker's memory; restarting it drops them.
 
+While the iPhone app or a web client's tab is open on a chat, a new message for another
+chat shows as a banner at the top for 5 seconds, never as a system notification: tap it
+to open that chat, or swipe it up.
+
 On an iPhone, Live Activities show agents on the lock screen and in the Dynamic
 Island, when `[plugins.app.apns]` is set up. The status activity is always
 there: how many agents need you (else how many work), counted as the Overview counts
