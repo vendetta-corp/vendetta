@@ -118,6 +118,7 @@ impl Plugin for Claude {
                 Completes,
                 Master,
                 DefersBaseline,
+                ReadsSinceStart,
                 TitlesPane,
                 TranscriptCwd,
                 RepeatsFinals,

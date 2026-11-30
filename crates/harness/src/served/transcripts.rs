@@ -543,14 +543,15 @@ pub(crate) fn prepare_input(
 }
 
 /// A cursor reading on from the first owner input at or after `since` (Unix
-/// ms), for a provider whose baseline defers so; `None` for any other.
+/// ms), for a provider that reads so; `None` for any other.
 pub(crate) fn since(
     provider: &Kit,
     session_id: &str,
     conversation: &str,
     since: i64,
 ) -> Result<Option<String>> {
-    if !provider.defers_baseline() || session_id.is_empty() || conversation.is_empty() {
+    if !provider.capabilities.reads_since_start || session_id.is_empty() || conversation.is_empty()
+    {
         return Ok(None);
     }
     deferred_cursor(provider, session_id, conversation, since).map(Some)
@@ -1958,7 +1959,7 @@ fn decode_cursor(provider: &Kit, value: &str) -> Result<Cursor> {
     );
     ensure!(
         cursor.awaiting_user_since_ms.is_none()
-            || (provider.capabilities.defers_baseline
+            || ((provider.capabilities.defers_baseline || provider.capabilities.reads_since_start)
                 && cursor.text_offset == 0
                 && cursor.awaiting_user_since_ms.is_some_and(|since| since > 0)),
         "Invalid deferred transcript baseline"

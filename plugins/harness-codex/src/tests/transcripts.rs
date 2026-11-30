@@ -103,6 +103,52 @@ both! {
     assert!(end.messages.is_empty());
 }
 
+    fn codex_reads_a_launched_chat_from_its_process_start() {
+    let dir = tempdir();
+    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    write!(file, "{}", codex_header("start", dir.path())).unwrap();
+    let prompt = |file: &mut tempfile::NamedTempFile, at: &str, text: &str| {
+        // Codex logs its instructions and each prompt as user messages, and
+        // the prompt once more as its `user_message` event.
+        writeln!(file, "{}", json!({"timestamp":at,"type":"response_item","payload":{
+            "type":"message","role":"user",
+            "content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}))
+        .unwrap();
+        writeln!(file, "{}", json!({"timestamp":at,"type":"event_msg","payload":{
+            "type":"user_message","message":text}}))
+        .unwrap();
+    };
+    // A turn before this process: resumed history.
+    prompt(&mut file, "2026-11-28T10:00:00.000Z", "Earlier");
+    write!(file, "{}", codex_message(Some("old"), "final_answer",
+        json!([{"type":"output_text","text":"old reply"}]))).unwrap();
+    let since = chrono::DateTime::parse_from_rfc3339("2026-11-28T10:05:00.000Z")
+        .unwrap()
+        .timestamp_millis();
+    // Instructions logged at start, then the first prompt and its reply, all
+    // written before the chat read anything.
+    writeln!(file, "{}", json!({"timestamp":"2026-11-28T10:05:01.000Z","type":"response_item",
+        "payload":{"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"<user_instructions>x</user_instructions>"}]}}))
+    .unwrap();
+    prompt(&mut file, "2026-11-28T10:05:02.000Z", "First");
+    write!(file, "{}", codex_message(Some("first"), "final_answer",
+        json!([{"type":"output_text","text":"first reply"}]))).unwrap();
+    // From the transcript's end the first reply is behind.
+    let end = read("codex", "start", "c", Some(file.path()), None).unwrap();
+    let after = read("codex", "start", "c", Some(file.path()), Some(&end.cursor)).unwrap();
+    assert!(after.messages.is_empty());
+    // From the process's start it comes, once, and the older turn never.
+    let cursor = read_since("start", "c", Some(file.path()), since);
+    let got = read("codex", "start", "c", Some(file.path()), Some(&cursor)).unwrap();
+    assert_eq!(
+        got.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        ["first reply"]
+    );
+    let again = read("codex", "start", "c", Some(file.path()), Some(&got.cursor)).unwrap();
+    assert!(again.messages.is_empty());
+}
+
     fn codex_history_uses_the_prompt_event_once() {
     let dir = tempdir();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();

@@ -172,6 +172,9 @@ pub enum Capability {
     Master,
     /// Creates the transcript only after the first input.
     DefersBaseline,
+    /// Its replies read from a time: `read_agent_messages` `since_start`
+    /// reads on from the first owner input after the agent's process started.
+    ReadsSinceStart,
     /// Atomically rewrites earlier transcript records during a live turn.
     RewritesTranscripts,
     /// Its conversations' titles come from their own metadata, never the pane's.

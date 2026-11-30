@@ -76,6 +76,7 @@ impl Plugin for Fixture {
                 SessionProfiles,
                 Completes,
                 DefersBaseline,
+                ReadsSinceStart,
                 RewritesTranscripts,
                 ConversationTitles,
             ],

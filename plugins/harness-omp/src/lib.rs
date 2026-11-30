@@ -63,6 +63,7 @@ impl Plugin for Omp {
                 Completes,
                 Master,
                 DefersBaseline,
+                ReadsSinceStart,
                 RewritesTranscripts,
                 ConversationTitles,
             ],
