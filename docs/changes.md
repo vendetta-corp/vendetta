@@ -62,7 +62,8 @@ how. An agent ending a turn with commits made during it, on a branch other than 
 base that none of its changes follows, gets a change opened for that branch, titled
 as its chat is, else by the branch's first commit. Commits in no change otherwise,
 such as those after a split, are noted on its Changes page. A team member's team
-update links its current change.
+update links its current change, and a final reply linking its change's pull request
+gets the change's link after it, on every platform.
 
 ## Where it is kept
 

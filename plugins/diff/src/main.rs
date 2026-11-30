@@ -164,8 +164,8 @@ struct Plugin {
     turn_began: HashMap<String, i64>,
     /// When the plugin started: a turn it did not see begin began no later.
     started_ms: i64,
-    /// Each live agent's current change as last annotated: (link, title).
-    annotated: HashMap<String, (String, String)>,
+    /// Each live agent's current change as last annotated: (link, title, pull request).
+    annotated: HashMap<String, (String, String, Option<String>)>,
 }
 
 /// How long after a prompt an owner's transcript is read for marks: a
@@ -385,6 +385,8 @@ impl Plugin {
             if let Err(error) = self.turn_ended(&key) {
                 eprintln!("vendetta-diff: checking {key}'s branch: {error:#}");
             }
+            // A pull request it may have opened this turn: its replies link the change.
+            self.check_pulls(false, Some(&key));
         }
         Ok(())
     }
@@ -520,7 +522,7 @@ impl Plugin {
     /// as annotations the team updates carry: `change`, its link, and
     /// `change_title`. Only what changed is sent.
     fn annotate(&mut self) {
-        let mut want: HashMap<String, (String, String)> = HashMap::new();
+        let mut want: HashMap<String, (String, String, Option<String>)> = HashMap::new();
         let mut newest: HashMap<&str, i64> = HashMap::new();
         for change in self.store.changes.values() {
             if change.state == State::Closed || !self.live.contains_key(&change.owner) {
@@ -539,21 +541,33 @@ impl Plugin {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
+            // A pull request URL past what an annotation holds is left out.
+            let pull = change
+                .pr
+                .as_ref()
+                .map(|pr| pr.url.clone())
+                .filter(|url| url.starts_with("https://") && url.chars().count() <= 120);
             want.insert(
                 change.owner.clone(),
-                (change_link(&change.id), title.chars().take(120).collect()),
+                (
+                    change_link(&change.id),
+                    title.chars().take(120).collect(),
+                    pull,
+                ),
             );
         }
         let mut set = Vec::new();
-        for (key, (link, title)) in &want {
-            if self.annotated.get(key) != Some(&(link.clone(), title.clone())) {
+        for (key, wanted @ (link, title, pull)) in &want {
+            if self.annotated.get(key) != Some(wanted) {
                 set.push(json!({"conversation_key": key, "key": "change", "value": link}));
                 set.push(json!({"conversation_key": key, "key": "change_title", "value": title}));
+                set.push(json!({"conversation_key": key, "key": "change_pr", "value": pull}));
             }
         }
         for key in self.annotated.keys().filter(|key| !want.contains_key(*key)) {
-            set.push(json!({"conversation_key": key, "key": "change", "value": null}));
-            set.push(json!({"conversation_key": key, "key": "change_title", "value": null}));
+            for name in ["change", "change_title", "change_pr"] {
+                set.push(json!({"conversation_key": key, "key": name, "value": null}));
+            }
         }
         if set.is_empty() {
             return;
@@ -645,15 +659,19 @@ impl Plugin {
 
     /// Looks up open changes' pull requests on GitHub, through the github
     /// plugin, once their branch is on the remote. Whether any changed.
-    fn check_pulls(&mut self, force: bool) -> bool {
+    /// Looks up open changes' pull requests: each every [`PULLS`], or with
+    /// `force` now; `of` an agent, only its changes with none found yet.
+    fn check_pulls(&mut self, force: bool, of: Option<&str>) -> bool {
         let now = now_ms();
         let due: Vec<(String, String, String)> = self
             .store
             .changes
             .values()
             .filter(|c| c.state == State::Open)
+            .filter(|c| of.is_none_or(|key| c.owner == key && c.pr.is_none()))
             .filter(|c| {
                 force
+                    || of.is_some()
                     || c.pr
                         .as_ref()
                         .is_none_or(|pr| now - pr.checked_ms >= PULLS.as_millis() as i64)
@@ -1368,7 +1386,7 @@ fn run() -> Result<()> {
         if checked.elapsed() >= recheck {
             checked = Instant::now();
             dirty |= plugin.recheck();
-            dirty |= plugin.check_pulls(false);
+            dirty |= plugin.check_pulls(false, None);
         }
         if dirty {
             dirty = false;

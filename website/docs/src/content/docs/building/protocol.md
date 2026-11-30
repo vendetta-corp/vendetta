@@ -265,7 +265,8 @@ them again. A change publishes `agents` and `history`. One key has a meaning cli
 from any plugin: `reload_pending: true` is a session that reloads for new tools once idle
 (the apps' chat `reload_pending`); `change`, a `vendetta://` link, with `change_title`, is
 the conversation's current change, which the manager relay's team updates link on its
-finished turns (the diff plugin sets them). Clients show no other: a plugin that annotates says what its
+finished turns, and `change_pr` its pull request's URL, after which the chat router adds
+the change's link in any final reply (the diff plugin sets them). Clients show no other: a plugin that annotates says what its
 keys mean to whichever client reads them.
 
 `agent_note {conversation_key, text}`, text one line of at most 200 characters, adds a note

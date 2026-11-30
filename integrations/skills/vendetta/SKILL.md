@@ -245,8 +245,6 @@ Commit as you go: only committed code is shown.
 - `vendetta diff show` lists its commits, merged state, and the owner's comments,
   numbered; `vendetta diff list` your changes. `vendetta diff addressed ID N…` marks
   comments you dealt with; `vendetta diff close ID` closes a change you abandon.
-- Send the change's link instead of a forge link, as a Markdown link with words that
-  say what it is: `[Retry fix, 3 commits](vendetta://page/diff/change-ID)`.
 
 ## Plugins' services
 
@@ -440,7 +438,7 @@ Keep one Progress item per owner request and per delegated task, marked in progr
 done as members report, with `vendetta agent plan` so each links to the member doing it
 and, once done, to its reply and change.
 Make members work each feature on its own branch (see Changes); team updates carry
-each member's change link. Send the owner change links, not forge links.
+each member's change link.
 Giving an existing member new work, rename it to match (`vendetta agent rename KEY "NAME"`),
 so the owner reads what each agent does now.
 

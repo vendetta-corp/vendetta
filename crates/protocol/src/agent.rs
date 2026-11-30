@@ -339,6 +339,9 @@ pub const RELOAD_PENDING: &str = "reload_pending";
 /// the member's finished turn.
 pub const CHANGE: &str = "change";
 pub const CHANGE_TITLE: &str = "change_title";
+/// The annotation key, beside [`CHANGE`], naming that change's pull request
+/// URL: a final reply linking it gets the change's link after it.
+pub const CHANGE_PR: &str = "change_pr";
 
 impl AgentInfo {
     /// It reloads for new tools once idle: some plugin annotates it
