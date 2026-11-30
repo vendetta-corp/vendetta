@@ -543,7 +543,7 @@ fn a_send_again_after_a_dropped_link_is_answered_with_its_first_result() {
     drop(socket);
     let mut socket = connect(&fixture);
     write(&mut socket, json!({"type":"hello","token":token}));
-    next_of(&mut socket, "welcome");
+    next_of(&mut socket, "snapshot");
     write(&mut socket, send);
     let again = next_of(&mut socket, "sent");
     assert_eq!(again["id"], first["id"], "{again}");
