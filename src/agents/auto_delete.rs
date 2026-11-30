@@ -706,7 +706,7 @@ pub(super) fn pass(
                 .filter(|other| other["conversation_key"] == conversation.as_str())
                 .cloned()
                 .collect();
-            match control.stop_and_delete(&conversation, &running) {
+            match control.stop_and_delete(&conversation, &running, false) {
                 Ok(Ok(_)) => {
                     eprintln!("Auto-delete: stopped and deleted ephemeral {conversation}");
                     deleted.push(conversation);

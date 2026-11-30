@@ -95,6 +95,59 @@ extension Tree {
     }
 }
 
+extension Listing {
+    /// Every project home lists, in the one order both its layouts list them:
+    /// Chats, pinned ones, those with chats by latest activity, exited chats
+    /// counted, then those with none (`Tree.withProjects`), then those only
+    /// history knows, newest first, then those only a vendetta.toml in `files`
+    /// names. Each section holds every chat it has, exited ones included;
+    /// those history or a file alone knows hold none.
+    public func home(
+        pins: Pins, containers: [WireContainerProject], jobs: Jobs, received: Set<String> = [],
+        history: [HistoryEntry] = [], files: ProjectFiles = ProjectFiles(), starting: Set<String> = []
+    ) -> Tree {
+        pins.arrange(tree(exited: true, starting: starting))
+            .withProjects(containers, jobs: jobs, groups: groups, received: received, chatGroups: chatGroups)
+            .withKnown(history: history, files: files)
+    }
+}
+
+extension Tree {
+    /// With an empty section after the rest for each project only history
+    /// knows, with exited conversations, newest first, then for each only a
+    /// vendetta.toml in `files` names.
+    public func withKnown(history: [HistoryEntry], files: ProjectFiles = ProjectFiles()) -> Tree {
+        var known = Set(sections.map(\.title))
+        var tree = self
+        for entry in history.sorted(by: { $0.updated > $1.updated }) where entry.exited && !entry.project.isEmpty {
+            guard known.insert(entry.project).inserted else { continue }
+            tree.sections.append(TreeSection(id: "project:\(entry.project)", title: entry.project, rows: []))
+        }
+        for file in files.files where known.insert(file.project).inserted {
+            tree.sections.append(TreeSection(id: "project:\(file.project)", title: file.project, rows: []))
+        }
+        return tree
+    }
+
+    /// This tree's sections in `home`'s order, with every project of `home`'s
+    /// among them: one this tree leaves out, as when its chats have all
+    /// exited and exited ones are hidden, is there with no rows. With a
+    /// `query`, only those this tree found, and those whose name holds it.
+    public func inHomeOrder(_ home: Tree, query: String = "") -> Tree {
+        var shown = Dictionary(sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var ordered: [TreeSection] = []
+        for section in home.sections {
+            if let found = shown.removeValue(forKey: section.id) {
+                ordered.append(found)
+            } else if TreeSection.matches(section.title, query) {
+                ordered.append(TreeSection(id: section.id, title: section.title, rows: [], status: section.status))
+            }
+        }
+        ordered += sections.filter { shown[$0.id] != nil }
+        return Tree(master: master, sections: ordered)
+    }
+}
+
 extension Tree {
     /// Home lists no project but Chats, empty, which is always there.
     public var listsNothing: Bool {

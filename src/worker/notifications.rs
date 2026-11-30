@@ -1755,6 +1755,7 @@ impl Router<'_> {
                     text,
                     anchor,
                     at_ms: happened.updated_ms,
+                    change: None,
                     fallback: alert,
                 };
                 if let Some(alert) = relay.relay(event) {
@@ -1796,6 +1797,7 @@ impl Router<'_> {
             text,
             anchor,
             at_ms: happened.updated_ms,
+            change: None,
             fallback: None,
         }
     }

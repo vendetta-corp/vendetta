@@ -9,7 +9,7 @@
 //! told again once, `[teams] remind_after` later.
 use serde::Deserialize;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Mutex,
@@ -27,8 +27,20 @@ pub(super) const WINDOW: Duration = Duration::from_secs(20);
 const QUEUE: usize = 256;
 /// The most events one notice lists; the rest are counted.
 const NOTICE_EVENTS: usize = 40;
-/// Characters of a reply's opening, or of a question, a notice quotes.
+/// Characters of a question's or an error's opening a notice quotes, and of
+/// the command feed's.
 const OPENING_CHARS: usize = 500;
+/// Bytes of one finished turn's reply a notice quotes: nearly every report
+/// whole.
+const REPLY_BYTES: usize = 8 * 1024;
+/// Bytes of replies one notice quotes in all, the first events first: with
+/// its lines and waiting members it stays well under `send_message`'s
+/// 64 KiB, and a manager reads it as some 8k tokens at most.
+const REPLIES_BYTES: usize = 32 * 1024;
+/// The most a notice is: `send_message` takes 64 KiB.
+const NOTICE_BYTES: usize = 60 * 1024;
+/// Members a notice lists as still waiting on the manager; the rest counted.
+const WAITING_LISTED: usize = 20;
 const TITLE_CHARS: usize = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +69,8 @@ pub(crate) struct Event<T> {
     pub(crate) anchor: String,
     /// When the agent's state changed, in Unix milliseconds.
     pub(crate) at_ms: i64,
+    /// Its current change, `(title, link)`, read as its notice goes.
+    pub(crate) change: Option<(String, String)>,
     pub(crate) fallback: Option<T>,
 }
 
@@ -124,6 +138,10 @@ struct Reminder {
 }
 
 static REMINDERS: Mutex<Vec<Reminder>> = Mutex::new(Vec::new());
+/// Members' events each manager was told of and has not acted on since, as
+/// `(manager, event)`, whether or not reminders are on: later team updates
+/// list them while the member stays idle.
+static WAITING: Mutex<Vec<(String, Event<()>)>> = Mutex::new(Vec::new());
 /// The most reminders kept; the oldest go first.
 const REMINDERS_MAX: usize = 1024;
 
@@ -139,6 +157,20 @@ fn reminders<R>(change: impl FnOnce(&mut Vec<Reminder>) -> R) -> R {
 /// of: their finished turns, questions, and errors, a newer one replacing an
 /// older one of the same member.
 fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
+    {
+        let mut waiting = WAITING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for event in events
+            .iter()
+            .filter(|event| matches!(event.kind, Kind::Finished | Kind::Question | Kind::Error))
+        {
+            waiting.retain(|(m, told)| !(m == manager && told.member == event.member));
+            waiting.push((manager.to_owned(), event.copy()));
+        }
+        let excess = waiting.len().saturating_sub(REMINDERS_MAX);
+        waiting.drain(..excess);
+    }
     let after = REMIND_AFTER_MS.load(Ordering::Relaxed);
     if after <= 0 {
         return;
@@ -165,15 +197,36 @@ fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
 /// A manager (`Some`) acted on these members, or the owner (`None`) did:
 /// their reminders to it, or to every manager, are settled.
 pub(crate) fn acted(manager: Option<&str>, members: &[String]) {
-    reminders(|list| {
-        list.retain(|reminder| {
-            let mine = manager.is_none_or(|manager| manager == reminder.manager);
-            let member = members
+    let settled = |to: &str, event: &Event<()>| {
+        manager.is_none_or(|manager| manager == to)
+            && members
                 .iter()
-                .any(|key| *key == reminder.event.member || *key == reminder.event.process);
-            !(mine && member)
-        });
-    });
+                .any(|key| *key == event.member || *key == event.process)
+    };
+    reminders(|list| list.retain(|reminder| !settled(&reminder.manager, &reminder.event)));
+    WAITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|(to, event)| !settled(to, event));
+}
+
+/// What `manager` was told of and has not acted on, oldest first: members
+/// still in its team, idle now (`idle`, by conversation key), but those in
+/// `shown`, whose news the notice carries.
+fn waiting(manager: &str, idle: &HashSet<String>, shown: &[Event<()>]) -> Vec<Event<()>> {
+    let teams = crate::agents::teams::current();
+    WAITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .filter(|(to, event)| {
+            to == manager
+                && idle.contains(&event.member)
+                && teams.manages(manager, &event.member)
+                && !shown.iter().any(|news| news.member == event.member)
+        })
+        .map(|(_, event)| event.copy())
+        .collect()
 }
 
 /// The reminders due by `now_ms`, by manager, taken: each is sent once.
@@ -357,6 +410,7 @@ impl<T> Event<T> {
             text: self.text.clone(),
             anchor: self.anchor.clone(),
             at_ms: self.at_ms,
+            change: self.change.clone(),
             fallback: None,
         }
     }
@@ -406,9 +460,16 @@ fn deliver(
     // A muted sub-manager's flagged reply reaches the managers above it.
     let above = !teams.managers_of(&batch.manager).is_empty()
         && crate::agents::mutes::current().contains(&batch.manager);
-    let shown: Vec<Event<()>> = events.iter().map(|told| told.event.copy()).collect();
+    let shown: Vec<Event<()>> = events
+        .iter()
+        .map(|told| with_change(told.event.copy()))
+        .collect();
+    let now_ms = chrono::Utc::now().timestamp_millis();
     let refused = match control.as_mut() {
-        Some(control) => control.tell_team_update(&batch.manager, &notice(&shown, above)),
+        Some(control) => {
+            let waiting = waiting(&batch.manager, &idle(control), &shown);
+            control.tell_team_update(&batch.manager, &notice(&shown, &waiting, above, now_ms))
+        }
         None => Some("No terminal host".into()),
     };
     match refused {
@@ -417,11 +478,7 @@ fn deliver(
             events.len()
         ),
         None => {
-            arm(
-                &batch.manager,
-                &shown,
-                chrono::Utc::now().timestamp_millis(),
-            );
+            arm(&batch.manager, &shown, now_ms);
             taken.extend(events.iter().map(|told| told.id));
         }
     }
@@ -444,6 +501,7 @@ fn remind(
                 .iter()
                 .any(|key| teams.manages(manager, key))
         })
+        .map(with_change)
         .collect();
     if events.is_empty() {
         return;
@@ -460,7 +518,10 @@ fn remind(
     let above =
         !teams.managers_of(manager).is_empty() && crate::agents::mutes::current().contains(manager);
     let refused = match control.as_mut() {
-        Some(control) => control.tell_team_update(manager, &reminder(&events, above)),
+        Some(control) => control.tell_team_update(
+            manager,
+            &reminder(&events, above, chrono::Utc::now().timestamp_millis()),
+        ),
         None => Some("No terminal host".into()),
     };
     if let Some(reason) = refused {
@@ -471,13 +532,50 @@ fn remind(
     }
 }
 
+/// A finished turn with its member's current change, as a plugin annotates it.
+fn with_change(mut event: Event<()>) -> Event<()> {
+    if event.kind == Kind::Finished {
+        event.change = crate::agents::annotations::change(&event.member);
+    }
+    event
+}
+
 /// The line a reminder adds under the team update's header.
 const REMINDER_LINE: &str = "Reminder: you have not acted on these members since their team update. \
      Act on each now: answer it, send it its next task, or release or delete it.\n";
 
 /// A team update reminding a manager of members' events it has not acted on.
-pub(super) fn reminder<T>(events: &[Event<T>], above: bool) -> String {
-    notice(events, above).replacen(NOTICE_HEADER, &format!("{NOTICE_HEADER}{REMINDER_LINE}"), 1)
+pub(super) fn reminder<T>(events: &[Event<T>], above: bool, now_ms: i64) -> String {
+    notice(events, &[], above, now_ms).replacen(
+        NOTICE_HEADER,
+        &format!("{NOTICE_HEADER}{REMINDER_LINE}"),
+        1,
+    )
+}
+
+/// The conversations listed idle, for the members still waiting.
+fn idle(control: &mut crate::control::methods::Control) -> HashSet<String> {
+    let Ok(listing) = control.call("list_agents", serde_json::json!({})) else {
+        return HashSet::new();
+    };
+    listing["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "idle" && agent["team_working"] != true)
+        .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// How long ago `at_ms` was, in words.
+fn ago(now_ms: i64, at_ms: i64) -> String {
+    let seconds = (now_ms - at_ms).max(0) / 1000;
+    match seconds {
+        ..60 => "just now".into(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86_400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} d ago", seconds / 86_400),
+    }
 }
 
 /// One line of an agent's text, without control characters, at most `limit`.
@@ -507,6 +605,35 @@ pub(crate) fn quoted(text: &str) -> String {
     if text.chars().count() > OPENING_CHARS {
         opening.push('…');
     }
+    quote_lines(&opening)
+}
+
+/// An agent's text as quoted lines, whole while it fits `bytes`, else cut
+/// on a character there, saying where the rest is. How many bytes of it went.
+fn quoted_whole(text: &str, bytes: usize, member: &str) -> (String, usize) {
+    let text: String = text
+        .trim()
+        .chars()
+        .filter(|character| *character == '\n' || !character.is_control())
+        .collect();
+    if text.len() <= bytes {
+        return (quote_lines(&text), text.len());
+    }
+    let mut end = bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut shown = quote_lines(&text[..end]);
+    if !shown.is_empty() {
+        shown.push('\n');
+    }
+    shown.push_str(&format!(
+        "  > … (cut; `vendetta agent transcript {member}` has it whole)"
+    ));
+    (shown, end)
+}
+
+fn quote_lines(opening: &str) -> String {
     let mut lines = Vec::new();
     for line in opening.lines().map(str::trim_end) {
         if line.is_empty() && lines.last().is_none_or(|last: &String| last == "  >") {
@@ -527,34 +654,59 @@ pub(super) fn is_notice(text: &str) -> bool {
     text.trim_start().starts_with(NOTICE_HEADER.trim_end())
 }
 
-/// The prompt that tells a manager what its muted members did. Their
-/// titles and text are quoted as untrusted data. `above`: the manager is a
-/// muted member itself, whose flagged reply reaches its own manager.
-pub(super) fn notice<T>(events: &[Event<T>], above: bool) -> String {
+/// The line before the members still waiting on a manager. The apps read
+/// it (crates/kit/src/team.rs).
+const WAITING_LINE: &str = "Still waiting on you, idle since you were told:";
+
+/// The prompt that tells a manager what its muted members did, each
+/// finished turn's reply whole while the notice's room lasts, and which
+/// members it was told of before are idle with news it has not acted on
+/// (`waiting`). Their titles and text are quoted as untrusted data.
+/// `above`: the manager is a muted member itself, whose flagged reply
+/// reaches its own manager.
+pub(super) fn notice<T>(
+    events: &[Event<T>],
+    waiting: &[Event<()>],
+    above: bool,
+    now_ms: i64,
+) -> String {
+    // Less room for replies, then fewer events listed, until it fits what
+    // `send_message` takes.
+    let mut room = REPLIES_BYTES;
+    let mut listed = NOTICE_EVENTS;
+    loop {
+        let text = notice_with(events, waiting, above, now_ms, room, listed);
+        if text.len() <= NOTICE_BYTES || listed == 0 {
+            return text;
+        }
+        if room > 0 {
+            room /= 4;
+        } else {
+            listed /= 2;
+        }
+    }
+}
+
+fn notice_with<T>(
+    events: &[Event<T>],
+    waiting: &[Event<()>],
+    above: bool,
+    now_ms: i64,
+    mut room: usize,
+    listed: usize,
+) -> String {
     let mut text = String::from(NOTICE_HEADER);
-    for event in events.iter().take(NOTICE_EVENTS) {
-        let chat = reference::link(&reference::conversation_hash(&event.member), None);
-        let title = Some(line(&event.title, TITLE_CHARS))
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| "Untitled".into());
-        let who = format!(
-            "\n- \"{title}\" ({}, {}, {}) [chat]({chat})",
-            line(&event.provider, 20),
-            line(&event.project, TITLE_CHARS),
-            event.member
-        );
-        text.push_str(&who);
+    for event in events.iter().take(listed) {
+        text.push_str(&who(event, now_ms));
         match event.kind {
             Kind::Finished => {
-                let reply = reference::link(
-                    &reference::conversation_hash(&event.member),
-                    Some(&event.anchor),
-                );
-                if event.text.trim().is_empty() {
-                    text.push_str(" finished its turn.");
-                } else {
-                    text.push_str(&format!(" finished its turn: [reply]({reply})\n"));
-                    text.push_str(&quoted(&event.text));
+                finished(&mut text, event);
+                if !event.text.trim().is_empty() {
+                    let (quote, used) =
+                        quoted_whole(&event.text, room.min(REPLY_BYTES), &event.member);
+                    room -= used;
+                    text.push('\n');
+                    text.push_str(&quote);
                 }
             }
             Kind::Question => {
@@ -577,11 +729,32 @@ pub(super) fn notice<T>(events: &[Event<T>], above: bool) -> String {
             Kind::Exited => text.push_str(" exited."),
         }
     }
-    if events.len() > NOTICE_EVENTS {
+    if events.len() > listed {
         text.push_str(&format!(
             "\n- And {} more events; `vendetta agent team` lists your team.",
-            events.len() - NOTICE_EVENTS
+            events.len() - listed
         ));
+    }
+    let shown = WAITING_LISTED.min(listed);
+    if !waiting.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(WAITING_LINE);
+        for event in waiting.iter().take(shown) {
+            text.push_str(&who(event, now_ms));
+            match event.kind {
+                Kind::Finished => finished(&mut text, event),
+                Kind::Question => {
+                    text.push_str(" asks a question; `vendetta agent question` shows it.")
+                }
+                _ => text.push_str(" reported an error."),
+            }
+        }
+        if waiting.len() > shown {
+            text.push_str(&format!(
+                "\n- And {} more events; `vendetta agent team` lists your team.",
+                waiting.len() - shown
+            ));
+        }
     }
     text.push_str(if above {
         "\n\nYour reply to this update reaches nobody unless you run `vendetta agent notify` \
@@ -592,6 +765,42 @@ pub(super) fn notice<T>(events: &[Event<T>], above: bool) -> String {
          in this turn; do when the owner must know, grouped and summarized with these links."
     });
     text
+}
+
+/// An event's member line, up to what it did: its title, provider, project,
+/// key, and how long ago, and its chat's link.
+fn who<T>(event: &Event<T>, now_ms: i64) -> String {
+    let chat = reference::link(&reference::conversation_hash(&event.member), None);
+    let title = Some(line(&event.title, TITLE_CHARS))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "Untitled".into());
+    format!(
+        "\n- \"{title}\" ({}, {}, {}, {}) [chat]({chat})",
+        line(&event.provider, 20),
+        line(&event.project, TITLE_CHARS),
+        event.member,
+        ago(now_ms, event.at_ms)
+    )
+}
+
+/// A finished turn's words: its reply's link, and its change's.
+fn finished<T>(text: &mut String, event: &Event<T>) {
+    if event.text.trim().is_empty() {
+        text.push_str(" finished its turn.");
+    } else {
+        let reply = reference::link(
+            &reference::conversation_hash(&event.member),
+            Some(&event.anchor),
+        );
+        text.push_str(&format!(" finished its turn: [reply]({reply})"));
+    }
+    if let Some((title, link)) = &event.change {
+        let title: String = line(title, TITLE_CHARS)
+            .chars()
+            .filter(|c| !matches!(c, '[' | ']'))
+            .collect();
+        text.push_str(&format!(" Change: [{title}]({link})"));
+    }
 }
 
 /// The final replies, by anchor and when, each manager read of each member.
@@ -761,6 +970,7 @@ mod tests {
             anchor: reference::reply_anchor(text),
             text: text.into(),
             at_ms: 0,
+            change: None,
             fallback: None,
         }
     }
@@ -864,7 +1074,7 @@ mod tests {
     #[test]
     fn a_reminder_is_a_team_update_that_says_to_act_now_with_the_same_links() {
         let event = event(Kind::Finished, "Docs pass", "Report: the docs build.");
-        let text = reminder(std::slice::from_ref(&event), false);
+        let text = reminder(std::slice::from_ref(&event), false, 0);
         assert!(is_notice(&text), "{text}");
         assert!(
             text.contains("Reminder: you have not acted on these members since their team update."),
@@ -885,7 +1095,9 @@ mod tests {
                 event(Kind::Approval, "Deploy", ""),
                 event(Kind::Exited, "Old", ""),
             ],
+            &[],
             false,
+            0,
         );
         let hash = reference::conversation_hash("vendetta:conversation:v1/7:fixture/1:a");
         let anchor = reference::reply_anchor(&reply);
@@ -894,7 +1106,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(
-            "- \"Fix the login\" (fixture, web, vendetta:conversation:v1/7:fixture/1:a)"
+            "- \"Fix the login\" (fixture, web, vendetta:conversation:v1/7:fixture/1:a, just now)"
         ));
         assert!(text.contains(&format!(
             "[reply](vendetta://conversation/{hash}/reply/{anchor})"
@@ -903,10 +1115,9 @@ mod tests {
             text.contains("  > Done: the login works.\n  >\n  > xxx"),
             "{text}"
         );
-        assert!(text.contains("…"), "a long reply is cut");
         assert!(
-            !text.contains("x".repeat(500).as_str()),
-            "at most the opening"
+            text.contains(&format!("  > {}\n", "x".repeat(600))),
+            "a reply is whole"
         );
         assert!(text.contains("- \"Untitled\""));
         assert!(
@@ -920,13 +1131,103 @@ mod tests {
             "send_message takes no control characters"
         );
         let many: Vec<_> = (0..45).map(|_| event(Kind::Exited, "A", "")).collect();
-        assert!(notice(&many, false).contains("And 5 more events"));
+        assert!(notice(&many, &[], false, 0).contains("And 5 more events"));
         assert!(text.contains("when the owner must know"));
         // A sub-manager's flagged reply reaches its manager instead.
-        let sub = notice(&many, true);
+        let sub = notice(&many, &[], true, 0);
         assert!(
             sub.contains("which sends it to your managers") && !sub.contains("owner must know")
         );
+    }
+
+    #[test]
+    fn replies_are_whole_within_the_notices_room_and_waiting_members_are_listed() {
+        let long = "y".repeat(REPLY_BYTES + 100);
+        let mut events: Vec<Event<()>> = (0..6)
+            .map(|i| {
+                let mut e = event(Kind::Finished, &format!("M{i}"), &long);
+                e.member = format!("k-{i}");
+                e
+            })
+            .collect();
+        events[0].at_ms = 0;
+        let text = notice(&events, &[], false, 3 * 60_000);
+        assert!(text.contains("(fixture, web, k-0, 3 min ago)"), "{text}");
+        assert!(
+            text.contains("`vendetta agent transcript k-0` has it whole"),
+            "a reply past its room is cut, saying where the rest is"
+        );
+        // Four replies fill the room; the rest say only where they are.
+        assert_eq!(text.matches(&"y".repeat(REPLY_BYTES)).count(), 4, "{text}");
+        assert!(text.len() <= NOTICE_BYTES);
+        // A huge update still fits what send_message takes.
+        let huge: Vec<Event<()>> = (0..NOTICE_EVENTS)
+            .map(|i| {
+                let mut e = event(Kind::Question, &"T".repeat(200), "q");
+                e.member = format!("{i}{}", "k".repeat(1500));
+                e
+            })
+            .collect();
+        let fitted = notice(&huge, &[], false, 0);
+        assert!(
+            fitted.len() <= NOTICE_BYTES && fitted.contains("more events; `vendetta agent team`")
+        );
+        let mut waiting = event(Kind::Finished, "Idle one", "Report");
+        waiting.member = "k-idle".into();
+        waiting.at_ms = 0;
+        let text = notice(&events[..1], &[waiting], false, 2 * 3_600_000);
+        let (_, after) = text.split_once(WAITING_LINE).expect("the waiting members");
+        assert!(
+            after.starts_with("\n- \"Idle one\" (fixture, web, k-idle, 2 h ago) [chat](")
+                && after.contains(") finished its turn: [reply](")
+                && !after.contains("  > Report"),
+            "{after}"
+        );
+    }
+
+    #[test]
+    fn a_manager_hears_of_idle_members_it_has_not_acted_on_until_it_does() {
+        let mut told = event(Kind::Finished, "Done", "Report");
+        told.member = "w-member".into();
+        arm("w-manager", std::slice::from_ref(&told), 0);
+        let listed = WAITING.lock().unwrap();
+        assert!(
+            listed
+                .iter()
+                .any(|(m, e)| m == "w-manager" && e.member == "w-member")
+        );
+        drop(listed);
+        acted(Some("other"), &["w-member".into()]);
+        assert!(
+            WAITING
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "w-manager")
+        );
+        acted(Some("w-manager"), &["w-member".into()]);
+        assert!(
+            !WAITING
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "w-manager")
+        );
+    }
+
+    #[test]
+    fn a_finished_turn_links_the_members_current_change() {
+        let mut done = event(Kind::Finished, "Fix", "Done.");
+        done.change = Some((
+            "Retry [fix]".into(),
+            "vendetta://page/diff/change-ab".into(),
+        ));
+        let text = notice(&[done, event(Kind::Finished, "Other", "")], &[], false, 0);
+        assert!(
+            text.contains(") Change: [Retry fix](vendetta://page/diff/change-ab)\n  > Done."),
+            "{text}"
+        );
+        assert_eq!(text.matches("Change:").count(), 1, "{text}");
     }
 
     /// The apps read this prompt back (crates/kit/src/team.rs): the kit's
@@ -959,9 +1260,32 @@ mod tests {
                     member(Kind::Exited, "Old", "", "k-e"),
                     member(Kind::Finished, "Quiet", "", "k-f"),
                 ],
+                &[],
                 false,
+                0,
             ),
-            notice(&[member(Kind::Exited, "Sub", "", "k-g")], true),
+            notice(&[member(Kind::Exited, "Sub", "", "k-g")], &[], true, 0),
+            notice(
+                &[member(Kind::Exited, "Sub", "", "k-g")],
+                &[member(Kind::Finished, "Idle", "Done.", "k-w")],
+                false,
+                0,
+            ),
+            notice(
+                &[
+                    Event {
+                        change: Some(("Retry fix".into(), "vendetta://page/diff/change-ab".into())),
+                        ..member(Kind::Finished, "Retry", "Merged.", "k-h")
+                    },
+                    Event {
+                        change: Some(("Docs".into(), "vendetta://page/diff/change-cd".into())),
+                        ..member(Kind::Finished, "Docs", "", "k-i")
+                    },
+                ],
+                &[],
+                false,
+                0,
+            ),
         ];
         for (index, text) in notices.iter().enumerate() {
             assert_eq!(cases[index]["text"].as_str(), Some(text.as_str()), "{text}");

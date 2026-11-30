@@ -158,20 +158,12 @@ Vendetta already shows a status activity for all agents. An agent's own is for s
 An agent schedules a prompt to its own conversation when the owner asks it to check something later:
 
 ```sh
-vendetta schedule add --id deploy-check-nov-1 \
-  --at "$(date -d 'tomorrow 09:00' --iso-8601=seconds)" \
-  --provider claude --session-id "$CLAUDE_CODE_SESSION_ID" \
-  --cwd "$PWD" --tmux-session "$(tmux display -p -t "$TMUX_PANE" '#S')" \
+vendetta schedule add --id deploy-check-nov-1 --at "tomorrow 09:00" \
   --prompt "Check whether last night's deploy finished and report to the owner."
 ```
 
-| Provider | Names its own conversation with |
-| --- | --- |
-| Claude Code | `--provider claude --session-id "$CLAUDE_CODE_SESSION_ID"` |
-| omp | `--provider omp --session-id "$PI_SESSION_ID" --session-file "$PI_SESSION_FILE"` |
-| Codex | `--provider codex --session-id "$CODEX_THREAD_ID"` |
-
-- `--at` takes RFC 3339 with an offset and whole seconds. `--cron 'MIN HOUR DAY MONTH WEEKDAY'` repeats, in UTC unless `--timezone` names a zone.
+- Naming no conversation, the schedule targets the agent's own, in its folder and project.
+- `--at` takes RFC 3339 or a plain local time (`in 20 minutes`, `tomorrow 9am`, `friday 18:00`); a past or ambiguous one is refused. `--cron 'MIN HOUR DAY MONTH WEEKDAY'` repeats, in UTC unless `--timezone` names a zone.
 - `--reuse` starts an agent on the first run and prompts that same agent on later ones. `--new` starts another agent every run.
 - If the conversation still runs at that time, the prompt arrives like one of the owner's messages. If it has ended, Vendetta resumes it.
 
@@ -179,7 +171,7 @@ For agents that always run and schedules that live in a repository, an agent wri
 
 ## Changes
 
-The owner reads an agent's committed work in the apps as a change. The agent works on a branch and opens one:
+The owner reads an agent's committed work in the apps as a change. The agent works on a branch, and a turn that commits on it opens one; to title or split it, the agent opens it first:
 
 ```sh
 vendetta diff open "Retry fix"

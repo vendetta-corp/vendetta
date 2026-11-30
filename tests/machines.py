@@ -335,8 +335,8 @@ def project_file_checks(owner, runtime, container, clone, name, repo):
     out = f'{clone}/.guard-out'
     command = (f'vendetta agent close {inner_key(helper["process_key"], name)} > {out} 2>&1; '
                f'vendetta agent delete {inner_key(helper["conversation_key"], name)} >> {out} 2>&1')
-    # A nudge of its own, as the earlier step's commits give it, can take the lead between
-    # its idle and the send, which a busy agent refuses: sent again once it is idle.
+    # It can be busy between its idle and the send, which a busy agent refuses: sent again
+    # once it is idle.
     wait(lambda: declared('lead')['state'] == 'idle'
          and owner.call('send_message', {'id': lead['id'], 'text': f'run: {command}'}).get('submitted'),
          'the lead to take its commands', timeout=120)
@@ -731,16 +731,17 @@ listen = "{relay_socket}"
             print('PASS vendetta apps inside a machine uses the gym log on the host; the owner\'s save reaches the agent and '
                   'its plan the page, the page\'s log kept')
 
-            # A turn ending on a branch whose commit is in no change: the agent is told, as Changes.
-            run([*agent_git, 'checkout', '-q', '-b', 'machine-other'])
-            run([runtime, 'exec', '-u', 'agent', container, 'sh', '-c', f'echo more > {clone}/more.txt'])
-            run([*agent_git, 'add', 'more.txt'])
-            run([*agent_git, 'commit', '-q', '-m', 'More, in no change'])
-            ran('slow, then nothing')
-            told = wait(lambda: [p for p in owner.call('prompts', {'conversation_key': agent['conversation_key']})['prompts']
-                                 if p.get('origin', {}).get('kind') == 'plugin'], 'the Changes reminder', timeout=60)
-            assert told[0]['origin']['name'] == 'Changes', told
-            print('PASS a machine agent ending its turn with commits in no change is told so, as Changes')
+            # A turn that commits on a branch in no change: the change opens itself.
+            git_as = f'git -C {clone} -c user.name=a -c user.email=a@example.invalid -c commit.gpgsign=false'
+            ran(f'run: {git_as} checkout -q -b machine-other && echo more > {clone}/more.txt && '
+                f'{git_as} add more.txt && {git_as} commit -q -m "More work"')
+            other = wait(lambda: [c for c in client.call('plugin_call', {'plugin': 'diff', 'action': 'list',
+                                                                          'args': {'all': True}})['changes']
+                                  if c['branch'] == 'machine-other'], 'the change opened at turn end', timeout=60)
+            assert other[0]['owner'] == agent['conversation_key'], other
+            assert not [p for p in owner.call('prompts', {'conversation_key': agent['conversation_key']})['prompts']
+                        if p.get('origin', {}).get('kind') == 'plugin'], 'no Changes prompt'
+            print('PASS a machine agent ending a turn with commits on a branch in no change gets one opened')
 
             # Images and pages are the machine's to load: they arrive as bytes.
             png = tiny_png()

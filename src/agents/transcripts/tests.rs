@@ -12,7 +12,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let update = format!(
         "{}\n- \"web\" (fixture, vendetta, k) finished its turn.",
-        crate::agents::relay::notice::<()>(&[], false).trim_end()
+        crate::agents::relay::notice::<()>(&[], &[], false, 0).trim_end()
     );
     let user = |id: &str, text: &str| {
         format!(

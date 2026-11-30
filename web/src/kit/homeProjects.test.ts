@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { projectSummaries } from "./projects";
-import type { HistoryEntry } from "./support";
-import { type ChatState, emptyState, changedProjectJobs, tree, withProjects } from "./chatState";
+import { homeTree, inHomeOrder, projectSummaries } from "./projects";
+import { type HistoryEntry, arrange } from "./support";
+import { type ChatState, apply, emptyState, changedProjectJobs, tree, withProjects } from "./chatState";
 import type * as Wire from "./wire";
 
 const container = (name: string, state: Wire.ContainerState = "running"): Wire.ContainerProject => ({ name, state, repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 0 });
@@ -87,5 +87,50 @@ describe("a project whose chats are all gone", () => {
   it("is searched by name with the rest", () => {
     expect(withProjects(tree(state), state, [], "shk").sections.map((s) => s.title)).toEqual(["shkolo-calendar"]);
     expect(withProjects(tree(state), state, [], "garden").sections).toEqual([]);
+  });
+});
+
+describe("home's one order", () => {
+  const topic = (id: string, title: string, state: Wire.TopicState, group: string, created_ms: number): Wire.Topic => ({ id, title, state, group, master: false, manager: false, read: "0", created_ms, muted: false, kept: false, ephemeral: false, reload_pending: false });
+  const [state] = apply(emptyState(), {
+    type: "snapshot",
+    epoch: "e1",
+    seq: 1,
+    device: "d1",
+    features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
+    groups: [
+      { id: "g-v", name: "vendetta" },
+      { id: "g-shop", name: "shop" },
+      { id: "g-pin", name: "pinned" },
+      { id: "g-cal", name: "calendar" },
+    ],
+    topics: [topic("v1", "Old work", "exited", "g-v", 90), topic("v2", "Older", "exited", "g-v", 80), topic("s1", "Cart", "idle", "g-shop", 50), topic("p1", "Pinned one", "running", "g-pin", 10)],
+    messages: [],
+    root_read: "0",
+    queues: [],
+  });
+  const pins = { projects: ["pinned"], chats: [] };
+  const history: HistoryEntry[] = [{ id: "h1", title: "notes", provider: "claude", project: "notes", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", kept: false, ephemeral: false }];
+  const containers = [container("garden")];
+  const home = homeTree(state, containers, pins, history);
+  const order = ["Chats", "pinned", "vendetta", "shop", "garden", "calendar", "notes"];
+  const shown = (query = "", exited = false) => inHomeOrder(arrange(withProjects(tree(state, query, exited), state, containers, query), pins), home, query);
+
+  it("is the projects layout's: Chats, pinned, by activity counting exited chats, those with none, then history's", () => {
+    expect(home.sections.map((s) => s.title)).toEqual(order);
+    expect(projectSummaries(state, home, history).map((p) => p.name)).toEqual(order);
+  });
+
+  it("is the tree layout's: hiding exited agents keeps their project, its header alone", () => {
+    const listed = shown();
+    expect(listed.sections.map((s) => s.title)).toEqual(order);
+    expect(listed.sections.find((s) => s.title === "vendetta")?.rows).toEqual([]);
+    expect(listed.sections.find((s) => s.title === "garden")?.status).toBe("running");
+    expect(shown("", true).sections.find((s) => s.title === "vendetta")?.topics.map((t) => t.id)).toEqual(["v1", "v2"]);
+  });
+
+  it("keeps its order in a search, which finds a chat's title or a project's name", () => {
+    expect(shown("o", true).sections.map((s) => s.title)).toEqual(["pinned", "vendetta", "shop", "notes"]);
+    expect(shown("ve").sections.map((s) => s.title)).toEqual(["vendetta"]);
   });
 });

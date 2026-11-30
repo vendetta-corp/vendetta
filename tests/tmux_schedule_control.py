@@ -320,6 +320,19 @@ def main():
             call('delete_schedule', {'id': once['id']})
             assert call('schedule_history', {'id': once['id']}) == events
             print('PASS: one-time CLI/worker date validation, clock context, timing edits, due dispatch and no replay')
+
+            # Outside every agent, a conversation is named; a past plain time is refused.
+            refused = command('add', '--id', 'unnamed', '--at', 'in 2 hours', '--prompt', 'x', success=False)
+            assert '--new, --reuse, or --session-id' in refused, refused
+            refused = command('add', '--id', 'past', '--at', '00:00', '--new', '--provider', 'omp',
+                              '--cwd', str(project), '--tmux-session', 'p', '--prompt', 'x', success=False)
+            assert 'already past' in refused, refused
+            added = command('add', '--id', 'plain', '--at', 'in 2 hours', '--new', '--provider', 'omp',
+                            '--cwd', str(project), '--tmux-session', 'p', '--prompt', 'x')
+            delta = (datetime.fromisoformat(added['at']) - datetime.now(timezone.utc)).total_seconds()
+            assert 7100 < delta <= 7200, added
+            command('remove', '--id', 'plain')
+            print('PASS outside every agent, add names a conversation; --at takes a plain local time, never a past one')
             assert not Path(socket).exists(), 'Smoke unexpectedly launched a tmux server'
             print('PASS: scheduling through the worker, shared CLI update, strict arguments, failure atomicity, '
                   'recovery/no replay, nonblocking saved status and owned start/stop')

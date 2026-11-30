@@ -398,3 +398,51 @@ fn chats_keeps_no_other_name_and_a_group_named_its_own_again_drops_one() {
         .unwrap();
     assert!(!hub.lock().persisted.group_names.contains_key(&record));
 }
+
+/// A session's group merged into its record's: its chats move with it, each
+/// device told, and the group goes; moving only some chats keeps it.
+#[test]
+fn chats_move_between_groups_and_a_merged_group_goes() {
+    let (_directory, hub, mut app) = hub();
+    let session = app.create_group("api-cron", "").unwrap();
+    let record = app
+        .create_group("git:https://git.example.dev/a/api", "api")
+        .unwrap();
+    let first = app.create("a", Some(&session)).unwrap();
+    let second = app.create("b", Some(&session)).unwrap();
+    let one = vec![first.thread.clone().unwrap()];
+    app.move_chats(&session, &record, Some(&one)).unwrap();
+    {
+        let state = hub.lock();
+        assert_eq!(
+            state.persisted.topics[&one[0]].group.as_deref(),
+            Some(record.as_str())
+        );
+        assert!(state.persisted.groups.contains_key(&session));
+    }
+    app.move_chats(&session, &record, None).unwrap();
+    let state = hub.lock();
+    let second = second.thread.unwrap();
+    assert_eq!(
+        state.persisted.topics[&second].group.as_deref(),
+        Some(record.as_str())
+    );
+    assert!(!state.persisted.groups.contains_key(&session));
+    assert!(state.wire_groups().iter().all(|group| group.id != session));
+    let events: Vec<Value> = state
+        .recorded()
+        .into_iter()
+        .map(|(_, event)| serde_json::from_str(&event).unwrap())
+        .collect();
+    let last = events.last().unwrap();
+    assert_eq!(
+        (&last["type"], &last["id"]),
+        (&json!("group_removed"), &json!(session))
+    );
+    assert!(events.iter().any(|event| event["type"] == "topic"
+        && event["topic"]["id"] == second.as_str()
+        && event["topic"]["group"] == record.as_str()));
+    drop(state);
+    // Again: nothing left to move.
+    app.move_chats(&session, &record, None).unwrap();
+}
