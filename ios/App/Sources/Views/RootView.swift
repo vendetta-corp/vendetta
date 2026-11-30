@@ -118,6 +118,12 @@ struct RootView: View {
                 }
                 return true
             }
+            // vendetta://mock-push/TOPIC: a push for that chat arrives while the app is open.
+            if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-push" {
+                _ = model.presentPush(
+                    topic: url.lastPathComponent, title: "Push", body: "The checks passed. Merging now.", alert: false)
+                return true
+            }
             // vendetta://mock-previews: every official app's preview, as a gallery draws them.
             if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-previews" {
                 previewGallery = true
