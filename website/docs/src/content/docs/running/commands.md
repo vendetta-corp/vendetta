@@ -862,7 +862,7 @@ vendetta project status [OPTIONS]
 
 ### `vendetta project check`
 
-Check a vendetta.toml as written, before it is committed: prints `{path, error}`, error null when it checks, and exits 1 when not. Trust is not looked at. Claude's and omp's integrations run it after an agent writes one
+Check a vendetta.toml as written, before it is committed: prints `{path, error}`, error null when it checks, and exits 1 when not. Trust is not looked at. Harness integrations run it after an agent writes one
 
 ```text
 vendetta project check [OPTIONS] <PATH>

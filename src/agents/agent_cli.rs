@@ -62,8 +62,8 @@ pub(crate) enum Command {
     /// open, and where they are shown.
     List,
     /// The `vendetta://` links in the text on stdin that open nothing, with
-    /// why: `{unresolved: [{link, reason}]}`. Claude's and omp's Vendetta
-    /// integrations run it on a final reply before its turn ends.
+    /// why: `{unresolved: [{link, reason}]}`. Harness integrations run it on a
+    /// final reply before its turn ends.
     #[command(hide = true)]
     CheckLinks,
     /// Your own conversation_key, printed alone, for VENDETTA_AGENT.
