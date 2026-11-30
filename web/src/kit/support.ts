@@ -167,6 +167,11 @@ export function staleFor(staleMs: number | undefined, now = Date.now()): string 
   return staleMs === undefined ? undefined : kit.wordsStaleFor(staleMs, now);
 }
 
+/** When a limited agent's usage limit resets, as its chat says it: "Resets in 2h 10m"; nothing without a time. */
+export function limitResets(resetsMs: number | undefined, now = Date.now()): string | undefined {
+  return resetsMs === undefined ? undefined : kit.wordsLimitResets(BigInt(Math.trunc(resetsMs)), BigInt(Math.trunc(now))) || undefined;
+}
+
 /**
  * When auto-delete removes a stopped conversation, as its row says it: in days,
  * in hours under a day, in minutes under an hour; nothing without a time.

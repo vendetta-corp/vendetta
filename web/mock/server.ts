@@ -469,10 +469,12 @@ Bun.serve({
       return new Response("set");
     }
     if (url.pathname === "/state") {
-      // An agent changes state on its own: its chat's devices get its topic event.
+      // An agent changes state on its own: its chat's devices get its topic event. A limited one's
+      // limit resets `resets` ms from now, when given.
       const topic = url.searchParams.get("topic") ?? "";
       if (!topics[topic]) return new Response("no such topic", { status: 404 });
-      setState(topic, url.searchParams.get("state") ?? "idle");
+      const resets = url.searchParams.get("resets");
+      setState(topic, url.searchParams.get("state") ?? "idle", resets === null ? undefined : Date.now() + Number(resets));
       return new Response("changed");
     }
     if (url.pathname === "/todo") {

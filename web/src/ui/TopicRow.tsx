@@ -8,7 +8,7 @@ import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
@@ -190,7 +190,9 @@ export const TopicRow = memo(function TopicRow({
   const simple = useApp((s) => s.simple);
   const preview = useApp((s) => chat.rowPreview(s.state, topic.id, topic.state));
   // A manager whose team works says so over its last words: it has not finished.
-  const subtitle = (!away && needsAttention(topic.state)) || draft ? undefined : away ? preview : topic.state === "team_working" ? stateLabel.team_working : (preview ?? stateLabel[topic.state]);
+  // At its usage limit, the row says so and when it resets, over its last words.
+  const limited = !away && topic.state === "limited";
+  const subtitle = (!away && needsAttention(topic.state)) || limited || draft ? undefined : away ? preview : topic.state === "team_working" ? stateLabel.team_working : (preview ?? stateLabel[topic.state]);
   // The second line is the state itself, not the agent's words: it takes the state's tone.
   const stateWords = !away && (topic.state === "running" || topic.state === "idle" || topic.state === "team_working") && subtitle === stateLabel[topic.state];
   const asking = useAsking(topic);
@@ -243,6 +245,10 @@ export const TopicRow = memo(function TopicRow({
             // The mark's corner carries the glyph; the words take the colour.
             <TintedStatus state={topic.state} glyph={false} className="row__status">
               {stateLabel[topic.state]}
+            </TintedStatus>
+          ) : limited ? (
+            <TintedStatus state="limited" glyph={false} className="row__status">
+              <LimitedWords resetsMs={topic.limitResetsMs} />
             </TintedStatus>
           ) : draft ? (
             <span className="row__subtitle">

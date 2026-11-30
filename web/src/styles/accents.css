@@ -73,6 +73,9 @@ body,
 .tone-alarm-text {
   color: var(--tone-alarm);
 }
+.tone-limit-text {
+  color: var(--tone-limit);
+}
 .tone-ask-text {
   color: var(--tone-ask);
 }

@@ -395,6 +395,9 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.dash-card__line.tone-limit-text {
+  color: var(--tone-limit);
+}
 .dash-card__line.is-mono,
 .dash-card__code {
   font-family: var(--font-mono);

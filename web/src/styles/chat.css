@@ -55,6 +55,9 @@
 .chat__state {
   color: var(--q-ink-2);
 }
+.chat__state.tone-limit-text {
+  color: var(--tone-limit);
+}
 .chat__title p > :is(.chat__project, .chat__stale, .chat__deletes, .chat__shared, .chat__provider)::before {
   content: "·";
   display: inline;
