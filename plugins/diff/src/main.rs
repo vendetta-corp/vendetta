@@ -91,6 +91,8 @@ struct Live {
     pid: u32,
     state: String,
     process_key: String,
+    /// When its state last changed, by the agent's own records.
+    updated_ms: i64,
 }
 
 /// Who asks a command, as the worker found them.
@@ -332,32 +334,44 @@ impl Plugin {
                     pid: agent["pid"].as_u64().unwrap_or(0) as u32,
                     state: agent["state"].as_str().unwrap_or_default().to_owned(),
                     process_key: agent["process_key"].as_str().unwrap_or_default().to_owned(),
+                    updated_ms: agent["updated_ms"].as_i64().unwrap_or(0),
                 },
             );
         }
         let managers: BTreeMap<String, Vec<String>> =
             serde_json::from_value(teams["managers"].clone()).unwrap_or_default();
         let now = now_ms();
+        let working = |agent: &Live| matches!(agent.state.as_str(), "running" | "starting");
+        // A turn began after the state the agent was last seen in, by its own
+        // records' time: never later than its first commit, however late
+        // this plugin, settling its reads, saw it running.
+        let since = |agent: &Live| Some(agent.updated_ms).filter(|ms| (1..=now).contains(ms));
         for (key, agent) in &live {
-            let working = matches!(agent.state.as_str(), "running" | "starting");
-            let was = self
-                .live
-                .get(key)
-                .is_some_and(|before| matches!(before.state.as_str(), "running" | "starting"));
-            if working && !was {
-                self.turn_began.insert(key.clone(), now);
+            let before = self.live.get(key);
+            if working(agent) && !before.is_some_and(working) {
+                let began = before
+                    .and_then(since)
+                    .or_else(|| since(agent))
+                    .unwrap_or(now);
+                self.turn_began.insert(key.clone(), began);
             }
         }
         self.turn_began.retain(|key, _| live.contains_key(key));
-        let ended: Vec<String> = self
-            .live
-            .iter()
-            .filter(|(key, before)| {
-                matches!(before.state.as_str(), "running" | "starting")
-                    && live.get(*key).is_some_and(|now| now.state == "idle")
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
+        let mut ended: Vec<String> = Vec::new();
+        for (key, before) in &self.live {
+            let Some(after) = live.get(key).filter(|after| after.state == "idle") else {
+                continue;
+            };
+            if working(before) {
+                ended.push(key.clone());
+            } else if before.state == "idle" && after.updated_ms > before.updated_ms {
+                // A whole turn between two reads: it began after the idle seen before.
+                if let Some(began) = since(before) {
+                    self.turn_began.insert(key.clone(), began);
+                }
+                ended.push(key.clone());
+            }
+        }
         self.live = live;
         self.archived = archived;
         self.context.people = people;
