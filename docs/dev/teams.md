@@ -43,7 +43,9 @@ These rules are the owner's: change them only when asked, and add new ones here.
   change and is never retried. Agents an agent creates start muted. A muted agent
   alerts the owner nowhere but through its own alerts and timers; a muted member's
   finished turns, questions, approvals, errors, and exit reach each of its managers, one
-  notice per manager per 20 s, its text quoted as untrusted, through `send_message`'s
+  notice per manager per 20 s, its text quoted as untrusted, each reply whole within the
+  notice's bounds, with each event's age and the members idle with news that manager
+  has not acted on, through `send_message`'s
   guards. A muted member's approval also gives the owner its alert (owner, 2026-11-18:
   only the owner answers one), and sounds in its chat: the chat router sends a member's
   approval notice and card with the transport alerting (`set_alerting`), which each
