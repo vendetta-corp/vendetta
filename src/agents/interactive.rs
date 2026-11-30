@@ -172,6 +172,9 @@ enum Operation<'a> {
         approval_id: &'a str,
         allow: bool,
     },
+    Withdraw {
+        prompt: &'a str,
+    },
 }
 
 #[derive(Serialize)]
@@ -489,6 +492,27 @@ pub(crate) fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool
 }
 
 /// Ends the agent's running turn through its native bridge, as Escape does.
+/// Withdraws a prompt a Mod still holds, by the command id it accepted it
+/// under: `Ok` once withdrawn; a rejection (see [`rejected`]) when the Mod no
+/// longer held it, as once it reached the agent; any other error when what
+/// became of it is unknown. Never repeated.
+pub(crate) fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
+    if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+        return Err(rejection("Only a Mod withdraws a held prompt"));
+    }
+    let client = directory()
+        .and_then(|directory| Client::new(agent, start, directory))
+        .map_err(|_| rejection("Native withdraw target is unavailable"))?;
+    let response = client
+        .exchange(Operation::Withdraw { prompt: command })?
+        .context("Native withdraw outcome is unknown")?;
+    ensure!(
+        response.submitted == Some(true),
+        "Native withdraw was not acknowledged"
+    );
+    Ok(())
+}
+
 pub(crate) fn interrupt(agent: &Agent, start: &str) -> Result<()> {
     directory()
         .and_then(|directory| Client::new(agent, start, directory))

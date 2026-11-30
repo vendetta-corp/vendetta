@@ -49,6 +49,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   until then a band above Claude's prompt shows them, marked sent from Vendetta.
   The Mod reports each accepted prompt read once it joins or enters Claude's input, and
   dropped when Claude refuses it (after Escape), by its command id; never sent again.
+  The owner withdraws a held prompt or command (`withdraw`) only while it is still held,
+  by the same versioned write a join or flush races with; it reads cancelled, never runs.
   A helper restart or a stale Mod is never activity: an unknown record keeps the
   last known state's time, and the next helper of the same root carries it.
   A reloaded Mod takes up the idle main loop the one before it settled in the same

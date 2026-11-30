@@ -167,6 +167,38 @@ impl Prompt {
     fn waiting(&self) -> bool {
         self.delivery == Some(Delivery::Waiting)
     }
+
+    /// Still waiting where its harness's bridge holds it, so it can be withdrawn.
+    fn cancellable(&self) -> bool {
+        self.waiting() && matches!(self.watch, Some(Watch::Bridge { .. }))
+    }
+}
+
+/// Why a prompt cannot be withdrawn now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotWithdrawn {
+    /// The worker has no such prompt, or forgot it.
+    Unknown,
+    /// It already reached the agent.
+    Read,
+    /// The agent will never read it.
+    Dropped,
+    /// Withdrawn already.
+    Cancelled,
+    /// It waits where nothing can take it back: the provider's own input.
+    Held,
+}
+
+impl NotWithdrawn {
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Read => "read",
+            Self::Dropped => "dropped",
+            Self::Cancelled => "cancelled",
+            Self::Held => "not_cancellable",
+        }
+    }
 }
 
 /// Who sent a prompt someone other than the owner sent, by its text's hash.
@@ -190,6 +222,8 @@ pub(crate) struct Prompts {
     directory: Option<PathBuf>,
     /// They changed since they were last saved.
     unsaved: bool,
+    /// How many the owner withdrew.
+    cancelled: u64,
 }
 
 impl Prompts {
@@ -243,9 +277,10 @@ impl Prompts {
         id
     }
 
-    /// How many prompts were ever added: what changes when one is.
-    pub(crate) fn added(&self) -> u64 {
-        self.next
+    /// What changes when a prompt is added or the owner withdraws one; a
+    /// pass's own changes are said by [`refresh`].
+    pub(crate) fn revision(&self) -> u64 {
+        self.next + self.cancelled
     }
 
     fn add(&mut self, mut prompt: Prompt) -> String {
@@ -270,7 +305,12 @@ impl Prompts {
     fn trim(&mut self) {
         self.trim_where(Prompt::waiting, MAX_WAITING);
         self.trim_where(
-            |p| matches!(p.delivery, Some(Delivery::Read | Delivery::Dropped)),
+            |p| {
+                matches!(
+                    p.delivery,
+                    Some(Delivery::Read | Delivery::Dropped | Delivery::Cancelled)
+                )
+            },
             MAX_SETTLED,
         );
         self.trim_where(|p| p.delivery.is_none(), MAX_UNTRACKED);
@@ -376,9 +416,48 @@ impl Prompts {
                 if let Some(delivery) = p.delivery {
                     listed["delivery"] = json!(delivery);
                 }
+                if p.cancellable() {
+                    listed["cancellable"] = json!(true);
+                }
                 listed
             })
             .collect()
+    }
+
+    /// Where a waiting prompt the owner withdraws is held: its process and
+    /// the bridge's command id.
+    pub(crate) fn withdrawable(&self, id: &str) -> Result<(Target, String), NotWithdrawn> {
+        let prompt = self
+            .prompts
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or(NotWithdrawn::Unknown)?;
+        match prompt.delivery {
+            Some(Delivery::Read) => return Err(NotWithdrawn::Read),
+            Some(Delivery::Dropped) => return Err(NotWithdrawn::Dropped),
+            Some(Delivery::Cancelled) => return Err(NotWithdrawn::Cancelled),
+            Some(Delivery::Waiting) => {}
+            None => return Err(NotWithdrawn::Held),
+        }
+        match (&prompt.watch, &prompt.target) {
+            (Some(Watch::Bridge { command }), Some(target)) => {
+                Ok((target.clone(), command.clone()))
+            }
+            _ => Err(NotWithdrawn::Held),
+        }
+    }
+
+    /// Marks a prompt its bridge withdrew cancelled; true when that changed it.
+    pub(crate) fn cancel(&mut self, id: &str, now: i64) -> bool {
+        let Some(prompt) = self.prompts.iter_mut().find(|p| p.id == id && p.waiting()) else {
+            return false;
+        };
+        prompt.delivery = Some(Delivery::Cancelled);
+        prompt.changed_ms = now;
+        prompt.watch = None;
+        self.cancelled += 1;
+        self.trim();
+        true
     }
 
     fn waiting(&self) -> Vec<(String, Target, Option<Watch>)> {
@@ -500,7 +579,18 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
 }
 
 fn bridge_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
-    let agent = Agent {
+    crate::agents::interactive::deliveries(&bridged(target), &target.start)
+}
+
+/// Withdraws a prompt its bridge holds as `command`, as
+/// [`crate::agents::interactive::withdraw`] says.
+pub(crate) fn withdraw(target: &Target, command: &str) -> Result<()> {
+    crate::agents::interactive::withdraw(&bridged(target), &target.start, command)
+}
+
+/// The exact process a prompt went to, as the bridge's client names it.
+fn bridged(target: &Target) -> Agent {
+    Agent {
         provider: target.provider.clone(),
         title: String::new(),
         pid: target.pid,
@@ -512,8 +602,7 @@ fn bridge_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
         source: String::new(),
         cwd: String::new(),
         bridge_stale_ms: None,
-    };
-    crate::agents::interactive::deliveries(&agent, &target.start)
+    }
 }
 
 /// Whether the transcript past `offset` has a user-input record whose text
@@ -675,6 +764,94 @@ mod tests {
             |id: &str| list.iter().find(|p| p["prompt"] == id).unwrap()["delivery"].clone();
         assert_eq!(delivery(&id), "dropped");
         assert_eq!(delivery(&read), "read");
+    }
+
+    #[test]
+    fn only_a_prompt_its_bridge_still_holds_can_be_withdrawn_and_then_reads_cancelled() {
+        let mut prompts = Prompts::default();
+        let held = prompts.track(
+            target(7, "1", "claude"),
+            Some(Delivery::Waiting),
+            Some(Watch::Bridge {
+                command: "c".repeat(32),
+            }),
+            Origin::owner(),
+            "held",
+            1,
+        );
+        let typed = prompts.track(
+            target(7, "1", "codex"),
+            Some(Delivery::Waiting),
+            Some(Watch::Transcript {
+                path: None,
+                offset: 0,
+                digest: 1,
+            }),
+            Origin::owner(),
+            "typed",
+            2,
+        );
+        let read = prompts.track(
+            target(7, "1", "claude"),
+            Some(Delivery::Read),
+            None,
+            Origin::owner(),
+            "read",
+            3,
+        );
+        let untracked = prompts.track(
+            target(7, "1", "pi"),
+            None,
+            None,
+            Origin::owner(),
+            "untracked",
+            4,
+        );
+        let listed = |prompts: &Prompts, id: &str| {
+            prompts
+                .list()
+                .into_iter()
+                .find(|p| p["prompt"] == id)
+                .unwrap()
+        };
+        // Only the bridge-held one says it can be withdrawn.
+        assert_eq!(listed(&prompts, &held)["cancellable"], true);
+        for other in [&typed, &read, &untracked] {
+            assert!(listed(&prompts, other).get("cancellable").is_none());
+        }
+        let (at, command) = prompts.withdrawable(&held).unwrap();
+        assert_eq!((at.pid, command), (7, "c".repeat(32)));
+        assert_eq!(
+            prompts.withdrawable(&typed).unwrap_err(),
+            NotWithdrawn::Held
+        );
+        assert_eq!(prompts.withdrawable(&read).unwrap_err(), NotWithdrawn::Read);
+        assert_eq!(
+            prompts.withdrawable(&untracked).unwrap_err(),
+            NotWithdrawn::Held
+        );
+        assert_eq!(
+            prompts.withdrawable("nope").unwrap_err(),
+            NotWithdrawn::Unknown
+        );
+        // Withdrawn, it reads cancelled, once, and says so for a later look.
+        let before = prompts.revision();
+        assert!(prompts.cancel(&held, 9));
+        assert!(!prompts.cancel(&held, 10));
+        assert_eq!(prompts.revision(), before + 1);
+        let cancelled = listed(&prompts, &held);
+        assert_eq!(
+            (
+                cancelled["delivery"].clone(),
+                cancelled["changed_ms"].clone()
+            ),
+            (json!("cancelled"), json!(9))
+        );
+        assert!(cancelled.get("cancellable").is_none());
+        assert_eq!(
+            prompts.withdrawable(&held).unwrap_err(),
+            NotWithdrawn::Cancelled
+        );
     }
 
     #[test]

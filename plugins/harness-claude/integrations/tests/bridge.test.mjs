@@ -1491,6 +1491,82 @@ test('held prompts and commands run in the order they came; a refused command is
   assert.deepEqual(dropped, ['5'.repeat(32)]);
 });
 
+test('the owner withdraws a held prompt: it leaves the band, never joins or runs, and is cancelled', async () => {
+  const { bridge, $, calls } = fixture();
+  bridge.state = 'running'; bridge.currentTurn = 'turn';
+  $.held = heldStore();
+  const submitted = [];
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  await $.held.set([held(1, 'keep this'), held(2, 'never mind')], 0);
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'withdraw', prompt: '2'.repeat(32) }, bridge.socket);
+  const settle = calls.filter(c => c.url.endsWith('/settle')).at(-1).body;
+  assert.equal(settle.status, 'accepted');
+  assert.equal(bridge.pending, null);
+  assert.deepEqual((await $.held.get()).value.map(({ text }) => text), ['keep this']);
+  const fates = () => calls.filter(c => c.url.endsWith('/delivery')).map(c => [c.body.id[0], c.body.state]);
+  assert.deepEqual(fates(), [['2', 'cancelled']]);
+  // The rest still goes, the withdrawn one never.
+  const row = { message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'ok' }] } };
+  const joined = await bridge.deliverHeld($, row, async e => e);
+  assert.deepEqual(joined.message.content.slice(1).map(({ text }) => text), [steered('keep this')]);
+  bridge.turnEnded({ turnId: 'turn', reason: 'end_turn' });
+  await bridge.flushHeld($);
+  assert.deepEqual(submitted, []);
+});
+
+test('the owner withdraws a held slash command before the turn ends: it never runs', async () => {
+  const { bridge, $, calls } = fixture();
+  bridge.state = 'running'; bridge.currentTurn = 'turn';
+  $.held = heldStore();
+  const runs = [];
+  $.command = { list: async () => [{ name: 'probe' }], run: async input => { runs.push(input); return {}; } };
+  await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/probe now', require_idle: false }, bridge.socket);
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'withdraw', prompt: id }, bridge.socket);
+  assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'accepted');
+  bridge.turnEnded({ turnId: 'turn', reason: 'end_turn' });
+  await bridge.flushHeld($);
+  assert.deepEqual(runs, []);
+  assert.deepEqual(calls.filter(c => c.url.endsWith('/delivery')).map(c => [c.body.id, c.body.state]), [[id, 'cancelled']]);
+});
+
+test('a prompt no longer held is never withdrawn: once joined, or not a held id, it is refused', async () => {
+  const { bridge, $, calls } = fixture();
+  bridge.state = 'running'; bridge.currentTurn = 'turn';
+  $.held = heldStore();
+  await $.held.set([held(3, 'already going')], 0);
+  const row = { message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'ok' }] } };
+  await bridge.deliverHeld($, row, async e => e);
+  for (const prompt of ['3'.repeat(32), 'not-an-id']) {
+    await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'withdraw', prompt }, bridge.socket);
+    assert.equal(calls.filter(c => c.url.endsWith('/settle')).at(-1).body.status, 'rejected');
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.filter(c => c.url.endsWith('/delivery')).map(c => c.body.state), ['read']);
+});
+
+test('a withdraw racing the turn end has the prompt only if its write wins; the loser changes nothing', async () => {
+  const { bridge, $, calls } = fixture();
+  $.held = heldStore();
+  await $.held.set([held(4, 'raced')], 0);
+  const submitted = [];
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  // The flush reads, then the withdraw takes it first: the flush's write fails, it reads again and finds none.
+  const real = $.held.get;
+  let first = true;
+  $.held.get = async () => {
+    const read = await real();
+    if (first) {
+      first = false;
+      await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'withdraw', prompt: '4'.repeat(32) }, bridge.socket);
+    }
+    return read;
+  };
+  await bridge.flushHeld($);
+  assert.deepEqual(submitted, []);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.filter(c => c.url.endsWith('/delivery')).map(c => c.body.state), ['cancelled']);
+});
+
 test('a composer drawn while the session starts reads idle once it has, with no frame after', { timeout: 2000 }, async () => {
   const frame = props => invoke => invoke('ui.render', { surface: 'terminal', props: { hasSurvey: false, isWorking: false, view: {}, ...props } },
     async () => null, { component: 'AbovePrompt' });
