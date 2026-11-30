@@ -11,7 +11,7 @@ bots, and these pages. Other pages link here from a word with a dotted underline
 **Agent.** One running session of a provider, such as Claude Code or Codex. Vendetta identifies
 it by its process, so a terminal pane is only where it shows.
 
-**Provider.** The program an agent runs: Claude Code, Codex, omp, OpenCode, Gemini CLI, or Aider.
+**Provider.** The program an agent runs: Claude Code, Codex, omp, OpenCode, or Gemini CLI.
 You install and log in to each yourself.
 
 **Integration.** The small piece Vendetta installs into a provider (hooks, an extension, Claude's Mod)

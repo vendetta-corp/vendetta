@@ -60,7 +60,7 @@ async function overview(browser: any, world: string, hero: string[]) {
     await close.waitForTimeout(800);
     for (const id of hero) await close.locator(`.dash-card[data-card="agent:${id}"]`).screenshot({ path: join(dir, `hero-${id}.png`) });
     // The harness marks as the cards show them, for the caption that names them.
-    for (const provider of ["claude", "codex", "omp", "opencode", "gemini", "aider"]) {
+    for (const provider of ["claude", "codex", "omp", "opencode", "gemini"]) {
       const mark = close.locator(`.dash-card .provider-icon[data-provider="${provider}"] svg`).first();
       if (await mark.count()) await mark.screenshot({ path: join(dir, `mark-${provider}.png`), omitBackground: true });
     }

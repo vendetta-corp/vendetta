@@ -46,7 +46,7 @@ Then follow [Install](/start/install/).
 | Worker, scheduler, chooser, app endpoint | Yes | Yes |
 | tmux as host | Yes | Yes, with tmux from Homebrew |
 | Worker and scheduler from login | Scheduler by `install.sh`; the worker with a unit you enable | Both by `install.sh`, through launchd |
-| Claude Code, Codex, Gemini CLI, Aider state | Yes | Yes |
+| Claude Code, Codex, Gemini CLI state | Yes | Yes |
 | omp and OpenCode state | Yes | No. Their integrations read `/proc`, so those agents report no state. |
 | Desktop HUD | Hyprland | Drawn by the Vendetta app |
 | Kitty HUD | Hyprland | No |
@@ -63,15 +63,13 @@ Then follow [Install](/start/install/).
 | omp | 18.1.14 or newer for questions | Extension | From its transcript | Yes | Yes |
 | OpenCode | v2 SDK APIs for questions | Plugin | Terminal snapshot | Yes | Yes |
 | Gemini CLI | | Hooks | Terminal snapshot | No | Listed when you start it |
-| Aider | 0.86.2 | The `vendetta-aider` launcher | Terminal snapshot | No | Listed when you start it |
 
 Notes by platform and setup:
 
 - **macOS:** omp and OpenCode agents are found but report no state.
-- **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex, Gemini CLI, and Aider are typed into a terminal, so they need a host.
+- **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Gemini CLI are typed into a terminal, so they need a host.
 - **Approvals from the apps:** Claude Code's permission dialog shows as a card with Allow once and Deny. Other providers' approvals, and a Claude subagent's, are answered at the terminal.
 - **:term[Project machines]{id=machine}** run Claude Code only, and have no Master.
-- **Aider** versions other than 0.86.2 run unobserved with a warning, and its conversations cannot be resumed.
 - **OpenCode with `opencode attach`:** the plugin runs in the server, so that pane shows as a process only.
 
 ## Clients

@@ -134,7 +134,6 @@ pub(crate) mod tests {
                 &[],
                 &[]
             ),
-            harness("aider", "Aider", ["\u{f0ad}", "Aider", "#a6e3a1"], &[], &[]),
         ]);
         super::set(serde_json::from_value(listed).unwrap());
     }

@@ -41,7 +41,7 @@ export const TEXT = {
   adds: { beats: [24.5, 31.6], text: "Vendetta adds to your workflow. Nothing is wrapped or replaced." },
   answer: { beats: [32.2, 39.6], text: "The question it asked is on your phone. Answer it there." },
   oneHarness: { beats: [40.5, 44.8], text: "It doesn't depend on one harness" },
-  harness: { beats: [45.5, 60], text: "Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side" },
+  harness: { beats: [45.5, 60], text: "Claude Code, Codex, omp, OpenCode and Gemini CLI, side by side" },
   apps: { beats: [60.25, 80], text: "The apps go far beyond chatting and approving" },
   voice: { beats: [60, 62.8], text: "Voice notes" },
   listen: { beats: [63, 65.8], text: "Listen" },

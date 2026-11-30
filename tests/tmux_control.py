@@ -30,7 +30,7 @@ BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 
 BINARY = build.BIN / 'vendetta'
-PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
+PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini')
 # Host launches keep each provider's own approvals: no YOLO flag or permission env.
 DEFAULT_ARGS = {'codex': [], 'omp': [], 'claude': [], 'opencode': []}
 YOLO = {'--dangerously-bypass-approvals-and-sandbox', '--approval-mode=yolo', '--dangerously-skip-permissions'}
@@ -467,7 +467,7 @@ while True:
                                          session_id=f'fixture-{provider}', state='idle', detail='Fixture ready',
                                          updated_ms=int(time.time() * 1000))
                 set_state(provider, 'idle')
-            tmux('select-window', '-t', panes['aider'])
+            tmux('select-window', '-t', panes['gemini'])
 
             def controlling_terminal():
                 os.setsid()
@@ -534,13 +534,13 @@ while True:
                 }, rejected
             finally:
                 other_rpc.close()
-            records['aider']['session_id'] = ''
-            set_state('aider', 'idle')
+            records['gemini']['session_id'] = ''
+            set_state('gemini', 'idle')
             no_session = wait_for(
                 lambda: next(
                     (
                         agent for agent in call('list_agents')['agents']
-                        if agent['provider'] == 'aider' and agent['pid'] == records['aider']['pid']
+                        if agent['provider'] == 'gemini' and agent['pid'] == records['gemini']['pid']
                         and agent['session_id'] == ''
                     ),
                     None,
@@ -548,17 +548,17 @@ while True:
                 'empty-session fixture was not rediscovered',
             )
             assert no_session['conversation_key'] == no_session['process_key'], no_session
-            assert no_session['process_key'] == by_provider['aider']['process_key'], no_session
-            records['aider']['session_id'] = 'fixture-aider'
-            set_state('aider', 'idle')
+            assert no_session['process_key'] == by_provider['gemini']['process_key'], no_session
+            records['gemini']['session_id'] = 'fixture-gemini'
+            set_state('gemini', 'idle')
             restored_session = wait_for(
                 lambda: next((agent for agent in call('list_agents')['agents']
-                              if agent['provider'] == 'aider'
-                              and agent['session_id'] == 'fixture-aider'), None),
+                              if agent['provider'] == 'gemini'
+                              and agent['session_id'] == 'fixture-gemini'), None),
                 'known-session fixture was not rediscovered',
             )
             assert restored_session['process_key'] == no_session['process_key'], restored_session
-            assert restored_session['conversation_key'] == by_provider['aider']['conversation_key'], restored_session
+            assert restored_session['conversation_key'] == by_provider['gemini']['conversation_key'], restored_session
             assert focus() == original_focus
             print('PASS stable conversation/process keys, all-provider list/read, connection-local handles, bounded reads')
 

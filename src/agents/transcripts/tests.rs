@@ -106,8 +106,8 @@ fn a_peek_is_reused_until_its_transcript_changes() {
         .unwrap()
         .unwrap();
     assert_eq!(changed.messages.last().unwrap().text, "Shipped");
-    assert!(peek("aider", "x", None, None).unwrap().is_none());
-    assert!(history("aider", "x", None, 10, false).unwrap().is_none());
+    assert!(peek("gemini", "x", None, None).unwrap().is_none());
+    assert!(history("gemini", "x", None, 10, false).unwrap().is_none());
 }
 
 fn fixture_header(id: &str, cwd: &Path) -> String {

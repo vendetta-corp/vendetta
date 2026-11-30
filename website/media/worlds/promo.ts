@@ -1,4 +1,4 @@
-// The developer world for the promo: the same board, with its agents spread over six
+// The developer world for the promo: the same board, with its agents spread over five
 // harnesses, and the rate limiting question worded as its terminal and phone takes word it.
 import dev from "./dev";
 import { type Mock, tools } from "./lib";
@@ -7,7 +7,7 @@ export default function promo(m: Mock) {
   dev(m);
   const w = m.world;
   const { said, ago } = tools(m);
-  Object.assign(w.providers, { t5: "opencode", t6: "gemini", t7: "aider" });
+  Object.assign(w.providers, { t5: "opencode", t6: "gemini" });
   for (let i = w.messages.length - 1; i >= 0; i--) if (w.messages[i].topic === "t2") w.messages.splice(i, 1);
   delete w.drafts.t2;
   said("t2", 21, "owner", "Add rate limiting to the public API, per API key.");

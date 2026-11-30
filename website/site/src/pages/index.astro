@@ -17,7 +17,7 @@ const tourFilm = hasMedia("tour", page);
 const film = mediaReady("promo") ? "promo" : "hero";
 const filmShown = hasMedia(film, page);
 
-const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI", "Aider"];
+const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI"];
 
 const apps = [
   { slug: "voice-note", title: "Voice notes", pos: "50% 66%" },
@@ -77,7 +77,7 @@ const latest = releases.slice(0, 3);
   </Section>
 
   <Section title="Use any agent you like." slug="still-overview" link={{ href: docs("start/install"), label: "What each provider reports" }}>
-    <p>Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider show side by side on one board, each signed in the way you set it up.</p>
+    <p>Claude Code, Codex, omp, OpenCode, and Gemini CLI show side by side on one board, each signed in the way you set it up.</p>
   </Section>
 
   <Section title="The apps do far more than chat and approve." wide link={{ href: "/features", label: "Everything the apps do" }}>

@@ -49,7 +49,6 @@ HARNESSES = [
                                  'machines']),
     harness('opencode', 'OpenCode', ['launch', 'native_images', 'native_interaction']),
     harness('gemini', 'Gemini', [], False),
-    harness('aider', 'Aider', [], False),
 ]
 
 

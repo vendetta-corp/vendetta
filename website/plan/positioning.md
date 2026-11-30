@@ -63,8 +63,8 @@ The landing page and the films lead with these, in this order:
   terminal you started them in.
 - **It doesn't change your workflow, it adds to it.** Nothing is wrapped or replaced; the
   same keys, panes, and logins.
-- **It doesn't depend on one harness.** Claude Code, Codex, omp, OpenCode, Gemini CLI,
-  and Aider, side by side.
+- **It doesn't depend on one harness.** Claude Code, Codex, omp, OpenCode, and Gemini CLI,
+  side by side.
 - **The apps go far beyond chatting and approving.** Voice notes, Listen, marks on a
   video frame, diffs, pages, schedules, timers, the share sheet: work you can do on the go.
 
@@ -86,7 +86,7 @@ one person, so check your plan before serving someone else from it.
 
 Use these, in this order. Each is checkable in the repo.
 
-1. **Any provider, one place.** Claude Code, Codex, omp, OpenCode, Gemini CLI, Aider.
+1. **Any provider, one place.** Claude Code, Codex, omp, OpenCode, Gemini CLI.
 2. **It doesn't replace anything.** Agents run in their own terminals with their own
    logins. Vendetta finds them from the process list.
 3. **One conversation on every screen.** The agent keeps running on the computer, so

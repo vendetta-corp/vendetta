@@ -22,8 +22,8 @@ bash install.sh
 `install.sh` puts these in `~/.local/bin`:
 
 - `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
-  `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-omp`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-aider`, `vendetta-harness-codex`, and `vendetta-harness-claude`,
-  with the `vendetta-aider` launcher and the Master's tmux autostart hook, `vendetta-master-autostart`;
+  `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-omp`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-codex`, and `vendetta-harness-claude`,
+  with the Master's tmux autostart hook, `vendetta-master-autostart`;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` on the latter.
 
@@ -77,7 +77,6 @@ back to its rollout files.
 | Claude Code 2.1.296+ | `vendetta install claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
 | OpenCode | `vendetta install opencode` | Restart OpenCode. |
 | Gemini CLI | `vendetta install gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
-| Aider 0.86.2 | `vendetta install aider`, then run `vendetta-aider` instead of `aider` | Other versions run unobserved with a warning. |
 
 Notes:
 
@@ -112,11 +111,6 @@ Notes:
   that pane is process-only.
 - **Gemini** has no cancel or error hook, so an interrupted Gemini can keep its last
   state until its next event.
-- **Aider**: `vendetta-aider` uses the Python of your existing `aider-chat`
-  install. Set `VENDETTA_AIDER_PYTHON` if a wrapper hides it, and
-  `VENDETTA_AIDER_HOOK` if `vendetta-harness-aider` is neither beside the launcher
-  nor on `PATH`. Aider has no
-  conversation ID, so its conversations cannot be resumed.
 
 ### Upgrading
 

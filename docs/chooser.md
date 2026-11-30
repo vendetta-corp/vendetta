@@ -55,7 +55,6 @@ badge:
 - Claude Code: peach sun
 - OpenCode: white code
 - Gemini: blue star
-- Aider: green wrench
 
 A [muted](notifications.md) agent shows `nf-fa-bell_slash` (fallback ⊘) beside its
 status, in the tree, history, and the overview; **d** mutes or unmutes it. A
@@ -233,7 +232,7 @@ next to that project's session if it has one.
 - The preview shows its details instead of the screen.
 - Messaging, `vendetta agent`, questions, images, prompts to and interrupting Claude Code, omp,
   and OpenCode, Claude's slash commands, and stopping work as in tmux.
-- Prompts to Codex, Gemini, and Aider, other providers' slash commands, and
+- Prompts to Codex and Gemini, other providers' slash commands, and
   interrupting those agents type into the terminal, and `vendetta agent read` captures it, so
   they need a host.
 - An agent inside a tmux server other than Vendetta's stays unlisted.

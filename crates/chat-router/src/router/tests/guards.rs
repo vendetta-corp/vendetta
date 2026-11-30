@@ -334,7 +334,6 @@ fn native_queue_requires_an_authorized_live_omp_topic_without_questions() {
         "claude",
         "opencode",
         "gemini",
-        "aider",
         "approval",
         "unknown",
         "question",
@@ -344,7 +343,7 @@ fn native_queue_requires_an_authorized_live_omp_topic_without_questions() {
     ] {
         let (_directory, harness, mut router) = fixture("running");
         match blocked {
-            "codex" | "claude" | "opencode" | "gemini" | "aider" => {
+            "codex" | "claude" | "opencode" | "gemini" => {
                 harness.lock().agents[0]["provider"] = json!(blocked);
             }
             "approval" | "unknown" => harness.lock().agents[0]["state"] = json!(blocked),

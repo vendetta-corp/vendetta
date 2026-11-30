@@ -76,7 +76,7 @@ export const usecases: UseCase[] = [
     ],
     needs: [
       ["A computer that stays on", "Linux or macOS"],
-      ["The agents you already use", "Claude Code, Codex, omp, OpenCode, Gemini CLI, Aider"],
+      ["The agents you already use", "Claude Code, Codex, omp, OpenCode, Gemini CLI"],
       ["A phone", phone],
     ],
     guide: { slug: "guides/several-agents", label: "Run several agents and answer them from your phone" },

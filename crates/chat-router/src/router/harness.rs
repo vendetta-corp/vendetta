@@ -80,7 +80,6 @@ fn fixture_harnesses_json() -> Value {
             true
         ),
         harness("gemini", "Gemini", &[], false),
-        harness("aider", "Aider", &[], false),
     ])
 }
 

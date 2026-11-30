@@ -612,8 +612,6 @@ export const HARNESSES = [
   { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
   { id: "opencode", name: "OpenCode", logo: plugin("opencode", true), capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
   { id: "gemini", name: "Gemini", logo: logo("gemini", "plugins/harness-gemini/src/logo.svg"), capabilities: [], efforts: [], launchable: false, running: true },
-  // A harness that declares no logo: the generic agent icon.
-  { id: "aider", name: "Aider", capabilities: [], efforts: [], launchable: false, running: true },
 ];
 
 /** A harness's efforts, lowest first; none for an id no harness has. */

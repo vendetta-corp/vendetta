@@ -74,7 +74,7 @@ fn selected_transcript_progress_edits_once_and_keeps_finals_separate() {
 
 #[test]
 fn running_transitions_send_no_notice_and_final_only_turn_needs_no_progress_receipt() {
-    for provider in ["omp", "codex", "claude", "opencode", "gemini", "aider"] {
+    for provider in ["omp", "codex", "claude", "opencode", "gemini"] {
         let (_directory, harness, mut router) = fixture("idle");
         harness.lock().agents[0]["provider"] = json!(provider);
         router.tick().unwrap();

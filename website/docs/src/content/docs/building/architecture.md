@@ -6,7 +6,7 @@ description: The worker, its control socket, hosts, plugins, and clients, and wh
 This page maps Vendetta's processes and the sockets between them. Read it before you write a plugin, a client, or a change to the core.
 
 ```text
-  Claude Code   Codex   omp   OpenCode   Gemini CLI   Aider
+  Claude Code   Codex   omp   OpenCode   Gemini CLI
        │   found in the process list; each reports state through
        │   its own hook, extension, or Mod
        ▼
@@ -35,7 +35,7 @@ This page maps Vendetta's processes and the sockets between them. Read it before
 One :term[worker] runs per user. `vendetta notify start` starts it, and everything else connects to it.
 
 - It finds agents among your processes and identifies each by boot, PID, and process start time. A terminal pane is only where an agent shows.
-- It reads each agent's state from the provider's integration: hooks for Codex and Gemini CLI, an extension for omp, a plugin for OpenCode, a Mod for Claude Code, and a launcher for Aider.
+- It reads each agent's state from the provider's integration: hooks for Codex and Gemini CLI, an extension for omp, a plugin for OpenCode, and a Mod for Claude Code.
 - It keeps history, teams, alerts, project colours, and the state of schedules. The journals hold states and metadata, never prompts, messages, or tool arguments.
 - It starts every enabled plugin, restarts one that exits, and stops them when it stops.
 - It makes every check. A caller asks, and the worker decides.

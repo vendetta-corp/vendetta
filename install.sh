@@ -301,7 +301,7 @@ main() {
 
 # The vendetta commands that install each provider's integration, one per line.
 integrations() {
-    printf '%s\n' "install codex" "install omp" "install opencode" "install gemini" "install aider"
+    printf '%s\n' "install codex" "install omp" "install opencode" "install gemini"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

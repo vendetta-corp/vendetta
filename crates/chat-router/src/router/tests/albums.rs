@@ -1012,7 +1012,7 @@ fn native_image_album_keeps_member_captions_and_quoted_document_in_one_submissio
 
 #[test]
 fn documents_preserve_exact_bytes_and_quoted_metadata_for_every_provider() {
-    for provider in ["omp", "codex", "claude", "opencode", "gemini", "aider"] {
+    for provider in ["omp", "codex", "claude", "opencode", "gemini"] {
         let (directory, harness, mut router) = fixture("running");
         harness.lock().agents[0]["provider"] = json!(provider);
         router.tick().unwrap();

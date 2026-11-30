@@ -96,7 +96,7 @@ pinned status card.
 - **Replying** to an earlier message sends it along as quoted context.
 
 While an agent works, one message is edited as it goes. Replies from Claude Code,
-Codex, and omp arrive formatted from their transcripts; OpenCode, Gemini, and Aider
+Codex, and omp arrive formatted from their transcripts; OpenCode and Gemini
 send labelled terminal snapshots.
 
 :::caution
