@@ -3,6 +3,7 @@
 set -uo pipefail
 status=0
 simulators=1
+kit_built=0
 source "$(dirname "$0")/ci-lib.sh"
 
 step "toolchain"
@@ -22,9 +23,12 @@ step "toolchain"
 [ -e "$OUT/.no-simulators" ] && simulators=0 && rm "$OUT/.no-simulators"
 
 step "Rust kit"
-# The shared Rust kit, as VendettaKit's XCFramework: iOS device, simulator, and macOS.
-if bounded 1200 env PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" scripts/kit.sh apple > "$OUT/kit-rust.log" 2>&1; then
-  echo "rust kit: built" | tee -a "$OUT/summary.txt"
+# The shared Rust kit, as VendettaKit's XCFramework: iOS device, macOS for the kit's tests, and
+# the simulator only when the app's tests can run.
+triples="aarch64-apple-ios aarch64-apple-darwin"
+[ $simulators = 1 ] && triples="$triples aarch64-apple-ios-sim"
+if bounded 1200 env KIT_TRIPLES="$triples" PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" scripts/kit.sh apple > "$OUT/kit-rust.log" 2>&1; then
+  echo "rust kit: built" | tee -a "$OUT/summary.txt"; kit_built=1
 else
   echo "rust kit: FAILED" | tee -a "$OUT/summary.txt"; status=1
 fi
@@ -40,7 +44,10 @@ tail -5 "$OUT/kit.log"
 
 # The app is built before the app tests, so slow or failing tests never cost the build its time.
 step "unsigned ipa"
-if bounded 1800 scripts/build-ipa.sh "$OUT/Vendetta.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
+# Xcode's build is kept in build/ between runs (the CI checkout is kept on the Mac). A kit that
+# failed above is built again there, never taken from an earlier run.
+if bounded 1800 env KIT_BUILT=$kit_built IPA_DERIVED_DATA="$PWD/build/ipa-DerivedData" \
+  scripts/build-ipa.sh "$OUT/Vendetta.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
   echo "ipa: built $(stat -f %z "$OUT/Vendetta.ipa") bytes" | tee -a "$OUT/summary.txt"
 else
   echo "ipa: FAILED" | tee -a "$OUT/summary.txt"; status=1

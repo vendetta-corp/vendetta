@@ -7,7 +7,11 @@ bounded() {
   local seconds=$1; shift
   "$@" &
   local pid=$!
-  ( sleep "$seconds"
+  # The watcher's sleep writes nowhere: it may outlive the watcher, and holding a `| tee`
+  # pipe open it would make the step wait out the whole limit after the command is done.
+  ( sleep "$seconds" > /dev/null 2>&1 < /dev/null & sleeper=$!
+    trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+    wait "$sleeper"
     if kill -0 "$pid" 2>/dev/null; then
       echo "!! timed out after ${seconds}s: $*" | tee -a "$OUT/summary.txt" >&2
       ps -axo pid,ppid,stat,etime,command | grep -i -E "xcode|simctl|simulator|xcrun|swift|launchd_sim" \

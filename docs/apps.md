@@ -454,6 +454,10 @@ ios/scripts/set-signing-secret.py adhoc /path/to/folder adhoc/dev.gngeorgiev.ven
 The next run signs with it too. Run the workflow by hand with `test_prefix` (for
 example `ci-test`) to publish under that folder instead.
 
+The Mac keeps the run's checkout and its builds in `~/Library/Caches/vendetta-ci/ios`, so a
+run builds only what changed; past 30 GB they start over. Run the workflow by hand with
+`clean` to build from scratch.
+
 ## One protocol
 
 [app-protocol.md](app-protocol.md) describes the protocol. The server
