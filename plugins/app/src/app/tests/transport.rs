@@ -130,6 +130,7 @@ fn deleted_topics_reject_output_and_input() {
             preamble: None,
             postscript: None,
             client_id: "c".into(),
+            device: None,
             topic: destination.thread.clone(),
             text: Some("hi".into()),
             reply_to: None,

@@ -460,6 +460,14 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
             "nothing is added to the chat"
         );
     }
+    // The same request again, after a dropped link: its first result, sent once.
+    let again = interrupt("1", &chats["ok"]);
+    assert_eq!(
+        (again["ok"].clone(), again["request"].clone()),
+        (json!(true), json!("1")),
+        "{again}"
+    );
+    assert_eq!(sent(&calls.lock().unwrap()), 1, "interrupted once");
     for (request, chat, says) in [
         ("2", "idle", "isn't working on a turn"),
         ("3", "refused", "didn't take the interrupt"),

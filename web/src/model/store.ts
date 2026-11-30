@@ -1381,11 +1381,11 @@ export class AppStore {
   // MARK: Sending
 
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
-  send(text: string, topic?: string, replyTo?: ReplyTarget, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin): string | undefined {
+  send(text: string, topic?: string, replyTo?: ReplyTarget, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin, sameAs?: string): string | undefined {
     const trimmed = text.trim();
     if (!trimmed && !attachments.length) return undefined;
     // Its photo references show as chips while it goes, as Vendetta's copy will.
-    const clientId = this.stage(photoOutgoing(trimmed, mentions, attachments.length), topic, replyTo, attachments, page);
+    const clientId = this.stage(photoOutgoing(trimmed, mentions, attachments.length), topic, replyTo, attachments, page, sameAs);
     (async () => {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
       if (trimmed) frame.text = trimmed;
@@ -1468,8 +1468,8 @@ export class AppStore {
   }
 
   /** Puts the owner's message in the chat, its attachments kept in this browser until it is sent or discarded. Returns its client ID. */
-  private stage(text: string, topic: string | undefined, replyTo: ReplyTarget | undefined, attachments: Outgoing[], page?: PageOrigin): string {
-    const clientId = crypto.randomUUID();
+  private stage(text: string, topic: string | undefined, replyTo: ReplyTarget | undefined, attachments: Outgoing[], page?: PageOrigin, sameAs?: string): string {
+    const clientId = sameAs ?? crypto.randomUUID();
     let kind: MessageKind = "text";
     if (attachments.length === 1) kind = attachments[0].kind === "photo" ? "image" : attachments[0].kind;
     else if (attachments.length > 1) kind = "album";
@@ -1569,7 +1569,14 @@ export class AppStore {
     }
     this.retrying.add(retry);
     try {
-      if (message.delivery === "failed" && message.clientId) {
+      if (message.delivery === "failed" && message.clientId && !message.blobs.length) {
+        // Text alone goes again under its own ID: if Vendetta got it before the
+        // link dropped, it answers with that message and runs nothing twice.
+        const current = chat.findLocal(this.state, message.clientId);
+        if (current?.delivery !== "failed") return;
+        this.state = chat.discard(this.state, message.clientId);
+        this.send(message.text, message.topic, message.replyTo ?? message.progressItem, [], photoRefs(message.text, []), undefined, message.clientId);
+      } else if (message.delivery === "failed" && message.clientId) {
         // After a reload its attachments are only in this browser's storage; it stays until they are found.
         const attachments = this.localUploads.get(message.clientId) ?? (message.blobs.length ? await this.savedAttachments(message) : []);
         if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);

@@ -123,6 +123,9 @@ struct Persisted {
     /// The chat each page was last delivered or pinned in, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     page_chats: Vec<PageChat>,
+    /// The commands devices sent, by their own IDs, and what became of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<ledger::Command>,
 }
 
 /// Where a page was last delivered or pinned: an agent chat, or the root chat.
@@ -209,6 +212,8 @@ pub(crate) struct State {
     pub pages: PathBuf,
     /// Pinned pages as their files last read, by page name.
     page_cache: RefCell<HashMap<String, PageInfo>>,
+    /// Connections that sent a still-running command again, by device and ID.
+    command_waiters: HashMap<(String, String), Vec<u64>>,
     /// The pins each chat's last `topic` event showed.
     shown_pins: HashMap<String, Vec<wire::Pin>>,
     pins_checked: Option<Instant>,
@@ -358,6 +363,7 @@ impl Hub {
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
         let mut persisted = read_persisted(&directory)?;
         starting::restarted_starts(&mut persisted.topics);
+        ledger::restarted(&mut persisted.commands);
         sweep_avatars(&directory, &persisted);
         let media = crate::media_store::Store::open(directory.join("media"))?;
         let epoch = crate::random_bytes::<8>()?
@@ -394,6 +400,7 @@ impl Hub {
                 directory,
                 pages: pages_directory(),
                 page_cache: RefCell::default(),
+                command_waiters: HashMap::new(),
                 shown_pins: HashMap::new(),
                 pins_checked: None,
                 teams: HashMap::new(),
@@ -532,6 +539,7 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
                     && topic.pins.len() <= MAX_PINS
                     && topic.pins.iter().all(|page| valid_page_name(page))
             })
+            && ledger::valid(&persisted.commands)
             && persisted.page_chats.len() <= MAX_PAGE_CHATS
             && persisted.page_chats.iter().all(|chat| {
                 valid_page_name(&chat.page) && chat.topic.as_deref().is_none_or(valid_id)
@@ -578,6 +586,7 @@ mod command;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
+pub(crate) mod ledger;
 pub(crate) mod live;
 mod media;
 mod pins_pages;

@@ -98,7 +98,7 @@ test("a send whose link died after it went asks Send this again?, to discard or 
   await expect(first.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 20_000 });
   await first.locator(".failed-mark").click();
   const ask = page.getByRole("dialog", { name: "Send this again?" });
-  await expect(ask).toContainText("The connection dropped before Vendetta confirmed it, so it may have it already.");
+  await expect(ask).toContainText("Sending it again is safe: if Vendetta already has it, it runs once.");
   if (SHOTS) {
     // Once it has faded in.
     await page.waitForTimeout(400);

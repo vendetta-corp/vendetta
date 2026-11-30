@@ -524,3 +524,45 @@ fn videos_and_large_documents_upload_in_pieces_and_send_as_kept_files() {
     );
     next_of(&mut socket, "send_failed");
 }
+
+#[test]
+fn a_send_again_after_a_dropped_link_is_answered_with_its_first_result() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let topic = app
+        .create("✓ vendetta / tests", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (mut socket, token, _) = pair(&fixture);
+    let send = json!({"type":"send","client_id":"retry-1","topic":topic,"text":"run the tests"});
+    write(&mut socket, send.clone());
+    let first = next_of(&mut socket, "sent");
+    // The link dropped before the reply; the device sends it again on a new one.
+    drop(socket);
+    let mut socket = connect(&fixture);
+    write(&mut socket, json!({"type":"hello","token":token}));
+    next_of(&mut socket, "welcome");
+    write(&mut socket, send);
+    let again = next_of(&mut socket, "sent");
+    assert_eq!(again["id"], first["id"], "{again}");
+    let state = fixture.hub.lock();
+    let messages = state.messages.get(&Some(topic.clone())).unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| message.client_id.as_deref() == Some("retry-1"))
+            .count(),
+        1
+    );
+    assert_eq!(state.incoming.len(), 1, "the agent gets it once");
+    drop(state);
+    // Another device's same ID is its own send.
+    let (mut other, _, _) = pair(&fixture);
+    write(
+        &mut other,
+        json!({"type":"send","client_id":"retry-1","topic":topic,"text":"another"}),
+    );
+    assert_ne!(next_of(&mut other, "sent")["id"], first["id"]);
+}
