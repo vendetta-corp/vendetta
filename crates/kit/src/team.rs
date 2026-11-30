@@ -117,6 +117,8 @@ fn member(line: &str) -> Option<String> {
     let event = event.trim();
     let words = if let Some(reply) = event.strip_prefix("finished its turn: [reply](") {
         format!("finished its turn: [reply]({}", reply.trim_end())
+    } else if let Some(change) = event.strip_prefix("finished its turn. Change: [") {
+        format!("finished its turn. Change: [{}", change.trim_end())
     } else {
         match event {
             "finished its turn." => "finished its turn".into(),
