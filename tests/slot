@@ -18,8 +18,8 @@
 # Each integration test runs with folders of its own (tests/fixtures/own_folders.py): its own
 # XDG state, config, data, and runtime folders, the runtime one linking the real one's entries
 # but Vendetta's, so it leaves nothing in the user's. `--real-dirs` keeps the real folders, for
-# a check that runs rootless Podman (`dirs = "real"` in tests/map.toml). A check fails when it
-# leaves anything in the real runtime folder's vendetta/.
+# a check that runs rootless Podman (`dirs = "real"` in tests/map.toml). A check fails when its
+# workers leave sockets or locks in the real runtime folder's vendetta/.
 #
 # iOS simulator/Swift has its own lock; web e2e runs up to VENDETTA_WEB_SLOTS (2) at once, each
 # on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT, E2E_WEB_PORT and E2E_WEBKIT_PORT

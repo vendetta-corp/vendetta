@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""tests/slot --integration gives each check folders of its own and fails one that leaves
-anything in the real runtime folder's vendetta/.
+"""tests/slot --integration gives each check folders of its own and fails one whose workers
+leave sockets or locks in the real runtime folder's vendetta/.
 
 A stand-in real runtime folder, with a stand-in desktop socket, takes the place of the
 user's: a check under tests/slot sees its own state, config, data, and runtime folders, the
 desktop socket linked into its runtime folder and Vendetta's own entries not; what it writes
 under vendetta/ there goes with its folders. With --real-dirs it sees the real folders, and a
-file it leaves in vendetta/ fails it, naming the file.
+lock it leaves in vendetta/control, named after its state folder, fails it; one another worker
+leaves meanwhile does not.
 
 Run: python3 tests/slot_folders.py
 """
@@ -20,10 +21,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests/fixtures'))
+from own_folders import state_hash  # noqa: E402
 
 CHECK = r'''
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+from own_folders import state_hash
 seen = {name: os.environ.get(name) for name in
         ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR")}
 runtime = Path(seen["XDG_RUNTIME_DIR"])
@@ -31,17 +36,23 @@ seen["entries"] = sorted(os.listdir(runtime))
 seen["desktop"] = (runtime / "wayland-9").exists()
 control = runtime / "vendetta/control"
 control.mkdir(parents=True, exist_ok=True)
+(control / f"{state_hash(seen['XDG_STATE_HOME'])}.lock").write_text("")
 (control / sys.argv[1]).write_text("")
+# Running long enough for the wrapper to see it, as a worker would.
+time.sleep(0.5)
 print(json.dumps(seen))
 '''
 
 
-def slot(real, locks, *flags):
-    env = {**os.environ, 'XDG_RUNTIME_DIR': str(real), 'VENDETTA_SLOT_LOCKS': str(locks),
-           'VENDETTA_SLICE': '0', 'VENDETTA_MAX_CPU_PRESSURE': '101'}
+def slot(real, locks, state, *flags):
+    env = {**os.environ, 'XDG_RUNTIME_DIR': str(real), 'XDG_STATE_HOME': str(state),
+           'VENDETTA_SLOT_LOCKS': str(locks), 'VENDETTA_SLICE': '0', 'VENDETTA_MAX_CPU_PRESSURE': '101',
+           'VENDETTA_TEST_OWN_FOLDERS_MS': '50'}
     env.pop('VENDETTA_SLOT', None)
+    # The other worker's lock: no state folder of the check's is named so.
     return subprocess.run([str(ROOT / 'tests/slot'), '--integration', *flags, sys.executable, '-c', CHECK,
-                           'left.lock'], env=env, capture_output=True, text=True, timeout=120)
+                           'ffffffffffffffff.lock', str(ROOT / 'tests/fixtures')],
+                          env=env, capture_output=True, text=True, timeout=120)
 
 
 def main():
@@ -53,7 +64,8 @@ def main():
         desktop = socket.socket(socket.AF_UNIX)
         desktop.bind(str(real / 'wayland-9'))
 
-        done = slot(real, locks)
+        state = Path(directory) / 'state'
+        done = slot(real, locks, state)
         assert done.returncode == 0, done.stderr
         seen = json.loads(done.stdout.splitlines()[-1])
         for name in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
@@ -64,13 +76,14 @@ def main():
         assert sorted(os.listdir(real / 'vendetta/control')) == ['owner.sock'], os.listdir(real / 'vendetta/control')
         print('PASS a check gets its own folders, the desktop linked, nothing left in the real runtime folder')
 
-        done = slot(real, locks, '--real-dirs')
+        done = slot(real, locks, state, '--real-dirs')
         seen = json.loads(done.stdout.splitlines()[-1])
-        assert seen['XDG_RUNTIME_DIR'] == str(real), seen
+        assert seen['XDG_RUNTIME_DIR'] == str(real) and seen['XDG_STATE_HOME'] == str(state), seen
         assert done.returncode != 0, done
-        assert 'left 1 new paths in the real runtime folder' in done.stderr \
-            and str(real / 'vendetta/control/left.lock') in done.stderr, done.stderr
-        print('PASS --real-dirs keeps the real folders, and a file left in vendetta/ fails the check')
+        own = real / 'vendetta/control' / f'{state_hash(str(state))}.lock'
+        listed = done.stderr.split('left 1 files in the real runtime folder:', 1)
+        assert len(listed) == 2 and listed[1].split() == [str(own)], done.stderr
+        print('PASS --real-dirs keeps the real folders; a lock named after its state fails it, another worker\'s not')
         desktop.close()
 
 
