@@ -873,6 +873,48 @@ fn the_app_holds_messages_sent_during_a_question_and_sends_them_after_it() {
 }
 
 #[test]
+fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
+    let (_directory, harness, mut router, destination) = card_chat();
+    for (sequence, text) in [(1, "first held sentinel"), (2, "second held sentinel")] {
+        let mut message = rich_update(sequence, destination.clone());
+        message.text = Some(text.into());
+        harness.lock().rich_updates.push(message);
+    }
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().cancellables,
+        ["owner-message-1", "owner-message-2"]
+    );
+    let mut press = rich_update(3, destination.clone());
+    press.message_id = None;
+    press.callback = Some(crate::Callback {
+        id: "callback-3".into(),
+        data: crate::CANCEL_WAITING.into(),
+        message_id: "owner-message-1".into(),
+    });
+    harness.lock().rich_updates.push(press);
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().input_deliveries.last(),
+        Some(&(
+            "owner-message-1".into(),
+            Some(crate::app_wire::Receipt::Cancelled)
+        ))
+    );
+    assert_eq!(router.state.held_inputs.len(), 1);
+    // Answered: only the one still held goes.
+    click(&harness, 4, destination, &button(&harness, "1"));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let sent = sent_prompts(&harness);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("second held sentinel"));
+    assert!(!sent.iter().any(|text| text.contains("first held sentinel")));
+    assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
+}
+
+#[test]
 fn a_chat_service_still_refuses_messages_during_a_question_with_one_live_menu() {
     let (_directory, harness, mut router) = super::super::harness::platform_fixture("input", true);
     pending_question(&harness);

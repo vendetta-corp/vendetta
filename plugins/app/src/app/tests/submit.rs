@@ -79,6 +79,56 @@ fn send_now_is_pressed_only_on_the_owners_waiting_message() {
 }
 
 #[test]
+fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let mine = hub
+        .submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: Some("also check the logs".into()),
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap();
+    hub.lock().incoming.clear();
+    let cancellable = |hub: &Hub| hub.lock().message(&topic, &mine).unwrap().cancellable;
+    // Waiting, but nothing can keep it from the agent: no Cancel.
+    app.input_delivery(&destination, &mine, Some(wire::Receipt::Waiting))
+        .unwrap();
+    assert!(
+        hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None)
+            .is_err()
+    );
+    assert!(app.input_cancellable(&destination, &mine).unwrap());
+    assert!(cancellable(&hub));
+    hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None)
+        .unwrap();
+    let callback = hub.lock().incoming.pop_front().unwrap().callback.unwrap();
+    assert_eq!(
+        (callback.data.as_str(), callback.message_id.as_str()),
+        (crate::CANCEL_WAITING, mine.as_str())
+    );
+    // Cancelled: it waits no more, and Cancel is gone with it.
+    app.input_delivery(&destination, &mine, Some(wire::Receipt::Cancelled))
+        .unwrap();
+    assert!(!cancellable(&hub));
+    assert!(
+        hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None)
+            .is_err()
+    );
+    // Never offered on a message that does not wait.
+    assert!(!app.input_cancellable(&destination, &mine).unwrap());
+}
+
+#[test]
 fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);

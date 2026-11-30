@@ -215,14 +215,21 @@ no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
 even with notifications muted, and never for a snapshot or history copy.
 `receipt`, on an accepted owner prompt, is `waiting` until the agent has it in
 its input, then `read`, or `dropped` when it never will (Claude refused it after
-Escape in its terminal, or the agent exited first): clients mark a dropped one
-not delivered and offer to send its text again, as a new message. While one
+Escape in its terminal, or the agent exited first), or `cancelled` when the owner
+took it back first: clients mark a dropped one not delivered and offer to send
+its text again, as a new message, and mark a cancelled one cancelled. While one
 waits and its agent runs a turn, and the agent's harness has `delivers_now`,
 clients offer Send now: `press` with `data: "n:now"` on that owner message stops
 the turn (an interrupt) and what waits for it goes at once as the next turn; a
-toast says how it went. Each change comes as an `edit`; one without `receipt` is
+toast says how it went. While one waits and Vendetta can still keep it from the
+agent (it waits behind a question, or the agent's harness holds it, as Claude's
+does mid-turn), it carries `cancellable: true`, and clients offer Cancel beside
+Send now: `press` with `data: "n:cancel"` takes it back, never sent, and its
+receipt becomes `cancelled`; a toast says how it went, or that it already went.
+Codex and omp take a mid-turn message into their own queue at once, so theirs
+are never cancellable. Each change comes as an `edit`; one without `receipt` is
 untracked or no longer known.
-Photos, albums, and slash commands carry none, nor do history copies.
+Photos and albums carry none, nor do history copies; a slash command only while the agent's harness holds it mid-turn, as Claude's does.
 `reason`, on a `rejected` owner message, says why the worker refused it; clients show
 it from the message's failure mark. The chat gets no notice for it, nor for a
 change that only reports the agent's state (resumed, unknown, a question only its

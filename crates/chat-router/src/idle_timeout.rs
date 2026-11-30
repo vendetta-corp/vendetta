@@ -671,8 +671,52 @@ impl Router {
                 message,
                 Some(crate::app_wire::Receipt::Waiting),
             );
+            let _ = self
+                .transport
+                .input_cancellable(&update.destination, message);
         }
         Ok(())
+    }
+
+    /// Takes the owner's message out of the queue held for its agent, when
+    /// it waits there; true when it did. A resumed agent's first prompt,
+    /// whose submission may be under way, stays.
+    pub(super) fn cancel_held(&mut self, destination: &Destination, message: &str) -> Result<bool> {
+        let Some((key, place)) = self.held_prompts.iter().find_map(|(key, held)| {
+            held.updates
+                .iter()
+                .position(|update| {
+                    update.destination == *destination
+                        && update.message_id.as_deref() == Some(message)
+                })
+                .map(|place| (key.clone(), place))
+        }) else {
+            return Ok(false);
+        };
+        let sequence = self.held_prompts[&key].updates[place].sequence;
+        let submitting = self.state.topics.iter().any(|topic| {
+            topic.conversation_key == key
+                && matches!(topic.pending, Some(Pending::Resume { sequence: pending, .. }) if pending == sequence)
+        });
+        if submitting {
+            return Ok(false);
+        }
+        let held = self.held_prompts.get_mut(&key).unwrap();
+        held.updates.remove(place);
+        let empty = held.updates.is_empty();
+        if empty {
+            self.held_prompts.remove(&key);
+        }
+        for receipt in &mut self.state.held_inputs {
+            if receipt.conversation_key == key {
+                receipt.sequences.retain(|held| *held != sequence);
+            }
+        }
+        self.state
+            .held_inputs
+            .retain(|receipt| !receipt.sequences.is_empty());
+        self.save()?;
+        Ok(true)
     }
 
     pub(super) fn recover_held_inputs(&mut self) -> Result<()> {

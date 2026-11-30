@@ -77,6 +77,8 @@ pub enum Receipt {
     Read,
     /// The agent will never read it; the owner may send it again.
     Dropped,
+    /// The owner cancelled it before the agent had it: never sent.
+    Cancelled,
 }
 
 /// What an agent is doing, from the router's leading status symbol.
@@ -817,6 +819,9 @@ pub struct Message {
     /// untracked or unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<Receipt>,
+    /// While it waits, the owner may cancel it: `press` with `data: "n:cancel"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancellable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<Millis>,
     /// What an owner voice note said, once transcribed and submitted.
@@ -3054,6 +3059,7 @@ impl Message {
             outcome: None,
             reason: None,
             receipt: None,
+            cancellable: false,
             edited: None,
             transcript: None,
             interrupted: false,

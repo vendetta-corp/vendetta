@@ -531,6 +531,109 @@ fn send_now(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destinati
     harness.lock().rich_updates.push(press);
 }
 
+fn cancel(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destination, message: &str) {
+    let mut press = rich_update(sequence, destination);
+    press.message_id = None;
+    press.callback = Some(crate::Callback {
+        id: format!("callback-{sequence}"),
+        data: crate::CANCEL_WAITING.into(),
+        message_id: message.into(),
+    });
+    harness.lock().rich_updates.push(press);
+}
+
+fn cancels(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "cancel_prompt")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+fn told(harness: &Arc<Mutex<Harness>>, text: &str) -> bool {
+    harness
+        .lock()
+        .callbacks
+        .iter()
+        .any(|(_, said)| said.contains(text))
+}
+
+#[test]
+fn cancel_withdraws_a_prompt_the_worker_holds_and_marks_it_cancelled() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    harness.lock().holds_behind_questions = true;
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"waiting","cancellable":true})];
+    update(&mut router, &harness, 42, "waiting prompt", false);
+    router.tick().unwrap();
+    // The worker can still withdraw it: Cancel is offered, once.
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(harness.lock().cancellables, ["owner-message-42"]);
+    // A message that does not wait cancels nothing.
+    cancel(&harness, 43, destination.clone(), "owner-message-7");
+    router.tick().unwrap();
+    assert!(cancels(&harness).is_empty());
+    assert!(told(&harness, "no longer waiting"));
+    cancel(&harness, 44, destination.clone(), "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(cancels(&harness), [json!({"prompt":"p1"})]);
+    assert!(told(&harness, "Cancelled. It will not be sent."));
+    assert_eq!(
+        harness.lock().input_deliveries.last(),
+        Some(&(
+            "owner-message-42".into(),
+            Some(crate::app_wire::Receipt::Cancelled)
+        ))
+    );
+    // It waits no more: a second press asks nothing of the worker.
+    cancel(&harness, 45, destination, "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(cancels(&harness).len(), 1);
+}
+
+#[test]
+fn cancel_too_late_leaves_the_prompt_as_it_went() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    harness.lock().holds_behind_questions = true;
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"waiting"})];
+    update(&mut router, &harness, 42, "waiting prompt", false);
+    router.tick().unwrap();
+    // Not one the worker can withdraw: no Cancel offered.
+    assert!(harness.lock().cancellables.is_empty());
+    // A stale press: the agent took it meanwhile, and the worker refuses.
+    harness.lock().cancel_reply = Some(json!({"prompt":"p1","cancelled":false,"reason":"read"}));
+    cancel(&harness, 43, destination, "owner-message-42");
+    router.tick().unwrap();
+    assert!(told(&harness, "already went to the agent"));
+    assert!(
+        !harness
+            .lock()
+            .input_deliveries
+            .iter()
+            .any(|(_, delivery)| *delivery == Some(crate::app_wire::Receipt::Cancelled))
+    );
+    // Its real fate shows as the worker reports it.
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"read"})];
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().input_deliveries.last(),
+        Some(&(
+            "owner-message-42".into(),
+            Some(crate::app_wire::Receipt::Read)
+        ))
+    );
+}
+
 fn interrupts(harness: &Arc<Mutex<Harness>>) -> usize {
     harness
         .lock()

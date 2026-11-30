@@ -424,7 +424,7 @@ export type TextFormat = "plain" | "markdown" | "question" | "progress" | "progr
 export type Outcome = "accepted" | "rejected";
 
 /** What became of an owner prompt the agent accepted. */
-export type Receipt = "waiting" | "read" | "dropped";
+export type Receipt = "waiting" | "read" | "dropped" | "cancelled";
 
 /** The sounds an agent's alert can make. */
 export type AlertSound = "ping" | "chime" | "bell" | "alarm";
@@ -541,6 +541,8 @@ export interface Message {
 	 * untracked or unknown.
 	 */
 	receipt?: Receipt;
+	/** While it waits, the owner may cancel it: `press` with `data: "n:cancel"`. */
+	cancellable?: boolean;
 	edited?: number;
 	/** What an owner voice note said, once transcribed and submitted. */
 	transcript?: string;

@@ -771,6 +771,8 @@ public enum WireReceipt: String, Codable, Equatable, Sendable {
 	case read
 	/// The agent will never read it; the owner may send it again.
 	case dropped
+	/// The owner cancelled it before the agent had it: never sent.
+	case cancelled
 }
 
 /// The sounds an agent's alert can make.
@@ -944,6 +946,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// Whether the agent has read an accepted owner prompt; absent when
 	/// untracked or unknown.
 	public let receipt: WireReceipt?
+	/// While it waits, the owner may cancel it: `press` with `data: "n:cancel"`.
+	public let cancellable: Bool?
 	public let edited: Int64?
 	/// What an owner voice note said, once transcribed and submitted.
 	public let transcript: String?
@@ -992,7 +996,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1018,6 +1022,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.outcome = outcome
 		self.reason = reason
 		self.receipt = receipt
+		self.cancellable = cancellable
 		self.edited = edited
 		self.transcript = transcript
 		self.interrupted = interrupted
