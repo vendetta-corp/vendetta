@@ -9,7 +9,15 @@ import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, Ques
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
 
-type Activity = "started" | "working" | "input" | "approval" | "completed" | "error" | "stopped";
+type Activity = "started" | "working" | "input" | "approval" | "completed" | "limited" | "error" | "stopped";
+
+// A provider error that says the account's usage limit is spent, not a transient
+// capacity or rate error omp retries: the session waits for the limit to reset.
+const USAGE_LIMIT = /usage[ _-]?limit|hit your (?:[\w-]+ )?limit|insufficient_quota|quota (?:is )?exceeded/i;
+export function usageLimited(message: { stopReason?: string; errorMessage?: string } | undefined): boolean {
+  return message?.stopReason === "error" && typeof message.errorMessage === "string"
+    && USAGE_LIMIT.test(message.errorMessage);
+}
 type Signal = {
   provider: string; pid: number; process_start: string; session_id: string;
   state: string; activity: Activity; detail: string; updated_ms: number;
@@ -539,6 +547,7 @@ export default function vendetta(pi: ExtensionAPI) {
       const process_start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
       const activity: Activity = approvals.size ? "approval" : questions.size ? "input" : active ? "working" : phase;
       const state = activity === "approval" ? "approval" : activity === "working" ? "running"
+        : activity === "limited" ? "limited"
         : activity === "input" || activity === "completed" || activity === "error" ? "input" : "idle";
       const message = approvals.size ? "Permission requested" : questions.size ? "Question needs an answer" : detail;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -601,8 +610,10 @@ export default function vendetta(pi: ExtensionAPI) {
     active = false;
     questions.clear(); approvals.clear();
     const last = event.messages.findLast((message) => message.role === "assistant");
-    phase = last?.role === "assistant" && last.stopReason === "error" ? "error" : "completed";
-    detail = phase === "error" ? "Agent error · needs attention" : "Turn complete · ready for you";
+    phase = last?.role === "assistant" && usageLimited(last) ? "limited"
+      : last?.role === "assistant" && last.stopReason === "error" ? "error" : "completed";
+    detail = phase === "limited" ? "Usage limit reached"
+      : phase === "error" ? "Agent error · needs attention" : "Turn complete · ready for you";
     publish();
   });
   // A vendetta.toml the agent just wrote is checked as the worker will check
