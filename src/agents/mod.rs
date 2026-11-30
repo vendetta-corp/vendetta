@@ -20,6 +20,7 @@ pub(crate) mod interactive;
 pub(crate) mod kept;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
+pub(crate) mod limit_resume;
 pub(crate) mod logos;
 pub(crate) mod master_start;
 pub(crate) mod mutes;

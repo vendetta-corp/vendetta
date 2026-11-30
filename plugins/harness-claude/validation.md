@@ -9,6 +9,9 @@ Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, w
 has real Claude Code with the installed Mod continue a turn its synthetic model cut off,
 and `python3 tests/claude_subagent.py`, which checks a turn that ran a background
 subagent reads idle and takes the next prompt once it ends.
+Claude Mod StopFailure or usage-limit changes also run `python3 tests/claude_limit.py`, which
+has a synthetic model refuse a turn with a usage-limit 429: the session is recorded limited,
+the turn is not continued, and the next turn ends the limit.
 Claude Mod Stop-hook or link-check changes also run `python3 tests/claude_links.py`, which
 checks a reply whose `vendetta://` link opens nothing goes back once within its turn, which
 ends once, that only the fixed reply is read as the turn's, and that a working link passes.
