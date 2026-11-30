@@ -38,6 +38,10 @@ vendetta schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
   --provider omp --session-id CONVERSATION-ID \
   --cwd /abs/project --tmux-session project --prompt 'Remind me to review my todos.'
 
+# From an agent, naming no conversation: that agent's own, in its folder and project.
+vendetta schedule add --id deploy-check --at 'tomorrow 09:00' \
+  --prompt 'Check whether the deploy finished.'
+
 # In a project's checkout, wherever it is: here, or in its machine (the id is `git:` and its origin without the scheme).
 vendetta schedule add --id nightly --cron '0 2 * * *' --new --provider claude \
   --project git:git.example.dev/team/api --place lab --subdir services/api \
@@ -62,13 +66,21 @@ vendetta schedule disable --id review   # also: enable, remove
   time through daylight saving:
   - a local time that repeats when clocks go back runs once;
   - a time skipped when clocks go forward runs right after the jump.
-- `--at` takes an RFC 3339 time with whole seconds and an explicit offset. A
-  one-time job missed while the worker was down runs once when it returns. Missed
-  cron minutes are not caught up.
+- `--at` takes an RFC 3339 time with whole seconds and an explicit offset, or a
+  plain time read in the local zone of whoever runs the command (`TZ`, else
+  `/etc/localtime`): `in 20 minutes`, `in 2 hours`, `17:30`, `today 17:30`,
+  `tomorrow 9am`, `friday 18:00` (the next Friday; today's weekday is refused),
+  `2026-12-03 14:30`. A time already past, or one a clock change skips or repeats,
+  is refused. A one-time job missed while the worker was down runs once when it
+  returns. Missed cron minutes are not caught up.
 - `--on-demand` gives a schedule no time of its own: it runs with `run-now`, or when
   a [webhook](/using/webhooks/) calls it.
 
 **Targets**
+
+- An agent's `schedule add` naming none of `--new`, `--reuse`, `--reuse-from`, and
+  `--session-id` targets its own conversation, with its provider, and, unless it names
+  `--cwd`, `--tmux-session`, or `--project`, its folder and project.
 
 - An existing conversation receives the prompt in place if it is running.
   Otherwise its exact conversation is resumed (omp, Codex, and Claude Code).

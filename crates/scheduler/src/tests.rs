@@ -2306,3 +2306,137 @@ fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() 
 }
 
 mod coordinated;
+
+/// [`Fake`], run by an agent: a `fixture` conversation in `/work`.
+struct Calling;
+
+impl Agents for Calling {
+    fn knows_harness(&self, provider: &str) -> bool {
+        Fake.knows_harness(provider)
+    }
+    fn capabilities(&self, provider: &str) -> Capabilities {
+        Fake.capabilities(provider)
+    }
+    fn while_starting(
+        &self,
+        provider: &str,
+        attempt: &mut dyn FnMut() -> Result<Capabilities>,
+    ) -> Result<Capabilities> {
+        Fake.while_starting(provider, attempt)
+    }
+    fn default_provider(&self) -> Result<String> {
+        Fake.default_provider()
+    }
+    fn session_file_of(&self, provider: &str, session_id: &str) -> Option<String> {
+        Fake.session_file_of(provider, session_id)
+    }
+    fn conversation_deleted(&self, provider: &str, session_id: &str) -> Result<bool> {
+        Fake.conversation_deleted(provider, session_id)
+    }
+    fn reusable(
+        &self,
+        schedule: &Schedule,
+        session_id: &str,
+        hint: Option<&Path>,
+    ) -> Result<Option<PathBuf>> {
+        Fake.reusable(schedule, session_id, hint)
+    }
+    fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<serde_json::Value> {
+        Fake.dispatch(socket, schedule)
+    }
+    fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
+        Fake.resolve_socket(socket)
+    }
+    fn config_path(&self) -> Option<PathBuf> {
+        None
+    }
+    fn keep_finished(&self) -> Result<usize> {
+        Ok(20)
+    }
+    fn caller(&self) -> Result<Option<Caller>> {
+        Ok(Some(Caller {
+            provider: "fixture".into(),
+            session_id: "s-1".into(),
+            session_file: Some("/work/s-1.jsonl".into()),
+            cwd: PathBuf::from("/work"),
+            project: "work".into(),
+        }))
+    }
+}
+
+#[derive(clap::Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+fn parsed(args: &[&str]) -> ScheduleArgs {
+    use clap::Parser;
+    let cli = Cli::try_parse_from(
+        ["schedule", "add", "--id", "x", "--prompt", "p"]
+            .iter()
+            .chain(args),
+    )
+    .unwrap();
+    let Command::Add(args) = cli.command else {
+        unreachable!()
+    };
+    args
+}
+
+#[test]
+fn an_agents_add_naming_no_conversation_schedules_its_own() {
+    let mut args = parsed(&["--at", "in 20 minutes"]);
+    own_conversation(&Calling, &mut args).unwrap();
+    assert_eq!(args.provider.as_deref(), Some("fixture"));
+    assert_eq!(args.session_id.as_deref(), Some("s-1"));
+    assert_eq!(args.session_file.as_deref(), Some("/work/s-1.jsonl"));
+    assert_eq!(args.cwd.as_deref(), Some(Path::new("/work")));
+    assert_eq!(args.tmux_session.as_deref(), Some("work"));
+    // Its own folder or project, when it names them; its provider only.
+    let mut args = parsed(&[
+        "--at",
+        "in 1 hour",
+        "--tmux-session",
+        "other",
+        "--cwd",
+        "/x",
+    ]);
+    own_conversation(&Calling, &mut args).unwrap();
+    assert_eq!(args.tmux_session.as_deref(), Some("other"));
+    assert_eq!(args.cwd.as_deref(), Some(Path::new("/x")));
+    let mut args = parsed(&["--at", "in 1 hour", "--project", "p1"]);
+    own_conversation(&Calling, &mut args).unwrap();
+    assert!(args.cwd.is_none() && args.tmux_session.is_none());
+    let mut args = parsed(&["--at", "in 1 hour", "--provider", "strict"]);
+    assert!(own_conversation(&Calling, &mut args).is_err());
+    // Naming one keeps it; outside every agent, one must be named.
+    let mut args = parsed(&[
+        "--cron",
+        "0 9 * * *",
+        "--new",
+        "--cwd",
+        "/x",
+        "--tmux-session",
+        "t",
+    ]);
+    own_conversation(&Calling, &mut args).unwrap();
+    assert!(args.session_id.is_none());
+    let mut args = parsed(&["--at", "in 1 hour"]);
+    let error = own_conversation(&Fake, &mut args).unwrap_err().to_string();
+    assert!(error.contains("--new, --reuse, or --session-id"), "{error}");
+}
+
+#[test]
+fn given_times_take_rfc3339_or_plain_local_ones() {
+    assert_eq!(
+        normalize_given_at("2099-01-02T03:04:05+02:00").unwrap(),
+        "2099-01-02T01:04:05Z"
+    );
+    assert!(normalize_given_at("2099-01-02T03:04:05.5Z").is_err());
+    assert!(normalize_given_at("2099-01-02T03:04").is_err(), "no offset");
+    let soon = parse_at(&normalize_given_at("in 2 hours").unwrap()).unwrap();
+    let delta = soon.timestamp() - Utc::now().timestamp();
+    assert!((7190..=7201).contains(&delta), "{delta}");
+    assert!(normalize_given_at("yesterday 9am").is_err());
+}

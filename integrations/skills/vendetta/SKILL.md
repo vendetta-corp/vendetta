@@ -164,28 +164,21 @@ When the owner asks you to check something later, or to do a job on a
 schedule, schedule a prompt to this conversation:
 
 ```sh
-vendetta schedule add --id deploy-check-nov-1 \
-  --at "$(date -d 'tomorrow 09:00' --iso-8601=seconds)" \
-  --provider claude --session-id "$CLAUDE_CODE_SESSION_ID" \
-  --cwd "$PWD" --tmux-session "$(tmux display -p -t "$TMUX_PANE" '#S')" \
+vendetta schedule add --id deploy-check-nov-1 --at "tomorrow 09:00" \
   --prompt "Check whether last night's deploy finished and report to the owner."
 ```
 
-- This conversation:
-  - Claude Code: `--provider claude --session-id "$CLAUDE_CODE_SESSION_ID"`
-  - OMP: `--provider omp --session-id "$PI_SESSION_ID" --session-file "$PI_SESSION_FILE"`
-  - Codex: `--provider codex --session-id "$CODEX_THREAD_ID"`
-- `--tmux-session` is your project's tmux session. Outside tmux, give a name
-  for the project, such as its folder's name.
-- `--at` takes RFC 3339 with an offset and whole seconds. For a repeating
-  prompt, use `--cron 'MIN HOUR DAY MONTH WEEKDAY'` instead; it reads UTC
-  unless you add `--timezone`, such as `Europe/Athens`.
+- Naming no conversation schedules your own, in your folder and project.
+- `--at` takes a local time: `in 20 minutes`, `17:30`, `tomorrow 9am`, `friday 18:00`,
+  or `2026-12-03 14:30`. A past or ambiguous one is refused. For a repeating prompt,
+  use `--cron 'MIN HOUR DAY MONTH WEEKDAY'` instead; it reads UTC unless you add
+  `--timezone`, such as `Europe/Athens`.
 - If this conversation is still running then, the prompt arrives like one of
   the owner's messages. If it has ended, Vendetta resumes it in the project's
   Agents tab.
-- For a repeating job in an agent of its own, pass `--reuse` instead of
-  `--session-id`: the first run starts that agent and later runs prompt it
-  again. `--new` starts another agent every run.
+- For a repeating job in an agent of its own, pass `--reuse`: the first run
+  starts that agent and later runs prompt it again. `--new` starts another agent
+  every run.
 - `--id` is a unique name. `vendetta schedule list` shows the schedules, and
   `vendetta schedule remove --id ID` removes one.
 - Schedule only what the owner asked for or agreed to. To ping the owner rather

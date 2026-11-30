@@ -3,7 +3,7 @@
 
 pub(crate) mod dispatch;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use vendetta_harness::Capabilities;
@@ -79,6 +79,41 @@ impl vendetta_scheduler::Agents for Worker {
 
     fn coordinated(&self) -> Option<String> {
         crate::worker::coordinator::enrolled_id()
+    }
+
+    /// The agent running this command, as the worker finds it among the
+    /// command's ancestors; none outside every agent or with no worker.
+    fn caller(&self) -> Result<Option<vendetta_scheduler::Caller>> {
+        let Ok(socket) = vendetta_protocol::socket_path() else {
+            return Ok(None);
+        };
+        let Ok(client) = vendetta_protocol::Client::connect(&socket, "cli") else {
+            return Ok(None);
+        };
+        let Ok(reply) = client.request(&vendetta_protocol::rpc::alerts::AgentKey {}) else {
+            return Ok(None);
+        };
+        let key = reply.conversation_key;
+        let listing = client.call("list_agents", json!({}))?;
+        let agent = listing["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|agent| agent["conversation_key"] == key.as_str())
+            .with_context(|| format!("Your conversation {key} is not listed"))?;
+        let text = |name: &str| agent[name].as_str().unwrap_or_default().to_owned();
+        let (provider, session_id) = (text("provider"), text("session_id"));
+        anyhow::ensure!(
+            !session_id.is_empty(),
+            "Your provider has not named this conversation yet: pass --session-id, --new, or --reuse"
+        );
+        Ok(Some(vendetta_scheduler::Caller {
+            session_file: self.session_file_of(&provider, &session_id),
+            cwd: PathBuf::from(text("cwd")),
+            project: text("project"),
+            provider,
+            session_id,
+        }))
     }
 
     /// Through the link: the worker's own, or the worker's `schedule_sync`
