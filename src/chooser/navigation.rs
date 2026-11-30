@@ -285,6 +285,7 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             bridge_stale_ms: None,
+            limit_resets_ms: None,
         };
         let mut shell = master_pane();
         shell.active = true;
@@ -375,6 +376,7 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             bridge_stale_ms: None,
+            limit_resets_ms: None,
         };
         let pane = |id: &str, agent: Option<&Agent>| {
             let mut pane = master_pane();

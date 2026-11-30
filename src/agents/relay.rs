@@ -49,6 +49,8 @@ pub(crate) enum Kind {
     Question,
     Approval,
     Error,
+    /// It hit its provider's usage limit; `text` says when it resets.
+    Limited,
     Exited,
 }
 
@@ -687,6 +689,15 @@ pub(super) fn notice<T>(
     }
 }
 
+/// A member at its usage limit, and when it resets, from its detail.
+pub(crate) fn limited(text: &mut String, detail: &str) {
+    text.push_str(" hit its provider's usage limit");
+    match detail.split_once(" · resets ") {
+        Some((_, at)) => text.push_str(&format!(" and waits until {at}.")),
+        None => text.push('.'),
+    }
+}
+
 fn notice_with<T>(
     events: &[Event<T>],
     waiting: &[Event<()>],
@@ -726,6 +737,7 @@ fn notice_with<T>(
                     text.push_str(&quoted(&event.text));
                 }
             }
+            Kind::Limited => limited(&mut text, &event.text),
             Kind::Exited => text.push_str(" exited."),
         }
     }

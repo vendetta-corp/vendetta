@@ -91,6 +91,41 @@ pub(super) struct Signal {
     pub(super) question_pending: bool,
     pub(super) detail: String,
     pub(super) updated_ms: i64,
+    pub(super) limit_resets_ms: Option<i64>,
+}
+
+/// The detail of an agent whose usage limit resets at `resets_ms`, in this
+/// machine's time: the day too when not today.
+pub(crate) fn limited_detail(resets_ms: Option<i64>) -> String {
+    use chrono::{Local, TimeZone};
+    let Some(at) = resets_ms.and_then(|ms| Local.timestamp_millis_opt(ms).single()) else {
+        return LIMITED.into();
+    };
+    let shown = if at.date_naive() == Local::now().date_naive() {
+        at.format("%H:%M").to_string()
+    } else {
+        at.format("%a %H:%M").to_string()
+    };
+    format!("{LIMITED} · resets {shown}")
+}
+
+/// What a limited agent's detail starts with.
+pub(crate) const LIMITED: &str = "Usage limit reached";
+/// The detail of an agent whose usage limit has reset since its turn ended on it.
+pub(crate) const LIMIT_RESET: &str = "Usage limit reset";
+
+/// `signal` as shown now: a limit whose reset time has passed reads idle.
+fn limit_shown(mut signal: Signal, now_ms: i64) -> Signal {
+    if signal.state != State::Limited {
+        signal.limit_resets_ms = None;
+    } else if signal.limit_resets_ms.is_some_and(|at| at <= now_ms) {
+        signal.state = State::Idle;
+        signal.detail = LIMIT_RESET.into();
+        signal.limit_resets_ms = None;
+    } else {
+        signal.detail = limited_detail(signal.limit_resets_ms);
+    }
+    signal
 }
 
 #[derive(Default)]
@@ -464,8 +499,10 @@ impl Monitor {
                         .unwrap_or(hook.activity == Some(crate::chooser::history::Activity::Input));
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
+                signal.limit_resets_ms = hook.limit_resets_ms;
                 source = &harness.declaration.status_source;
             }
+            let signal = limit_shown(signal, chrono::Utc::now().timestamp_millis());
             // Its Mod's records went stale: shown, and its last known state
             // may let an idle stop through (`idle_target`).
             let bridge_stale_ms = hook
@@ -510,6 +547,7 @@ impl Monitor {
                     source: source.into(),
                     cwd,
                     bridge_stale_ms,
+                    limit_resets_ms: signal.limit_resets_ms,
                 },
                 ancestry,
                 terminal,

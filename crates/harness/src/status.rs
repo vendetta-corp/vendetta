@@ -39,6 +39,10 @@ pub struct HookRecord {
     /// reports it: what keeps a finished turn working ([`Background`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<Background>,
+    /// While [`State::Limited`]: when the usage limit its last turn ended on
+    /// resets, where the harness knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_resets_ms: Option<i64>,
 }
 
 /// The most background items a record carries.

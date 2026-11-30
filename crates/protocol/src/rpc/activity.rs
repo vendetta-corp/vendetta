@@ -38,6 +38,8 @@ pub enum ActivityKind {
     Question,
     Approval,
     Error,
+    /// It hit its provider's usage limit; `text` says when it resets.
+    Limited,
     Exited,
 }
 

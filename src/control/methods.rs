@@ -2174,7 +2174,7 @@ impl Control {
     ) -> Result<std::result::Result<usize, &'static str>> {
         for agent in running {
             let state = agent["state"].as_str();
-            let idle = matches!(state, Some("idle" | "input"));
+            let idle = matches!(state, Some("idle" | "input" | "limited"));
             let stuck = settled && (idle || state == Some("unknown"));
             if !(idle || stuck) || agent["question_pending"] == true {
                 return Ok(Err(
@@ -2462,6 +2462,9 @@ impl Control {
             "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start)});
         if let Some(at) = agent.bridge_stale_ms {
             described["bridge_stale_ms"] = json!(at);
+        }
+        if let Some(at) = agent.limit_resets_ms {
+            described["limit_resets_ms"] = json!(at);
         }
         if let Some(at) = crate::agents::stopping::since(&process_key) {
             described["stopping_ms"] = json!(at);
@@ -2941,7 +2944,7 @@ impl Control {
     fn writable(&mut self, id: &str, allow_running: bool) -> Result<(Option<Pane>, Agent)> {
         let (pane, agent) = self.controllable(id)?;
         ensure!(
-            matches!(agent.state, State::Idle | State::Input)
+            matches!(agent.state, State::Idle | State::Input | State::Limited)
                 || (allow_running && agent.state == State::Running),
             if agent.state == State::Approval {
                 InputBlockReason::Approval

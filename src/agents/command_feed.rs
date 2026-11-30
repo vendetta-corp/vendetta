@@ -181,6 +181,7 @@ fn listed<T>(header: &str, events: &[Event<T>]) -> String {
                     text.push_str(&quoted(said));
                 }
             }
+            Kind::Limited => crate::agents::relay::limited(&mut text, said),
             Kind::Exited => text.push_str(" exited."),
         }
     }
