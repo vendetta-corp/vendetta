@@ -52,7 +52,7 @@ def error(frame, what):
 
 def main():
     assert BINARY.exists(), f'Build first: {build.BUILD}'
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-secrets-people-'))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-sp-'))
     runtime_dir = short_runtime('mxs-')
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('TMUX', 'VENDETTA', 'PROTON_PASS'))

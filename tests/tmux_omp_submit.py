@@ -77,7 +77,7 @@ def main():
             return openai_model.text('', reasoning='Owned reasoning-only response.')
         return openai_model.text(f'OWNED_SUBMISSION_CONFIRMED_{number}')
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-omp-submit-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-os-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions'):
             (directory / name).mkdir()

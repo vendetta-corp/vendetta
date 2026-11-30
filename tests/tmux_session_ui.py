@@ -27,7 +27,7 @@ def main():
     parser.add_argument('--binary', type=Path,
                         default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='vendetta-session-ui-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-su-') as temporary:
         root = Path(temporary)
         project = root / 'project'
         project.mkdir()

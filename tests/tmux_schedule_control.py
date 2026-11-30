@@ -41,7 +41,7 @@ def main():
     args = parser.parse_args()
     tmux_control.BINARY = args.binary.resolve()
     assert tmux_control.BINARY.is_file(), tmux_control.BINARY
-    with tempfile.TemporaryDirectory(prefix='vendetta-schedule-control-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-sc-') as temporary:
         root = Path(temporary).resolve()
         project = root / 'project with spaces'
         project.mkdir()

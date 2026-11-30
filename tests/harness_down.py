@@ -76,7 +76,7 @@ def owned_plugin(worker):
     return None
 
 
-with tempfile.TemporaryDirectory(prefix='vendetta-harness-down-', dir='/tmp') as temporary:
+with tempfile.TemporaryDirectory(prefix='vt-hd-', dir='/tmp') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
     (temp / 'runtime').mkdir(mode=0o700)

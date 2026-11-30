@@ -63,8 +63,8 @@ class Fixture:
             'public_url = "wss://test.ts.net:8743/v1"\n'
             '[plugins.github]\nclient_id = "Ov23liFixture"\n'
             f'[people]\nmaster = {"true" if master else "false"}\n')
-        self.state = base / 'state'
-        self.state.mkdir(mode=0o700)
+        # Short: native bridges' sockets live under it.
+        self.state = Path(tempfile.mkdtemp(prefix='vt-pc-'))
         # Short: link sockets live under it.
         self.runtime = Path(tempfile.mkdtemp(prefix='mxi-'))
         self.xdg_config = base / 'xdg-config'
@@ -151,6 +151,7 @@ class Fixture:
     def close(self):
         self.stop_workers()
         shutil.rmtree(self.runtime, ignore_errors=True)
+        shutil.rmtree(self.state, ignore_errors=True)
 
 
 def check(condition, message):

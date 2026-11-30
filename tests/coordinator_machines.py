@@ -38,7 +38,7 @@ def main():
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'shop'
     container = prefix + name
-    with tempfile.TemporaryDirectory(prefix='vendetta-coord-machines-') as temporary, \
+    with tempfile.TemporaryDirectory(prefix='vt-cm-') as temporary, \
             contextlib.ExitStack() as stack:
         scratch = Path(temporary)
         environ = {key: value for key, value in os.environ.items()

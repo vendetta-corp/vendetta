@@ -110,7 +110,7 @@ def main():
     assert plugin.is_file(), 'Build vendetta-app beside vendetta'
     received = []
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-app-media-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-am-', dir='/tmp') as temporary:
         root = Path(temporary)
         out = root / 'project/out'
         out.mkdir(parents=True)

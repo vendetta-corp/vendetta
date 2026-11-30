@@ -128,7 +128,7 @@ def main():
         assert (binary.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
     echo = binary.parent / 'examples/harness-echo'
     assert echo.is_file(), 'Build the harness-echo example: cargo build --profile itest -p vendetta-harness --example harness-echo'
-    with tempfile.TemporaryDirectory(prefix='vendetta-plugin-supervision-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ps-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',

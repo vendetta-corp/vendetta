@@ -25,7 +25,7 @@ def transcript(directory, session, cwd, sidechain=False):
 
 class Selection(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='vendetta-claude-master-')
+        self.temporary = tempfile.TemporaryDirectory(prefix='vt-cm-')
         root = Path(self.temporary.name)
         self.workspace = root / 'master.space'
         self.workspace.mkdir()

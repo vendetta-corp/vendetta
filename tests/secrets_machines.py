@@ -51,7 +51,7 @@ def main():
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'vault'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-secrets-machines-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-sm-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('TMUX', 'VENDETTA', 'PROTON_PASS'))}
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxv-'))

@@ -96,7 +96,7 @@ def alive(pid):
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-leases-') as temporary, \
+    with tempfile.TemporaryDirectory(prefix='vt-cl-') as temporary, \
             contextlib.ExitStack() as stack:
         temp = Path(temporary)
         base = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}

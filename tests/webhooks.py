@@ -78,7 +78,7 @@ def main():
                 with lock:
                     errors.append(repr(error))
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-webhooks-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-w-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (directory / name).mkdir()

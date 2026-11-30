@@ -7,7 +7,8 @@ user's: a check under tests/slot sees its own state, config, data, and runtime f
 desktop socket linked into its runtime folder and Vendetta's own entries not; what it writes
 under vendetta/ there goes with its folders. With --real-dirs it sees the real folders, and a
 lock it leaves in vendetta/control, named after its state folder, fails it; one another worker
-leaves meanwhile does not.
+leaves meanwhile does not. A check whose process uses a state folder too long for native
+bridges' sockets fails.
 
 Run: python3 tests/slot_folders.py
 """
@@ -22,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests/fixtures'))
-from own_folders import state_hash  # noqa: E402
+from own_folders import MAX_STATE, state_hash  # noqa: E402
 
 CHECK = r'''
 import json, os, sys, time
@@ -55,6 +56,23 @@ def slot(real, locks, state, *flags):
                           env=env, capture_output=True, text=True, timeout=120)
 
 
+# A process of the check's with a state folder of `sys.argv[1]` bytes.
+LONG = r'''
+import os, subprocess, sys
+state = "/tmp/" + "s" * (int(sys.argv[1]) - 5)
+subprocess.run([sys.executable, "-c", "import time; time.sleep(0.5)"], env={**os.environ, "XDG_STATE_HOME": state},
+               check=True)
+'''
+
+
+def state_of(real, locks, length):
+    env = {**os.environ, 'XDG_RUNTIME_DIR': str(real), 'VENDETTA_SLOT_LOCKS': str(locks), 'VENDETTA_SLICE': '0',
+           'VENDETTA_MAX_CPU_PRESSURE': '101', 'VENDETTA_TEST_OWN_FOLDERS_MS': '50'}
+    env.pop('VENDETTA_SLOT', None)
+    return subprocess.run([str(ROOT / 'tests/slot'), '--integration', sys.executable, '-c', LONG, str(length)],
+                          env=env, capture_output=True, text=True, timeout=120)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='vt-real-') as directory:
         real = Path(directory) / 'runtime'
@@ -84,6 +102,12 @@ def main():
         listed = done.stderr.split('left 1 files in the real runtime folder:', 1)
         assert len(listed) == 2 and listed[1].split() == [str(own)], done.stderr
         print('PASS --real-dirs keeps the real folders; a lock named after its state fails it, another worker\'s not')
+
+        done = state_of(real, locks, MAX_STATE)
+        assert done.returncode == 0, done.stderr
+        done = state_of(real, locks, MAX_STATE + 1)
+        assert done.returncode != 0 and f'({MAX_STATE + 1} bytes)' in done.stderr, done
+        print(f'PASS a check whose worker\'s state folder is past {MAX_STATE} bytes fails')
         desktop.close()
 
 

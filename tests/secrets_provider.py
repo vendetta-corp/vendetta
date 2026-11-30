@@ -28,7 +28,7 @@ GITHUB = 'vt-fixture-github-Q7rX2mPz9LwK4nB8'
 
 def main():
     assert BINARY.exists(), f'Build first: {build.BUILD}'
-    root = Path(tempfile.mkdtemp(prefix='vendetta-secrets-provider-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-sp-'))
     try:
         for name in ('state', 'run'):
             (root / name).mkdir(mode=0o700)

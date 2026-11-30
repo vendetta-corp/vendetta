@@ -86,7 +86,7 @@ def main():
     args = parser.parse_args()
     assert args.chrome, 'Install Chrome or Chromium, or pass --chrome'
     starter = template()
-    with tempfile.TemporaryDirectory(prefix='vendetta-page-template-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-pt-') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME'):

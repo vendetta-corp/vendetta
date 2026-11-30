@@ -165,7 +165,7 @@ def later_passes(path, shown, backoff=0):
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-project-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-p-') as temporary:
         temp = Path(temporary).resolve()
         socket = temp / 'tmux.sock'
         state = temp / 'state'

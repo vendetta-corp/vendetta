@@ -26,7 +26,7 @@ exit 0
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-coordinator-setup-') as temporary, \
+    with tempfile.TemporaryDirectory(prefix='vt-cs-') as temporary, \
             contextlib.ExitStack() as stack:
         temp = Path(temporary)
         fake = temp / 'bin'

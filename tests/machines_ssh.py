@@ -135,7 +135,7 @@ def main():
     container = prefix + name
     # Unix socket paths are short: the box and the runtime folder stay in /tmp.
     short = Path(tempfile.mkdtemp(prefix='vtb-', dir='/tmp'))
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-machines-ssh-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-ms-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short / 'run'
     runtime_dir.mkdir(mode=0o700)
     env = dict(os.environ)

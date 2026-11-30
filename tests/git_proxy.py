@@ -145,7 +145,7 @@ def socks_http(socket_path, name, port, request):
 def main():
     for binary in (BINARY, PLUGIN):
         assert binary.exists(), f'Build first: cargo build --profile itest --locked ({binary.name})'
-    root = Path(tempfile.mkdtemp(prefix='mxs-git-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-g-'))
     forge['root'] = root / 'forge'
     upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Forge)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()

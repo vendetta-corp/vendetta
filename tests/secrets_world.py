@@ -408,7 +408,7 @@ class World:
         """`pending_allowed` names what a whole test waits for, such as phase
         2's CLI: until it lands, its pending checks pass; remove it then."""
         self.pending_allowed = pending_allowed
-        self.root = Path(tempfile.mkdtemp(prefix=f'vendetta-{name}-'))
+        self.root = Path(tempfile.mkdtemp(prefix='vt-sw-'))
         for folder in ('state', 'run', 'config'):
             (self.root / folder).mkdir(mode=0o700)
         self.hooks = self.root / 'state' / 'vendetta'

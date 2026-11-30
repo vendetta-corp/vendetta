@@ -141,7 +141,7 @@ fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
 client = None
 chooser = None
 stack = contextlib.ExitStack()
-with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
+with tempfile.TemporaryDirectory(prefix='vt-dp-') as temp:
     temp = Path(temp)
     state = temp / 'state'
     ENV['XDG_STATE_HOME'] = str(state)

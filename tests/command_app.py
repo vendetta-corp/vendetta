@@ -68,7 +68,7 @@ def wav(tenths):
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     assert PLUGIN.is_file(), 'Build vendetta-app beside vendetta'
-    with tempfile.TemporaryDirectory(prefix='vt-cmd-app-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ca-', dir='/tmp') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}

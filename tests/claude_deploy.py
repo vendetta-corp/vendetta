@@ -43,7 +43,7 @@ MODEL_REPLY = 'SYNTHETIC MODEL TURN DONE'
 TOOL = 'SYNTHETIC TOOL TURN running a command through the deploy'
 TOOL_REPLY = 'SYNTHETIC TOOL TURN DONE'
 # The tool's command runs until the test lets it end, once the worker is back (2 min at most).
-GO = Path(tempfile.mkdtemp(prefix='vendetta-claude-deploy-go-')) / 'go'
+GO = Path(tempfile.mkdtemp(prefix='vt-cdg-')) / 'go'
 SLEEP = f'python3 -c "import os, time; [time.sleep(.1) for _ in range(1200) if not os.path.exists(\'{GO}\')]"'
 IDLE = 'SYNTHETIC IDLE TURN'
 AFTER = 'SYNTHETIC PROMPT AFTER THE DEPLOY to'
@@ -81,7 +81,7 @@ def main():
         return
     old = Path(sys.argv[1]).resolve() / 'target/release/vendetta' if len(sys.argv) > 1 else None
     assert old is None or old.is_file(), f'No release build at {old}'
-    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-deploy-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-cd-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = listener = None

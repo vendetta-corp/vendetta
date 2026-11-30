@@ -533,7 +533,7 @@ def main():
     dictation = binary.with_name('vendetta-dictation')
     assert dictation.exists(), f'Build {dictation} first'
     with microphone() as (source, sink), \
-            tempfile.TemporaryDirectory(prefix='vendetta-dictation-') as directory:
+            tempfile.TemporaryDirectory(prefix='vt-d-') as directory:
         owned = Owned(Path(directory), dictation, source)
         terminal = None
         try:

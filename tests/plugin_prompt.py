@@ -57,7 +57,7 @@ while True:
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-plugin-prompt-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-pp-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'

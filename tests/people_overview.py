@@ -118,7 +118,7 @@ def peer_answers(name, display, build, projects, providers, code):
 def main():
     assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
     fixture = json.loads((ROOT / 'fixtures/kit/people_overview.json').read_text())
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-people-overview-'))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-po-'))
     runtime_dir = short_runtime('mxpo-')
     env = {key: value for key, value in os.environ.items()
            if key not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG')}

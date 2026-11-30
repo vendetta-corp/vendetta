@@ -62,7 +62,7 @@ def main():
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else tmux_control.BINARY
     assert binary.is_file(), f'Build vendetta first: {binary}'
     script = Path(__file__).resolve()
-    with tempfile.TemporaryDirectory(prefix='vendetta-hub-auth-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ha-') as temporary:
         root = Path(temporary)
         hooks = root / 'state/vendetta'
         hooks.mkdir(parents=True, mode=0o700)

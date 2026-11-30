@@ -61,7 +61,7 @@ def wait_for(predicate, message):
     raise AssertionError(message)
 
 
-with tempfile.TemporaryDirectory(prefix='vendetta-preview-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vt-p-') as temporary:
     temp = Path(temporary)
     # Schedules and history are per user; keep the user's own out of the fixture.
     env['XDG_STATE_HOME'] = str(temp / 'state')

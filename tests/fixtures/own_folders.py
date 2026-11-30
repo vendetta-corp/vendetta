@@ -14,7 +14,11 @@ Either way, the check fails when it leaves a socket or lock in the real runtime 
 vendetta/{control,harnesses,hosts}: one named, as the core names them, after the state folder
 of a process the check started. While it runs, the processes carrying its mark
 (`VENDETTA_OWN_FOLDERS`) are sampled for the state folder they use; files of other checks
-and workers beside it are none of its.
+and workers beside it are none of its. It also fails when one of those state folders is too
+long for the native bridges' sockets under it (`crates/harness/src/native.rs`
+`check_directory`): keep a check's temporary root short, `/tmp/vt-NAME-…`. A person's worker
+(`…/vendetta/people/NAME/state`, src/people/person.rs) is exempt: its agents run only in
+containers, so it runs no native bridge.
 """
 
 import os
@@ -30,6 +34,9 @@ FOLDERS = ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME')
 MARK = 'VENDETTA_OWN_FOLDERS'
 # Where the core names files after a worker's state folder: `HASH.sock`, `HASH-tmux.sock`...
 WATCHED = ('control', 'harnesses', 'hosts')
+# The longest XDG_STATE_HOME whose native bridges' sockets fit a Unix socket path: 107 bytes,
+# less `/vendetta/interactive/` and the longest socket name (native.rs `LONGEST_SOCKET_NAME`).
+MAX_STATE = 107 - len('/vendetta/interactive/') - 50
 SAMPLE_SECONDS = float(os.environ.get('VENDETTA_TEST_OWN_FOLDERS_MS', '300')) / 1000
 
 
@@ -56,8 +63,9 @@ def listing(runtime):
     return found
 
 
-def sample(token, real, states):
-    """Adds the state folder of each marked process that uses the real runtime folder."""
+def sample(token, real, states, used):
+    """Adds the state folder of each marked process to `used`, and to `states` when it uses
+    the real runtime folder."""
     marker = f'{MARK}={token}'.encode()
     for pid in os.listdir('/proc'):
         if not pid.isdigit():
@@ -70,8 +78,10 @@ def sample(token, real, states):
             continue
         env = dict(entry.decode(errors='replace').split('=', 1) for entry in entries if b'=' in entry)
         runtime = env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+        state = env.get('XDG_STATE_HOME') or os.path.join(env.get('HOME', ''), '.local/state')
+        used.add(state)
         if os.path.realpath(runtime) == os.path.realpath(real):
-            states.add(env.get('XDG_STATE_HOME') or os.path.join(env.get('HOME', ''), '.local/state'))
+            states.add(state)
 
 
 def own(real):
@@ -95,6 +105,12 @@ def own(real):
     return root, env
 
 
+def person_state(state):
+    """Whether `state` is a person's worker's, as `vendetta people` lays it out."""
+    parts = Path(state).parts
+    return len(parts) >= 4 and parts[-4:-2] == ('vendetta', 'people') and parts[-1] == 'state'
+
+
 def main(argv):
     keep = argv[:1] == ['--real']
     command = argv[1:] if keep else argv
@@ -107,15 +123,15 @@ def main(argv):
     child = subprocess.Popen(command, env={**env, MARK: token})
     for name in ('SIGINT', 'SIGTERM', 'SIGHUP'):
         signal.signal(getattr(signal, name), lambda number, _: child.send_signal(number))
-    states = set()
+    states, used = set(), set()
     while True:
-        sample(token, real, states)
+        sample(token, real, states, used)
         try:
             code = child.wait(timeout=SAMPLE_SECONDS)
             break
         except subprocess.TimeoutExpired:
             pass
-    sample(token, real, states)
+    sample(token, real, states, used)
     if root is not None:
         shutil.rmtree(root, ignore_errors=True)
     hashes = {state_hash(state) for state in states}
@@ -126,6 +142,13 @@ def main(argv):
         more = f'\n  ... and {len(left) - 20} more' if len(left) > 20 else ''
         print(f'FAIL {" ".join(command)[:200]} left {len(left)} files in the real runtime folder:\n  {shown}{more}',
               file=sys.stderr)
+        return code or 1
+    long = sorted(state for state in used
+                  if len(os.fsencode(state)) > MAX_STATE and not person_state(state))
+    if long:
+        shown = '\n  '.join(f'{state} ({len(os.fsencode(state))} bytes)' for state in long[:20])
+        print(f'FAIL {" ".join(command)[:200]} ran workers whose state folder is longer than the {MAX_STATE} '
+              f'bytes native bridges\' sockets allow:\n  {shown}', file=sys.stderr)
         return code or 1
     return code
 

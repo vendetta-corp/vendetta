@@ -40,7 +40,7 @@ def wait_for(predicate, description, timeout=15):
 
 def main():
     assert BINARY.is_file() and BINARY.with_name('vendetta-tui').is_file(), 'Build the test binaries first'
-    with tempfile.TemporaryDirectory(prefix='vendetta-plugin-commands-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-pc-') as temporary:
         temp = Path(temporary)
         env = {key: value for key, value in os.environ.items()
                if key not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONFIG')}

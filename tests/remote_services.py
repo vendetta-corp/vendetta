@@ -104,7 +104,7 @@ def main():
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'remote'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-remote-services-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-rs-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxr-'))
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'

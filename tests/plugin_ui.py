@@ -103,7 +103,7 @@ def main():
     assert BINARY.exists(), 'Build first: cargo build --profile itest --locked'
     for name in ('app', 'dashboard'):
         assert (BINARY.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
-    with tempfile.TemporaryDirectory(prefix='vendetta-plugin-ui-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-pu-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):

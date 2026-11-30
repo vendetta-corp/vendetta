@@ -24,7 +24,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     args = parser.parse_args()
     binary = args.binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='vendetta-cron-ui-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-cu-') as temporary:
         root = Path(temporary)
         env = dict(os.environ, TERM='xterm-256color', XDG_STATE_HOME=str(root / 'state'),
                    XDG_CONFIG_HOME=str(root / 'config'), XDG_DATA_HOME=str(root / 'data'),

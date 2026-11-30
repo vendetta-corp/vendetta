@@ -60,7 +60,7 @@ def stand_in(path, launches, session):
     path.chmod(0o755)
 
 
-with tempfile.TemporaryDirectory(prefix='vendetta-harness-command-', dir='/tmp') as temporary:
+with tempfile.TemporaryDirectory(prefix='vt-hc-', dir='/tmp') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
     (temp / 'runtime').mkdir(mode=0o700)

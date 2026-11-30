@@ -631,7 +631,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         if perf == 'all':
             # The whole worker, threads that come and go too, with full stacks:
             # the data stays for `perf report -i`.
-            sampled = Path(tempfile.mkdtemp(prefix='mxperf-perf-')) / 'perf.data'
+            sampled = Path(tempfile.mkdtemp(prefix='vt-p-')) / 'perf.data'
             sampler = subprocess.Popen(['sudo', '-n', 'perf', 'record', '-q', '-F', '499', '--call-graph',
                                         'dwarf,32768', '-o', str(sampled), '-p', str(worker.pid)],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -639,7 +639,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
             tids = [task.name for task in Path(f'/proc/{worker.pid}/task').iterdir()
                     if (task / 'comm').read_text().strip() == perf]
             assert tids, f'no worker thread named {perf}'
-            sampled = Path(tempfile.mkdtemp(prefix='mxperf-perf-')) / 'perf.data'
+            sampled = Path(tempfile.mkdtemp(prefix='vt-p-')) / 'perf.data'
             sampler = subprocess.Popen(['sudo', '-n', 'perf', 'record', '-q', '-F', '499', '-e', 'cpu-clock:u', '-g',
                                         '-o', str(sampled), '-t', ','.join(tids)],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)

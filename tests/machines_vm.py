@@ -184,7 +184,7 @@ def main():
     name = 'demo'
     container = prefix + name
     short = Path(tempfile.mkdtemp(prefix='vtv-', dir='/tmp'))
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-machines-vm-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-mv-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short / 'run'
     runtime_dir.mkdir(mode=0o700)
     env = dict(os.environ)

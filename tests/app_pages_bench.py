@@ -108,7 +108,7 @@ def main():
     parser.add_argument('--seconds', type=int, default=30)
     args = parser.parse_args()
     binary = (args.bin / 'vendetta').resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='vendetta-app-pages-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ap-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):

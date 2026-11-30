@@ -30,7 +30,7 @@ BINARY = build.BIN / 'vendetta'
 
 def main():
     assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-remote-people-'))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-rp-'))
     env = {key: value for key, value in os.environ.items()
            if key not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG')}
     runtime_dir = short_runtime('mxr-')

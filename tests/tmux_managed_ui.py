@@ -27,7 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='vendetta-managed-ui-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-mu-') as temporary:
         root = Path(temporary)
         fake_bin = root / 'bin'
         fake_bin.mkdir()

@@ -25,7 +25,7 @@ hook_loader.exec_module(autostart)
 
 class AutostartCoalescing(unittest.TestCase):
     def test_overlapping_hook_does_not_launch_or_report_tmux_error(self):
-        with tempfile.TemporaryDirectory(prefix='vendetta-autostart-') as temporary:
+        with tempfile.TemporaryDirectory(prefix='vt-a-') as temporary:
             home = Path(temporary)
             state = home / 'state/vendetta'
             state.mkdir(parents=True)
@@ -45,7 +45,7 @@ class AutostartCoalescing(unittest.TestCase):
 
 class MasterSelection(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='vendetta-master-selection-')
+        self.tmp = tempfile.TemporaryDirectory(prefix='vt-ms-')
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.agent = self.base / 'agent'
