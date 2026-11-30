@@ -2,7 +2,7 @@
 title: "Changes"
 description: "A change is an agent's committed work on one branch, shown in the apps so you can read it and comment on it without a push or a forge."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/changes.md"
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-30
 lead: false
 ---
 
