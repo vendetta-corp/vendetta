@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-11-29
+lastUpdated: 2026-11-30
 lead: false
 ---
 
@@ -263,7 +263,9 @@ whose `conversation_key` is named carry them as `annotations.{PLUGIN}.{key}`. Th
 the worker's memory and go when the connection that set them ends; a restarted plugin sets
 them again. A change publishes `agents` and `history`. One key has a meaning clients read
 from any plugin: `reload_pending: true` is a session that reloads for new tools once idle
-(the apps' chat `reload_pending`). Clients show no other: a plugin that annotates says what its
+(the apps' chat `reload_pending`); `change`, a `vendetta://` link, with `change_title`, is
+the conversation's current change, which the manager relay's team updates link on its
+finished turns (the diff plugin sets them). Clients show no other: a plugin that annotates says what its
 keys mean to whichever client reads them.
 
 `agent_note {conversation_key, text}`, text one line of at most 200 characters, adds a note
@@ -515,7 +517,7 @@ repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is 
 
 | Method | Notes |
 |---|---|
-| `list_projects {}` | `{projects: [{id, name, color, default_place, created_ms, checkouts: [{worker?, place, path, seen_ms, state}], file?, chats?, agents, places: [{place, os, tags, checkout?, clonable, boxes?, reason?}]}]}`. `name` is unique among them; `default_place` is where a launch with no place runs, `host` unless set; once a machine's clone of it is filed, that machine, unless set since. A checkout is a folder of the project an agent, a history entry, or an open terminal session (its own folder, not where its shell moved) is in. Its `state` is `present`, or `gone` (its folder is, kept while history points at it). Alone, a `local:` project with no checkout left anywhere is dropped unless its trust or a schedule names it; a `git:` one stays, since a launch can clone it. A machine's clone is its repository's project here, by the same id even once that folder is no repository. `file`, the [project file](#project-files) as read from the default branch: `{branch, commit, blob, state}`. `agents` counts its live agents. `places` is every place it could start on: its `checkout` there, else whether a launch would clone one (`clonable`), else `reason`, a refusal below. On the project's own container place not made yet, `boxes` names the boxes of `[machines.boxes]` a launch may make it on. Any client. |
+| `list_projects {}` | `{projects: [{id, name, color, default_place, created_ms, checkouts: [{worker?, place, path, seen_ms, state, worktree?}], file?, chats?, agents, places: [{place, os, tags, checkout?, clonable, boxes?, reason?}]}]}`. `name` is unique among them; `default_place` is where a launch with no place runs, `host` unless set; once a machine's clone of it is filed, that machine, unless set since. A checkout is a folder of the project an agent, a history entry, or an open terminal session (its own folder, not where its shell moved) is in. Its `state` is `present`, or `gone` (its folder is, kept while history points at it). `worktree`, true for a linked worktree: a launch on a place takes its main checkout, else the checkout seen last. Alone, a `local:` project with no checkout left anywhere is dropped unless its trust or a schedule names it; a `git:` one stays, since a launch can clone it. A machine's clone is its repository's project here, by the same id even once that folder is no repository. `file`, the [project file](#project-files) as read from the default branch: `{branch, commit, blob, state}`. `agents` counts its live agents. `places` is every place it could start on: its `checkout` there, else whether a launch would clone one (`clonable`), else `reason`, a refusal below. On the project's own container place not made yet, `boxes` names the boxes of `[machines.boxes]` a launch may make it on. Any client. |
 | `project_set {id, name?, color?, default_place?}` | Sets each field given. Owner only. On a worker joined to a [coordinator](#coordinator), the coordinator holds the records: refused `coordinator_unreachable` while it is down. |
 
 On a worker joined to a coordinator, the records are the coordinator's, the same on every
