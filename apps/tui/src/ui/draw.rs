@@ -152,6 +152,9 @@ impl App {
             if let Some(stale) = self.stale_for(entry) {
                 tail.push_str(&format!(" · {stale}"));
             }
+            if let Some(stopping) = self.stopping_for(entry) {
+                tail.push_str(&format!(" · {stopping}"));
+            }
             if !compact {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
                 tail.push_str(&detail);
@@ -405,21 +408,42 @@ impl App {
                         .label()
                         .to_lowercase(),
                     process_label(target.pid, target.process_key.as_deref())
-                ),
+                ) + if target.stopping_ms.is_some() {
+                    " · did not stop: force stop"
+                } else {
+                    ""
+                },
                 muted,
             ));
         }
         lines.push(Line::raw(""));
+        let force = targets.iter().all(|target| target.stopping_ms.is_some());
         lines.push(Line::styled(
-            "Each agent process exits; its conversation and Telegram topic stay and can be restored from history. Agents with an open question or approval are left running.",
+            if force {
+                "They did not exit when stopped. Force stop ends each process now; what it was doing is lost. Its conversation stays and can be restored from history."
+            } else {
+                "Each agent process exits; its conversation and Telegram topic stay and can be restored from history. Agents with an open question or approval are left running."
+            },
             muted,
         ));
+        let verb = if force { "Force stop" } else { "Stop" };
         let title = if targets.len() == 1 {
-            "Stop this agent?".to_owned()
+            format!("{verb} this agent?")
         } else {
-            format!("Stop {} agents?", targets.len())
+            format!("{verb} {} agents?", targets.len())
         };
-        self.draw_confirm(frame, &title, lines, 84, crate::dialog::PEACH, "stop");
+        self.draw_confirm(
+            frame,
+            &title,
+            lines,
+            84,
+            if force {
+                crate::dialog::RED
+            } else {
+                crate::dialog::PEACH
+            },
+            if force { "force stop" } else { "stop" },
+        );
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame) {

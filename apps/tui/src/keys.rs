@@ -80,7 +80,7 @@ actions! {
     ClearTags: "Clear tags" => ["Ctrl+t"],
     Close: "Close tree selection / delete exited history" => ["x"],
     CloseTagged: "Close the tagged rows" => ["X"],
-    Stop: "Stop the selected or tagged agents; conversations stay restorable" => ["S"],
+    Stop: "Stop the selected or tagged agents, or force stop one a Stop did not end; conversations stay restorable" => ["S"],
     Rename: "Rename the selected agent, or a session, tab, or pane title" => ["R"],
     Absorb: "Make the selected agent the manager of the tagged agents" => ["m"],
     Release: "Release the selected or tagged agents from their manager; a manager's team dissolves" => ["M"],
