@@ -14,8 +14,8 @@ Either way, the check fails when it leaves a socket or lock in the real runtime 
 vendetta/{control,harnesses,hosts}: one named, as the core names them, after the state folder
 of a process the check started. While it runs, the processes carrying its mark
 (`VENDETTA_OWN_FOLDERS`) are sampled for the state folder they use; files of other checks
-and workers beside it are none of its. It also fails when one of those state folders is too
-long for the native bridges' sockets under it (`crates/harness/src/native.rs`
+and workers beside it are none of its. It also fails when the state folder of a `vendetta`
+process of its is too long for the native bridges' sockets under it (`crates/harness/src/native.rs`
 `check_directory`): keep a check's temporary root short, `/tmp/vt-NAME-…`. A person's worker
 (`…/vendetta/people/NAME/state`, src/people/person.rs) is exempt: its agents run only in
 containers, so it runs no native bridge.
@@ -64,8 +64,9 @@ def listing(runtime):
 
 
 def sample(token, real, states, used):
-    """Adds the state folder of each marked process to `used`, and to `states` when it uses
-    the real runtime folder."""
+    """Adds the state folder of each marked process that uses the real runtime folder to
+    `states`, and of each marked `vendetta` (the core, whose workers run native bridges) to
+    `used`."""
     marker = f'{MARK}={token}'.encode()
     for pid in os.listdir('/proc'):
         if not pid.isdigit():
@@ -79,7 +80,12 @@ def sample(token, real, states, used):
         env = dict(entry.decode(errors='replace').split('=', 1) for entry in entries if b'=' in entry)
         runtime = env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
         state = env.get('XDG_STATE_HOME') or os.path.join(env.get('HOME', ''), '.local/state')
-        used.add(state)
+        try:
+            core = os.path.basename(os.readlink(f'/proc/{pid}/exe')) == 'vendetta'
+        except OSError:
+            core = False
+        if core:
+            used.add(state)
         if os.path.realpath(runtime) == os.path.realpath(real):
             states.add(state)
 

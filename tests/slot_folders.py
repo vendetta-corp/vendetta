@@ -56,12 +56,14 @@ def slot(real, locks, state, *flags):
                           env=env, capture_output=True, text=True, timeout=120)
 
 
-# A process of the check's with a state folder of `sys.argv[1]` bytes.
+# A `vendetta` of the check's (a copy of `sleep` so named) with a state folder of `sys.argv[1]` bytes.
 LONG = r'''
-import os, subprocess, sys
+import os, shutil, subprocess, sys, tempfile
 state = "/tmp/" + "s" * (int(sys.argv[1]) - 5)
-subprocess.run([sys.executable, "-c", "import time; time.sleep(0.5)"], env={**os.environ, "XDG_STATE_HOME": state},
-               check=True)
+with tempfile.TemporaryDirectory() as directory:
+    core = os.path.join(directory, "vendetta")
+    shutil.copy(shutil.which("sleep"), core)
+    subprocess.run([core, "0.5"], env={**os.environ, "XDG_STATE_HOME": state}, check=True)
 '''
 
 
