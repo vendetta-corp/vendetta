@@ -11,7 +11,9 @@ sub-manager in its team, muted, briefed with its manager, with its own members;
 cycles and the Master refuse; an idle manager whose member runs is team
 working in list_agents, list_history, and the overview; releasing a sub-manager keeps its team, and a
 briefed manager is told as it leaves or joins a team; a manager
-deletes a sub-manager only once its team is empty. Every agent is a harmless
+deletes a sub-manager only once its team is empty. An agent that manages no team
+becomes the manager of one it creates, and deleting an Unknown member closes it
+first. Every agent is a harmless
 fixture that logs its input."""
 import json
 import os
@@ -673,6 +675,35 @@ def main():
             assert sub not in {t['manager'] for t in rpc.call('teams')['teams']}
             print('PASS a manager deletes its sub-manager once the sub-manager deleted its own '
                   'members, never before')
+
+            # An agent that manages no team creates one: it becomes the new agent's manager,
+            # muted, nested under its own manager.
+            plain_pid = placed()[key['c']]['pid']
+            assert key['c'] not in {t['manager'] for t in rpc.call('teams')['teams']}
+            made = run_as(plain_pid, 'create', '--provider', 'omp', '--project', 'work',
+                          '--cwd', str(workdir))
+            assert made['muted'] is True, made
+            helper = wait_for(lambda: next((agent for agent in agents().values()
+                                            if agent['pane'] == made['pane'] and agent['session_id']), None),
+                              'The helper was not listed')
+            helper_key = helper['conversation_key']
+            wait_for(lambda: placed()[helper_key]['managers'] == [key['c']] and placed()[helper_key]['muted'],
+                     lambda: f'The helper did not join its creator\'s team: {rpc.call("teams")}')
+            assert placed()[key['c']]['managers'] == [lead]
+            print('PASS an agent that manages no team becomes the manager of an agent it creates, muted')
+
+            # An Unknown member the guarded stop refuses is closed and deleted all the same.
+            record = hooks / f"{helper['pid']}.json"
+            hook = json.loads(record.read_text())
+            hook.update(state='unknown', detail='', updated_ms=int(time.time() * 1000))
+            record.with_suffix('.tmp').write_text(json.dumps(hook))
+            record.with_suffix('.tmp').replace(record)
+            wait_for(lambda: placed()[helper_key]['state'] == 'unknown',
+                     lambda: f"The helper did not read unknown: {placed()[helper_key]['state']}")
+            deleted = run_as(plain_pid, 'delete', helper_key)
+            assert deleted['deleted'] is True, deleted
+            assert helper_key not in placed()
+            print('PASS deleting an Unknown member closes it first')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)
