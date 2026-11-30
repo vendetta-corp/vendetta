@@ -486,6 +486,10 @@ pub struct ReplyDocument {
 /// the agent's turn stops, and what waits for it goes next.
 pub const SEND_NOW: &str = "n:now";
 
+/// The press an app sends to cancel the owner's message while it waits:
+/// never sent to the agent.
+pub const CANCEL_WAITING: &str = "n:cancel";
+
 /// Quoted prompt context only, held in memory: never persisted or a command.
 #[derive(Clone)]
 pub struct ReplyText {
@@ -925,6 +929,12 @@ pub trait Transport: Send {
         _message_id: &str,
         _delivery: Option<app_wire::Receipt>,
     ) -> Result<bool> {
+        Ok(false)
+    }
+    /// Offers Cancel on the owner's waiting message, which the router can
+    /// still keep from the agent; a delivery other than waiting ends it.
+    /// True when shown.
+    fn input_cancellable(&mut self, _destination: &Destination, _message_id: &str) -> Result<bool> {
         Ok(false)
     }
     /// Initial history boundary for a newly created topic, saved with its binding.

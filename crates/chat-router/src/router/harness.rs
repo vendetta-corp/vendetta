@@ -296,6 +296,10 @@ pub struct Harness {
     pub holds_behind_questions: bool,
     /// Receipts shown on the owner's messages, by message.
     pub input_deliveries: Vec<(String, Option<crate::app_wire::Receipt>)>,
+    /// The owner's messages Cancel was offered on.
+    pub cancellables: Vec<String>,
+    /// The worker's answer to `cancel_prompt`; it cancels when none.
+    pub cancel_reply: Option<Value>,
     /// The permission dialog open in the agent, as its bridge reads it.
     pub approval: Option<Value>,
     /// The answer's receipt; else accepted for the open dialog.
@@ -793,6 +797,14 @@ impl Transport for FakeTransport {
             return Ok(false);
         }
         harness.input_deliveries.push((message_id.into(), delivery));
+        Ok(true)
+    }
+    fn input_cancellable(&mut self, _destination: &Destination, message_id: &str) -> Result<bool> {
+        let mut harness = self.0.lock();
+        if !harness.holds_behind_questions {
+            return Ok(false);
+        }
+        harness.cancellables.push(message_id.into());
         Ok(true)
     }
     fn edit(
@@ -1550,6 +1562,10 @@ pub fn open_with(
                 }
                 Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
             }
+            "cancel_prompt" => Ok(harness
+                .cancel_reply
+                .clone()
+                .unwrap_or_else(|| json!({"prompt":args["prompt"],"cancelled":true}))),
             "interrupt_agent" => {
                 if let Some(path) = &harness.status_state_path {
                     let state: State = serde_json::from_slice(&fs::read(path)?)?;
@@ -1752,7 +1768,7 @@ pub fn mutations(harness: &Arc<Mutex<Harness>>) -> Vec<(String, Value)> {
         .filter(|(name, _)| {
             matches!(
                 name.as_str(),
-                "send_message" | "interrupt_agent" | "close_agent"
+                "send_message" | "interrupt_agent" | "close_agent" | "cancel_prompt"
             )
         })
         .cloned()

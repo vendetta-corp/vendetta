@@ -62,6 +62,13 @@ impl Router {
         if update
             .callback
             .as_ref()
+            .is_some_and(|callback| callback.data == crate::CANCEL_WAITING)
+        {
+            return done(self.cancel_waiting(update));
+        }
+        if update
+            .callback
+            .as_ref()
             .is_some_and(|callback| callback.data.starts_with("vr:"))
         {
             return done(self.voice_retry_callback(update));

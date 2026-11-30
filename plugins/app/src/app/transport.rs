@@ -972,6 +972,10 @@ impl Transport for App {
         self.input_delivery(destination, message_id, delivery)
     }
 
+    fn input_cancellable(&mut self, destination: &Destination, message_id: &str) -> Result<bool> {
+        self.input_cancellable(destination, message_id)
+    }
+
     fn show_history(
         &mut self,
         destination: &Destination,

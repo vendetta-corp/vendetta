@@ -787,15 +787,18 @@ impl Hub {
                 &answerable
             ));
         };
-        // Send now, on the owner's message while it waits for the agent.
+        // Send now and Cancel, on the owner's message while it waits for the agent.
         let send_now = data == crate::SEND_NOW;
+        let cancel = data == crate::CANCEL_WAITING;
         ensure!(
-            if send_now {
-                target.from == Sender::Owner && target.receipt == Some(wire::Receipt::Waiting)
+            if send_now || cancel {
+                target.from == Sender::Owner
+                    && target.receipt == Some(wire::Receipt::Waiting)
+                    && (!cancel || target.cancellable)
             } else {
                 target.offers(data)
             },
-            if send_now {
+            if send_now || cancel {
                 "That message is no longer waiting"
             } else {
                 "That choice is no longer offered"

@@ -261,6 +261,9 @@ impl Router {
                 message,
                 Some(crate::app_wire::Receipt::Waiting),
             );
+            let _ = self
+                .transport
+                .input_cancellable(&update.destination, message);
         }
         Ok(())
     }

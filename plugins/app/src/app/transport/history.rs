@@ -75,6 +75,33 @@ impl App {
             return Ok(message.from == Sender::Owner);
         }
         message.receipt = delivery;
+        // Cancel is offered only while it waits.
+        if delivery != Some(wire::Receipt::Waiting) {
+            message.cancellable = false;
+        }
+        state.emit_edit(&topic, message_id);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(true)
+    }
+
+    pub(super) fn input_cancellable(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let Some(message) = state.message_mut(&topic, message_id) else {
+            return Ok(false);
+        };
+        if message.from != Sender::Owner || message.receipt != Some(wire::Receipt::Waiting) {
+            return Ok(false);
+        }
+        if message.cancellable {
+            return Ok(true);
+        }
+        message.cancellable = true;
         state.emit_edit(&topic, message_id);
         drop(state);
         self.hub.changed.notify_all();

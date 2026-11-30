@@ -35,6 +35,8 @@ struct Tracked {
     destination: Destination,
     message: String,
     sent: u64,
+    /// Cancel is offered on its owner message.
+    cancellable: bool,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +51,9 @@ pub struct Listed {
     origin: Option<ListedOrigin>,
     #[serde(default)]
     text_hash: String,
+    /// While it waits, the worker can still keep it from the agent.
+    #[serde(default)]
+    cancellable: bool,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +206,55 @@ impl Router {
         Ok(())
     }
 
+    /// Cancel on an owner's waiting message: one this router holds (behind a
+    /// question, or a resumed agent's first prompt) leaves its queue; one the
+    /// worker holds for its agent is withdrawn there. Never sent after; one
+    /// the agent already has stays as it went.
+    pub(super) fn cancel_waiting(&mut self, update: &Incoming) -> Result<()> {
+        let callback = update.callback.as_ref().context("Missing Cancel press")?;
+        let message = callback.message_id.clone();
+        if self.cancel_held(&update.destination, &message)? {
+            let _ = self.transport.input_delivery(
+                &update.destination,
+                &message,
+                Some(Receipt::Cancelled),
+            );
+            self.callback_notice(update, "Cancelled. It will not be sent.");
+            return Ok(());
+        }
+        let Some(prompt) = self
+            .waiting_prompt(&update.destination, &message)
+            .map(str::to_owned)
+        else {
+            self.callback_notice(update, "That message is no longer waiting.");
+            return Ok(());
+        };
+        match self.call("cancel_prompt", json!({"prompt": prompt})) {
+            Ok(reply) if reply["cancelled"] == true => {
+                self.receipts.tracked.remove(&prompt);
+                let _ = self.transport.input_delivery(
+                    &update.destination,
+                    &message,
+                    Some(Receipt::Cancelled),
+                );
+                self.callback_notice(update, "Cancelled. It will not be sent.");
+            }
+            Ok(_) => {
+                // Its fate shows as the worker reports it.
+                self.receipts.due = true;
+                self.callback_notice(update, "It already went to the agent.");
+            }
+            Err(_) => {
+                self.receipts.due = true;
+                self.callback_notice(
+                    update,
+                    "Vendetta could not cancel it. It shows here if it still goes.",
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Follows an accepted prompt whose receipt names it, showing its first
     /// delivery on the owner's message.
     pub(super) fn follow_prompt(
@@ -238,6 +292,7 @@ impl Router {
                 destination: destination.clone(),
                 message: message.to_owned(),
                 sent: self.receipts.sent,
+                cancellable: false,
             },
         );
         // It may have been read before this router followed it.
@@ -269,6 +324,20 @@ impl Router {
             .iter()
             .filter_map(|listed| Some((listed.prompt.as_str(), listed.delivery?)))
             .collect();
+        // Cancel goes on each waiting one the worker can still keep from its agent.
+        for listed in listed
+            .iter()
+            .filter(|listed| listed.cancellable && listed.delivery == Some(Receipt::Waiting))
+        {
+            if let Some(tracked) = self.receipts.tracked.get_mut(&listed.prompt)
+                && !tracked.cancellable
+            {
+                tracked.cancellable = self
+                    .transport
+                    .input_cancellable(&tracked.destination, &tracked.message)
+                    .unwrap_or(false);
+            }
+        }
         let mut settled: Vec<(u64, String, Option<Receipt>)> = self
             .receipts
             .tracked
