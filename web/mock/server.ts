@@ -564,11 +564,12 @@ Bun.serve({
       return new Response("delayed");
     }
     if (url.pathname === "/receipt") {
-      // The newest owner prompt in a chat gets this receipt ("dropped", "waiting", "read", or none), as the worker learns it.
+      // The newest owner prompt in a chat gets this receipt ("dropped", "waiting", "read", "cancelled", or none), as the worker learns it;
+      // `cancellable` marks a waiting one Vendetta can still keep from the agent.
       const topic = url.searchParams.get("topic") ?? "t4";
       const owner = messages.findLast((m) => m.topic === topic && m.from === "owner" && !m.history);
       if (!owner) return new Response("no owner message", { status: 404 });
-      receipt(owner, (url.searchParams.get("receipt") || undefined) as "dropped" | undefined);
+      receipt(owner, (url.searchParams.get("receipt") || undefined) as "dropped" | undefined, url.searchParams.has("cancellable"));
       return new Response(owner.id);
     }
     if (url.pathname === "/drop") {

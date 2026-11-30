@@ -211,7 +211,7 @@ export function replyKind(d: Draft, replyTo: string | undefined): "custom" | "no
 /** A message sent while the question is open: it waits, and goes once the question ends. */
 export function holdBehind(d: Draft, owner: J) {
   d.held.push(owner);
-  later(() => emit({ type: "edit", message: Object.assign(owner, derive({ ...owner, receipt: "waiting" })) }), 300);
+  later(() => emit({ type: "edit", message: Object.assign(owner, derive({ ...owner, receipt: "waiting", cancellable: true })) }), 300);
 }
 
 /**
@@ -280,6 +280,7 @@ function finishQuestion(d: Draft, cancelled: boolean, toast?: (text: string) => 
   for (const owner of d.held) {
     later(() => {
       emit({ type: "outcome", topic: d.topic, id: owner.id, outcome: "accepted" });
+      delete owner.cancellable;
       emit({ type: "edit", message: Object.assign(owner, derive({ ...owner, receipt: "read" })) });
     }, 600);
   }
