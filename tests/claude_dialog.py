@@ -54,7 +54,8 @@ CHECK_PROMPT = 'SYNTHETIC ASK A CHECKBOX'
 NUMBER_PROMPT = 'SYNTHETIC ASK A NUMBER'
 ELICITED = 'SYNTHETIC ELICITED DONE'
 MODS = 'Turn on the mods Claude writes in this session?'
-# Claude refuses keys for 150 ms after it draws a dialog.
+# Claude refuses keys for 150 ms after it draws a dialog; an elicitation form takes
+# Down meanwhile but drops the Enter on its buttons.
 OPENING_GRACE = 0.3
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/elicit_mcp.py'
 
@@ -199,6 +200,14 @@ def main():
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}', timeout=60)
         rpc = tmux_control.Worker(socket, env, config=worker_config)
 
+        def drawn(shown, what):
+            """Waits until a dialog is drawn and stays drawn past the grace after
+            drawing it in which Claude refuses keys (an Enter on a form's button too)."""
+            wait(shown, lambda: f'{what} was not drawn:\n{screen()}', every=0.01)
+            since = time.monotonic()
+            wait(lambda: time.monotonic() - since > OPENING_GRACE and shown(),
+                 lambda: f'{what} closed unanswered:\n{screen()}', every=0.05)
+
         def claude(state=None):
             agent = next((a for a in rpc.call('list_agents')['agents'] if a['provider'] == 'claude'), None)
             return agent if agent and (state is None or agent['state'] == state) else None
@@ -285,10 +294,7 @@ def main():
         card = device.card(chat, 'Mods', mark)
         # The first dialog's answer line names it too: type only once this one is drawn,
         # and past the grace after drawing it in which Claude refuses keys.
-        wait(lambda: '3. Not now' in screen(), lambda: f'The second dialog was not drawn:\n{screen()}')
-        drawn = time.monotonic()
-        wait(lambda: time.monotonic() - drawn > OPENING_GRACE and '3. Not now' in screen(),
-             lambda: f'The second dialog closed unanswered:\n{screen()}')
+        drawn(lambda: '3. Not now' in screen(), 'The second dialog')
         tmux('send-keys', '-t', 'dialog', '3')
         device.wait(lambda f: f['type'] == 'buttons_cleared' and f['id'] == card['id'],
                     'answered in the terminal, the card kept its buttons', since=mark)
@@ -351,8 +357,7 @@ def main():
         assert 'Answer it there' in told['message']['text'], told
         assert not told['message'].get('question'), told
         # The Mod tells the form at Claude's Elicitation hook, before it is drawn.
-        wait(lambda: 'ask_number' in screen() and 'requests your input' in screen(),
-             lambda: f'The number form was not drawn:\n{screen()}')
+        drawn(lambda: 'ask_number' in screen() and 'requests your input' in screen(), 'The number form')
         tmux('send-keys', '-t', 'dialog', 'Down')
         wait(lambda: 'Accept' in screen() and '❯ Accept' in screen(),
              lambda: f'Down did not reach Accept:\n{screen()}')
