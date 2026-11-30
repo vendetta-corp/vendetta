@@ -145,6 +145,16 @@ pub struct CloseAgent {
 
 request!(CloseAgent = "close_agent");
 
+/// Force stop: SIGKILL to the exact process a Stop's SIGTERM did not end
+/// (its listing has `stopping_ms`), never to another run of its conversation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KillAgent {
+    pub id: String,
+}
+
+request!(KillAgent = "kill_agent");
+
 /// Binds a session profile to the agent a launch started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -355,6 +355,30 @@ fn app_chats_show_since_when_a_status_went_stale() {
 }
 
 #[test]
+fn app_chats_show_since_when_a_stop_has_not_ended_their_agent() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("stopping_ms").is_none());
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["stopping_ms"] = json!(2_000);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["stopping_ms"], 2_000);
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["stopping_ms"] == 2_000
+        }),
+        "every device hears of it"
+    );
+    harness.lock().agents[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("stopping_ms");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("stopping_ms").is_none());
+}
+
+#[test]
 fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_pushes() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);

@@ -1420,7 +1420,16 @@ while True:
             print('PASS ambiguous, background, shell, own-ancestor and replaced-session closes reject without signaling')
 
             agent, pane, ready, signals, survived = close_case('ignore')
-            call('close_agent', {'id': agent['id']}, error=True)
+            # Never stopped: nothing to force.
+            assert call('kill_agent', {'id': agent['id']}) == {
+                'id': agent['id'], 'killed': False, 'rejected': True,
+                'reason': 'not_stopping: Force stop ends only an agent a Stop did not end; stop it first.',
+            }
+            assert not signals.exists() and process_start(agent['pid'])
+            stopped_ms = time.time() * 1000
+            assert call('close_agent', {'id': agent['id']}) == {
+                'id': agent['id'], 'terminated': False, 'stopping': True,
+            }
             # Discovery precedes SIGTERM; bound the actual exit wait rather
             # than charging every accumulated pane scan to its deadline.
             elapsed = time.monotonic() - float(Path(str(signals) + '.at').read_text())
@@ -1428,7 +1437,20 @@ while True:
             assert process_start(agent['pid']), 'close escalated after SIGTERM was ignored'
             assert signals.read_bytes() == b'T', 'close replayed an uncertain signal'
             assert not survived.exists(), 'timeout falsely reported a terminated agent'
-            print('PASS unconfirmed exit returns an error within the deadline without retry or escalation')
+            listed = next(entry for entry in call('list_agents')['agents'] if entry['pid'] == agent['pid'])
+            assert stopped_ms - 1000 <= listed['stopping_ms'] <= stopped_ms + CLOSE_EXIT * 1000 + 4000, listed
+            assert all('stopping_ms' not in entry for entry in call('list_agents')['agents']
+                       if entry['pid'] != agent['pid']), 'another agent reads stopping'
+            # Stopped again: the first Stop's time stands.
+            assert call('close_agent', {'id': agent['id']})['stopping'] is True
+            again = next(entry for entry in call('list_agents')['agents'] if entry['pid'] == agent['pid'])
+            assert again['stopping_ms'] == listed['stopping_ms'], again
+            print('PASS an agent that ignores Stop reads stopping, with the first Stop\'s time, without retry or escalation')
+            assert call('kill_agent', {'id': listed['id']}) == {'id': listed['id'], 'killed': True}
+            assert not Path(f'/proc/{agent["pid"]}').exists(), 'killed receipt preceded process exit'
+            wait_for(survived.exists, 'force stop did not return control to the surviving shell')
+            assert call('kill_agent', {'id': listed['id']})['killed'] is False
+            print('PASS Force stop ends the stopping process alone, once')
 
             survivors = tmux('list-panes', '-a', '-F', '#{pane_id}:#{pane_pid}')
             rpc.close()

@@ -246,6 +246,7 @@ mod tests {
             deletes_ms: None,
             quiet: false,
             declared: None,
+            stopping_ms: None,
         }
     }
 

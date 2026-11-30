@@ -561,11 +561,52 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     if receipt["terminated"] == true {
         return Ok(json!({}));
     }
+    // It got the SIGTERM and runs on: the chat shows it stopping, then Force stop.
+    if receipt["stopping"] == true {
+        return Ok(json!({"stopping": true}));
+    }
     if receipt["rejected"] != true {
         return Err(uncertain());
     }
     bail!(
         "Nothing was stopped: the agent has a question or approval open, or it changed. Resolve it in the agent's terminal first."
+    )
+}
+
+/// Force stop: the core's `kill_agent`, SIGKILL to the exact process a Stop
+/// did not end; a question or approval open does not hold it back. The core
+/// refuses any other process, a new run of the chat's conversation included.
+pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+    const UNDONE: &str = "Nothing was force stopped.";
+    ensure!(
+        vendetta_protocol::peer_identity(conversation).is_none(),
+        "sharer_only: Only the person who shares this project can stop its agents. {UNDONE}"
+    );
+    let client = client(shared)?;
+    let id = live_agent(shared, &client, conversation, UNDONE)?;
+    let uncertain = || {
+        anyhow::Error::new(vendetta_protocol::Uncertain(
+            "The force stop's outcome is unknown; check the agent before trying again.".into(),
+        ))
+    };
+    let receipt = client
+        .call_timeout("kill_agent", json!({"id": id}), CALL_TIMEOUT)
+        .map_err(|_| uncertain())?;
+    if receipt["id"] != id {
+        return Err(uncertain());
+    }
+    if receipt["killed"] == true {
+        return Ok(json!({}));
+    }
+    if receipt["rejected"] != true {
+        return Err(uncertain());
+    }
+    let reason = receipt["reason"].as_str().unwrap_or_default();
+    bail!(
+        "{}",
+        reason
+            .strip_prefix("not_stopping: ")
+            .unwrap_or(if reason.is_empty() { UNDONE } else { reason })
     )
 }
 
@@ -598,6 +639,35 @@ pub(super) fn chat_agent(
     conversation: &str,
     undone: &str,
 ) -> Result<String> {
+    let (id, agent) = listed_agent(shared, client, conversation, undone)?;
+    ensure!(
+        agent["state"] != "approval",
+        "An approval is waiting in the agent's terminal; resolve it there first. {undone}"
+    );
+    ensure!(
+        agent["question_pending"] != true,
+        "A question is waiting; answer or cancel it first. {undone}"
+    );
+    Ok(id)
+}
+
+/// The exact live agent behind a chat's conversation, whatever it waits on.
+fn live_agent(
+    shared: &Shared,
+    client: &vendetta_protocol::Client,
+    conversation: &str,
+    undone: &str,
+) -> Result<String> {
+    listed_agent(shared, client, conversation, undone).map(|(id, _)| id)
+}
+
+/// The one listed agent of `conversation`, with its handle.
+fn listed_agent(
+    shared: &Shared,
+    client: &vendetta_protocol::Client,
+    conversation: &str,
+    undone: &str,
+) -> Result<(String, Value)> {
     let listed = look(shared, client, "list_agents", undone)?;
     let agents = listed["agents"]
         .as_array()
@@ -627,15 +697,7 @@ pub(super) fn chat_agent(
         matching("id", &agent["id"]) == 1 && matching("process_key", &agent["process_key"]) == 1,
         "The agent's identity is ambiguous. {undone}"
     );
-    ensure!(
-        agent["state"] != "approval",
-        "An approval is waiting in the agent's terminal; resolve it there first. {undone}"
-    );
-    ensure!(
-        agent["question_pending"] != true,
-        "A question is waiting; answer or cancel it first. {undone}"
-    );
-    Ok(id.to_owned())
+    Ok((id.to_owned(), agent.clone()))
 }
 
 /// Ends the running turn of the live agent behind a chat through the core's

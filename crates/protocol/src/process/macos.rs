@@ -76,11 +76,20 @@ impl Pinned {
     }
 
     pub fn terminate(&self) -> io::Result<()> {
+        self.signal(libc::SIGTERM)
+    }
+
+    /// SIGKILL to this process alone: a force stop.
+    pub fn kill(&self) -> io::Result<()> {
+        self.signal(libc::SIGKILL)
+    }
+
+    fn signal(&self, signal: libc::c_int) -> io::Result<()> {
         if self.exited(Duration::ZERO)? {
             return Err(io::Error::from_raw_os_error(libc::ESRCH));
         }
         // Never retried, even when the call reports an interruption.
-        if unsafe { libc::kill(self.pid, libc::SIGTERM) } < 0 {
+        if unsafe { libc::kill(self.pid, signal) } < 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())

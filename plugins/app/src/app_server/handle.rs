@@ -600,7 +600,7 @@ pub(super) fn handle(
             "schedule" | "task" | "agents" => {
                 let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 let action = value["action"].as_str().unwrap_or_default();
-                if kind == "agents" && matches!(action, "stop" | "interrupt") {
+                if kind == "agents" && matches!(action, "stop" | "force_stop" | "interrupt") {
                     // The same request again, after a dropped link: its first
                     // result, or that once it ends; it runs once.
                     match shared.hub.lock().command(device, &request) {
@@ -618,9 +618,10 @@ pub(super) fn handle(
                         }
                         _ => {}
                     }
-                    let conversation = stop_args(shared, &value["args"], action)?;
+                    let conversation =
+                        stop_args(shared, &value["args"], &action.replace('_', " "))?;
                     let topic = value["args"]["topic"].as_str().map(str::to_owned);
-                    let stop = action == "stop";
+                    let action_name = action.to_owned();
                     shared.hub.lock().record_command(
                         device,
                         &request,
@@ -638,8 +639,10 @@ pub(super) fn handle(
                         request.clone(),
                         action.to_owned(),
                         move |worker| {
-                            if stop {
+                            if action_name == "stop" {
                                 stop_agent(worker, &conversation)
+                            } else if action_name == "force_stop" {
+                                force_stop_agent(worker, &conversation)
                             } else {
                                 let done = interrupt_turn(worker, &conversation)?;
                                 // The chat keeps where its turn was cut short, for every device and reload.
