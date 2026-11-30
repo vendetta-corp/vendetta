@@ -178,6 +178,17 @@ def main():
             # The main turn ended with its reply while the subagent still works: it reads running,
             # the subagent's command its working line, and the record names what runs.
             wait(lambda: '❯' in screen() and calls(), lambda: f'The subagent\'s command never showed: {claude()}\n{screen()}')
+
+            def subagents():
+                return control.call('read_agent_progress', {'id': agent['id']}).get('subagents', [])
+
+            # The apps list the working subagent, its task and type, and its command once it runs.
+            listed = wait(lambda: [s for s in subagents() if any(t['name'] == 'Bash' for t in s.get('tools', []))] or None,
+                          lambda: f'The working subagent and its command were not listed: {subagents()}', timeout=30)
+            assert [s['description'] for s in listed] == ['Owned fixture wait'], listed
+            assert listed[0]['status'] == 'running' and listed[0].get('kind') == 'general-purpose', listed
+            assert 0 < listed[0].get('started_ms', 0) <= time.time() * 1000, listed
+
             assert NOTIFIED not in screen(), f'The subagent ended too soon:\n{screen()}'
             for _ in range(10):
                 assert state('running'), f'With the subagent working, the session read {claude()}:\n{screen()}'
@@ -200,6 +211,7 @@ def main():
             wait(lambda: NOTIFIED in screen(), lambda: f'The subagent\'s report did not run:\n{screen()}', timeout=60)
             agent = wait(lambda: state('idle'), lambda: f'Its report read, the session stayed busy: {claude()}\n{screen()}', timeout=30)
             assert calls() == [], calls()
+            wait(lambda: subagents() == [], lambda: f'A finished subagent stayed listed: {subagents()}')
         print('PASS a Claude turn that ends while its background subagent works reads running until its report has run')
     finally:
         if control is not None:
