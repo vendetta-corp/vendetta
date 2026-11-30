@@ -94,6 +94,7 @@ Events (`type`):
   person shares, which is its own group, never merged into one of this person's, and has
   no `project_id` (the sharer's ids are theirs). A group from a worker that keeps no records
   has none either and is keyed by its name.
+- `group_removed` `{id}`: a group merged into its project's; its chats follow as `topic` events.
 - `workers` `{workers}`: the coordinator's workers changed; see [Workers](#workers).
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.

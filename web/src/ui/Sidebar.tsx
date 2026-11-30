@@ -9,7 +9,7 @@ import { type AgentState, needsAttention, onWorkers, stateLabel, workerNames } f
 import type { JumpFixed } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry } from "../kit/support";
-import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, matchingProjects, projectSummaries } from "../kit/projects";
+import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, homeTree, inHomeOrder, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn, overdue } from "../kit/tasks";
 import { between, foldTeams, inTeams } from "../kit/teams";
 import { relative } from "../kit/time";
@@ -274,8 +274,9 @@ function useSummaries() {
     if (online && !store.history && !store.historyLoading) store.refreshHistory();
   }, [online]);
   const containers = useApp((s) => s.containers[""]);
-  const all = useMemo(() => arrange(chat.withProjects(chat.tree(state, "", true), state, containers ?? []), pins), [state, pins, containers]);
   const files = useApp((s) => s.projectFiles);
+  // Both layouts list these projects, in this order.
+  const all = useMemo(() => homeTree(state, containers ?? [], pins, history ?? [], files), [state, pins, containers, history, files]);
   const summaries = useMemo(() => projectSummaries(state, all, history ?? [], files), [state, all, history, files]);
   return { all, summaries };
 }
@@ -343,16 +344,17 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
 function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
   const state = s.view;
-  const { summaries } = useSummaries();
+  const { all: home, summaries } = useSummaries();
   // By its section: two projects may share a name, as on two workers.
   const summaryOf = useMemo(() => new Map(summaries.map((p) => [p.section?.id ?? p.name, p])), [summaries]);
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = searchable(query);
   const titles = !searching || findsTitles(scope);
+  // Hiding exited agents hides their rows, never their project: it stays, its header alone.
   const tree = useMemo(
-    () => arrange(chat.withProjects(chat.tree(state, titles ? query : "", s.showExited || searching), state, s.containers[""] ?? [], titles ? query : ""), s.pins),
-    [state, titles, query, s.pins, s.showExited, searching, s.containers],
+    () => inHomeOrder(arrange(chat.withProjects(chat.tree(state, titles ? query : "", s.showExited || searching), state, s.containers[""] ?? [], titles ? query : ""), s.pins), home, titles ? query : ""),
+    [state, titles, query, s.pins, s.showExited, searching, s.containers, home],
   );
   const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
   // Titles filter as the owner types; messages wait for a pause, and a newer query cancels them.

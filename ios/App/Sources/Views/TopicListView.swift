@@ -233,12 +233,18 @@ struct TopicListView: View {
         let listing = model.listing
         let searching = ChatState.searchable(query)
         let titles = !searching || scope.findsTitles
-        // Container projects with no agents yet are listed too, after the rest.
+        let received = Set((model.shares?.received ?? []).compactMap(\.group))
+        // Every project, in the order the projects layout lists them too.
+        let home = listing.home(
+            pins: model.pins, containers: model.containerProjects[""] ?? [], jobs: model.jobs, received: received,
+            history: model.history, files: model.projectFiles, starting: model.resumingTopics)
+        // Hiding exited agents hides their rows, never their project: it stays, its header alone.
         let tree = model.pins.arrange(
             listing.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
             .withProjects(
                 model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
-                received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: titles ? query : "", chatGroups: listing.chatGroups)
+                received: received, filter: titles ? query : "", chatGroups: listing.chatGroups)
+            .inHomeOrder(home, query: titles ? query : "")
         if searching && scope.findsMessages && !found.hits.isEmpty {
             Section("Messages") {
                 ForEach(found.hits) { hit in
@@ -266,7 +272,8 @@ struct TopicListView: View {
             // Each project's agents by state, exited ones counted too.
             let summaries = Dictionary(
                 ProjectSummary.list(
-                    tree: listing.tree(exited: true, starting: model.resumingTopics), history: model.history)
+                    tree: listing.tree(exited: true, starting: model.resumingTopics), history: model.history,
+                    files: model.projectFiles)
                     .map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             ForEach(tree.sections) { section in
                 let folded = query.isEmpty && collapsed.contains(section.title)
@@ -2913,8 +2920,8 @@ struct NewAgentHere: View {
     }
 }
 
-/// The projects layout's list: one row per project, as the tree orders
-/// them, then those only history knows.
+/// The projects layout's list: one row per project, in home's order, as
+/// the tree layout lists them.
 struct ProjectList: View {
     @Environment(AppModel.self) private var model
     /// Filters the projects by name.
@@ -2922,10 +2929,10 @@ struct ProjectList: View {
     var newAgent: (String) -> Void
 
     var body: some View {
-        let tree = model.pins.arrange(model.listing.tree(exited: true, starting: model.resumingTopics))
-            .withProjects(
-                model.containerProjects[""] ?? [], jobs: model.jobs, groups: model.listing.groups,
-                received: Set((model.shares?.received ?? []).compactMap(\.group)), chatGroups: model.listing.chatGroups)
+        let tree = model.listing.home(
+            pins: model.pins, containers: model.containerProjects[""] ?? [], jobs: model.jobs,
+            received: Set((model.shares?.received ?? []).compactMap(\.group)), history: model.history,
+            files: model.projectFiles, starting: model.resumingTopics)
         let statuses = Dictionary(tree.sections.compactMap { s in s.status.map { (s.title, $0) } }, uniquingKeysWith: { first, _ in first })
         let listing = model.listing
         let starting = model.resumingTopics

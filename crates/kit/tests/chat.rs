@@ -399,3 +399,23 @@ fn a_chat_keeps_its_checkout_and_a_group_its_project_record() {
     let effects = chat.apply(&json!({"type": "projects", "seq": 2}));
     assert!(matches!(effects.as_slice(), [Effect::Pass(None)]));
 }
+
+#[test]
+fn a_removed_group_leaves_the_listing_and_its_chats_follow_their_topic_events() {
+    let mut chat = Chat::new();
+    let mut frame = snapshot("e1", 0..1, false);
+    frame["groups"] = json!([{"id": "g", "name": "shop"}, {"id": "g-old", "name": "shop-old"}]);
+    frame["topics"][0]["group"] = json!("g-old");
+    chat.apply(&frame);
+    let mut moved = frame["topics"][0].clone();
+    moved["group"] = json!("g");
+    chat.apply(&json!({"type": "events", "seq": 3, "events": [
+        {"type": "group_removed", "seq": 2, "id": "g-old"},
+        {"type": "topic", "seq": 3, "topic": moved},
+    ]}));
+    assert_eq!(chat.state.groups.keys().collect::<Vec<_>>(), ["g"]);
+    assert_eq!(chat.state.topics["t1"].group.as_deref(), Some("g"));
+    // One it never had changes nothing.
+    chat.apply(&json!({"type": "group_removed", "seq": 4, "id": "g-none"}));
+    assert_eq!(chat.state.groups.len(), 1);
+}

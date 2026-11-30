@@ -117,6 +117,51 @@ final class HomeProjectsTests: XCTestCase {
             ["g-cal"])
     }
 
+    /// Both layouts list home's projects in one order: Chats, pinned, by
+    /// latest activity counting exited chats, those with none, those only
+    /// history knows, those only a project file names. Hiding exited agents
+    /// keeps a project whose chats have all exited, as its header alone.
+    func testBothLayoutsListEveryProjectInOneOrder() {
+        var state = ChatState()
+        state.groups = [
+            "g-v": ProjectGroup(id: "g-v", name: "vendetta"), "g-shop": ProjectGroup(id: "g-shop", name: "shop"),
+            "g-pin": ProjectGroup(id: "g-pin", name: "pinned"), "g-cal": ProjectGroup(id: "g-cal", name: "calendar"),
+        ]
+        state.topics = [
+            "v1": Topic(id: "v1", title: "Old work", state: .exited, group: "g-v", createdMs: 90),
+            "v2": Topic(id: "v2", title: "Older", state: .exited, group: "g-v", createdMs: 80),
+            "s1": Topic(id: "s1", title: "Cart", state: .idle, group: "g-shop", createdMs: 50),
+            "p1": Topic(id: "p1", title: "Pinned one", state: .running, group: "g-pin", createdMs: 10),
+        ]
+        let listing = Listing(state)
+        var pins = Pins()
+        pins.toggle(project: "pinned")
+        let history = [
+            HistoryEntry(wire: WireHistoryEntry(
+                id: "h1", title: "notes", provider: "claude", project: "notes", state: .exited, updated_ms: 5, topic: nil,
+                conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
+        ]
+        let home = listing.home(pins: pins, containers: [container("garden")], jobs: Jobs(), history: history)
+        let order = [chats, "pinned", "vendetta", "shop", "garden", "calendar", "notes"]
+        XCTAssertEqual(home.sections.map(\.title), order)
+        XCTAssertEqual(ProjectSummary.list(tree: home, history: history).map(\.name), order)
+
+        // The tree layout, exited agents hidden: vendetta stays, in its place, with no rows.
+        func shown(_ query: String = "", exited: Bool = false) -> Tree {
+            pins.arrange(listing.tree(filter: query, exited: exited))
+                .withProjects([container("garden")], jobs: Jobs(), groups: listing.groups, filter: query, chatGroups: listing.chatGroups)
+                .inHomeOrder(home, query: query)
+        }
+        let tree = shown()
+        XCTAssertEqual(tree.sections.map(\.title), order)
+        XCTAssertEqual(tree.sections.first { $0.title == "vendetta" }?.rows, [])
+        XCTAssertEqual(tree.sections.first { $0.title == "garden" }?.status, .running)
+        XCTAssertEqual(shown(exited: true).sections.first { $0.title == "vendetta" }?.topics.map(\.id), ["v1", "v2"])
+        // A search keeps the order: a chat's title or a project's name finds it.
+        XCTAssertEqual(shown("o", exited: true).sections.map(\.title), ["pinned", "vendetta", "shop", "notes"])
+        XCTAssertEqual(shown("ve").sections.map(\.title), ["vendetta"])
+    }
+
     func testProjectsAreRereadAsAProjectJobStartsAndEnds() {
         XCTAssertEqual(Jobs([job("j1", .running)]).changedProjects(since: Jobs()), [nil])
         XCTAssertEqual(Jobs([job("j1", .done)]).changedProjects(since: Jobs([job("j1", .running)])), [nil])
