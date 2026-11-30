@@ -20,12 +20,15 @@ These rules are the owner's: change them only when asked, and add new ones here,
   An open permission dialog, the root's or any subagent's, background ones
   included, reads as an approval from Claude's PermissionRequest until the call
   it asks about ends or its loop's turn does; it is observed, never answered.
-  A turn that ends with its reply is finished, whatever background subagents
-  or shells it left running: the session reads its main loop's state, idle,
-  so its managers and the owner hear the turn ended, and it takes prompts. One
-  of them waking it later starts an ordinary new turn. While a turn runs, the
-  calls in flight of subagents Claude lists as working join its tool calls, as
-  a shown line only. Claude's own forks never count.
+  A turn that ends while background work it waits on runs reads running until
+  that work ends (issue 24), so its managers and the owner hear it finished only
+  then; it still takes prompts as its idle main loop does. The Mod reports the
+  work (`background`), and `vendetta_harness::status` alone judges it: subagents
+  Claude lists as working, and tasks its Stop names, count; a shell only if moved
+  to the background while waited on, a watch only with a deadline, so a dev
+  server never does. A subagent's report waking it is an ordinary new turn. The
+  calls in flight of working subagents join its tool calls, as a shown line only.
+  Claude's own forks never count.
   After Escape in its terminal Claude drops the Mod's prompts until someone
   types there; Vendetta refuses with that reason and never works around it.
   A live session's cost and its account's limits come from its Mod's reading

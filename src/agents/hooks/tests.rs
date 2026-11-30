@@ -19,6 +19,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         cwd: String::new(),
         terminal: Vec::new(),
         stale: false,
+        background: Vec::new(),
     };
     let native = dir.path().join(format!(
         "bridged-native-{}-{}-{}-0.json",
@@ -63,6 +64,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         cwd: String::new(),
         terminal: Vec::new(),
         stale: false,
+        background: Vec::new(),
     };
     let live_path = dir.path().join("live.json");
     fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
@@ -108,6 +110,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         cwd: String::new(),
         terminal: Vec::new(),
         stale: false,
+        background: Vec::new(),
     };
     let native = dir
         .path()
@@ -147,6 +150,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         cwd: String::new(),
         terminal: Vec::new(),
         stale: false,
+        background: Vec::new(),
     };
     let mut journaled = HashMap::new();
     let sessions = |records: Vec<(HookRecord, bool)>| -> Vec<(String, i64, bool)> {
@@ -170,4 +174,42 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         )),
         [("a".into(), 2, false)]
     );
+}
+
+#[test]
+fn a_finished_turn_with_background_work_it_waits_on_loads_running() {
+    use vendetta_harness::status::{Background, BackgroundKind};
+    let dir = crate::test_support::tempdir().unwrap();
+    let mut record = HookRecord {
+        provider: "omp".into(),
+        pid: std::process::id(),
+        process_start: process_start(std::process::id()),
+        session_id: "fixture".into(),
+        state: State::Input,
+        activity: Some(Activity::Completed),
+        question_pending: Some(false),
+        detail: "Turn complete · ready for you".into(),
+        updated_ms: 1,
+        heartbeat_ms: 0,
+        cwd: String::new(),
+        terminal: Vec::new(),
+        stale: false,
+        background: vec![Background {
+            id: "task-1".into(),
+            kind: BackgroundKind::Subagent,
+            waited: false,
+        }],
+    };
+    let path = dir.path().join("omp.json");
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let (loaded, _) = load_from(dir.path(), false);
+    let shown = &loaded[&record.pid][0];
+    assert_eq!(shown.state, State::Running);
+    assert_eq!(shown.activity, Some(Activity::Working));
+    // A dev server it does not wait on leaves it done.
+    record.background[0].kind = BackgroundKind::Shell;
+    record.updated_ms = 2;
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let (loaded, _) = load_from(dir.path(), false);
+    assert_eq!(loaded[&record.pid][0].state, State::Input);
 }

@@ -118,7 +118,9 @@ fn parsed(path: &std::path::Path) -> Option<HookRecord> {
     }
     let record = fs::read(path)
         .ok()
-        .and_then(|raw| serde_json::from_slice::<HookRecord>(&raw).ok());
+        .and_then(|raw| serde_json::from_slice::<HookRecord>(&raw).ok())
+        // Background work keeps a finished turn working, whichever harness reports it.
+        .map(HookRecord::background_shown);
     // Bounded: a path no longer listed goes once the cache outgrows the folder.
     if cache.len() > 4096 {
         cache.retain(|path, _| path.exists());

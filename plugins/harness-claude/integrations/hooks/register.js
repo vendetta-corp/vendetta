@@ -161,6 +161,7 @@ export const register = on => {
     await bind(api);
     turn = e.turnId;
     bridge.currentTurn = e.turnId;
+    bridge.loopStarted();
     bridge.state = 'running';
     void bridge.publish(api);
     try { return await next(e); }
@@ -184,7 +185,8 @@ export const register = on => {
     try {
       const result = await next(e);
       bridge.turnEnded(e);
-      // Background subagents the turn started may outlive it; it ends all the same.
+      // Background subagents the turn started may outlive it, and keep it
+      // working (bridge.background); the main loop's turn ends all the same.
       await bridge.refreshAgents(api);
       bridge.loopEnded(undefined);
       if (epoch === bridge.epoch && generation === readiness.generation && (turn === null || turn === e.turnId)) {
@@ -250,6 +252,8 @@ export const register = on => {
   // The turn goes on: its one end is still the turn.complete after.
   let linksChecked = null;
   on('classic.Stop', async ($, e, next) => {
+    // What the main loop's turn leaves running in the background.
+    if (e.agent_id === undefined) bridge.turnLeft(e.background_tasks);
     const result = await next(e);
     if (result.preventContinuation || e.stop_hook_active || turn === null || linksChecked === turn) return result;
     linksChecked = turn;
@@ -321,7 +325,7 @@ export const register = on => {
     void bridge.publish(api);
     let result;
     let failed = true;
-    try { result = await Promise.race([next(e), interrupted]); failed = false; return result; }
+    try { result = await Promise.race([next(e), interrupted]); failed = false; bridge.backgrounded(e, result); return result; }
     finally { await bridge.finishTool(api, e, result, failed, epoch); }
   });
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {

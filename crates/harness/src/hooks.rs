@@ -91,6 +91,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         terminal: vendetta_protocol::process::terminal_variables(pid),
         heartbeat_ms: 0,
         stale: false,
+        background: Vec::new(),
     }))
 }
 

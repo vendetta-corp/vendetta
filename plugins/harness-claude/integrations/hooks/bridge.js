@@ -22,6 +22,11 @@ const MAX_CALLS = 64;
 const MAX_SHOWN = 4;
 // Where Claude lists a subagent that the session still waits on.
 const WORKING = new Set(['pending', 'running', 'waiting']);
+// The most background tasks the Mod reports, and remembers being waited on.
+const MAX_BACKGROUND = 64;
+// Heartbeats a finished subagent keeps the session working while its report
+// is on its way to wake it: 10 s.
+const ENDING_BEATS = 20;
 const RESERVED = new Set(['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta']);
 const INTERRUPTED = 'The owner interrupted this turn from Vendetta.';
 // The owner's answer to a permission dialog from Vendetta. An approved call
@@ -361,6 +366,15 @@ export class NativeBridge {
     this.working = new Set();
     this.calls = new Map();
     this.lastCall = null;
+    // The background tasks the main loop's last turn left running, as its
+    // Stop named them, and the shells and watches the agent waits on.
+    this.left = [];
+    this.waited = new Set();
+    // Subagents that stopped working while the main loop was idle, by the
+    // heartbeats left until the report they wake it with starts a turn, so
+    // the gap between reads no turn end.
+    this.seenWorking = new Set();
+    this.ending = new Map();
     this.tasks = new TaskSnapshots();
     this.socket = null;
     this.child = null;
@@ -440,6 +454,10 @@ export class NativeBridge {
     this.working.clear();
     this.calls.clear();
     this.lastCall = null;
+    this.left = [];
+    this.waited.clear();
+    this.seenWorking.clear();
+    this.ending.clear();
     this.tasks.reset();
     this.pending = null;
   }
@@ -551,7 +569,58 @@ export class NativeBridge {
     return changed;
   }
   async agentsChanged(api) {
-    if (await this.refreshAgents(api)) await this.publish(api);
+    if (!(await this.refreshAgents(api))) return;
+    this.agentsSettled(false);
+    await this.publish(api);
+  }
+  // Once a heartbeat: a subagent that stopped working while the main loop is
+  // idle counts until its report starts a turn, for at most ENDING_BEATS.
+  agentsSettled(beat) {
+    for (const [id, beats] of this.ending) {
+      if (this.working.has(id) || (beat && beats <= 1)) this.ending.delete(id);
+      else if (beat) this.ending.set(id, beats - 1);
+    }
+    if (this.state === 'idle') {
+      for (const id of this.seenWorking) if (!this.working.has(id) && this.ending.size < MAX_BACKGROUND) this.ending.set(id, ENDING_BEATS);
+    }
+    this.seenWorking = new Set(this.working);
+  }
+  // The main loop's turn started: whatever woke it is its own now.
+  loopStarted() {
+    this.ending.clear();
+  }
+  // A main-loop shell or watch that went to the background: the agent waits on
+  // a shell it moved there while waiting for it (its timeout, Ctrl+B, a
+  // message for the model), and on a watch with a deadline; never on a command
+  // it started there itself (often a dev server) or a watch with none.
+  backgrounded(e, result) {
+    const output = result?.result;
+    if (!output || typeof output !== 'object') return;
+    let id = null;
+    if (e.tool === 'Bash' && typeof output.backgroundTaskId === 'string' && e.run_in_background !== true) id = output.backgroundTaskId;
+    if (e.tool === 'Monitor' && typeof output.taskId === 'string' && output.persistent !== true) id = output.taskId;
+    if (!id) return;
+    if (this.waited.size >= MAX_BACKGROUND) this.waited.delete(this.waited.values().next().value);
+    this.waited.add(id);
+  }
+  // What Claude's Stop names in flight as the main loop's turn ends. Agents
+  // are read live from Claude's list instead.
+  turnLeft(tasks) {
+    if (!Array.isArray(tasks)) return;
+    this.left = tasks.filter(task => typeof task?.id === 'string' && task.id && typeof task.type === 'string' &&
+      !/agent|teammate/i.test(task.type)).slice(0, MAX_BACKGROUND).map(task => ({ id: task.id.slice(0, 128), type: task.type }));
+  }
+  // The work the session's turn left running in the background, for the worker
+  // to judge (vendetta_harness::status::Background): subagents Claude lists as
+  // working, and the tasks the last turn's end named.
+  background() {
+    const agents = new Set([...this.working, ...this.ending.keys()]);
+    const work = [...agents].map(id => ({ id: id.slice(0, 128), kind: 'subagent' }));
+    for (const { id, type } of this.left) {
+      const kind = type === 'shell' || type === 'monitor' ? type : 'task';
+      work.push({ id, kind, waited: this.waited.has(id) });
+    }
+    return work.slice(0, MAX_BACKGROUND);
   }
   // The working subagents' calls in flight, oldest first, or with none open
   // the newest one, done, as the main loop's own are shown; only while a turn runs.
@@ -646,8 +715,8 @@ export class NativeBridge {
     if (this.asking()) return 'approval';
     // Waiting on the person in the terminal.
     if (this.dialog) return 'input';
-    // A turn that ended is over, whatever background subagents or shells it
-    // left running: the session reads its main loop's state. One of them
+    // The main loop's own state: the worker reads a turn that ended while
+    // background work it waits on runs as working (`background`). One of them
     // waking it later starts an ordinary new turn.
     return this.state;
   }
@@ -672,9 +741,10 @@ export class NativeBridge {
     const approval = this.suspended ? null : this.approval();
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
-      tools: this.suspended || this.state !== 'running' ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped,
+      tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped,
       ...(approval ? { approval } : {}), ...(this.terminalPrompt ? { terminal_prompt: this.terminalPrompt } : {}),
-      ...(this.dialog ? { dialog: { id: this.dialog.id, ...this.dialog.shown } } : {}) };
+      ...(this.dialog ? { dialog: { id: this.dialog.id, ...this.dialog.shown } } : {}),
+      background: this.suspended ? [] : this.background() };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {
@@ -747,6 +817,7 @@ export class NativeBridge {
       if (!this.suspended) {
         await this.refresh(api);
         await this.refreshAgents(api);
+        this.agentsSettled(true);
         await this.readUsage(api);
       }
       if (!this.child && this.session && !this.suspended) this.spawn(api);

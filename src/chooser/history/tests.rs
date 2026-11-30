@@ -1008,6 +1008,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         cwd: String::new(),
         terminal: Vec::new(),
         stale: false,
+        background: Vec::new(),
     };
     let entries = || -> usize {
         let raw = fs::read(dir.join(format!("hook-gemini-{}-8.json", u32::MAX - 1))).unwrap();
@@ -1056,6 +1057,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         cwd: project.to_string_lossy().into_owned(),
         terminal: Vec::new(),
         stale: false,
+        background: Vec::new(),
     };
     record_hook_in(&dir, &record).unwrap();
     let raw = fs::read(dir.join(format!("hook-gemini-{}-9.json", u32::MAX - 2))).unwrap();

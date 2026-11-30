@@ -107,13 +107,16 @@ Notes:
   followed it. Permission
   dialogs always stay local; while one is open, the session's own or a
   subagent's, the agent needs approval and takes no remote input, until the
-  call it asks about ends. While subagents Claude lists as working run, a
-  background one after the turn that started it ended included, the agent
-  reads running, their calls in flight among its tool calls, and still takes
-  prompts. Installation does not change authentication,
+  call it asks about ends. A turn that ends while background work it waits on
+  runs reads running until that work ends, and its manager hears it finished
+  only then: a subagent, a background task, a command moved to the background
+  while it waited, or a watch with a deadline; never a command it started in
+  the background itself, such as a dev server. Subagents' calls in flight show
+  among its tool calls, and it still takes prompts. Installation does not change authentication,
   permissions, trust, or other plugins.
 - **omp** native questions need omp 18.1.14+, and permission dialogs need a release
-  with `tool_approval_requested`. **OpenCode** questions need its v2 SDK APIs.
+  with `tool_approval_requested`. Its async task jobs keep a finished turn running
+  as Claude's subagents do. **OpenCode** questions need its v2 SDK APIs.
 - **OpenCode attach**: with `opencode attach`, the plugin runs in the server, so
   that pane is process-only.
 - **Gemini** has no cancel or error hook, so an interrupted Gemini can keep its last

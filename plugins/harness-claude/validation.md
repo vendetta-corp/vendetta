@@ -53,8 +53,8 @@ Claude Mod permission or state changes also run `python3 tests/claude_permission
 which checks an open permission dialog, the session's or a background subagent's,
 reads as an approval that refuses Vendetta input, and idle once declined in the terminal,
 and `python3 tests/claude_background.py`, which checks a turn that ends while its background
-subagent works reads idle at once, with no working line, runs a prompt sent meanwhile, and
-reads idle again after the subagent's report wakes it into a new turn.
+subagent works reads running with its calls shown, runs a prompt sent meanwhile, reads idle once
+the subagent's report has run, and that Claude's Stop still names background work as the Mod reads it.
 Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
 session's agent_info shows its cost mid-turn and the limits its synthetic
 subscription's responses reported.

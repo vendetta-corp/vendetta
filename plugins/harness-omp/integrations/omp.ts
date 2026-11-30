@@ -448,6 +448,28 @@ export default function vendetta(pi: ExtensionAPI) {
     historyLast = signature;
   }
 
+  // The async jobs omp runs for this session, as the worker judges background
+  // work (vendetta_harness::status::Background): a task is a subagent, which
+  // keeps a finished turn working; a bash or eval job is a shell it was not
+  // seen waiting on.
+  function background(): Array<{ id: string; kind: "subagent" | "shell"; waited?: boolean }> {
+    let snapshot;
+    try { snapshot = context?.getAsyncJobSnapshot?.(); } catch { return []; }
+    return (snapshot?.running ?? []).filter(job => job.status === "running" && typeof job.id === "string" && job.id)
+      .slice(0, 64).map(job => job.type === "task" ? { id: job.id.slice(0, 128), kind: "subagent" as const }
+        : { id: job.id.slice(0, 128), kind: "shell" as const, waited: false });
+  }
+  // While jobs run, their ends are published: one may end without waking the session.
+  let backgroundKey = "[]";
+  let backgroundTimer: ReturnType<typeof setInterval> | undefined;
+  function watchBackground() {
+    if (backgroundTimer || backgroundKey === "[]") return;
+    backgroundTimer = setInterval(() => {
+      if (JSON.stringify(background()) !== backgroundKey) publish();
+      if (backgroundKey === "[]") { clearInterval(backgroundTimer); backgroundTimer = undefined; }
+    }, 2000);
+    backgroundTimer.unref?.();
+  }
   function publish() {
     if (!session) return;
     try {
@@ -458,11 +480,15 @@ export default function vendetta(pi: ExtensionAPI) {
         : activity === "input" || activity === "completed" || activity === "error" ? "input" : "idle";
       const message = approvals.size ? "Permission requested" : questions.size ? "Question needs an answer" : detail;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const work = background();
+      backgroundKey = JSON.stringify(work);
       const signal = { provider: "omp", pid: process.pid, process_start,
-      session_id: session, state, activity, question_pending: questions.size > 0, detail: message, updated_ms: Date.now() };
+      session_id: session, state, activity, question_pending: questions.size > 0, detail: message, updated_ms: Date.now(),
+      ...(work.length ? { background: work } : {}) };
       writeFileSync(temporary, JSON.stringify(signal), { mode: 0o600 });
       renameSync(temporary, destination);
       journal(signal);
+      watchBackground();
     } catch { /* Observability must never interrupt the agent. */ }
   }
 
@@ -567,6 +593,7 @@ export default function vendetta(pi: ExtensionAPI) {
     context = undefined;
     active = false; phase = "stopped"; detail = "Session ended";
     questions.clear(); approvals.clear(); publish();
+    if (backgroundTimer) { clearInterval(backgroundTimer); backgroundTimer = undefined; }
     try { unlinkSync(destination); } catch { /* Already removed. */ }
     session = "";
     delete host[ownerKey];

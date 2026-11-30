@@ -737,7 +737,7 @@ const settledWhere = async (harness, count) => {
   return harness.settles.at(count - 1);
 };
 
-test('a turn that ends while a background subagent and shells work reads idle at once and takes prompts', { timeout: 2000 }, async () => {
+test('a turn that ends while background work runs names it for the worker and takes prompts', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   let agents = [];
   harness.$.agent = { list: async () => agents };
@@ -747,37 +747,67 @@ test('a turn that ends while a background subagent and shells work reads idle at
   let call;
   try {
     await harness.invoke('turn.start', { turnId: 'turn', text: 'render' }, async () => ({ turnId: 'turn' }));
-    // A background subagent and shells Claude lists as working, outliving the turn.
-    agents = [{ id: 'child', status: 'running', description: 'sheets', type: 'general-purpose' },
-      { id: 'shell-1', status: 'running', type: 'local_bash' }, { id: 'shell-2', status: 'running', type: 'local_bash' }];
+    // A build the agent waited on until its timeout moved it to the background,
+    // a dev server it started there, and a watch with a deadline.
+    await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'build', command: 'make', run_in_background: false },
+      async () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b-build', timedOutAfterMs: 120000 } }));
+    await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'serve', command: 'npm run dev', run_in_background: true },
+      async () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b-serve' } }));
+    await harness.invoke('tool.call', { tool: 'Monitor', tool_use_id: 'watch', description: 'until ready', timeout_ms: 60000, command: 'until x; do sleep 1; done' },
+      async () => ({ result: { taskId: 'b-watch', timeoutMs: 60000 } }));
+    // A background subagent Claude lists as working, outliving the turn.
+    agents = [{ id: 'child', status: 'running', description: 'sheets', type: 'general-purpose' }];
     await harness.invoke('turn.start', { turnId: 'child-turn', text: 'sheets', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
+    await harness.invoke('classic.Stop', { hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Report: done.',
+      background_tasks: [{ id: 'b-build', type: 'shell', status: 'running', description: 'make' },
+        { id: 'b-serve', type: 'shell', status: 'running', description: 'dev server' },
+        { id: 'b-watch', type: 'monitor', status: 'running', description: 'until ready' },
+        { id: 'child', type: 'subagent', status: 'running', description: 'sheets' },
+        { id: 'w-1', type: 'workflow', status: 'running', description: 'review' }] }, async () => ({}));
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'Report: done.' }));
-    // The turn ended with its reply: it is finished, whatever still works in the background.
+    // The main loop's turn ended: it reads idle and takes prompts; what still
+    // runs goes to the worker, which reads it as working.
     const finished = harness.states.at(-1);
     assert.equal(finished.state, 'idle');
     assert.equal(finished.can_submit, true);
-    assert.deepEqual(finished.tools, []);
+    assert.deepEqual(finished.background, [
+      { id: 'child', kind: 'subagent' },
+      { id: 'b-build', kind: 'shell', waited: true },
+      { id: 'b-serve', kind: 'shell', waited: false },
+      { id: 'b-watch', kind: 'monitor', waited: true },
+      { id: 'w-1', kind: 'task', waited: false },
+    ]);
+    // The subagent's calls show while it works.
     call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child',
       command: 'sleep 30\necho done', description: 'Wait', timeout: 60000 }, () => local.promise);
     harness.heartbeat();
-    await harness.stateWhere(state => state.seq > finished.seq);
-    assert.equal(harness.states.at(-1).state, 'idle', 'a background call keeps it idle');
-    assert.deepEqual(harness.states.at(-1).tools, [], 'and shows no working line');
-    // A prompt that must find the session idle finds it so.
+    const working = await harness.stateWhere(state => state.seq > finished.seq && state.tools.length === 1);
+    assert.equal(working.state, 'idle');
+    assert.deepEqual(working.tools, [{ tool: 'Bash', input: { command: 'sleep 30', description: 'Wait' }, done: false }]);
+    // A prompt that must find the main loop idle finds it so.
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'only if idle', require_idle: true });
     assert.equal((await settledWhere(harness, 1)).status, 'accepted');
     assert.deepEqual(submitted, ['only if idle']);
-    // While a new turn runs, the subagent's call joins its calls as a shown line.
     await harness.invoke('turn.start', { turnId: 'turn-2', text: 'only if idle' }, async () => ({ turnId: 'turn-2' }));
-    harness.heartbeat();
-    const busy = await harness.stateWhere(state => state.state === 'running' && state.tools.length === 1);
-    assert.deepEqual(busy.tools, [{ tool: 'Bash', input: { command: 'sleep 30', description: 'Wait' }, done: false }]);
+    await harness.invoke('classic.Stop', { hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'ok',
+      background_tasks: [{ id: 'b-serve', type: 'shell', status: 'running', description: 'dev server' }] }, async () => ({}));
     await harness.invoke('turn.complete', { turnId: 'turn-2', reason: 'answer', isAborted: false }, async () => ({ text: 'ok' }));
-    assert.equal(harness.states.at(-1).state, 'idle', 'the subagent still works, and the turn ended all the same');
+    assert.deepEqual(harness.states.at(-1).background,
+      [{ id: 'child', kind: 'subagent' }, { id: 'b-serve', kind: 'shell', waited: false }]);
+    // The subagent ends: until its report starts a turn, it still counts.
     local.resolve({ result: 'done' });
     await call;
     agents = [{ id: 'child', status: 'completed', description: 'sheets', type: 'general-purpose' }];
+    harness.heartbeat();
     await harness.invoke('turn.complete', { turnId: 'child-turn', agentId: 'child', reason: 'answer', isAborted: false }, async () => ({ text: 'report' }));
+    await harness.stateWhere(state => state.tools.length === 0);
+    assert.deepEqual(harness.states.at(-1).background,
+      [{ id: 'child', kind: 'subagent' }, { id: 'b-serve', kind: 'shell', waited: false }]);
+    await harness.invoke('turn.start', { turnId: 'turn-3', text: '<task-notification>' }, async () => ({ turnId: 'turn-3' }));
+    await harness.invoke('classic.Stop', { hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'read',
+      background_tasks: [{ id: 'b-serve', type: 'shell', status: 'running', description: 'dev server' }] }, async () => ({}));
+    await harness.invoke('turn.complete', { turnId: 'turn-3', reason: 'answer', isAborted: false }, async () => ({ text: 'read' }));
+    assert.deepEqual(harness.states.at(-1).background, [{ id: 'b-serve', kind: 'shell', waited: false }]);
     assert.equal(harness.states.at(-1).state, 'idle');
   } finally {
     local.resolve({ result: 'done' });

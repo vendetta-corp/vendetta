@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""A Claude Code turn that ends while its background subagent works is finished.
+"""A Claude Code turn that ends while its background subagent works reads running.
 
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and a synthetic loopback model. The session's turn starts a
-background subagent and ends with its reply while the subagent runs a slow
-shell command. Vendetta lists the session as idle at once, as any finished
-turn (its managers hear of it then), with no working line; a prompt sent
-meanwhile runs as one typed then would. The subagent's report later wakes
-the session into an ordinary new turn, idle again once it ends. Nothing
-touches the terminal.
+background subagent and a background command of its own (as a dev server is),
+and ends with its reply while the subagent runs a slow shell command. Vendetta
+lists the session as running, the subagent's command as its working line, so
+its managers do not hear it finished; a prompt sent meanwhile runs as one typed
+then would. The subagent's report wakes the session into an ordinary new turn,
+idle once it ends though the command it started in the background still runs.
+The native record names both as Claude's Stop and agent list report them: this
+fails when Claude changes that shape. Nothing touches the terminal.
 """
 import json
 import os
@@ -54,14 +56,18 @@ def reply(text, request):
             answer = NOTIFIED
         elif SECOND in text:
             answer = SECOND_REPLY
-        elif 'toolu_owned_spawn' not in text:
+        elif 'toolu_owned_serve' in text:
+            answer = LAUNCHED
+        elif 'toolu_owned_spawn' in text:
+            # Its own background command, which it does not wait on.
+            tool = ('toolu_owned_serve', 'Bash', {'command': SLEEP, 'description': 'Owned fixture server',
+                                                  'run_in_background': True})
+        else:
             tools = {tool.get('name') for tool in request.get('tools', [])}
             spawn = next((name for name in ('Agent', 'Task') if name in tools), None)
             assert spawn, f'No subagent tool offered: {sorted(tools)}'
             tool = ('toolu_owned_spawn', spawn, {'description': 'Owned fixture wait', 'prompt': TASK,
                                                  'subagent_type': 'general-purpose', 'run_in_background': True})
-        else:
-            answer = LAUNCHED
     elif TASK in text:
         if 'toolu_owned_sleep' in text:
             answer = REPORT
@@ -158,29 +164,43 @@ def main():
             def calls():
                 return control.call('read_agent_progress', {'id': agent['id']})['tools']
 
-            # The main turn ended with its reply while the subagent still works: it is finished.
-            agent = wait(lambda: state('idle'),
-                         lambda: f'Its turn ended, but with the subagent working the session read {claude()}:\n{screen()}',
-                         timeout=10)
+            def background():
+                """What the session's native record says still runs in the background."""
+                for path in (root / 'state' / 'vendetta').glob('claude-native-*.json'):
+                    try:
+                        work = json.loads(path.read_text()).get('background')
+                    except (OSError, ValueError):
+                        continue
+                    if work:
+                        return work
+                return []
+
+            # The main turn ended with its reply while the subagent still works: it reads running,
+            # the subagent's command its working line, and the record names what runs.
+            wait(lambda: '❯' in screen() and calls(), lambda: f'The subagent\'s command never showed: {claude()}\n{screen()}')
             assert NOTIFIED not in screen(), f'The subagent ended too soon:\n{screen()}'
             for _ in range(10):
-                assert state('idle'), f'With only the subagent working, the session read {claude()}:\n{screen()}'
+                assert state('running'), f'With the subagent working, the session read {claude()}:\n{screen()}'
                 time.sleep(.2)
-            assert calls() == [], f'An idle session shows no working line: {calls()}'
+            assert any('import os, time' in json.dumps(call) for call in calls()), calls()
+            work = wait(lambda: (lambda w: w if {item['kind'] for item in w} >= {'subagent', 'shell'} else None)(background()),
+                        lambda: f'Claude no longer names its background work as the Mod reads it: {background()}')
+            assert [item.get('waited') for item in work if item['kind'] == 'shell'] == [False], work
 
-            # A prompt sent meanwhile runs at once; while it does, the subagent's command shows.
+            # A prompt sent meanwhile runs at once.
             receipt = control.call('send_message', {'id': agent['id'], 'text': SECOND})
             assert receipt.get('submitted') is True, receipt
             wait(lambda: SECOND_REPLY in screen(), lambda: f'The prompt sent meanwhile did not run:\n{screen()}')
             assert NOTIFIED not in screen(), f'The subagent ended too soon:\n{screen()}'
-            wait(lambda: state('idle'), lambda: f'After the prompt sent meanwhile ran, the session read {claude()}')
+            wait(lambda: state('running'), lambda: f'After the prompt sent meanwhile ran, the session read {claude()}')
             GATE.touch()
 
-            # The subagent's report wakes it into an ordinary new turn, idle again once it ends.
+            # The subagent's report wakes it into an ordinary new turn, idle once it ends: the
+            # command it started in the background ended too, and would not have kept it working.
             wait(lambda: NOTIFIED in screen(), lambda: f'The subagent\'s report did not run:\n{screen()}', timeout=60)
-            agent = wait(lambda: state('idle'), lambda: f'Its report read, the session stayed busy: {claude()}\n{screen()}')
+            agent = wait(lambda: state('idle'), lambda: f'Its report read, the session stayed busy: {claude()}\n{screen()}', timeout=30)
             assert calls() == [], calls()
-        print('PASS a Claude turn that ends while its background subagent works reads idle, and its report runs as a new turn')
+        print('PASS a Claude turn that ends while its background subagent works reads running until its report has run')
     finally:
         if control is not None:
             control.close()
