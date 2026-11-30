@@ -71,6 +71,9 @@ impl State {
             ephemeral: self.ephemeral.contains(&topic.id),
             reload_pending: self.reloading.contains(&topic.id),
             stale_ms: self.stale.get(&topic.id).copied(),
+            limit_resets_ms: (state == TopicState::Limited)
+                .then(|| self.limits.get(&topic.id).copied())
+                .flatten(),
             stopping_ms: self.stopping.get(&topic.id).copied(),
             // A new agent's start is never counted down: its Retry stays.
             deletes_ms: topic
@@ -335,6 +338,7 @@ impl State {
         let mut reloading = HashSet::new();
         let mut deletes = HashMap::new();
         let mut stale = HashMap::new();
+        let mut limits = HashMap::new();
         let mut stopping = HashMap::new();
         let mut machines = HashMap::new();
         let mut workers = HashMap::new();
@@ -400,6 +404,9 @@ impl State {
             }
             if let Some(at) = chat.stale_ms {
                 stale.insert(chat.topic.clone(), at);
+            }
+            if let Some(at) = chat.limit_resets_ms {
+                limits.insert(chat.topic.clone(), at);
             }
             if let Some(at) = chat.stopping_ms {
                 stopping.insert(chat.topic.clone(), at);
@@ -468,6 +475,14 @@ impl State {
                 .filter(|topic| self.stale.get(*topic) != stale.get(*topic))
                 .cloned(),
         );
+        changed.extend(
+            self.limits
+                .keys()
+                .chain(limits.keys())
+                .filter(|topic| self.limits.get(*topic) != limits.get(*topic))
+                .cloned(),
+        );
+        self.limits = limits;
         changed.extend(
             self.stopping
                 .keys()

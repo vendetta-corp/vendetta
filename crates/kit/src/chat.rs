@@ -1537,6 +1537,7 @@ impl Chat {
             topic.subagents.clear();
             topic.reload_pending = false;
             topic.stale_ms = None;
+            topic.limit_resets_ms = None;
             topic.stopping_ms = None;
         }
         serde_json::to_string(&state).unwrap_or_default()

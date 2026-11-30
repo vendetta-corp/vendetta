@@ -218,6 +218,7 @@ mod tests {
                 question_pending: false,
                 detail: String::new(),
                 updated_ms: 0,
+                limit_resets_ms: None,
             })
         }
     }

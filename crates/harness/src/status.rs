@@ -225,6 +225,7 @@ mod tests {
             heartbeat_ms: 0,
             stale: false,
             background: vec![work(BackgroundKind::Task)],
+            limit_resets_ms: None,
         };
         let shown = record("Turn complete · ready for you").background_shown();
         assert_eq!(

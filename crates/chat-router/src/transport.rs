@@ -737,6 +737,8 @@ pub struct Chat {
     /// When its native bridge last reported, while it reports no more: its
     /// status is stale since then.
     pub stale_ms: Option<i64>,
+    /// While it is at its usage limit: when that resets, where known.
+    pub limit_resets_ms: Option<i64>,
     /// When a Stop reached its agent, which has not exited since: after
     /// `FORCE_STOP_AFTER_MS`, Force stop.
     pub stopping_ms: Option<i64>,
