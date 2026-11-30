@@ -57,6 +57,8 @@ pub(crate) struct Event<T> {
     pub(crate) anchor: String,
     /// When the agent's state changed, in Unix milliseconds.
     pub(crate) at_ms: i64,
+    /// Its current change, `(title, link)`, read as its notice goes.
+    pub(crate) change: Option<(String, String)>,
     pub(crate) fallback: Option<T>,
 }
 
@@ -357,6 +359,7 @@ impl<T> Event<T> {
             text: self.text.clone(),
             anchor: self.anchor.clone(),
             at_ms: self.at_ms,
+            change: self.change.clone(),
             fallback: None,
         }
     }
@@ -406,7 +409,10 @@ fn deliver(
     // A muted sub-manager's flagged reply reaches the managers above it.
     let above = !teams.managers_of(&batch.manager).is_empty()
         && crate::agents::mutes::current().contains(&batch.manager);
-    let shown: Vec<Event<()>> = events.iter().map(|told| told.event.copy()).collect();
+    let shown: Vec<Event<()>> = events
+        .iter()
+        .map(|told| with_change(told.event.copy()))
+        .collect();
     let refused = match control.as_mut() {
         Some(control) => control.tell_team_update(&batch.manager, &notice(&shown, above)),
         None => Some("No terminal host".into()),
@@ -444,6 +450,7 @@ fn remind(
                 .iter()
                 .any(|key| teams.manages(manager, key))
         })
+        .map(with_change)
         .collect();
     if events.is_empty() {
         return;
@@ -469,6 +476,14 @@ fn remind(
             events.len()
         );
     }
+}
+
+/// A finished turn with its member's current change, as a plugin annotates it.
+fn with_change(mut event: Event<()>) -> Event<()> {
+    if event.kind == Kind::Finished {
+        event.change = crate::agents::annotations::change(&event.member);
+    }
+    event
 }
 
 /// The line a reminder adds under the team update's header.
@@ -553,7 +568,17 @@ pub(super) fn notice<T>(events: &[Event<T>], above: bool) -> String {
                 if event.text.trim().is_empty() {
                     text.push_str(" finished its turn.");
                 } else {
-                    text.push_str(&format!(" finished its turn: [reply]({reply})\n"));
+                    text.push_str(&format!(" finished its turn: [reply]({reply})"));
+                }
+                if let Some((title, link)) = &event.change {
+                    let title: String = line(title, TITLE_CHARS)
+                        .chars()
+                        .filter(|c| !matches!(c, '[' | ']'))
+                        .collect();
+                    text.push_str(&format!(" Change: [{title}]({link})"));
+                }
+                if !event.text.trim().is_empty() {
+                    text.push('\n');
                     text.push_str(&quoted(&event.text));
                 }
             }
@@ -761,6 +786,7 @@ mod tests {
             anchor: reference::reply_anchor(text),
             text: text.into(),
             at_ms: 0,
+            change: None,
             fallback: None,
         }
     }
@@ -927,6 +953,21 @@ mod tests {
         assert!(
             sub.contains("which sends it to your managers") && !sub.contains("owner must know")
         );
+    }
+
+    #[test]
+    fn a_finished_turn_links_the_members_current_change() {
+        let mut done = event(Kind::Finished, "Fix", "Done.");
+        done.change = Some((
+            "Retry [fix]".into(),
+            "vendetta://page/diff/change-ab".into(),
+        ));
+        let text = notice(&[done, event(Kind::Finished, "Other", "")], false);
+        assert!(
+            text.contains(") Change: [Retry fix](vendetta://page/diff/change-ab)\n  > Done."),
+            "{text}"
+        );
+        assert_eq!(text.matches("Change:").count(), 1, "{text}");
     }
 
     /// The apps read this prompt back (crates/kit/src/team.rs): the kit's

@@ -187,6 +187,27 @@ pub(crate) fn mark(entries: &mut [Value]) {
     }
 }
 
+/// A conversation's current change, `(title, link)`, as any plugin annotates
+/// it: [`CHANGE`](vendetta_protocol::agent::CHANGE), a `vendetta://` link,
+/// and [`CHANGE_TITLE`](vendetta_protocol::agent::CHANGE_TITLE).
+pub(crate) fn change(conversation_key: &str) -> Option<(String, String)> {
+    use vendetta_protocol::agent::{CHANGE, CHANGE_TITLE};
+    let held = HELD.lock().unwrap();
+    held.values().find_map(|held| {
+        let values = held.agents.get(conversation_key)?;
+        let link = values.get(CHANGE)?.as_str()?;
+        if !link.starts_with("vendetta://") || link.contains(char::is_whitespace) {
+            return None;
+        }
+        let title = values
+            .get(CHANGE_TITLE)
+            .and_then(Value::as_str)
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or("change");
+        Some((title.to_owned(), link.to_owned()))
+    })
+}
+
 /// Writes a one-line note for an agent's chat; `plugin` is absent for the
 /// worker's own.
 pub(crate) fn note(plugin: Option<&str>, conversation_key: &str, text: &str) {
@@ -275,6 +296,32 @@ mod tests {
         );
         assert!(forget(9001));
         assert_eq!(listed("c-merge"), Value::Null);
+    }
+
+    #[test]
+    fn a_change_is_a_vendetta_link_with_its_title() {
+        let annotate = |connection, key: &str, link: &str| {
+            set(
+                connection,
+                "delta",
+                &json!({"set": [
+                    {"conversation_key": key, "key": "change", "value": link},
+                    {"conversation_key": key, "key": "change_title", "value": "Retry fix"},
+                ]}),
+            )
+            .unwrap()
+        };
+        annotate(9201, "c-change", "vendetta://page/diff/change-ab");
+        assert_eq!(
+            change("c-change"),
+            Some(("Retry fix".into(), "vendetta://page/diff/change-ab".into()))
+        );
+        annotate(9202, "c-forge", "https://example.invalid/pr/1");
+        assert_eq!(change("c-forge"), None, "only a vendetta:// link");
+        assert_eq!(change("c-none"), None);
+        forget(9201);
+        forget(9202);
+        assert_eq!(change("c-change"), None);
     }
 
     #[test]

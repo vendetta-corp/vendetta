@@ -9,7 +9,8 @@ hunks, marks, and chat; a new commit becomes revision 2 by patch while it is
 open, with revision 1 still opening; page marks on the change reach the chat
 as the owner's message with them, and a mark on a node the page lacks is
 refused; a fast-forward shows the change merged; a deleted branch keeps
-every revision; and the repo's hooks and fsmonitor never run.
+every revision; the repo's hooks and fsmonitor never run; and a turn ending
+with commits on a branch in no change opens one, which later turns update.
 
 Usage, after cargo build --profile itest --locked: tests/diff.py
 """
@@ -323,33 +324,46 @@ def main():
             assert not witness.exists(), 'a hook or fsmonitor of the repo ran'
             print('PASS reading the repo runs none of its hooks or monitors')
 
-            # The agent ends a turn with a commit on a branch no change of its holds.
-            git(project, 'checkout', '-q', '-b', 'solo')
-            commit(project, 'solo.rs', 'solo\n', 'Solo work')
+            # The agent commits during a turn on a branch no change of its holds.
             record = hooks / f'{fixture}.json'
-            for state in ('running', 'idle'):
-                hook = json.loads(record.read_text())
-                hook.update(state=state, detail=state, updated_ms=int(time.time() * 1000))
-                record.with_suffix('.tmp').write_text(json.dumps(hook))
-                record.with_suffix('.tmp').replace(record)
-                wait_for(lambda: any(a.get('conversation_key') == key and a.get('state') == state
-                                     for a in control.call('list_agents')['agents']), f'the agent {state}')
-                time.sleep(1)
+
+            def turn(work):
+                for state in ('running', 'idle'):
+                    hook = json.loads(record.read_text())
+                    hook.update(state=state, detail=state, updated_ms=int(time.time() * 1000))
+                    record.with_suffix('.tmp').write_text(json.dumps(hook))
+                    record.with_suffix('.tmp').replace(record)
+                    wait_for(lambda: any(a.get('conversation_key') == key and a.get('state') == state
+                                         for a in control.call('list_agents')['agents']), f'the agent {state}')
+                    time.sleep(1)
+                    if state == 'running':
+                        work()
+            git(project, 'checkout', '-q', '-b', 'solo')
+            turn(lambda: commit(project, 'solo.rs', 'solo\n', 'Solo work'))
             device.send({'type': 'ui_open', 'request': 'mine', 'plugin': 'diff',
                          'page': f'agent-{hashlib.sha256(key.encode()).hexdigest()[:16]}'})
             mine = device.until(lambda f: f['type'] == 'ui_page' and f.get('request') == 'mine', 'the agent page')
             nodes = dict(mine['nodes'])
             page_id = mine['page']
             rev = mine['rev']
-            follow(lambda n: '1 commit on solo' in n.get('uncovered', {}).get('text', ''),
-                   'the agent page noting the commit in no change')
-            # The prompt itself, under the plugin's label: tests/plugin_prompt.py, whose
-            # fixtures take prompts; this one takes none.
-            log.flush()
-            wait_for(lambda: f'{key} was not told of its commits' in (root / 'worker.log').read_text()
-                     or 'Changes' in json.dumps(control.call('prompts', {'conversation_key': key})),
-                     'the plugin prompting the agent')
-            print('PASS a turn ending with commits in no change is noted on the agent\'s page, and the agent is prompted')
+            # It opens itself, titled by the commit, as the agent has no title, and is the
+            # agent's annotated current change, which its team updates link.
+            solo = wait_for(lambda: next((c for c in as_agent('list')['result']['changes']
+                                          if c['branch'] == 'solo'), None), 'the change opened at turn end')
+            assert solo['title'] == 'Solo work' and solo['commits'] == 1 and solo['owner'] == key, solo
+            wait_for(lambda: next(a for a in control.call('list_agents')['agents'] if a['conversation_key'] == key)
+                     .get('annotations', {}).get('diff', {}).get('change') == solo['link'],
+                     'the agent annotated with its change')
+            follow(lambda n: 'uncovered' not in n and any('Solo work' in json.dumps(v) for v in n.values()),
+                   'the agent page listing the change, nothing uncovered')
+            print('PASS a turn ending with commits on a branch in no change opens one, which the agent is annotated with')
+
+            # A commit on that branch next turn updates it; none opens.
+            turn(lambda: commit(project, 'solo.rs', 'solo 2\n', 'More solo work'))
+            wait_for(lambda: next(c for c in as_agent('list')['result']['changes'] if c['id'] == solo['id'])
+                     ['revision'] == 2, 'the change following the branch')
+            assert [c['branch'] for c in as_agent('list')['result']['changes']].count('solo') == 1
+            print('PASS a later commit on the branch is a new revision of that change')
             device.close()
             control.close()
         except BaseException:
