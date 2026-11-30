@@ -43,7 +43,7 @@ function resendDropped(message: Message) {
   else store.send(message.resendText ?? "", message.topic);
 }
 
-/** What the agent did with a prompt Vendetta accepted: waiting, read, or dropped, with Resend while the chat takes input. */
+/** What the agent did with a prompt Vendetta accepted: waiting, read, dropped (with Resend while the chat takes input), or cancelled. */
 function ReceiptMark({ message }: { message: Message }) {
   const open = useApp((s) => takesPrompt(s, message.topic));
   switch (message.receipt) {
@@ -54,6 +54,7 @@ function ReceiptMark({ message }: { message: Message }) {
             <Clock size={12} aria-hidden /> Waiting
           </span>
           <SendNow message={message} />
+          {message.cancellable && <CancelWaiting message={message} />}
         </>
       );
     case "read":
@@ -81,6 +82,12 @@ function ReceiptMark({ message }: { message: Message }) {
         </span>
       );
     }
+    case "cancelled":
+      return (
+        <span className="receipt" title="You took it back; it was never sent">
+          <CircleX size={12} aria-hidden /> Cancelled
+        </span>
+      );
     default:
       return null;
   }
@@ -115,6 +122,30 @@ function SendNow({ message }: { message: Message }) {
       }}
     >
       Send now
+    </button>
+  );
+}
+
+/** The press that takes a waiting prompt back before the agent has it. */
+export const CANCEL_WAITING = "n:cancel";
+
+/** Cancel, beside a waiting prompt Vendetta can still keep from the agent: it is never sent. */
+function CancelWaiting({ message }: { message: Message }) {
+  const [pressed, setPressed] = useState(false);
+  return (
+    <button
+      type="button"
+      className="receipt__resend"
+      disabled={pressed}
+      title="Takes it back; it is never sent"
+      aria-label="Cancel this message"
+      data-testid="cancel-waiting"
+      onClick={() => {
+        setPressed(true);
+        if (!store.press({ text: "Cancel", data: CANCEL_WAITING }, message)) setPressed(false);
+      }}
+    >
+      Cancel
     </button>
   );
 }
@@ -690,7 +721,7 @@ export const MessageRow = memo(function MessageRow({
           </button>
         )}
         {/* A prompt that did not get through says so even within a run. */}
-        {!note && (lastInRun || (owner && (message.receipt === "dropped" || message.delivery === "failed" || message.delivery === "rejected"))) && (
+        {!note && (lastInRun || (owner && (message.receipt === "dropped" || message.receipt === "cancelled" || message.delivery === "failed" || message.delivery === "rejected"))) && (
           <div className="message__meta">
             {message.history && <History size={12} aria-label="From the transcript" />}
             {message.edited !== undefined && !["progress", "progress_card", "progress_update"].includes(message.format) && !message.timer && <span>edited</span>}

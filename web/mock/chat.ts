@@ -85,11 +85,16 @@ export function drainQueue(topic: string) {
   emit({ type: "queue", topic, items: q.items, sending: q.sending ?? null, paused: q.paused });
 }
 
-/** What became of an accepted owner prompt, as the worker reports it: each change an `edit` with the whole message. */
-export function receipt(owner: J, value: "waiting" | "read" | "dropped" | undefined) {
+/**
+ * What became of an accepted owner prompt, as the worker reports it: each change an `edit` with the whole message.
+ * `cancellable` marks a waiting one Vendetta can still keep from the agent.
+ */
+export function receipt(owner: J, value: "waiting" | "read" | "dropped" | "cancelled" | undefined, cancellable = false) {
   owner.outcome = "accepted";
   if (value) owner.receipt = value;
   else delete owner.receipt;
+  if (value === "waiting" && cancellable) owner.cancellable = true;
+  else delete owner.cancellable;
   emit({ type: "edit", message: owner });
 }
 
@@ -236,9 +241,10 @@ export function handleSend(ws: any, frame: J) {
   // Sent while a question is open: it waits for the question, never refused.
   if (draft && kind !== "voice" && !frame.reply_to) return holdBehind(draft, owner);
   // Mid-turn, Claude and omp hold a prompt for the turn's end: waiting until then, or until Send now.
+  // Claude's harness holds it, so it can be cancelled; omp takes it into its own queue.
   if (topic && kind === "text" && turning.has(topic) && topics[topic].state === "running" && ["claude", "omp"].includes(providers[topic] ?? "claude")) {
     (midTurn[topic] ??= []).push(owner);
-    later(() => receipt(owner, "waiting"), 400);
+    later(() => receipt(owner, "waiting", (providers[topic] ?? "claude") === "claude"), 400);
     return;
   }
   // A prompt to an agent whose provider reports reading it: accepted waiting, then read; a voice note once transcribed.
@@ -281,6 +287,19 @@ export function handlePress(ws: any, frame: J) {
     setTools(topic, []);
     setState(topic, "idle");
     later(() => runWaiting(topic), 300);
+    return;
+  }
+  // Cancel: a waiting prompt Vendetta still holds is taken back, never sent.
+  if (frame.data === "n:cancel") {
+    if (!message || message.from !== "owner" || message.receipt !== "waiting" || !message.cancellable) {
+      return out(ws, JSON.stringify({ type: "toast", text: "It already went to the agent." }));
+    }
+    const topic = message.topic;
+    if (midTurn[topic]) midTurn[topic] = midTurn[topic].filter((m) => m !== message);
+    const draft = drafts[topic];
+    if (draft) draft.held = draft.held.filter((m: J) => m !== message);
+    out(ws, JSON.stringify({ type: "toast", text: "Cancelled. It will not be sent." }));
+    later(() => receipt(message, "cancelled"), 200);
     return;
   }
   if (!message?.buttons?.flat().some((b: J) => b.data === frame.data)) {

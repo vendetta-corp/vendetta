@@ -395,6 +395,8 @@ export interface Message {
   delivery?: Delivery;
   /** What became of an accepted owner prompt, as the server last said: live messages only. */
   receipt?: Wire.Receipt;
+  /** While it waits, Vendetta can still keep it from the agent: Cancel takes it back. */
+  cancellable?: boolean;
   error?: string;
   /** Why the worker refused it, on a `rejected` one; several reasons on their own lines. */
   reason?: string;
@@ -516,6 +518,7 @@ export function fromWire(message: Wire.Message): Message {
     edited: message.edited,
     delivery: origin ? undefined : (message.outcome ?? (own ? "queued" : undefined)),
     receipt: own ? message.receipt : undefined,
+    ...(own && message.receipt === "waiting" && message.cancellable ? { cancellable: true } : {}),
     ...(own && message.outcome === "rejected" && message.reason ? { reason: message.reason } : {}),
     ...(message.marks?.length ? { marks: message.marks, marked: message.marked ?? [] } : {}),
     ...(message.spoken?.length ? { spoken: message.spoken } : {}),

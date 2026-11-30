@@ -191,3 +191,21 @@ fn a_question_card_previews_what_it_asks() {
     assert_eq!(card(false).preview(), "CAPTCHA");
     assert_eq!(card(true).preview(), "Review answers");
 }
+
+#[test]
+fn only_a_waiting_owner_prompt_is_cancellable() {
+    let owner = |receipt: &str, origin: bool| {
+        let mut wire = json!({
+            "id": "1", "topic": "t", "from": "owner", "ts": 1, "kind": "text", "format": "plain",
+            "text": "Shorter", "outcome": "accepted", "receipt": receipt, "cancellable": true,
+        });
+        if origin {
+            wire["origin"] = json!({"kind": "agent", "name": "Lead"});
+        }
+        Message::from_json(wire).unwrap()
+    };
+    assert!(owner("waiting", false).cancellable);
+    assert!(!owner("read", false).cancellable);
+    assert!(!owner("cancelled", false).cancellable);
+    assert!(!owner("waiting", true).cancellable);
+}

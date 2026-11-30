@@ -882,6 +882,8 @@ export function demoWorld() {
     ]),
   });
 
+  said("t1", 1, "owner", "Also check the token refresh test while you're in there.", { receipt: "waiting", cancellable: true });
+
   said("t2", 21, "owner", "Rate limit the public API. Per key, with sensible defaults.");
   said("t2", 20, "agent", "The router is ready for a limiter layer in `src/http/middleware.rs`. The backend decides how it behaves with several instances, so I'd like your call before I write it.");
   ask(

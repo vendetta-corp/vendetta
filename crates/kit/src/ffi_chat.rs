@@ -1029,6 +1029,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         blobs: m.blobs.into_iter().map(wire_blob).collect(),
         delivery: m.delivery.as_deref().and_then(named),
         receipt: m.receipt.as_deref().and_then(named),
+        cancellable: false,
         refusal: m.refusal.as_deref().and_then(named),
         progress: parsed(&m.progress),
         progress_update: parsed(&m.progress_update),

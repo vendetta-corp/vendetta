@@ -62,9 +62,10 @@ happened to it:
 
 | Mark | Meaning |
 | --- | --- |
-| Waiting | The agent has not taken it yet |
+| Waiting | The agent has not taken it yet; **Cancel**, when shown, takes it back |
 | Read | It started a turn or joined the running one |
 | Not delivered | The agent will never read it; **Resend** sends it as a new message |
+| Cancelled | You took it back; it was never sent |
 
 To hold messages until the agent's turn ends, use the :term[queue]. It keeps up to 50,
 and you can reorder, edit, or remove them.

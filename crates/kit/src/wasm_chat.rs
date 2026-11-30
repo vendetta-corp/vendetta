@@ -111,6 +111,8 @@ struct WebMessage<'a> {
     delivery: Option<Delivery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     receipt: Option<wire::Receipt>,
+    #[serde(skip_serializing_if = "skip")]
+    cancellable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,6 +216,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         edited: m.edited,
         delivery: m.delivery,
         receipt: m.receipt,
+        cancellable: m.cancellable,
         error: m.error.as_deref(),
         reason: m.reason.as_deref(),
         refusal: m.refusal,
