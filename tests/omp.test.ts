@@ -944,6 +944,11 @@ test("this repository's omp extension refuses builds outside tests/slot and send
 test("omp names its running async jobs as background work while they run", async () => {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-test-"));
   const previous = process.env.XDG_STATE_HOME;
+  // This process's observer belongs to the earlier tests' extension: this one takes it over.
+  const global = globalThis as Record<symbol, unknown>;
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const owner = global[ownerKey];
+  delete global[ownerKey];
   process.env.XDG_STATE_HOME = dir;
   const handlers = new Map<string, Function>();
   const api = { on: (event: string, handler: Function) => handlers.set(event, handler) };
@@ -968,8 +973,9 @@ test("omp names its running async jobs as background work while they run", async
     const deadline = Date.now() + 5000;
     while (state().background && Date.now() < deadline) await delay(50);
     expect(state().background).toBeUndefined();
-    await emit("session_shutdown");
   } finally {
+    await emit("session_shutdown").catch(() => {});
+    global[ownerKey] = owner;
     if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
     rmSync(dir, { recursive: true, force: true });
   }
