@@ -6,7 +6,8 @@
 # cargo checks and entries that name it exactly; `before`
 # names [before] commands it needs first; `needs` is what the machine must have; `note`
 # is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
-# selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why). A test with no
+# selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `dirs = "real"`
+# keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
 # paths is run by hand. Each Validation paragraph in the area files says the same in prose.
 #
 # [helpers] are modules tests import: a change to one needs every test that imports it.
@@ -57,6 +58,11 @@ files = [
 [[test]]
 run = "node tests/large_files.mjs"
 paths = ["**"]
+
+[[test]]
+run = "python3 tests/slot_folders.py"
+paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/run.py", "tests/slot_folders.py"]
+note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it."
 
 [[test]]
 run = "cargo fmt --all --check"
@@ -929,6 +935,7 @@ run = "python3 tests/secrets_machines.py"
 paths = ["src/people/machines/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_machines.py"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
+dirs = "real"  # rootless Podman
 
 [[test]]
 run = "python3 tests/secrets_people.py"
@@ -957,6 +964,7 @@ run = "python3 tests/machines.py --runtime podman --people"
 paths = ["plugins/apps/**", "src/agents/harnesses.rs", "src/people/person.rs", "src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/members/**", "src/people/sharing/resolve.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/people/remote.rs"]
 before = ["itest", "machine"]
 needs = "Podman"
+dirs = "real"  # rootless Podman
 
 [[test]]
 run = "python3 tests/machines.py"
@@ -970,6 +978,7 @@ paths = ["src/people/remote_services.rs", "src/people/machines/link.rs", "src/pe
 before = ["itest", "machine"]
 needs = "Docker or Podman"
 note = "service_call at a machine: remote methods only, as host, uncertain on a link drop, never resent."
+dirs = "real"  # rootless Podman
 
 [[test]]
 run = "python3 tests/remote_services_people.py"
@@ -989,6 +998,7 @@ paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plu
 before = ["itest", "machine"]
 needs = "Docker or Podman, and Podman and sshd for the owned box"
 exclusive = "container-runtime"  # the box's own Podman storage beside the runtime's
+dirs = "real"  # rootless Podman
 
 [[test]]
 run = "python3 tests/machines_vm.py"

@@ -15,6 +15,12 @@
 # integration test did before slots. `exclusive = "NAME"` (container, desktop) is exclusive only
 # among checks naming the same resource: tests/slot --integration --exclusive=NAME.
 #
+# Each integration test runs with folders of its own (tests/fixtures/own_folders.py): its own
+# XDG state, config, data, and runtime folders, the runtime one linking the real one's entries
+# but Vendetta's, so it leaves nothing in the user's. `--real-dirs` keeps the real folders, for
+# a check that runs rootless Podman (`dirs = "real"` in tests/map.toml). A check fails when it
+# leaves anything in the real runtime folder's vendetta/.
+#
 # iOS simulator/Swift has its own lock; web e2e runs up to VENDETTA_WEB_SLOTS (2) at once, each
 # on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT, E2E_WEB_PORT and E2E_WEBKIT_PORT
 # unless they are set.
@@ -55,11 +61,15 @@ dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
 if [ "${1:-}" = "--integration" ]; then
   shift
-  exclusive=0 resource=
-  case "${1:-}" in
-    --exclusive) exclusive=1; shift ;;
-    --exclusive=*) resource=${1#--exclusive=}; shift ;;
-  esac
+  exclusive=0 resource= own=(python3 "$(cd "$(dirname "$0")" && pwd)/fixtures/own_folders.py")
+  while :; do
+    case "${1:-}" in
+      --exclusive) exclusive=1; shift ;;
+      --exclusive=*) resource=${1#--exclusive=}; shift ;;
+      --real-dirs) own+=(--real); shift ;;
+      *) break ;;
+    esac
+  done
   case "$*" in
     *isim*|*swift*|*xcodebuild*) lock=ios ;;
     *e2e*|*playwright*|*"bun run"*) lock=web ;;
@@ -81,6 +91,7 @@ if [ "${1:-}" = "--integration" ]; then
   if [ "$lock" = ios ]; then
     exec flock "$dir/$lock" "$@"
   fi
+  set -- "${own[@]}" "$@"
   if [ "$exclusive" = 1 ]; then
     # The gate, held while waiting, keeps new parallel tests from starving this one.
     exec flock "$dir/integration-gate" flock "$dir/integration" "$@"
