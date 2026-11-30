@@ -845,6 +845,14 @@ impl Chat {
                     self.changes.groups = true;
                 }
             }
+            // Merged into its project's group: its chats follow as `topic` events.
+            "group_removed" => {
+                if let Some(id) = text(frame, "id")
+                    && self.state.groups.remove(&id).is_some()
+                {
+                    self.changes.groups = true;
+                }
+            }
             "topic" => {
                 if let Some(wire) = frame
                     .get("topic")
