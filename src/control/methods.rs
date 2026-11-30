@@ -2201,12 +2201,15 @@ impl Control {
             let exited = entries.into_iter().find(|entry| {
                 entry.exited && crate::agents::lifecycle::conversation(entry) == conversation
             });
-            match exited {
-                Some(entry) if !live => break entry,
-                // One that never took a prompt wrote no transcript, so the
-                // history keeps nothing of it once stopped: only its place
-                // in teams and the rest of Vendetta's own state remain.
-                None if !live => {
+            let mut found = exited.filter(|_| !live);
+            if found.is_none() && !live {
+                // A listing reads only the newest journals: look in them all.
+                // One that never took a prompt wrote no transcript, so none
+                // keeps it once stopped: only its place in teams and the rest
+                // of Vendetta's own state remain.
+                let (_, panes) = self.snapshot()?;
+                let recorded = history::refresh_conversation(&panes, &self.unplaced, conversation);
+                if recorded.is_empty() {
                     let processes: Vec<String> = running
                         .iter()
                         .filter_map(|agent| agent["process_key"].as_str())
@@ -2215,13 +2218,19 @@ impl Control {
                     crate::agents::deletion::forget(&[conversation.to_owned()], &processes);
                     return Ok(Ok(0));
                 }
-                _ if Instant::now() >= deadline => {
-                    bail!(
-                        "It stopped, but its conversation was not seen exited in time; it was not deleted. Inspect it before trying again"
-                    )
+                if recorded.iter().all(|entry| entry.exited) {
+                    found = recorded.into_iter().next();
                 }
-                _ => std::thread::sleep(Duration::from_millis(250)),
             }
+            if let Some(entry) = found {
+                break entry;
+            }
+            if Instant::now() >= deadline {
+                bail!(
+                    "It stopped, but its conversation was not seen exited in time; it was not deleted. Inspect it before trying again"
+                )
+            }
+            std::thread::sleep(Duration::from_millis(250));
         };
         let plan = crate::agents::deletion::exited(&self.host.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
