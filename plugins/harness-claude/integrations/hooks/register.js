@@ -1,4 +1,4 @@
-import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation } from './bridge.js';
+import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation, brokenLinks, linksNotice } from './bridge.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -243,6 +243,20 @@ export const register = on => {
     elicitations.delete(e.elicitation_id);
     if (key) bridge.closeDialog(nativeApi($), key);
     return next(e);
+  });
+
+  // A final reply whose `vendetta://` links open nothing goes back to the
+  // agent once, to fix within the same turn, so the owner never gets it.
+  // The turn goes on: its one end is still the turn.complete after.
+  let linksChecked = null;
+  on('classic.Stop', async ($, e, next) => {
+    const result = await next(e);
+    if (result.block !== undefined || result.preventContinuation || e.stop_hook_active || turn === null ||
+        linksChecked === turn) return result;
+    linksChecked = turn;
+    const unresolved = await brokenLinks(nativeApi($), e.last_assistant_message);
+    if (!unresolved.length) return result;
+    return { ...result, block: linksNotice(unresolved) };
   });
 
   on('classic.StopFailure', async ($, e, next) => {

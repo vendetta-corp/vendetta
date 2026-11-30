@@ -14,6 +14,10 @@ Rules for `plugins/harness-omp`.
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
+- A final reply whose `vendetta://` links open nothing is sent back once per turn
+  from `session_stop` (`vendetta agent check-links`, 3 s in all, any failure passing);
+  omp ends that loop with `willContinue`, so the turn ends once, and the reader
+  skips the final sent back.
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.
 

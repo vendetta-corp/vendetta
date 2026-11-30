@@ -389,6 +389,22 @@ impl Plugin for Claude {
         root(value) && value["type"] == "user" && continuation(value)
     }
 
+    fn checks_links(&self) -> bool {
+        true
+    }
+
+    /// Claude writes a Stop hook's block as a meta prompt: the Mod's names
+    /// a final's broken links.
+    fn is_links_continuation(&self, value: &Value) -> bool {
+        root(value)
+            && value["type"] == "user"
+            && value["isMeta"] == true
+            && value["message"]["content"].as_str().is_some_and(|text| {
+                text.starts_with("Stop hook feedback:")
+                    && text.contains(vendetta_harness::native::LINKS_NOTICE)
+            })
+    }
+
     fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
         reminder_content(value)
     }

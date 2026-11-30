@@ -246,6 +246,21 @@ impl Plugin for Omp {
     fn is_final_record(&self, value: &Value) -> bool {
         records::is_final(value)
     }
+    fn checks_links(&self) -> bool {
+        true
+    }
+    /// omp keeps a `session_stop` block as a hidden custom message: the
+    /// extension's names a final's broken links.
+    fn is_links_continuation(&self, value: &Value) -> bool {
+        value["type"] == "custom_message"
+            && value["customType"] == "session-stop-continuation"
+            && match &value["content"] {
+                Value::String(text) => text.contains(vendetta_harness::native::LINKS_NOTICE),
+                content => content
+                    .to_string()
+                    .contains(vendetta_harness::native::LINKS_NOTICE),
+            }
+    }
     fn turn_event(&self, value: &Value, offset: u64) -> TurnEvent {
         records::turn_event(value, offset)
     }

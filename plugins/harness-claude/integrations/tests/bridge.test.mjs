@@ -2024,3 +2024,36 @@ test('a running turn gone quiet under a dialog nothing told of is told as one, a
     await harness.stateWhere(state => !state.dialog);
   } finally { await harness.close(); }
 });
+
+test('a final reply with broken vendetta links is sent back once, and its turn ends once', { timeout: 4000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const checked = [];
+    harness.$.process.spawn = async function* ({ argv, input }) {
+      assert.equal(argv.at(-1), 'check-links');
+      checked.push(input);
+      yield { stream: 'stdout', text: JSON.stringify({ unresolved: [{ link: 'vendetta://conversation/00', reason: 'no conversation Vendetta knows has it' }] }) };
+      return { code: 0, signal: null };
+    };
+    const reply = 'Done: [the fix](vendetta://conversation/00).';
+    const stop = active => harness.invoke('classic.Stop', { hook_event_name: 'Stop', stop_hook_active: active, last_assistant_message: reply }, async () => ({}));
+    await harness.invoke('turn.start', { turnId: 't1', text: 'go' }, async () => ({ turnId: 't1' }));
+    const blocked = await stop(false);
+    assert.match(blocked.block, /open nothing:\n- vendetta:\/\/conversation\/00: no conversation/);
+    assert.match(blocked.block, /whole reply again/);
+    // The turn goes on: a second stop in it passes unchecked, whatever it holds.
+    assert.deepEqual(await stop(true), {});
+    assert.deepEqual(await stop(false), {});
+    assert.equal(checked.length, 1);
+    assert.ok(!harness.states.slice(1).some(state => state.state === 'idle'), 'idle before the turn completed');
+    await harness.invoke('turn.complete', { turnId: 't1', reason: 'end_turn', isAborted: false }, async () => ({ text: reply }));
+    assert.equal(harness.states.filter(state => state.state === 'idle').length, 1);
+    // A reply with no link, or a check that cannot answer, passes.
+    await harness.invoke('turn.start', { turnId: 't2', text: 'go' }, async () => ({ turnId: 't2' }));
+    assert.deepEqual(await harness.invoke('classic.Stop', { hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'No links.' }, async () => ({})), {});
+    await harness.invoke('turn.start', { turnId: 't3', text: 'go' }, async () => ({ turnId: 't3' }));
+    harness.$.process.spawn = async function* () { yield { stream: 'stdout', text: 'not json' }; return { code: 1 }; };
+    assert.deepEqual(await stop(false), {});
+    assert.equal(checked.length, 1);
+  } finally { await harness.close(); }
+});

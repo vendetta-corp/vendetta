@@ -9,6 +9,9 @@ Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, w
 has real Claude Code with the installed Mod continue a turn its synthetic model cut off,
 and `python3 tests/claude_subagent.py`, which checks a turn that ran a background
 subagent reads idle and takes the next prompt once it ends.
+Claude Mod Stop-hook or link-check changes also run `python3 tests/claude_links.py`, which
+checks a reply whose `vendetta://` link opens nothing goes back once within its turn, which
+ends once, that only the fixed reply is read as the turn's, and that a working link passes.
 Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
 session started by hand is renamed before its first Vendetta prompt's turn ends.
 Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a

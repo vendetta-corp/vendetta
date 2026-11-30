@@ -820,3 +820,45 @@ test("omp interrupts only a running root turn with no question or approval, thro
     expect(f.messages).toEqual([]);
   } finally { await f.close(); }
 });
+
+test("a final reply with broken vendetta links goes back once, and its turn ends once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-links-"));
+  const previous = { state: process.env.XDG_STATE_HOME, path: process.env.PATH, tmux: process.env.TMUX, pane: process.env.TMUX_PANE };
+  process.env.XDG_STATE_HOME = dir;
+  process.env.TMUX = `/tmp/test-socket,${process.pid},0`;
+  process.env.TMUX_PANE = "%98";
+  // A stand-in `vendetta agent check-links`: reads the reply, names one link broken.
+  const bin = join(dir, "bin");
+  require("node:fs").mkdirSync(bin);
+  writeFileSync(join(bin, "vendetta"), `#!/bin/sh\ncat > ${join(dir, "checked")}\necho '{"unresolved":[{"link":"vendetta://conversation/00","reason":"no conversation Vendetta knows has it"}]}'\n`);
+  chmodSync(join(bin, "vendetta"), 0o755);
+  process.env.PATH = `${bin}:${previous.path}`;
+  const handlers = new Map<string, Function>();
+  const ctx = { hasUI: true, cwd: dir, isIdle: () => true, sessionManager: { getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl") } };
+  const emit = async (name: string, event = {}) => handlers.get(name)!(event, ctx);
+  const state = () => JSON.parse(readFileSync(join(dir, "vendetta", `omp-${process.pid}.json`), "utf8"));
+  try {
+    extension({ on: (event: string, handler: Function) => handlers.set(event, handler) } as unknown as ExtensionAPI);
+    await emit("session_start");
+    await emit("agent_start");
+    const reply = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done: [fix](vendetta://conversation/00)." }] };
+    const blocked = await emit("session_stop", { stop_hook_active: false, last_assistant_message: reply, messages: [] });
+    expect(blocked.decision).toBe("block");
+    expect(blocked.reason).toStartWith("Vendetta: these links in your reply open nothing:\n- vendetta://conversation/00: no conversation");
+    expect(readFileSync(join(dir, "checked"), "utf8")).toBe("Done: [fix](vendetta://conversation/00).");
+    // omp ends the loop to continue it: still running, not completed.
+    await emit("agent_end", { messages: [reply], willContinue: true });
+    expect(state().state).toBe("running");
+    expect(await emit("session_stop", { stop_hook_active: true, last_assistant_message: reply, messages: [] })).toBeUndefined();
+    await emit("agent_end", { messages: [reply] });
+    expect(state().activity).toBe("completed");
+    // No link, nothing run.
+    expect(await emit("session_stop", { stop_hook_active: false, last_assistant_message: { role: "assistant", content: "plain" }, messages: [] })).toBeUndefined();
+  } finally {
+    for (const [key, value] of [["XDG_STATE_HOME", previous.state], ["PATH", previous.path], ["TMUX", previous.tmux], ["TMUX_PANE", previous.pane]] as const) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await emit("session_shutdown").catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

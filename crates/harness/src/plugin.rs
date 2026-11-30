@@ -397,6 +397,19 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// Its Vendetta integration checks a final reply's `vendetta://` links
+    /// before the turn ends, and sends a reply with broken ones back
+    /// ([`crate::native::LINKS_NOTICE`]): such a final waits to be read until
+    /// the record after it says whether it was sent back.
+    fn checks_links(&self) -> bool {
+        false
+    }
+
+    /// The record that sends a final reply back for its broken links.
+    fn is_links_continuation(&self, _value: &Value) -> bool {
+        false
+    }
+
     /// The content of the user record that may carry a scheduled-reminder key.
     fn reminder_content<'v>(&self, _value: &'v Value) -> Option<&'v Value> {
         None

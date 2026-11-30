@@ -726,6 +726,12 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_links.py"
+paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/main.rs", "plugins/harness-claude/src/lib.rs", "crates/harness/src/native.rs", "crates/harness/src/served/transcripts.rs", "src/control/methods/links.rs", "tests/claude_links.py"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_subagent.py"
 paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
