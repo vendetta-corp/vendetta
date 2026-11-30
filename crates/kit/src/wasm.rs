@@ -31,6 +31,14 @@ pub fn start_view(start: &str, now_ms: f64) -> Option<String> {
     serde_json::to_string(&crate::start::start_view(&start, now_ms as i64)).ok()
 }
 
+/// A chat's Stop control, as JSON (`stop::stop_control`); a negative
+/// `stopping_ms` is none.
+#[wasm_bindgen(js_name = stopControl)]
+pub fn stop_control(stopping_ms: f64, now_ms: f64) -> String {
+    let stopping = (stopping_ms >= 0.0).then_some(stopping_ms as i64);
+    serde_json::to_string(&crate::stop::stop_control(stopping, now_ms as i64)).unwrap_or_default()
+}
+
 #[wasm_bindgen(js_name = projectColorName)]
 pub fn project_color_name(color: u32) -> String {
     crate::colors::project_color_name(color).to_owned()

@@ -37,6 +37,12 @@ pub fn kit_constants() -> KitConstants {
     }
 }
 
+/// A chat's Stop control, from its topic's `stopping_ms` (`stop::stop_control`).
+#[uniffi::export]
+pub fn stop_control(stopping_ms: Option<i64>, now_ms: i64) -> crate::stop::KitStopControl {
+    crate::stop::stop_control(stopping_ms, now_ms)
+}
+
 /// A project colour's name, as both apps show it.
 /// `start` is a topic's `start` JSON; none when it cannot be read.
 #[uniffi::export]

@@ -6195,6 +6195,133 @@ public func FfiConverterTypeKitStartView_lower(_ value: KitStartView) -> RustBuf
 }
 
 
+/**
+ * What a chat's Stop control shows and does.
+ */
+public struct KitStopControl {
+    /**
+     * `stop`, `stopping`, or `force_stop`.
+     */
+    public var phase: String
+    /**
+     * "Stop", "Stopping 0:07", or "Force stop".
+     */
+    public var label: String
+    /**
+     * The `agents` action it sends: `stop` or `force_stop`; none while stopping.
+     */
+    public var action: String?
+    /**
+     * Shown as destructive: Force stop.
+     */
+    public var destructive: Bool
+    /**
+     * Until the label next changes, while stopping: draw it again then.
+     */
+    public var redrawInMs: Int64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `stop`, `stopping`, or `force_stop`.
+         */phase: String, 
+        /**
+         * "Stop", "Stopping 0:07", or "Force stop".
+         */label: String, 
+        /**
+         * The `agents` action it sends: `stop` or `force_stop`; none while stopping.
+         */action: String?, 
+        /**
+         * Shown as destructive: Force stop.
+         */destructive: Bool, 
+        /**
+         * Until the label next changes, while stopping: draw it again then.
+         */redrawInMs: Int64?) {
+        self.phase = phase
+        self.label = label
+        self.action = action
+        self.destructive = destructive
+        self.redrawInMs = redrawInMs
+    }
+}
+
+#if compiler(>=6)
+extension KitStopControl: Sendable {}
+#endif
+
+
+extension KitStopControl: Equatable, Hashable {
+    public static func ==(lhs: KitStopControl, rhs: KitStopControl) -> Bool {
+        if lhs.phase != rhs.phase {
+            return false
+        }
+        if lhs.label != rhs.label {
+            return false
+        }
+        if lhs.action != rhs.action {
+            return false
+        }
+        if lhs.destructive != rhs.destructive {
+            return false
+        }
+        if lhs.redrawInMs != rhs.redrawInMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(phase)
+        hasher.combine(label)
+        hasher.combine(action)
+        hasher.combine(destructive)
+        hasher.combine(redrawInMs)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitStopControl: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitStopControl {
+        return
+            try KitStopControl(
+                phase: FfiConverterString.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf), 
+                action: FfiConverterOptionString.read(from: &buf), 
+                destructive: FfiConverterBool.read(from: &buf), 
+                redrawInMs: FfiConverterOptionInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitStopControl, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.phase, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterOptionString.write(value.action, into: &buf)
+        FfiConverterBool.write(value.destructive, into: &buf)
+        FfiConverterOptionInt64.write(value.redrawInMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStopControl_lift(_ buf: RustBuffer) throws -> KitStopControl {
+    return try FfiConverterTypeKitStopControl.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStopControl_lower(_ value: KitStopControl) -> RustBuffer {
+    return FfiConverterTypeKitStopControl.lower(value)
+}
+
+
 public struct KitTarget {
     public var url: String
     /**
@@ -6552,6 +6679,7 @@ public struct KitTopic {
     public var kept: Bool
     public var reloadPending: Bool
     public var staleMs: Int64?
+    public var stoppingMs: Int64?
     public var deletesMs: Int64?
     public var machine: String?
     public var worker: String?
@@ -6574,7 +6702,7 @@ public struct KitTopic {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, stoppingMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6601,6 +6729,7 @@ public struct KitTopic {
         self.kept = kept
         self.reloadPending = reloadPending
         self.staleMs = staleMs
+        self.stoppingMs = stoppingMs
         self.deletesMs = deletesMs
         self.machine = machine
         self.worker = worker
@@ -6672,6 +6801,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.staleMs != rhs.staleMs {
             return false
         }
+        if lhs.stoppingMs != rhs.stoppingMs {
+            return false
+        }
         if lhs.deletesMs != rhs.deletesMs {
             return false
         }
@@ -6723,6 +6855,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(kept)
         hasher.combine(reloadPending)
         hasher.combine(staleMs)
+        hasher.combine(stoppingMs)
         hasher.combine(deletesMs)
         hasher.combine(machine)
         hasher.combine(worker)
@@ -6762,6 +6895,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 kept: FfiConverterBool.read(from: &buf), 
                 reloadPending: FfiConverterBool.read(from: &buf), 
                 staleMs: FfiConverterOptionInt64.read(from: &buf), 
+                stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 machine: FfiConverterOptionString.read(from: &buf), 
                 worker: FfiConverterOptionString.read(from: &buf), 
@@ -6793,6 +6927,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterBool.write(value.kept, into: &buf)
         FfiConverterBool.write(value.reloadPending, into: &buf)
         FfiConverterOptionInt64.write(value.staleMs, into: &buf)
+        FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.machine, into: &buf)
         FfiConverterOptionString.write(value.worker, into: &buf)
@@ -10484,6 +10619,17 @@ public func startView(start: String, nowMs: Int64) -> KitStartView?  {
     )
 })
 }
+/**
+ * A chat's Stop control, from its topic's `stopping_ms` (`stop::stop_control`).
+ */
+public func stopControl(stoppingMs: Int64?, nowMs: Int64) -> KitStopControl  {
+    return try!  FfiConverterTypeKitStopControl_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_stop_control(
+        FfiConverterOptionInt64.lower(stoppingMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
 public func subtitleAddedHint(text: String, cues: [KitCue]) -> KitHint?  {
     return try!  FfiConverterOptionTypeKitHint.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_subtitle_added_hint(
@@ -11379,6 +11525,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_start_view() != 63869) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_stop_control() != 33396) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_subtitle_added_hint() != 64159) {

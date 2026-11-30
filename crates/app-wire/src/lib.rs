@@ -2060,6 +2060,10 @@ impl Refusal {
     }
 }
 
+/// How long after the owner's Stop a chat whose agent has not exited offers
+/// Force stop (`Topic::stopping_ms`); the worker's `FORCE_STOP_AFTER_MS`.
+pub const FORCE_STOP_AFTER_MS: i64 = 10_000;
+
 /// An agent chat.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
