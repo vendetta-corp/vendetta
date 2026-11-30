@@ -180,6 +180,7 @@ extension MockSocket {
         topic["avatar"] = pictures[id]
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
+        if topic["state"] != "exited" { topic["subagents"] = subagents[id] }
         // Cart totals and Deploy reload for the admin's new tools once idle.
         if ["t-thinking", "t-approval"].contains(id), ["running", "question", "approval"].contains(topic["state"]?.string ?? "") {
             topic["reload_pending"] = true

@@ -408,3 +408,270 @@ struct ProgressItemQuote: View {
         .accessibilityIdentifier("progress-quote")
     }
 }
+
+// MARK: Subagents
+
+extension Subagent.Status {
+    /// As the strip and the sheet word it.
+    var label: String {
+        switch self {
+        case .pending: "Starting"
+        case .running: "Running"
+        case .waiting: "Waiting"
+        }
+    }
+
+    var tone: Color {
+        switch self {
+        case .pending: Quiet.muted
+        case .running: Quiet.live
+        case .waiting: Quiet.ask
+        }
+    }
+}
+
+extension Subagent {
+    /// Its type and model, as the strip's second line begins.
+    var about: String? {
+        let parts = [kind, model].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// The agent's subagents its harness lists as working, above the composer,
+/// whatever the chat's state: up to three, the rest behind one more row; a
+/// tap opens what one is doing. Reads the feed itself, so only it redraws as
+/// they work.
+struct SubagentsBar: View {
+    let feed: ChatFeed
+    @State private var open: String?
+    @State private var all = false
+    private static let shown = 3
+
+    var body: some View {
+        let subagents = feed.subagents
+        if !subagents.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(subagents.count == 1 ? "1 subagent working" : "\(subagents.count) subagents working")
+                    .font(Quiet.Fonts.kicker).foregroundStyle(Quiet.muted)
+                    .padding(.top, 8).padding(.bottom, 2)
+                    .accessibilityIdentifier("subagents-header")
+                ForEach(subagents.prefix(Self.shown)) { subagent in
+                    SubagentRow(subagent: subagent) {
+                        Haptics.select()
+                        open = subagent.id
+                    }
+                }
+                if subagents.count > Self.shown {
+                    Button {
+                        Haptics.select()
+                        all = true
+                    } label: {
+                        Text("+\(subagents.count - Self.shown) more").font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2)
+                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("subagents-more")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Quiet.paper)
+            .overlay(alignment: .top) { Hairline() }
+            .sheet(item: Binding(get: { open.map(SubagentRef.init) }, set: { open = $0?.id })) { ref in
+                SubagentSheet(feed: feed, id: ref.id)
+            }
+            .sheet(isPresented: $all) { SubagentList(feed: feed) }
+        }
+    }
+}
+
+private struct SubagentRef: Identifiable {
+    let id: String
+}
+
+/// One subagent on the strip: its state, its task, and how long it has run;
+/// below, its type, model, and the call it is in.
+struct SubagentRow: View {
+    let subagent: Subagent
+    let tap: () -> Void
+
+    var body: some View {
+        Button(action: tap) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Circle().fill(subagent.status.tone).frame(width: 7, height: 7)
+                    Text(subagent.description).font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let started = subagent.started {
+                        SubagentTime(started: started)
+                    }
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Quiet.faint)
+                }
+                HStack(spacing: 6) {
+                    if let about = subagent.about {
+                        Text(about).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1).fixedSize()
+                    }
+                    if let call = subagent.currentTool {
+                        if subagent.about != nil { Text("·").font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint) }
+                        Text(call.detail.map { "\(call.name)(\($0))" } ?? call.name)
+                            .font(Quiet.Fonts.time).foregroundStyle(call.done ? Quiet.faint : Quiet.ink2).lineLimit(1)
+                    } else if subagent.status != .running {
+                        if subagent.about != nil { Text("·").font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint) }
+                        Text(subagent.status.label).font(Quiet.Fonts.meta).foregroundStyle(subagent.status.tone)
+                    }
+                }
+                .padding(.leading, 15)
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("subagent-\(subagent.id)")
+    }
+}
+
+/// How long a subagent has run, each second.
+struct SubagentTime: View {
+    let started: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(Elapsed.text(max(0, context.date.timeIntervalSince(started))))
+                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                .fixedSize()
+        }
+    }
+}
+
+/// Every working subagent, for when the strip shows only some.
+struct SubagentList: View {
+    let feed: ChatFeed
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(feed.subagents) { subagent in
+                        NavigationLink(value: subagent.id) {
+                            SubagentRow(subagent: subagent) {}
+                                .allowsHitTesting(false)
+                        }
+                        .buttonStyle(.plain)
+                        Hairline()
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .background(Quiet.paper)
+            .navigationTitle("Subagents")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: String.self) { SubagentDetail(feed: feed, id: $0) }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// What one subagent is doing, live, in its own sheet.
+struct SubagentSheet: View {
+    let feed: ChatFeed
+    let id: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SubagentDetail(feed: feed, id: id)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// A subagent's task, type, model, state, time, and calls; once it is no
+/// longer listed, says it finished.
+struct SubagentDetail: View {
+    let feed: ChatFeed
+    let id: String
+
+    var body: some View {
+        let subagent = feed.subagents.first { $0.id == id }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let subagent {
+                    Text(subagent.description).font(Quiet.Fonts.title).foregroundStyle(Quiet.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("subagent-title")
+                    if subagent.activity != nil || !subagent.tools.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Doing now").font(Quiet.Fonts.section).foregroundStyle(Quiet.ink)
+                            if let activity = subagent.activity {
+                                Text(activity).font(.subheadline).foregroundStyle(Quiet.ink2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            ForEach(Array(subagent.tools.enumerated()), id: \.offset) { _, call in
+                                CurrentToolLine(call: call, others: 0)
+                                    .opacity(call.done ? 0.6 : 1)
+                            }
+                        }
+                        .accessibilityIdentifier("subagent-doing")
+                    }
+                    VStack(spacing: 0) {
+                        if let kind = subagent.kind { field("Type", kind) }
+                        if let name = subagent.name { field("Name", name) }
+                        if let model = subagent.model { field("Model", model) }
+                        HStack {
+                            Text("Status").font(Quiet.Fonts.label).foregroundStyle(Quiet.muted)
+                            Spacer()
+                            Circle().fill(subagent.status.tone).frame(width: 7, height: 7)
+                            Text(subagent.status.label).font(Quiet.Fonts.value).foregroundStyle(Quiet.ink)
+                        }
+                        .padding(.vertical, 10)
+                        if let started = subagent.started {
+                            Hairline()
+                            HStack {
+                                Text("Running for").font(Quiet.Fonts.label).foregroundStyle(Quiet.muted)
+                                Spacer()
+                                SubagentTime(started: started)
+                            }
+                            .padding(.vertical, 10)
+                            field("Started", started.formatted(date: .omitted, time: .standard), mono: true)
+                        }
+                    }
+                } else {
+                    Text("This subagent finished.").font(.subheadline).foregroundStyle(Quiet.muted)
+                        .accessibilityIdentifier("subagent-finished")
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Quiet.paper)
+        .navigationTitle("Subagent")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func field(_ label: String, _ value: String, mono: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).font(Quiet.Fonts.label).foregroundStyle(Quiet.muted)
+                Spacer(minLength: 12)
+                Text(value).font(mono ? Quiet.Fonts.figure : Quiet.Fonts.value).foregroundStyle(Quiet.ink)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.vertical, 10)
+            Hairline()
+        }
+    }
+}

@@ -116,6 +116,8 @@ final class ChatFeed {
     private(set) var topic: Topic?
     /// The tool calls the chat's running agent has in flight, as `Topic.tools`.
     private(set) var tools: [ToolCall]
+    /// The agent's working subagents, as `Topic.subagents`, whatever its state.
+    private(set) var subagents: [Subagent]
     /// The newest message, as the chat's row previews it.
     private(set) var latest: Message?
     private(set) var unread: Int
@@ -128,19 +130,21 @@ final class ChatFeed {
     var queued: Bool { queue != nil || dropped != nil }
     /// The chat's name, as its header shows it.
     var title: String { topic?.title ?? "Vendetta" }
-    /// The chat and its tool calls, apart.
-    private static func split(_ topic: Topic?) -> (Topic?, [ToolCall]) {
-        guard var topic else { return (nil, []) }
+    /// The chat, its tool calls, and its subagents, apart.
+    private static func split(_ topic: Topic?) -> (Topic?, [ToolCall], [Subagent]) {
+        guard var topic else { return (nil, [], []) }
         let tools = topic.tools
+        let subagents = topic.subagents
         topic.tools = []
-        return (topic, tools)
+        topic.subagents = []
+        return (topic, tools, subagents)
     }
 
     init(topic id: String?, state: ChatState) {
         self.id = id
         messages = state.messages[ChatState.key(id)] ?? []
         let summary = ChatSummary(state, topic: id)
-        (topic, tools) = Self.split(summary.topic)
+        (topic, tools, subagents) = Self.split(summary.topic)
         latest = summary.latest
         unread = summary.unread
         queue = summary.queue
@@ -155,9 +159,10 @@ final class ChatFeed {
         // The engine says it changed: no list compare, which costs as much as the chat is long.
         if changed { messages = state.messages[ChatState.key(id)] ?? [] }
         let summary = ChatSummary(state, topic: id)
-        let (chat, calls) = Self.split(summary.topic)
+        let (chat, calls, working) = Self.split(summary.topic)
         if topic != chat { topic = chat }
         if tools != calls { tools = calls }
+        if subagents != working { subagents = working }
         if latest != summary.latest { latest = summary.latest }
         if unread != summary.unread { unread = summary.unread }
         if queue != summary.queue { queue = summary.queue }
