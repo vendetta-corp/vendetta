@@ -1030,7 +1030,9 @@ fn await_startup(
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let mut last_reason = String::from("no exact durable conversation discovered");
     loop {
-        let current = agents(control)?;
+        let mut value = control.schedule_agents_launching(Some((&location.server, pane)))?;
+        let current: Vec<Value> = serde_json::from_value(value["agents"].take())
+            .context("Invalid scheduling agent discovery")?;
         let mut launched = current.iter().filter(|agent| {
             agent["pane"].as_str() == Some(pane)
                 && agent["server_key"].as_str() == Some(location.server.as_str())
