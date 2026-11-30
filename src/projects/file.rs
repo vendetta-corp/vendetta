@@ -1879,8 +1879,8 @@ pub(crate) enum Command {
     Status,
     /// Check a vendetta.toml as written, before it is committed: prints
     /// `{path, error}`, error null when it checks, and exits 1 when not.
-    /// Trust is not looked at. Claude's and omp's integrations run it after
-    /// an agent writes one.
+    /// Trust is not looked at. Harness integrations run it after an agent
+    /// writes one.
     Check { path: PathBuf },
     /// Bind a declared agent to one already running its work, so trusting
     /// the project starts none beside it. Only the owner, from a terminal

@@ -1,11 +1,11 @@
 # Apps
 
-The app transport (`plugins/app/src/app*.rs`), app media, the web client, and the iOS app. Their rules: `crates/chat-router/AGENTS.md`. Generated `web/src/kit/wire.ts` and `Wire.swift` come from `crates/app-wire/src/lib.rs`: read and edit that.
+The app transport (`plugins/app/src/app*.rs`), app media, the web client, and the iOS app. Their rules: `crates/chat-router/AGENTS.md`. Generated `web/src/kit/wire.ts` and `Wire.swift` come from `crates/app-wire/src/lib.rs`: edit that.
 
 ## Files
 
-- Live Activities: `plugins/app/src/live_activity.rs`, `app/live.rs`, `ios/Widgets`, VendettaKit's `LiveActivity`; their files and rules are in `docs/dev/plans/live-activities.md`.
-- `plugins/app/src/app*.rs`, `app/`, `app_server/`, and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
+- Live Activities: `plugins/app/src/live_activity.rs`, `app/live.rs`, `ios/Widgets`, VendettaKit's `LiveActivity`; files and rules: `docs/dev/plans/live-activities.md`.
+- `plugins/app/src/app*.rs`, `app/`, `app_server/`, and `apns.rs`: the app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests: its fixtures and state in `mock/world.ts`, frames and the event log in `mock/engine.ts`, and each area's requests in their own file (`agents`, `chat`, `questions`, `schedules`, `pages`, `sharing`, `people` (answered from `fixtures/kit/people_overview.json`, as iOS's mock), `providers`, `forges`, `apps` (the marketplace's pages, with the official gym log from `marketplace/`), `marks`, `secrets`, `projects` (records, places, `project_set`, checkouts)); `ui/plugin/Forward.tsx`, `kit/forward.ts`: `{copy}`, `forward`, `draft`. The iOS mock's apps (`MockApps.swift`, on with `MUX_APPS`): the Apps page, an app in use
 with the official gym log (`MockAppPages.swift`, generated from `marketplace/gym-log`), its
 watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
@@ -31,8 +31,8 @@ watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
   pages each connection follows (16 at most), one thread that watches the pages folder with
   inotify only while some page is followed (elsewhere, the followed files' times each second),
   and `page_state` frames to followers, never to the connection whose save it was.
-- `plugins/app/src/app/convert.rs`: a reply's video the app cannot play as it is, converted with
-  ffmpeg off the router thread, one at a time; it follows the reply, which says so and never waits.
+- `plugins/app/src/app/convert.rs`: reply videos converted off the router thread, one at a
+  time; each follows its reply, which never waits.
 - `plugins/app/src/media_store.rs`, `app_media.rs`, and the router's `marks.rs`: the app's kept photos, videos, and audio by
   content hash, their byte-range URLs, and the owner's marks: checks, the prompt block, and reading it back.
 
