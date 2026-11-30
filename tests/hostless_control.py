@@ -216,7 +216,11 @@ def main():
             record = json.loads(wait_for(lambda: terminal_log.exists() and terminal_log.read_text(),
                                          'terminal did not start'))
             assert record['argv'][:3] == ['--directory', str(workdir), '--'], record
-            assert Path(record['argv'][3]).name == 'codex' and record['cwd'] == str(workdir), record
+            argv = record['argv'][3:]
+            if Path(argv[0]).name == 'systemd-run':
+                # Its own scope (tests/agent_scopes.py): past systemd-run and the pid marker's sh.
+                argv = argv[argv.index('--') + 5:]
+            assert Path(argv[0]).name == 'codex' and record['cwd'] == str(workdir), record
             assert record['tmux'] is None and record['pane'] is None, record
             print('PASS create_agent opens a configured terminal outside tmux')
 
