@@ -5,6 +5,7 @@
 #                            prints the folder to pass as `-Xlinker -L<folder>`
 #   scripts/kit.sh apple     the iOS device, iOS simulator, and macOS libraries, as
 #                            Packages/VendettaKit/FFI/VendettaKitFFI.xcframework
+#                            (KIT_TRIPLES names fewer); left as it is when unchanged
 set -eu
 ios=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$ios/.." && pwd)
@@ -36,14 +37,22 @@ linux)
   ;;
 apple)
   export PATH="$HOME/.cargo/bin:$PATH"
-  rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin > /dev/null
+  triples=${KIT_TRIPLES:-aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin}
+  # shellcheck disable=SC2086
+  rustup target add $triples > /dev/null
   set --
-  for triple in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
+  for triple in $triples; do
     staticlib --target "$triple"
     set -- "$@" -library "$target/$triple/release/libvendetta_kit.a" -headers "$pkg/FFI/include"
   done
-  rm -rf "$pkg/FFI/VendettaKitFFI.xcframework"
-  xcodebuild -create-xcframework "$@" -output "$pkg/FFI/VendettaKitFFI.xcframework" > /dev/null
+  out=$(mktemp -d)
+  trap 'rm -rf "$out"' EXIT
+  xcodebuild -create-xcframework "$@" -output "$out/VendettaKitFFI.xcframework" > /dev/null
+  # An unchanged kit keeps its files' times, so Xcode and SwiftPM rebuild nothing over it.
+  if ! diff -rq "$out/VendettaKitFFI.xcframework" "$pkg/FFI/VendettaKitFFI.xcframework" > /dev/null 2>&1; then
+    rm -rf "$pkg/FFI/VendettaKitFFI.xcframework"
+    mv "$out/VendettaKitFFI.xcframework" "$pkg/FFI/VendettaKitFFI.xcframework"
+  fi
   ;;
 *)
   sed -n '2,8s/^# \{0,1\}//p' "$0" >&2
