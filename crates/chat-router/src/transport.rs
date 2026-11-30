@@ -946,6 +946,18 @@ pub trait Transport: Send {
     ) -> Result<()> {
         Ok(())
     }
+    /// Moves the chats of group `from` into group `into`: those whose
+    /// threads `threads` lists, or with `None` every one, and then removes
+    /// `from`. Moving chats already moved, or from a group already gone,
+    /// changes nothing. False where chats cannot move between groups.
+    fn move_chats(
+        &mut self,
+        _from: &str,
+        _into: &str,
+        _threads: Option<&[String]>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
     /// Puts a conversation first in its group: the Master's in Chats.
     fn place_first(&mut self, _destination: &Destination) -> Result<()> {
         Ok(())

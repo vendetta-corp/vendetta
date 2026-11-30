@@ -558,6 +558,11 @@ impl Transport for App {
         self.arrange_group(group, name, rename)
     }
 
+    fn move_chats(&mut self, from: &str, into: &str, threads: Option<&[String]>) -> Result<bool> {
+        self.move_chats(from, into, threads)?;
+        Ok(true)
+    }
+
     fn opened_for(&mut self, agent: &crate::router::Agent) -> crate::Opened {
         self.hub.lock().opened_for(agent)
     }

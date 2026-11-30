@@ -104,6 +104,8 @@ mod machines;
 pub mod progress;
 #[path = "recovery.rs"]
 pub mod recovery;
+#[path = "regroup.rs"]
+mod regroup;
 #[path = "reset.rs"]
 mod reset;
 #[path = "running.rs"]
@@ -2520,6 +2522,7 @@ impl Router {
         if !agents.is_empty() {
             self.next_agent = (self.next_agent + TOPICS_PER_TICK) % agents.len();
         }
+        self.regroup_chats(agents)?;
         self.arrange_places(agents)?;
         self.offer_initial_sessions(agents)?;
         let count = self.state.topics.len();
