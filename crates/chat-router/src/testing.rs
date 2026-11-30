@@ -46,6 +46,10 @@ pub trait RouterTesting: Sized {
     fn configure_idle_timeout(&mut self, settings: IdleTimeoutSettings);
     fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings);
     fn configure_launch_providers(&mut self, providers: Vec<ProviderId>);
+    fn offer_worker_transcription(
+        &mut self,
+        transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
+    );
 }
 
 impl RouterTesting for Router {
@@ -118,6 +122,12 @@ impl RouterTesting for Router {
     }
     fn configure_launch_providers(&mut self, providers: Vec<ProviderId>) {
         Router::configure_launch_providers(self, providers)
+    }
+    fn offer_worker_transcription(
+        &mut self,
+        transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
+    ) {
+        Router::offer_worker_transcription(self, transcriber)
     }
 }
 
