@@ -2,7 +2,8 @@
 # A project whose chats are all gone, in isim, on the app's own mock (-UITestScenario paired)
 # with MUX_GROUPS naming a group with no chats, as auto-delete leaves one: home's tree lists it,
 # the projects view has its row, and it opens to No Agents with New Agent, which starts there;
-# New Agent in one whose folder Vendetta does not know picks no project rather than another.
+# New Agent in one whose folder Vendetta does not know picks no project rather than another;
+# back from a project's Tasks or Schedules shortcut returns to the project.
 # One isim process per case, all at once, each capped at 8 GB, driven from here and waiting on
 # the screen. With SHOTS set, the cases'
 # screenshots are copied there.
@@ -39,11 +40,30 @@ unknown() {
   until_says "No project"
   look unknown; to "shot $out/unknown.png"
 }
+# A project's Tasks and Schedules shortcuts open over the project: back returns to it, not home.
+# isim's dumps hold every screen on the stack, so the project's bar stays while its list shows.
+shortcut() {
+  until_says Master; to "openurl vendetta://project/vendetta"
+  until_has project-pin
+  # The project's floating menu button, which isim's dump lists without its identifier.
+  to "tap 355 840"
+  until_has project-$1
+  to "tapid project-$1"
+  until_has $1-list
+  look $1-open; to "shot $out/$1-open.png"
+  to "tapid isim-nav-back"
+  wait_for not grep -q "id=$1-list\b"
+  look $1-back; to "shot $out/$1-back.png"
+}
+tasks() { shortcut tasks; }
+schedules() { shortcut schedules; }
 # Every case at once, each its own isim process with its own device data; then the checks.
 drive tree tree MUX_GROUPS=aquarium
 drive view view MUX_GROUPS=aquarium
 drive none none
 drive unknown unknown MUX_GROUPS=reef
+drive tasks tasks
+drive schedules schedules
 cases_done
 
 check has tree project-aquarium
@@ -57,6 +77,12 @@ check not has none project-row-aquarium
 check has view project-row-Chats
 # A project Vendetta knows no folder for starts nowhere else: its new chat picks none.
 check says unknown "No project"
+# Back from a project's Tasks or Schedules is the project, the list gone from over it.
+for list in tasks schedules; do
+  check has $list-open $list-list
+  check has $list-back project-pin
+  check not has $list-back $list-list
+done
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
 exit $failed

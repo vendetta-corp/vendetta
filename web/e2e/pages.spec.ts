@@ -281,15 +281,15 @@ test("a link in a message opens the page the reply carries, or the one Vendetta'
   expect(page.context().pages()).toHaveLength(1);
 });
 
-test("a link tapped in a page opens in a new tab, and the page stays where it is", async ({ page, context }) => {
+test("a link tapped in a page, or window.open from a tap, opens in a new tab, and the page stays where it is", async ({ page, context }) => {
   await context.route("https://example.com/**", (route) => route.fulfill({ body: "<title>Example</title>", contentType: "text/html" }));
   await open(page, "#/topic/t4");
   await postPage(`<!doctype html><html><head><title>Link test</title></head><body>
 <a id="blank" href="https://example.com/a" target="_blank" rel="noopener">New tab</a>
-<a id="self" href="https://example.com/b">Same tab</a> <a id="local" href="other.html">Local</a> <a id="hash" href="#x">Hash</a>
+<a id="self" href="https://example.com/b">Same tab</a> <button id="script" onclick="window.open('https://example.com/c')">Script</button> <a id="local" href="other.html">Local</a> <a id="hash" href="#x">Hash</a>
 <p id="x">here</p></body></html>`, "t4", "2026-10-31-link-test.html");
   const frame = page.locator(".page-card", { hasText: "Link test" }).frameLocator("iframe");
-  for (const [id, path] of [["blank", "/a"], ["self", "/b"]]) {
+  for (const [id, path] of [["blank", "/a"], ["self", "/b"], ["script", "/c"]]) {
     const opened = context.waitForEvent("page");
     await frame.locator(`#${id}`).click();
     const tab = await opened;

@@ -381,8 +381,8 @@ struct ProjectView: View {
     private func choose(_ item: DockItem) {
         switch item.id {
         case "compose": newAgent = true
-        case "tasks": model.show(.projectTasks(project))
-        case "schedules": model.show(.projectSchedules(project))
+        case "tasks": model.push(.projectTasks(project))
+        case "schedules": model.push(.projectSchedules(project))
         default: break
         }
     }

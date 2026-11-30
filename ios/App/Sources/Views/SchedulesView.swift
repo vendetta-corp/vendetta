@@ -537,7 +537,7 @@ struct ScheduleDetailView: View {
             ForEach(runs) { run in
                 VStack(spacing: 0) {
                     if let topic = run.topic, model.state.topics[topic] != nil {
-                        Button { model.show(.topic(topic)) } label: {
+                        Button { model.push(.topic(topic)) } label: {
                             RunRow(run: run).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
