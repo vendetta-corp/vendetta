@@ -125,7 +125,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta-telegram')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='vendetta-notification-recovery-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-nr-') as temporary:
         root = Path(temporary)
         env = os.environ.copy()
         # Keep HOME and CODEX_HOME unchanged; all writable state belongs to this test.

@@ -12,7 +12,7 @@ test still stops what it started in `finally`; the reaper is for what that misse
 runner marks each check with `VENDETTA_TEST_RUN`, which tests leave alone, and stops what
 remains when it ends.
 
-`sweep()` stops the tmux servers whose `-S` socket lies under a /tmp/vendetta-* folder that no
+`sweep()` stops the tmux servers whose `-S` socket lies under a /tmp/vendetta-* or /tmp/vt-* folder that no
 longer exists: fixtures of tests killed before even their reaper could act. A server whose
 folder exists, or whose socket is anywhere else, is never touched.
 
@@ -115,7 +115,7 @@ def _tmux_socket(argv):
 
 
 def orphaned_servers():
-    """(pid, socket) of this user's tmux servers whose -S socket is under a /tmp/vendetta-*
+    """(pid, socket) of this user's tmux servers whose -S socket is under a /tmp/vendetta-* or /tmp/vt-*
     folder that no longer exists."""
     uid = os.getuid()
     found = []
@@ -136,7 +136,7 @@ def orphaned_servers():
         if not socket or not socket.startswith('/'):
             continue
         parts = Path(os.path.normpath(socket)).parts
-        if len(parts) < 4 or parts[1] != 'tmp' or not parts[2].startswith('vendetta-'):
+        if len(parts) < 4 or parts[1] != 'tmp' or not parts[2].startswith(('vendetta-', 'vt-')):
             continue
         if not os.path.lexists(os.path.join('/', parts[1], parts[2])):
             found.append((int(entry.name), socket))

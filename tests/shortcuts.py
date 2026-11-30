@@ -65,7 +65,7 @@ def asker_table(asker, temp):
 
 
 def hyprland():
-    with tempfile.TemporaryDirectory(prefix='vendetta-shortcuts-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-s-') as temporary:
         temp = Path(temporary)
         runtime = temp / 'runtime'
         runtime.mkdir(mode=0o700)
@@ -163,7 +163,7 @@ def hyprland():
 def absent():
     """With no Hyprland the plugin says it is unavailable, and why, and binds the
     keys once one starts."""
-    with tempfile.TemporaryDirectory(prefix='vendetta-shortcuts-absent-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-sa-') as temporary:
         temp = Path(temporary)
         runtime = temp / 'runtime'
         runtime.mkdir(mode=0o700)
@@ -201,7 +201,7 @@ def absent():
 def macos():
     """The keys as the Vendetta app gets them on macOS: a line of keys, again
     on each change, and a press that runs the action told the app in front."""
-    with tempfile.TemporaryDirectory(prefix='vendetta-shortcuts-mac-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-sm-') as temporary:
         temp = Path(temporary)
         runtime = temp / 'runtime'
         runtime.mkdir(mode=0o700)

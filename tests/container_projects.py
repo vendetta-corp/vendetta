@@ -89,7 +89,7 @@ def main():
     assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/machine_build.py: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-container-projects-',
+    scratch = Path(tempfile.mkdtemp(prefix='vt-cp-',
                                     dir=os.environ.get('VENDETTA_TEST_TMP')))
     # Its folders are found by their git root: none may be above them.
     assert run(['git', '-C', str(scratch), 'rev-parse', '--show-toplevel'],

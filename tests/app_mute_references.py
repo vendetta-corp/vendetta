@@ -92,7 +92,7 @@ def main():
             self.wfile.write(b'data: [DONE]\n\n')
             self.wfile.flush()
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-app-mute-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-am-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_CONFIG'):

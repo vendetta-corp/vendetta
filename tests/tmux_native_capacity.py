@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=tmux_control.BINARY)
     args = parser.parse_args()
     tmux_control.BINARY = args.binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='vendetta-native-capacity-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-nc-') as temporary:
         root = Path(temporary)
         (root / 'bin').mkdir()
         launched = root / 'launched.jsonl'

@@ -96,7 +96,7 @@ def worker_pid(env):
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     base = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
-    with tempfile.TemporaryDirectory(prefix='vendetta-rollout-') as temporary, \
+    with tempfile.TemporaryDirectory(prefix='vt-r-') as temporary, \
             contextlib.ExitStack() as stack:
         temp = Path(temporary)
 

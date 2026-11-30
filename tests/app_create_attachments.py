@@ -32,7 +32,7 @@ CAPTION = 'What is in this picture?'
 
 def main():
     assert BINARY.is_file() and PLUGIN.is_file(), f'Build the test binaries first: {BINARY}, {PLUGIN}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-app-create-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ac-') as temporary:
         temp = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',

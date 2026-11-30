@@ -88,7 +88,7 @@ def main():
     env = {**os.environ}
     for key in ('TMUX', 'TMUX_PANE'):
         env.pop(key, None)
-    with tempfile.TemporaryDirectory(prefix='vendetta-harness-transcripts-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ht-') as temporary:
         temp = Path(temporary)
         state = temp / 'state'
         (state / 'vendetta').mkdir(parents=True, mode=0o700)

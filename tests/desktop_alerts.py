@@ -58,7 +58,7 @@ def main():
     binary = args.binary.resolve()
     assert binary.is_file() and (binary.parent / 'vendetta-desktop-alerts').is_file(), \
         'Build the test binaries first'
-    with tempfile.TemporaryDirectory(prefix='vendetta-desktop-alerts-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-da-') as temporary:
         temp = Path(temporary)
         for name in ('state', 'runtime', 'config', 'fake'):
             (temp / name).mkdir(mode=0o700)

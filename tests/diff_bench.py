@@ -255,7 +255,7 @@ def main():
     DEPTH = args.depth
     assert BINARY.exists() and (BINARY.parent / 'vendetta-diff').exists(), 'Build first: cargo build --release --locked'
     results = {}
-    with tempfile.TemporaryDirectory(prefix='vendetta-diff-bench-', dir=Path.home() / '.cache') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-db-', dir=Path.home() / '.cache') as temporary:
         root = Path(temporary)
         env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME'):

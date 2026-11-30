@@ -239,7 +239,7 @@ def main():
     options = parser.parse_args()
     binary = options.binary.resolve()
     assert binary.is_file(), f'Build the test binaries first: {binary}'
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-tui-sharing-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-ts-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short_runtime('mxs-')
     env = dict(os.environ, TERM='xterm-256color')
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG', 'NO_COLOR'):

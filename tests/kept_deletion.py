@@ -59,7 +59,7 @@ while True:
 def main():
     binary = (build.BIN / 'vendetta').resolve(strict=True)
     assert (binary.parent / 'vendetta-app').is_file(), 'Build vendetta-app beside vendetta'
-    with tempfile.TemporaryDirectory(prefix='vendetta-kept-deletion-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-kd-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',

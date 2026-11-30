@@ -48,7 +48,7 @@ def main():
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-tui-machines-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-tm-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = dict(os.environ, TERM='xterm-256color')
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG', 'NO_COLOR'):
         env.pop(variable, None)

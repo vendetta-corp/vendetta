@@ -121,7 +121,7 @@ NOTICE = 'Vendetta team update'
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-project-idle-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-pi-') as temporary:
         temp = Path(temporary).resolve()
         socket = temp / 'tmux.sock'
         state = temp / 'state'

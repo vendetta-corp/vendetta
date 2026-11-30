@@ -68,7 +68,7 @@ def ensure_tmux_host(socket, env, config=None):
                 return  # The test's own worker serves it.
             except OSError:
                 pass
-    directory = tempfile.mkdtemp(prefix='vendetta-tmux-host-')
+    directory = tempfile.mkdtemp(prefix='vt-th-')
     worker_config = Path(directory) / 'worker.toml'
     if config is not None and owned_worker.serves_tmux(config):
         worker_config.write_text(text)
@@ -205,7 +205,7 @@ def main():
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
     client = None
     rpc = None
-    with tempfile.TemporaryDirectory(prefix='vendetta-control-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-c-') as temporary:
         temp = Path(temporary)
         config = temp / 'config.toml'
         config.write_text('')

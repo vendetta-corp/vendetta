@@ -52,7 +52,7 @@ def master(root):
 def main():
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else tmux_control.BINARY
     assert binary.is_file(), f'Build vendetta first: {binary}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-hub-poll-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-hp-') as temporary:
         root = Path(temporary)
         (root / 'state/vendetta').mkdir(parents=True, mode=0o700)
         vault = root / 'vault'

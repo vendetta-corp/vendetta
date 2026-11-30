@@ -43,7 +43,7 @@ def private(path, value):
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-autodelete-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-a-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'

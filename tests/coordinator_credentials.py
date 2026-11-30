@@ -103,7 +103,7 @@ def main():
     # Fixture values only: made here, never a real token.
     value = 'fixture-credential-' + secrets.token_hex(12)
     changed = 'fixture-credential-changed-' + secrets.token_hex(12)
-    with tempfile.TemporaryDirectory(prefix='vendetta-credentials-') as temporary, contextlib.ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix='vt-c-') as temporary, contextlib.ExitStack() as stack:
         temp = Path(temporary)
         environ = {k: v for k, v in os.environ.items() if k not in ('TMUX', 'TMUX_PANE')}
 

@@ -31,7 +31,7 @@ def wait_for(fn, message):
     raise AssertionError(message)
 
 
-with tempfile.TemporaryDirectory(prefix='vendetta-providers-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vt-p-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
     config = temp / 'config.toml'

@@ -70,7 +70,7 @@ def main():
             return openai_model.text(reply, reasoning='Owned final reasoning 11.')
         return openai_model.text(reply)
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-message-resume-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-mr-', dir='/tmp') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()

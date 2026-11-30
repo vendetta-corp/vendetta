@@ -192,7 +192,7 @@ def layout_key(tmux, env, temp, config):
 
 def main():
     assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-tmux-keys-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-tk-') as temporary:
         temp = Path(temporary)
         env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
         env['XDG_STATE_HOME'] = str(temp / 'state')

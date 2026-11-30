@@ -67,7 +67,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-permission-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-cp-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None

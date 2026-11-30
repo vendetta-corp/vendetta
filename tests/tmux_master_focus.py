@@ -83,7 +83,7 @@ def send(fd, value):
 
 
 stack = contextlib.ExitStack()
-with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
+with tempfile.TemporaryDirectory(prefix="vt-mf-") as temporary:
     temp = Path(temporary)
     # Keep history and runtime files independent of the user's chooser state.
     ENV["XDG_STATE_HOME"] = str(temp / "state")

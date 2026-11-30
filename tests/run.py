@@ -10,7 +10,7 @@
 `--run` times each command: how long it ran, apart from any wait for its slot, and the load
 average as it ended. It prints a summary, slowest first, and appends each timing to
 `timings.tsv` beside the slot locks (VENDETTA_TIMINGS names another file). It stops whatever a
-check leaves running, and before and after the run, fixture tmux servers whose /tmp/vendetta-*
+check leaves running, and before and after the run, fixture tmux servers whose /tmp/vendetta-* or /tmp/vt-*
 folder is gone (tests/fixtures/reaper.py).
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A map entry with
@@ -302,7 +302,7 @@ def record(timing):
 
 
 def sweep():
-    """Stops fixture tmux servers of tests killed elsewhere, whose /tmp/vendetta-* folder is gone."""
+    """Stops fixture tmux servers of tests killed elsewhere, whose /tmp/vendetta-* or /tmp/vt-* folder is gone."""
     for pid, socket in reaper.sweep():
         print(f'(stopped orphaned fixture tmux server {pid}: {socket})', flush=True)
 

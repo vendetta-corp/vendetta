@@ -90,7 +90,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-continue-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-cc-'))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     socket = str(root / 'tmux.sock')

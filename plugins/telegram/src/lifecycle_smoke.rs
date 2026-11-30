@@ -49,7 +49,7 @@ fn owned_router(has_master: bool) -> (PathBuf, Router) {
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with("vendetta-telegram-lifecycle-")
+            .starts_with("vt-tl-")
     );
     let metadata = fs::symlink_metadata(&owned).unwrap();
     assert_eq!(metadata.mode() & 0o777, 0o700);

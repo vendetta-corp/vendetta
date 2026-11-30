@@ -69,7 +69,7 @@ def main():
     for directory in {new, old}:
         for name in BINARIES:
             assert (directory / name).is_file(), f'Build the test binaries first: {directory / name}'
-    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-upgrade-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-cu-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None

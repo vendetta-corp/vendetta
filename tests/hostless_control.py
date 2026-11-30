@@ -65,7 +65,7 @@ def main():
     env = {**os.environ}
     for key in ('TMUX', 'TMUX_PANE'):
         env.pop(key, None)
-    with tempfile.TemporaryDirectory(prefix='vendetta-hostless-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-h-') as temporary:
         temp = Path(temporary)
         state = temp / 'state'
         hooks = state / 'vendetta'

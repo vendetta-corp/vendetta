@@ -610,7 +610,7 @@ fn router_resume_owned_control_smoke() {
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with("vendetta-message-resume-")
+            .starts_with("vt-mr-")
     );
     assert_eq!(state_path.parent().unwrap().canonicalize().unwrap(), owned);
     let metadata = fs::symlink_metadata(&owned).unwrap();

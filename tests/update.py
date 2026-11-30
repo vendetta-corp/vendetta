@@ -76,7 +76,7 @@ def scheduler_pid(env, live):
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     base = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
-    with tempfile.TemporaryDirectory(prefix='vendetta-update-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-u-') as temporary:
         temp = Path(temporary)
         releases = temp / 'releases'
         marker = temp / 'harness-installs'

@@ -66,7 +66,7 @@ def main():
         asked.append(prompt)
         return openai_model.text('Owned resumed reply.' if MARK in prompt else 'Owned short reply.')
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-app-resume-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ar-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_CONFIG'):

@@ -122,7 +122,7 @@ def process_start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
-with tempfile.TemporaryDirectory(prefix='vendetta-hud-kitty-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vt-hk-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'),
                VENDETTA_TEST_DESKTOP=str(temp), WAYLAND_DISPLAY='test-only', HYPRLAND_INSTANCE_SIGNATURE='test-only')

@@ -120,7 +120,7 @@ def main():
             self.end_headers()
             self.wfile.write(body)
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-telegram-lifecycle-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-tl-', dir='/tmp') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()

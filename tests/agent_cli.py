@@ -85,7 +85,7 @@ def main():
             return openai_model.tool_call(f'owned-ask-{len(requests)}', 'ask', {'questions': QUESTIONS})
         return openai_model.text(f'OWNED_QUESTION_REPLY_{len(requests)}')
 
-    with tempfile.TemporaryDirectory(prefix='vendetta-agent-cli-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ac-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions'):
             (directory / name).mkdir()

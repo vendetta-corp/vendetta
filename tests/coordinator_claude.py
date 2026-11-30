@@ -48,7 +48,7 @@ def main():
         assert binary.exists(), f'Build first: cargo build --profile itest --locked ({binary.name})'
     upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), proxy.Upstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory(prefix='vendetta-claude-sync-') as temporary, contextlib.ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix='vt-') as temporary, contextlib.ExitStack() as stack:
         temp = Path(temporary)
 
         def logs_on_failure(kind, *_):

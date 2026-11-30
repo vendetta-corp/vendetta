@@ -138,7 +138,7 @@ def main():
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'shop'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-app-machine-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-am-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = dict(os.environ)
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)

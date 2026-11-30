@@ -130,7 +130,7 @@ def main():
     binary = parser.parse_args().binary.resolve(strict=True)
     plugin = binary.parent / 'vendetta-app'
     assert plugin.is_file(), 'Build vendetta-app beside vendetta'
-    with tempfile.TemporaryDirectory(prefix='vendetta-media-link-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vt-ml-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
