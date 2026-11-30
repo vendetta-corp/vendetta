@@ -61,6 +61,11 @@ pub(crate) enum Command {
     /// Live agents: their keys, provider, state, title, whether a question is
     /// open, and where they are shown.
     List,
+    /// The `vendetta://` links in the text on stdin that open nothing, with
+    /// why: `{unresolved: [{link, reason}]}`. Claude's and omp's Vendetta
+    /// integrations run it on a final reply before its turn ends.
+    #[command(hide = true)]
+    CheckLinks,
     /// Your own conversation_key, printed alone, for VENDETTA_AGENT.
     ///
     /// Pass it as VENDETTA_AGENT to a script you start detached, so its
@@ -483,6 +488,11 @@ fn run(client: &Client, command: Command) -> Result<Value> {
     let mut replies = None;
     let (method, arguments) = match command {
         Command::List => typed(ListAgents {})?,
+        Command::CheckLinks => {
+            let mut text = String::new();
+            std::io::Read::take(std::io::stdin(), 256 * 1024).read_to_string(&mut text)?;
+            ("check_links", json!({ "text": text }))
+        }
         Command::Key => typed(vendetta_protocol::rpc::alerts::AgentKey {})?,
         Command::Sessions => typed(ListTmuxSessions {})?,
         Command::History { limit } => typed(ListHistory {

@@ -4076,6 +4076,7 @@ mod credentials;
 mod deletions;
 mod desktop;
 mod launch;
+mod links;
 mod overview;
 mod projects;
 mod schedules;
@@ -4093,6 +4094,7 @@ const METHODS: &[&[Method]] = &[
     deletions::METHODS,
     desktop::METHODS,
     launch::METHODS,
+    links::METHODS,
     overview::METHODS,
     projects::METHODS,
     schedules::METHODS,

@@ -448,6 +448,79 @@ both! {
         );
     }
 
+    fn claude_finals_its_mod_sent_back_for_links_are_hidden() {
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let answer = |id: &str, text: &str, fresh: bool| {
+            let mut record = claude_record(
+                dir.path(),
+                id,
+                "assistant",
+                "end_turn",
+                json!([{"type":"text","text":text}]),
+            );
+            if fresh {
+                record["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
+            }
+            record
+        };
+        let sent_back = |id: &str| {
+            let mut record = claude_record(
+                dir.path(),
+                id,
+                "user",
+                "",
+                json!(format!(
+                    "Stop hook feedback:\n{}\n- vendetta://conversation/00: no conversation",
+                    vendetta_harness::native::LINKS_NOTICE
+                )),
+            );
+            record["isMeta"] = json!(true);
+            record
+        };
+        let snapshot = json!({"type":"attachment","sessionId":CLAUDE_SESSION,"attachment":{"type":"prompt_snapshot"}});
+        let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None).unwrap();
+        let mut cursor = base.cursor;
+        let mut texts = |records: Vec<Value>| {
+            for record in records {
+                writeln!(file, "{record}").unwrap();
+            }
+            let result = read(
+                "claude",
+                CLAUDE_SESSION,
+                "conversation",
+                Some(&path),
+                Some(&cursor),
+            )
+            .unwrap();
+            cursor = result.cursor;
+            result
+                .messages
+                .into_iter()
+                .map(|message| message.text)
+                .collect::<Vec<_>>()
+        };
+        // A fresh final with links waits for the Mod's check, sent back stays hidden.
+        let bad = "See [it](vendetta://conversation/00).";
+        assert!(texts(vec![answer("a1", bad, true), snapshot.clone()]).is_empty());
+        assert!(texts(vec![sent_back("s1")]).is_empty());
+        assert_eq!(texts(vec![answer("a2", "Fixed: no link.", true)]), ["Fixed: no link."]);
+        // One its check passed, or that waited out, is shown; one without links at once.
+        let prompt = claude_record(dir.path(), "owner", "user", "", json!("again"));
+        assert_eq!(texts(vec![answer("a3", bad, true), prompt]), [bad]);
+        assert_eq!(texts(vec![answer("a4", bad, false)]), [bad]);
+        assert_eq!(texts(vec![answer("a5", "plain", true)]), ["plain"]);
+        let history = history("claude", CLAUDE_SESSION, Some(&path), 50, false)
+            .unwrap()
+            .unwrap();
+        assert!(!history.iter().any(|entry| entry.text.contains("Stop hook")));
+        assert_eq!(
+            history.iter().filter(|entry| entry.text == bad).count(),
+            2,
+            "the one sent back is not history"
+        );
+    }
+
     fn claude_filters_private_records_and_accepts_only_native_final_images() {
         let dir = tempdir();
         let (path, mut file) = claude_file(dir.path());

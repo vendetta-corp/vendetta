@@ -410,6 +410,9 @@ fn scan_history(
         } else if provider.is_final_record(&value)
             && !(provider.is_transient_error(&value)
                 && continued(reader.get_ref().get_ref(), provider, offset, end)? == Some(true))
+            && !(sent_back_maybe(provider, &value)
+                && links_continued(reader.get_ref().get_ref(), provider, offset, end)?
+                    == Some(true))
         {
             let context = ParseContext {
                 line_start,
@@ -1387,6 +1390,60 @@ fn continued(file: &File, provider: &Kit, offset: u64, end: u64) -> Result<Optio
     }
 }
 
+/// How long a final with `vendetta://` links waits for its integration's
+/// check, which takes at most 3 s, before it is shown as it is.
+const LINKS_WAIT_MS: i64 = 5_000;
+
+/// A final reply whose links its integration checks before the turn ends.
+fn sent_back_maybe(provider: &Kit, value: &Value) -> bool {
+    provider.checks_links()
+        && provider.is_final_record(value)
+        && value["message"]["content"]
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("vendetta://")
+}
+
+fn links_waited_out(value: &Value) -> bool {
+    value["timestamp"]
+        .as_str()
+        .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+        .is_none_or(|stamp| {
+            chrono::Utc::now().timestamp_millis() - stamp.timestamp_millis() >= LINKS_WAIT_MS
+        })
+}
+
+/// Whether the conversation record after `offset` sends the final before it
+/// back for its links: `None` while none has been written yet.
+fn links_continued(file: &File, provider: &Kit, offset: u64, end: u64) -> Result<Option<bool>> {
+    let limit = end.min(offset.saturating_add(MAX_SCAN_BYTES));
+    let mut reader = BufReader::new(ReadAt { file, offset }.take(limit.saturating_sub(offset)));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let count = (&mut reader)
+            .take((MAX_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut line)?;
+        if count == 0 || !line.ends_with(b"\n") {
+            return Ok((limit < end).then_some(false));
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+            return Ok(Some(false));
+        };
+        if provider.is_links_continuation(&value) {
+            return Ok(Some(true));
+        }
+        if matches!(
+            value["type"].as_str(),
+            Some("user" | "assistant" | "message")
+        ) || provider.is_user_input(&value)
+            || provider.is_final_record(&value)
+        {
+            return Ok(Some(false));
+        }
+    }
+}
+
 fn baseline(file: &mut File, len: u64, provider: &Kit) -> Result<Scan> {
     Ok(Scan {
         messages: Vec::new(),
@@ -1520,6 +1577,21 @@ fn scan(
                 }
                 // Wait for the continuation; an error nothing retries is shown.
                 None if !waited_out(value) => break,
+                _ => {}
+            }
+        }
+        // A final its integration may send back for broken links waits to hear.
+        if let Some(value) = &value
+            && sent_back_maybe(provider, value)
+        {
+            let next = result.offset + count as u64;
+            match links_continued(reader.get_ref().get_ref(), provider, next, len)? {
+                // Sent back: the reply that fixes it follows.
+                Some(true) => {
+                    result.offset = next;
+                    continue;
+                }
+                None if !links_waited_out(value) => break,
                 _ => {}
             }
         }

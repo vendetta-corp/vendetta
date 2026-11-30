@@ -244,6 +244,46 @@ export function commandList(list) {
   return commands;
 }
 
+// A final reply's `vendetta://` links that open nothing, as the worker finds
+// them: the whole check takes at most LINKS_MS, past which the reply passes.
+const LINKS_MS = 3000;
+const MAX_LINKS_OUT = 65536;
+export async function brokenLinks(api, text) {
+  if (typeof text !== 'string' || !/vendetta:\/\//i.test(text)) return [];
+  let child;
+  let timer;
+  try {
+    child = api.process.spawn({ argv: [executable, 'check-links'], input: text });
+    let out = '';
+    const read = (async () => {
+      for await (const chunk of child) {
+        if (chunk.stream !== 'stdout') continue;
+        out += chunk.text;
+        if (out.length > MAX_LINKS_OUT) return null;
+      }
+      return out;
+    })();
+    const late = new Promise(resolve => { timer = api.clock.after(LINKS_MS, () => resolve(null)); });
+    const answer = await Promise.race([read, late]);
+    if (typeof answer !== 'string') return [];
+    const unresolved = JSON.parse(answer).unresolved;
+    if (!Array.isArray(unresolved)) return [];
+    return unresolved.filter(item => typeof item?.link === 'string' && typeof item?.reason === 'string').slice(0, 32);
+  } catch { return []; }
+  finally {
+    timer?.cancel?.();
+    void child?.return?.().catch(() => {});
+  }
+}
+
+// What the agent is told of them, to fix before its turn ends.
+export function linksNotice(unresolved) {
+  return 'Vendetta: these links in your reply open nothing:\n' +
+    unresolved.map(item => `- ${item.link}: ${item.reason}`).join('\n') +
+    '\nCopy the right ones from what `vendetta agent list`, `messages`, `team`, or `vendetta diff list` print, ' +
+    'or drop them, then end your turn with your whole reply again: only your last message reaches the owner.';
+}
+
 export class NativeBridge {
   constructor() {
     this.session = null;

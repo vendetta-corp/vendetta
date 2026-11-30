@@ -369,6 +369,34 @@ fn remaining(deadline: Instant) -> io::Result<std::time::Duration> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Native protocol deadline"))
 }
 
+/// What a harness's integration tells an agent of the broken links in its
+/// final reply, as it begins; the integrations' own copies match it
+/// (plugins/harness-claude/integrations/hooks/bridge.js, plugins/harness-omp/integrations/omp.ts).
+pub const LINKS_NOTICE: &str = "Vendetta: these links in your reply open nothing:";
+
+/// `check-links`, run by a harness's integration on a final reply before its
+/// turn ends: the reply's text on stdin, the worker's `check_links` answer
+/// on stdout. Without a worker, nothing is broken.
+pub fn check_links() -> anyhow::Result<()> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::io::stdin()
+        .take(256 * 1024)
+        .read_to_string(&mut text)?;
+    let answer = vendetta_protocol::socket_path()
+        .and_then(|socket| vendetta_protocol::Client::connect(&socket, "check-links"))
+        .and_then(|client| {
+            client.call_timeout(
+                "check_links",
+                serde_json::json!({ "text": text }),
+                std::time::Duration::from_secs(3),
+            )
+        })
+        .unwrap_or_else(|_| serde_json::json!({ "unresolved": [] }));
+    println!("{answer}");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

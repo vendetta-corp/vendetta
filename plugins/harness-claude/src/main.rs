@@ -1,6 +1,7 @@
 //! `vendetta-harness-claude`: Claude Code as a Vendetta harness. `bridge` is
 //! the helper the Claude Mod starts in each session (`bridge`); `install`
-//! installs the Mod (`install`); `complete` answers one prompt headless as
+//! installs the Mod (`install`); `check-links` checks a final reply's
+//! links for the Mod; `complete` answers one prompt headless as
 //! plain text; the rest is the harness SDK's `run`.
 
 mod bridge;
@@ -21,6 +22,8 @@ fn main() -> ExitCode {
             )
         }),
         Some("install") => install::install(),
+        // The Mod's link check on a final reply (hooks/register.js).
+        Some("check-links") => vendetta_harness::native::check_links(),
         Some("complete") => complete::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         // Served to the worker: the harness, and beside it the shared tools.
         None => {

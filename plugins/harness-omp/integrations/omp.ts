@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
@@ -80,6 +80,56 @@ function remoteResult(question: Question, request: Request): AskResult {
     ? `User added note:\n${details.note.split("\n").map(line => `  ${line}`).join("\n")}`
     : `User added note: ${details.note}`);
   return { content: [{ type: "text" as const, text: parts.length ? parts.join("\n") : "User did not select any options" }], details };
+}
+
+// What the agent is told of a final reply's links that open nothing; begins
+// as LINKS_NOTICE does in crates/harness/src/native.rs, and as the Claude Mod's.
+const linksNotice = (unresolved: Array<{ link: string; reason: string }>) =>
+  "Vendetta: these links in your reply open nothing:\n" +
+  unresolved.map((item) => `- ${item.link}: ${item.reason}`).join("\n") +
+  "\nCopy the right ones from what `vendetta agent list`, `messages`, `team`, or `vendetta diff list` print, " +
+  "or drop them, then end your turn with your whole reply again: only your last message reaches the owner.";
+
+// The text of an assistant message.
+export function assistantText(message: unknown): string {
+  const content = (message as { content?: unknown } | undefined)?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n");
+}
+
+// A final reply's `vendetta://` links that open nothing, as the worker finds
+// them through `vendetta agent check-links`; past 3 s, or on any failure, none.
+export function brokenLinks(text: string, argv = ["vendetta", "agent", "check-links"]): Promise<Array<{ link: string; reason: string }>> {
+  if (!/vendetta:\/\//i.test(text)) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    let out = "";
+    let done = false;
+    let child: ReturnType<typeof spawn> | undefined;
+    const finish = (value: Array<{ link: string; reason: string }>) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { child?.kill(); } catch { /* gone */ }
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish([]), 3000);
+    try {
+      child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "ignore"] });
+    } catch { finish([]); return; }
+    child.on("error", () => finish([]));
+    child.stdout?.on("data", (chunk) => { out += chunk; if (out.length > 65536) finish([]); });
+    child.on("close", () => {
+      try {
+        const unresolved = JSON.parse(out).unresolved;
+        finish(Array.isArray(unresolved)
+          ? unresolved.filter((item) => typeof item?.link === "string" && typeof item?.reason === "string").slice(0, 32)
+          : []);
+      } catch { finish([]); }
+    });
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(text.slice(0, 262144));
+  });
 }
 
 export default function vendetta(pi: ExtensionAPI) {
@@ -443,6 +493,15 @@ export default function vendetta(pi: ExtensionAPI) {
     phase = last?.role === "assistant" && last.stopReason === "error" ? "error" : "completed";
     detail = phase === "error" ? "Agent error · needs attention" : "Turn complete · ready for you";
     publish();
+  });
+  // A final reply whose `vendetta://` links open nothing goes back to the
+  // agent once, within the same turn, so the owner never gets it; omp then
+  // ends the loop with willContinue, and the turn's one end comes after.
+  pi.on("session_stop", async (event, ctx) => {
+    if (!root(ctx) || event.stop_hook_active) return;
+    const unresolved = await brokenLinks(assistantText(event.last_assistant_message));
+    if (!unresolved.length) return;
+    return { decision: "block", reason: linksNotice(unresolved) };
   });
   pi.on("tool_execution_start", (event, ctx) => {
     if (!root(ctx)) return;
