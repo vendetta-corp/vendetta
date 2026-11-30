@@ -5035,3 +5035,18 @@ fn an_agent_row_shows_its_folder_and_branch_where_it_has_room() {
         }
     }
 }
+
+#[test]
+fn an_agent_at_its_usage_limit_has_its_own_icon_colour_and_label() {
+    let text = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let limited = Shown::of(State::Limited, false);
+    assert_eq!(limited, Shown::Limited);
+    assert_eq!(limited.label(), "LIMITED");
+    assert_eq!(limited.icon(&text), "◑");
+    for other in [Shown::Idle, Shown::Running, Shown::Approval, Shown::Input] {
+        assert_ne!(limited.color(), other.color(), "{other:?}");
+        assert_ne!(limited.icon(&text), other.icon(&text), "{other:?}");
+    }
+    // A limited manager is limited, never team working.
+    assert_eq!(Shown::of(State::Limited, true), Shown::Limited);
+}
