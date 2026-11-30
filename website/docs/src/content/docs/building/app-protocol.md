@@ -353,13 +353,15 @@ chat and its drafts to the topics with the same `fleet_key` through the kit's
 `carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`). A just-started
 endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
 and its draft wait for that up to 30 s, then a chat with no counterpart closes, never
-swapped for another. The coordinator's app keeps one
+swapped for another. The kit holds such a chat's messages by `fleet_key` until a `topic` or
+snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
 
 A chat is out of reach while a client is direct to one worker and its `worker` is
 another, or while the client is on the coordinator and its `worker` reads
 `unreachable`. Clients mark it unreachable, show no state for it, and take no input
-there until it can be reached again; a prompt sent anyway is refused.
+there until it can be reached again. A worker refuses a `send` for another worker's chat
+with `send_failed`, saying the chat's worker cannot be reached from there.
 
 A chat of a worker that left or was removed is no longer the fleet's, and snapshots list
 it no more. A worker that joins again with its identity is the same worker, with its id

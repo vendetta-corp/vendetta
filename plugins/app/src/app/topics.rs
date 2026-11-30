@@ -527,6 +527,14 @@ impl State {
             .flatten()
     }
 
+    /// On a worker's own app, a chat whose agent runs on another worker of
+    /// the fleet: only the coordinator reaches it, never this worker.
+    pub(crate) fn elsewhere(&self, topic: &str) -> bool {
+        self.key_workers
+            .get(topic)
+            .is_some_and(|id| self.worker_id.as_deref() != Some(id.as_str()))
+    }
+
     /// Worker `id`'s name, as `list_workers` last gave it.
     fn worker_name(&self, id: &str) -> Option<&str> {
         // Both lists are `list_workers`' own order.
