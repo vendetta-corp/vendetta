@@ -163,6 +163,7 @@ mod tests {
             deletes_ms: None,
             quiet: false,
             declared: None,
+            limit_resets_ms: None,
             stopping_ms: None,
         }
     }

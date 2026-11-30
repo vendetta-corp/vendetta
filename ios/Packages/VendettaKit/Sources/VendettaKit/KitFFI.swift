@@ -6707,6 +6707,7 @@ public struct KitTopic {
     public var kept: Bool
     public var reloadPending: Bool
     public var staleMs: Int64?
+    public var limitResetsMs: Int64?
     public var stoppingMs: Int64?
     public var deletesMs: Int64?
     public var machine: String?
@@ -6733,7 +6734,7 @@ public struct KitTopic {
     public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, stoppingMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, stoppingMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6761,6 +6762,7 @@ public struct KitTopic {
         self.kept = kept
         self.reloadPending = reloadPending
         self.staleMs = staleMs
+        self.limitResetsMs = limitResetsMs
         self.stoppingMs = stoppingMs
         self.deletesMs = deletesMs
         self.machine = machine
@@ -6836,6 +6838,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.staleMs != rhs.staleMs {
             return false
         }
+        if lhs.limitResetsMs != rhs.limitResetsMs {
+            return false
+        }
         if lhs.stoppingMs != rhs.stoppingMs {
             return false
         }
@@ -6891,6 +6896,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(kept)
         hasher.combine(reloadPending)
         hasher.combine(staleMs)
+        hasher.combine(limitResetsMs)
         hasher.combine(stoppingMs)
         hasher.combine(deletesMs)
         hasher.combine(machine)
@@ -6932,6 +6938,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 kept: FfiConverterBool.read(from: &buf), 
                 reloadPending: FfiConverterBool.read(from: &buf), 
                 staleMs: FfiConverterOptionInt64.read(from: &buf), 
+                limitResetsMs: FfiConverterOptionInt64.read(from: &buf), 
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 machine: FfiConverterOptionString.read(from: &buf), 
@@ -6965,6 +6972,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterBool.write(value.kept, into: &buf)
         FfiConverterBool.write(value.reloadPending, into: &buf)
         FfiConverterOptionInt64.write(value.staleMs, into: &buf)
+        FfiConverterOptionInt64.write(value.limitResetsMs, into: &buf)
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.machine, into: &buf)
@@ -11193,6 +11201,19 @@ public func wordsDeletesIn(deletesMs: Int64, nowMs: Int64) -> String  {
 })
 }
 /**
+ * When a limited agent's usage limit resets, as its chat says it: "Resets
+ * in 2h 10m", minutes under an hour, days past one, "Resets soon" once due;
+ * nothing when unknown.
+ */
+public func wordsLimitResets(resetsMs: Int64?, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_words_limit_resets(
+        FfiConverterOptionInt64.lower(resetsMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+/**
  * A plan as people write it: "max 20x" is "Max 20x".
  */
 public func wordsPlanName(plan: String) -> String  {
@@ -11727,6 +11748,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_deletes_in() != 20129) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_words_limit_resets() != 2384) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_plan_name() != 29863) {

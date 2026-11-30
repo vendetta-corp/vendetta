@@ -89,6 +89,9 @@ pub enum TopicState {
     Approval,
     Question,
     Running,
+    /// Its turn ended on its provider's usage limit; `limit_resets_ms` says
+    /// when that resets, where known.
+    Limited,
     Idle,
     /// Started, and its provider has yet to report anything.
     Starting,
@@ -2187,6 +2190,10 @@ pub struct Topic {
     /// state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_ms: Option<Millis>,
+    /// While `limited`: when its provider's usage limit resets, where its
+    /// harness knows; live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_resets_ms: Option<Millis>,
     /// When the owner's Stop reached its agent, while it has not exited: clients
     /// show it stopping, and Force stop (`agents force_stop`) once
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -2962,6 +2969,7 @@ pub fn parse_name(name: &str) -> (TopicState, &str) {
         "⚠" => TopicState::Approval,
         "?" => TopicState::Question,
         "▶" => TopicState::Running,
+        "◑" => TopicState::Limited,
         "✓" => TopicState::Idle,
         "◌" => TopicState::Starting,
         "▷" => TopicState::TeamWorking,

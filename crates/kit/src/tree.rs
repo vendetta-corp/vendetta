@@ -68,9 +68,10 @@ pub fn priority(state: AgentState) -> u8 {
         AgentState::Approval => 0,
         AgentState::Question => 1,
         AgentState::Running | AgentState::Starting | AgentState::TeamWorking => 2,
-        AgentState::Idle => 3,
-        AgentState::Unknown => 4,
-        AgentState::Exited => 5,
+        AgentState::Limited => 3,
+        AgentState::Idle => 4,
+        AgentState::Unknown => 5,
+        AgentState::Exited => 6,
     }
 }
 
@@ -555,11 +556,14 @@ pub fn live_and_ended(
 }
 
 /// What Simple mode shows of a state: working, its team working, needing
-/// the person, or idle.
+/// the person, at its usage limit, or idle.
 pub fn simple_state(state: AgentState) -> AgentState {
     match state {
         AgentState::Running | AgentState::Starting => AgentState::Running,
-        AgentState::Question | AgentState::Approval | AgentState::TeamWorking => state,
+        AgentState::Question
+        | AgentState::Approval
+        | AgentState::TeamWorking
+        | AgentState::Limited => state,
         _ => AgentState::Idle,
     }
 }

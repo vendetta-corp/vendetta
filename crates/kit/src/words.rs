@@ -106,6 +106,30 @@ pub fn stale_for(stale_ms: i64, now_ms: i64) -> String {
     }
 }
 
+/// When a limited agent's usage limit resets, as its chat says it: "Resets
+/// in 2h 10m", minutes under an hour, days past one, "Resets soon" once due;
+/// nothing when unknown.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_limit_resets"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = wordsLimitResets))]
+pub fn limit_resets(resets_ms: Option<i64>, now_ms: i64) -> String {
+    let Some(resets_ms) = resets_ms else {
+        return String::new();
+    };
+    let whole = ((resets_ms - now_ms) as f64 / 60_000.0).ceil() as i64;
+    if whole < 1 {
+        "Resets soon".to_owned()
+    } else if whole < 60 {
+        format!("Resets in {whole}m")
+    } else if whole < 1440 {
+        match whole % 60 {
+            0 => format!("Resets in {}h", whole / 60),
+            minutes => format!("Resets in {}h {minutes}m", whole / 60),
+        }
+    } else {
+        format!("Resets in {}d {}h", whole / 1440, whole % 1440 / 60)
+    }
+}
+
 /// A harness's name as it declares it; an id it does not know as itself, and
 /// "Agent" for none.
 pub fn provider_name(harnesses: &[Harness], provider: &str) -> String {

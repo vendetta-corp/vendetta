@@ -1209,7 +1209,7 @@ export interface TopicWorker {
 }
 
 /** What an agent is doing, from the router's leading status symbol. */
-export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "team_working" | "unknown" | "exited";
+export type TopicState = "approval" | "question" | "running" | "limited" | "idle" | "starting" | "team_working" | "unknown" | "exited";
 
 /** A chat's picture: exactly one of an emoji or an image. */
 export interface Avatar {
@@ -1350,6 +1350,11 @@ export interface Topic {
 	 * state, never history.
 	 */
 	stale_ms?: number;
+	/**
+	 * While `limited`: when its provider's usage limit resets, where its
+	 * harness knows; live state, never history.
+	 */
+	limit_resets_ms?: number;
 	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once
