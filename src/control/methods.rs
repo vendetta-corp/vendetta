@@ -3463,6 +3463,16 @@ impl Control {
     /// Scheduling must distinguish an empty discovery result from unavailable
     /// process discovery before deciding that it is safe to start another agent.
     pub(crate) fn schedule_agents(&mut self) -> Result<Value> {
+        self.schedule_agents_launching(None)
+    }
+
+    /// [`Self::schedule_agents`] while a run waits for the agent it just
+    /// launched in `launched` (server, pane): that pane's harness process is
+    /// not yet listed until its harness reports, and only it is let be.
+    pub(crate) fn schedule_agents_launching(
+        &mut self,
+        launched: Option<(&str, &str)>,
+    ) -> Result<Value> {
         let panes = self.host.panes()?;
         let mut listed = self.call("list_agents", json!({}))?;
         let processes = discovery::processes();
@@ -3473,7 +3483,10 @@ impl Control {
         let agents = listed["agents"]
             .as_array()
             .context("Invalid agent discovery result")?;
-        for pane in panes.iter().filter(|pane| !pane.dead) {
+        for pane in panes.iter().filter(|pane| {
+            !pane.dead
+                && launched.is_none_or(|(server, id)| !(pane.server == server && pane.id == id))
+        }) {
             ensure!(
                 processes.contains_key(&pane.pid),
                 "Pane {} changed during scheduling discovery; refusing to launch",
