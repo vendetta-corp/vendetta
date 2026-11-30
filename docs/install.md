@@ -86,8 +86,9 @@ Notes:
   `AskUserQuestion` menus. A prompt sent mid-turn shows at once above Claude's
   prompt, marked sent from Vendetta, until it joins the next tool result, as a
   typed one does, or runs next if the turn ends first. Slash commands run
-  through Claude's command API as if typed, after any running turn; a name
-  Claude doesn't know is rejected. Claude titles a session only after a typed prompt, so
+  through Claude's command API as if typed; one sent mid-turn shows above the
+  prompt the same way and runs once the turn ends, never joining it as text. A
+  name Claude doesn't know is rejected. Claude titles a session only after a typed prompt, so
   a new session started by a Vendetta prompt is renamed with a short Haiku
   title before that prompt runs, so the name shows at once; the prompt is
   accepted at once and waits only for the title. Titled sessions keep theirs. A session whose

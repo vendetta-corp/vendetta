@@ -215,6 +215,11 @@ export function skillsReminder(known, now) {
 
 /** A held prompt: the helper's command id, which names its fate, and its text. */
 const heldPrompt = prompt => /^[a-f0-9]{32}$/.test(prompt?.id ?? '') && typeof prompt.text === 'string';
+/** A slash command's name and arguments, or null for prompt text. */
+const slashCommand = text => {
+  const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  return slash ? { name: slash[1], args: slash[2] ?? '' } : null;
+};
 
 /** What the band above the prompt shows of the held prompts, from the moment
  * Vendetta accepted each until it joins the turn or Claude's own queue: each
@@ -875,8 +880,8 @@ export class NativeBridge {
     if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
     // Conversation reset is local-only; never turn reset commands into model text.
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
-    const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(command.text.trim());
-    if (slash) return this.runCommand(api, command, socket, slash[1], slash[2] ?? '');
+    const slash = slashCommand(command.text);
+    if (slash) return this.runCommand(api, command, socket, slash.name, slash.args);
     // A manager's brief or team update never names it; the owner's request
     // does, whenever it comes, unless the session has a name someone gave.
     const unnamed = command.naming === 'none';
@@ -1003,10 +1008,12 @@ export class NativeBridge {
     return e.agentId === undefined && this.interruption !== null && this.interruption.turnId === this.currentTurn
       ? { deny: INTERRUPTED } : null;
   }
-  // A slash command runs as if typed: Claude queues it behind a running turn,
-  // never folding it into the turn as text. Claude refuses mod prompts that
-  // start with a slash, so a name it doesn't know is rejected before dispatch.
-  // A busy session's acceptance is the command's queue row.
+  // A slash command runs as if typed, never folded into a turn as text.
+  // Claude refuses mod prompts that start with a slash, so a name it doesn't
+  // know is rejected before dispatch. Sent mid-turn, it is held with the
+  // held prompts, never joining a tool result, and runs once the turn ends:
+  // Claude's run of a command queued behind a turn settles only when it runs,
+  // and the session would take nothing from Vendetta meanwhile.
   async runCommand(api, command, socket, name, args) {
     this.pending = command;
     let status = 'rejected';
@@ -1015,6 +1022,12 @@ export class NativeBridge {
       // Claude leaves /reload-plugins out of the list mods read, yet runs it:
       // Vendetta reloads the plugin of what the admin shares.
       const known = name === 'reload-plugins' || (await api.command.list()).some(entry => entry.name === name);
+      if (known && this.pending === command && command.session_id === this.session && !this.suspended &&
+          this.currentTurn !== null && this.state === 'running') {
+        this.pending = null;
+        await this.hold(api, command, socket);
+        return;
+      }
       if (known && this.pending === command && command.session_id === this.session && !this.suspended) {
         status = 'uncertain';
         // The owner picked this model in an app: Claude's warning that the
@@ -1115,8 +1128,7 @@ export class NativeBridge {
   // owner, who chose it in an app.
   switchChosen(e) {
     const asked = typeof e.requested_model === 'string' ? e.requested_model.toLowerCase() : 'default';
-    return this.switching !== null && this.pending?.id === this.switching.command &&
-      e.source === 'command' && asked === this.switching.model;
+    return this.switching !== null && e.source === 'command' && asked === this.switching.model;
   }
   // Claude runs a mod's prompt only once idle, but folds typed prompts into the
   // running turn at the next tool result. Held prompts live in native session
@@ -1139,11 +1151,15 @@ export class NativeBridge {
     void this.publish(api);
     return status;
   }
-  async takeHeld(api) {
+  // The held prompts `take` picks, removed from the session's; the rest,
+  // invalid ones aside, stay held.
+  async takeHeld(api, take = () => true) {
     for (let attempt = 0; attempt < 4; attempt++) {
       const { value = [], version } = await api.held.get();
-      if (!value.length) return [];
-      if ((await api.held.set([], version)).isSet) return value.filter(heldPrompt);
+      const taken = value.filter(prompt => heldPrompt(prompt) && take(prompt));
+      const kept = value.filter(prompt => heldPrompt(prompt) && !take(prompt));
+      if (kept.length === value.length) return [];
+      if ((await api.held.set(kept, version)).isSet) return taken;
     }
     return [];
   }
@@ -1151,7 +1167,8 @@ export class NativeBridge {
   // and is read once the row is stored.
   async deliverHeld(api, e, next) {
     if (e.agentId !== undefined || (this.keepHeld !== null && this.keepHeld === this.currentTurn)) return next(e);
-    const held = await this.takeHeld(api).catch(() => []);
+    // A held command never joins as text: it runs once the turn ends.
+    const held = await this.takeHeld(api, prompt => !slashCommand(prompt.text)).catch(() => []);
     if (!held.length) return next(e);
     const result = await next({ ...e, message: { ...e.message, content: [...e.message.content, ...held.map(({ text }) => ({ type: 'text', text: steering(text) }))] } });
     void this.delivered(api, held.map(({ id }) => id), 'read');
@@ -1160,14 +1177,35 @@ export class NativeBridge {
   // Prompts still held when no tool result came (the turn ended, or the mod
   // reloaded) take Claude's own queue, which runs them once idle: read when
   // that submission enters, dropped when Claude refuses it, as after Escape.
+  // In the order they came, prompts between commands go as one, and each
+  // command runs on its own: read once it has run, dropped when refused.
   async flushHeld(api) {
     const held = await this.takeHeld(api).catch(() => []);
-    if (!held.length) return;
-    const ids = held.map(({ id }) => id);
-    void api.prompt.submit({ text: held.map(({ text }) => text).join('\n\n'), asUser: true }).then(result => {
-      const state = typeof result?.text === 'string' ? 'read' : typeof result?.drop === 'string' ? 'dropped' : null;
-      if (state) return this.delivered(api, ids, state);
-    }, () => {});
+    let prompts = [];
+    const submit = () => {
+      if (!prompts.length) return;
+      const ids = prompts.map(({ id }) => id);
+      void api.prompt.submit({ text: prompts.map(({ text }) => text).join('\n\n'), asUser: true }).then(result => {
+        const state = typeof result?.text === 'string' ? 'read' : typeof result?.drop === 'string' ? 'dropped' : null;
+        if (state) return this.delivered(api, ids, state);
+      }, () => {});
+      prompts = [];
+    };
+    for (const prompt of held) {
+      const slash = slashCommand(prompt.text);
+      if (!slash) { prompts.push(prompt); continue; }
+      submit();
+      // The owner picked this model in an app (switchChosen).
+      const switching = slash.name === 'model' ? { command: prompt.id, model: slash.args.trim().toLowerCase() } : null;
+      if (switching) this.switching = switching;
+      let run;
+      try { run = Promise.resolve(api.command.run({ command: slash.name, args: slash.args })); } catch (error) { run = Promise.reject(error); }
+      void run.then(result => result && typeof result === 'object' ? 'read' : null, () => 'dropped').then(state => {
+        if (switching && this.switching === switching) this.switching = null;
+        if (state) return this.delivered(api, [prompt.id], state);
+      }).catch(() => {});
+    }
+    submit();
   }
   // A fresh session's first prompt is held, which accepts it, while the session
   // is named from it: idle, Claude runs the rename at once and then the prompt.
