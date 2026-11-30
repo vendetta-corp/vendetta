@@ -85,6 +85,21 @@ pub trait Agents {
         let _ = record;
         Claimed::Recorded { version: 0 }
     }
+    /// The conversation of the agent running this command, if one does.
+    fn caller(&self) -> Result<Option<Caller>> {
+        Ok(None)
+    }
+}
+
+/// The agent running a command: where `schedule add` names nothing else,
+/// its own conversation, folder, and project.
+pub struct Caller {
+    pub provider: String,
+    pub session_id: String,
+    pub session_file: Option<String>,
+    pub cwd: PathBuf,
+    /// Its project's terminal session, or its folder's project name.
+    pub project: String,
 }
 
 /// One schedule as a change found it and left it; `None` for none.
@@ -165,7 +180,7 @@ fn harness_id(id: &str) -> Result<String> {
 // `update_schedule` through [`ScheduleConfig`].
 #[derive(clap::Args)]
 #[command(group(clap::ArgGroup::new("when").args(["cron", "at", "on_demand"]).required(true)))]
-#[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "reuse_from", "session_id"]).required(true)))]
+#[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "reuse_from", "session_id"])))]
 pub struct ScheduleArgs {
     /// The schedule's name, up to 256 bytes.
     #[arg(long)]
@@ -173,7 +188,10 @@ pub struct ScheduleArgs {
     /// Five-field cron: minute, hour, day, month, weekday.
     #[arg(long)]
     pub cron: Option<String>,
-    /// One-time RFC3339 timestamp with explicit offset and whole seconds.
+    /// One time: RFC 3339 with an offset and whole seconds, or a plain local
+    /// time, such as `in 20 minutes`, `tomorrow 09:00`, `friday 6pm`, or
+    /// `2026-12-03 14:30`; one already past, or that a clock change skips or
+    /// repeats, is refused.
     #[arg(long)]
     pub at: Option<String>,
     /// No time of its own: it runs only when run now, or by a plugin's trigger, such as a webhook.
@@ -185,7 +203,9 @@ pub struct ScheduleArgs {
     /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
     #[arg(long, value_parser = harness_id)]
     pub provider: Option<String>,
-    /// Resume this exact conversation each time.
+    /// Resume this exact conversation each time. With none of --new,
+    /// --reuse, and --session-id, `add` from an agent schedules its own
+    /// conversation, folder, and project.
     #[arg(long, requires = "provider")]
     pub session_id: Option<String>,
     /// Start a new agent each time.
@@ -204,18 +224,10 @@ pub struct ScheduleArgs {
     #[arg(long, requires = "session_id")]
     pub session_file: Option<String>,
     /// The folder the agent works in.
-    #[arg(
-        long,
-        required_unless_present = "project_id",
-        conflicts_with = "project_id"
-    )]
+    #[arg(long, conflicts_with = "project_id")]
     pub cwd: Option<PathBuf>,
     /// The project (tmux session) whose Agents tab it opens in.
-    #[arg(
-        long,
-        required_unless_present = "project_id",
-        conflicts_with = "project_id"
-    )]
+    #[arg(long, conflicts_with = "project_id")]
     pub tmux_session: Option<String>,
     /// What the agent is told, sent literally.
     #[arg(long)]
@@ -323,7 +335,7 @@ pub enum Command {
 
 pub use vendetta_schedule::{
     Conversation, Cron, Outcome, Placement, Record, Run, Schedule, Snapshot, Source, Target,
-    describe_cron, finished, next_run, parse_at, preview, zone,
+    describe_cron, finished, next_run, parse_at, parse_plain_at, preview, zone,
 };
 
 /// The conversation a run's receipt says it started, if any.
@@ -650,6 +662,20 @@ pub fn normalize_at(value: &str) -> Result<String> {
     Ok(parse_at(value)?.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
+/// A `schedule add` or `update`'s `--at`: RFC 3339, or a plain time read in
+/// this process's local zone (`TZ`, else `/etc/localtime`), such as
+/// `tomorrow 09:00` or `in 20 minutes`.
+pub fn normalize_given_at(value: &str) -> Result<String> {
+    let trimmed = value.trim();
+    let rfc = chrono::DateTime::parse_from_rfc3339(trimmed).is_ok()
+        || trimmed.contains(['T', 't', '+', 'Z', 'z'])
+            && !trimmed.to_lowercase().starts_with(char::is_alphabetic);
+    if rfc {
+        return normalize_at(trimmed);
+    }
+    Ok(parse_plain_at(trimmed, &Local::now())?.to_rfc3339_opts(SecondsFormat::Secs, true))
+}
+
 fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i64) -> Result<()> {
     if let Some(at) = &schedule.at
         && previous.and_then(|previous| previous.at.as_deref()) != Some(at.as_str())
@@ -848,7 +874,42 @@ pub fn command(agents: &dyn Agents, socket: Option<PathBuf>, command: Command) -
         vendetta_protocol::exit_on_panic();
         return run(agents, &Paths::new()?, &socket, startup_id);
     }
+    let command = match command {
+        Command::Add(mut args) => {
+            own_conversation(agents, &mut args)?;
+            Command::Add(args)
+        }
+        command => command,
+    };
     print_json(&request(agents, &socket, command)?)
+}
+
+/// `schedule add` naming no conversation, run by an agent: that agent's own,
+/// in its folder and project unless it names others.
+fn own_conversation(agents: &dyn Agents, args: &mut ScheduleArgs) -> Result<()> {
+    if args.new || args.reuse || args.reuse_from.is_some() || args.session_id.is_some() {
+        return Ok(());
+    }
+    let caller = agents.caller()?.context(
+        "Name the conversation: --new, --reuse, or --session-id; with none, only an agent schedules its own",
+    )?;
+    if let Some(provider) = &args.provider {
+        ensure!(
+            *provider == caller.provider,
+            "You run {}, not {provider}: drop --provider, or name --session-id",
+            caller.provider
+        );
+    }
+    args.provider = Some(caller.provider);
+    args.session_id = Some(caller.session_id);
+    if args.session_file.is_none() {
+        args.session_file = caller.session_file;
+    }
+    if args.project_id.is_none() {
+        args.cwd.get_or_insert(caller.cwd);
+        args.tmux_session.get_or_insert(caller.project);
+    }
+    Ok(())
 }
 
 /// Shared native command API; never writes to stdout. Foreground Run is CLI-only.
@@ -1099,7 +1160,7 @@ fn request_at(
                     let schedule = Schedule {
                         id,
                         cron,
-                        at: at.as_deref().map(normalize_at).transpose()?,
+                        at: at.as_deref().map(normalize_given_at).transpose()?,
                         timezone,
                         enabled: existing.is_none_or(|index| state.records[index].schedule.enabled),
                         provider,

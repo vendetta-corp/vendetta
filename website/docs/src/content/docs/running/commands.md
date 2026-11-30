@@ -888,18 +888,18 @@ vendetta schedule [OPTIONS] <COMMAND>
 Add a schedule. Numeric five-field cron (UTC unless --timezone) supports \*, lists, ranges, and /steps; names, macros, seconds, L, W, \# and ? are unsupported. Restricted day-of-month/day-of-week fields use standard OR semantics
 
 ```text
-vendetta schedule add [OPTIONS] --id <ID> --prompt <PROMPT> <--cron <CRON>|--at <AT>|--on-demand> <--new|--reuse|--reuse-from <KEY>|--session-id <SESSION_ID>>
+vendetta schedule add [OPTIONS] --id <ID> --prompt <PROMPT> <--cron <CRON>|--at <AT>|--on-demand>
 ```
 
 ```text
 Options:
       --id <ID>                      The schedule's name, up to 256 bytes
       --cron <CRON>                  Five-field cron: minute, hour, day, month, weekday
-      --at <AT>                      One-time RFC3339 timestamp with explicit offset and whole seconds
+      --at <AT>                      One time: RFC 3339 with an offset and whole seconds, or a plain local time, such as `in 20 minutes`, `tomorrow 09:00`, `friday 6pm`, or `2026-12-03 14:30`; one already past, or that a clock change skips or repeats, is refused
       --on-demand                    No time of its own: it runs only when run now, or by a plugin's trigger, such as a webhook
       --timezone <TIMEZONE>          IANA time zone for --cron, such as Europe/Athens; defaults to UTC
       --provider <PROVIDER>          Defaults to [harnesses].default for --new and --reuse; required for --session-id
-      --session-id <SESSION_ID>      Resume this exact conversation each time
+      --session-id <SESSION_ID>      Resume this exact conversation each time. With none of --new, --reuse, and --session-id, `add` from an agent schedules its own conversation, folder, and project
       --new                          Start a new agent each time
       --reuse                        Start a new agent the first time, then prompt that same conversation each time: in place while it runs, resumed once it exited, and a new one only after it was deleted
       --reuse-from <KEY>             Reuse, starting from this conversation key (`vendetta agent list` shows them) instead of a new agent
@@ -918,18 +918,18 @@ Options:
 Replace configuration without changing enabled/recovery state or history. While recovery is needed, only timing/prompt may change until acknowledged
 
 ```text
-vendetta schedule update [OPTIONS] --id <ID> --prompt <PROMPT> <--cron <CRON>|--at <AT>|--on-demand> <--new|--reuse|--reuse-from <KEY>|--session-id <SESSION_ID>>
+vendetta schedule update [OPTIONS] --id <ID> --prompt <PROMPT> <--cron <CRON>|--at <AT>|--on-demand>
 ```
 
 ```text
 Options:
       --id <ID>                      The schedule's name, up to 256 bytes
       --cron <CRON>                  Five-field cron: minute, hour, day, month, weekday
-      --at <AT>                      One-time RFC3339 timestamp with explicit offset and whole seconds
+      --at <AT>                      One time: RFC 3339 with an offset and whole seconds, or a plain local time, such as `in 20 minutes`, `tomorrow 09:00`, `friday 6pm`, or `2026-12-03 14:30`; one already past, or that a clock change skips or repeats, is refused
       --on-demand                    No time of its own: it runs only when run now, or by a plugin's trigger, such as a webhook
       --timezone <TIMEZONE>          IANA time zone for --cron, such as Europe/Athens; defaults to UTC
       --provider <PROVIDER>          Defaults to [harnesses].default for --new and --reuse; required for --session-id
-      --session-id <SESSION_ID>      Resume this exact conversation each time
+      --session-id <SESSION_ID>      Resume this exact conversation each time. With none of --new, --reuse, and --session-id, `add` from an agent schedules its own conversation, folder, and project
       --new                          Start a new agent each time
       --reuse                        Start a new agent the first time, then prompt that same conversation each time: in place while it runs, resumed once it exited, and a new one only after it was deleted
       --reuse-from <KEY>             Reuse, starting from this conversation key (`vendetta agent list` shows them) instead of a new agent

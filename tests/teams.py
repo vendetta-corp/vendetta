@@ -13,8 +13,9 @@ working in list_agents, list_history, and the overview; releasing a sub-manager 
 briefed manager is told as it leaves or joins a team; a manager
 deletes a sub-manager only once its team is empty. An agent that manages no team
 becomes the manager of one it creates, and deleting an Unknown member closes it
-first. Every agent is a harmless
+first. An agent's `schedule add` naming no conversation schedules its own. Every agent is a harmless
 fixture that logs its input."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -704,6 +705,26 @@ def main():
             assert deleted['deleted'] is True, deleted
             assert helper_key not in placed()
             print('PASS deleting an Unknown member closes it first')
+
+            # An agent's schedule add naming no conversation schedules its own, in its folder
+            # and project, at a plain local time.
+            (temp / f'run-{plain_pid}').write_text(json.dumps([
+                str(BINARY), 'schedule', 'add', '--id', 'own-follow-up', '--at', 'in 2 hours',
+                '--prompt', 'Check on it']))
+            ran = wait_for(lambda: (temp / f'ran-{plain_pid}').exists()
+                           and json.loads((temp / f'ran-{plain_pid}').read_text()),
+                           'The agent did not run schedule add', timeout=60)
+            (temp / f'ran-{plain_pid}').unlink()
+            assert ran['code'] == 0, ran
+            added = json.loads(ran['stdout'])
+            caller = placed()[key['c']]
+            assert added['provider'] == 'omp' and added['session_id'] == caller['session_id'], added
+            assert added['cwd'] == caller['cwd'] and added['tmux_session'] == caller['project'], (added, caller)
+            delta = (datetime.fromisoformat(added['at']) - datetime.now(timezone.utc)).total_seconds()
+            assert 7100 < delta <= 7200, added
+            subprocess.run([str(BINARY), 'schedule', 'remove', '--id', 'own-follow-up'], env=env,
+                           capture_output=True, timeout=30, check=True)
+            print('PASS an agent\'s schedule add naming no conversation targets its own, at a plain local time')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)
