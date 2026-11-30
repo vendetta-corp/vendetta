@@ -246,7 +246,12 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     kitty.run('send-text', '--match', f'id:{chooser}', 'x')
     wait_for(lambda: 'Close' in kitty.text(chooser), 'No close confirmation')
     kitty.run('send-text', '--match', f'id:{chooser}', r'\r')
-    wait_for(lambda: all(item['id'] != second_window for item in kitty.windows()), 'x did not close the Kitty window')
+    # On failure: Kitty's windows, and the chooser's screen, where a close the worker
+    # refused shows its error; main() prints the worker's log after.
+    wait_for(lambda: all(item['id'] != second_window for item in kitty.windows()),
+             lambda: f'x did not close the Kitty window {second_window}. Kitty windows: '
+                     f'{[(item["id"], item.get("title")) for item in kitty.windows()]}\n'
+                     f'The chooser:\n{kitty.text(chooser)}')
     assert any(item['id'] == window for item in kitty.windows()), 'x closed another agent'
     print('PASS the chooser closes exactly the confirmed Kitty window')
     kitty.run('send-text', '--match', f'id:{chooser}', 'q')
