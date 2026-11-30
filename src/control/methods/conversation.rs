@@ -2,7 +2,7 @@
 
 use super::*;
 use vendetta_protocol::rpc::conversation::{
-    AnswerAgentApproval, AnswerAgentDialog, AnswerAgentQuestion, ReadAgentHistory,
+    AnswerAgentApproval, AnswerAgentDialog, AnswerAgentQuestion, CancelPrompt, ReadAgentHistory,
     ReadAgentMessages, ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage, SetAgentChoice,
     SetAgentPlan,
 };
@@ -28,6 +28,7 @@ pub(super) const METHODS: &[Method] = &[
     ("set_agent_choice", set_agent_choice),
     ("interrupt_agent", interrupt_agent),
     ("record_prompt", record_prompt),
+    ("cancel_prompt", cancel_prompt),
     ("notify_reply", notify_reply),
     ("caller_identity", caller_identity),
     ("agent_place", agent_place),
@@ -513,17 +514,17 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
     };
     let (_, agent) = control.resolve(&args.id)?;
-    let named = (!args.text.trim_start().starts_with('/'))
+    let slash = args.text.trim_start().starts_with('/');
+    let named = (!slash)
         .then(|| control.naming_for(&args.id, &args.text))
         .flatten();
-    // Slash commands run as typed and have no read to wait for. A
-    // transcript watch starts before the prompt can reach it.
-    let tracked = (!args.text.trim_start().starts_with('/'))
-        .then(|| control.prompt_target(&args.id))
-        .flatten();
+    // Slash commands run as typed and have no read to wait for, unless a Mod
+    // holds one behind its turn (below). A transcript watch starts before the
+    // prompt can reach it.
+    let tracked = control.prompt_target(&args.id);
     let watch = tracked
         .as_ref()
-        .filter(|_| control.prompts.is_some())
+        .filter(|_| control.prompts.is_some() && !slash)
         .and_then(|target| crate::agents::prompts::Watch::transcript(target, &args.text));
     // Only a prompt someone records needs its sender found.
     let tracked = match tracked {
@@ -550,13 +551,20 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 control.named(named, &agent.provider);
                 let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
                 match submitted {
-                    Some((command, delivery)) => control.track_prompt(
-                        &mut receipt,
-                        tracked,
-                        &args.text,
-                        delivery,
-                        Some(crate::agents::prompts::Watch::Bridge { command }),
-                    ),
+                    // A slash command the Mod holds behind its turn waits as a prompt does.
+                    Some((command, delivery))
+                        if !slash || delivery == crate::agents::prompts::Delivery::Waiting =>
+                    {
+                        control.track_prompt(
+                            &mut receipt,
+                            tracked,
+                            &args.text,
+                            delivery,
+                            Some(crate::agents::prompts::Watch::Bridge { command }),
+                        )
+                    }
+                    Some(_) => {}
+                    None if slash => {}
                     None => control.track_prompt(
                         &mut receipt,
                         tracked,
@@ -592,13 +600,15 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
     control.prompted(&args.id);
     control.named(named, &agent.provider);
     let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
-    control.track_prompt(
-        &mut receipt,
-        tracked,
-        &args.text,
-        crate::agents::prompts::Delivery::Waiting,
-        watch,
-    );
+    if !slash {
+        control.track_prompt(
+            &mut receipt,
+            tracked,
+            &args.text,
+            crate::agents::prompts::Delivery::Waiting,
+            watch,
+        );
+    }
     Ok(receipt)
 }
 
@@ -781,6 +791,48 @@ fn record_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
         chrono::Utc::now().timestamp_millis(),
     );
     Ok(json!({ "prompt": id }))
+}
+
+/// Withdraws a waiting prompt where its harness still holds it: the owner's
+/// alone. `{prompt, cancelled: true}` once withdrawn, else `cancelled: false`
+/// with a `reason`; an outcome the bridge leaves unknown is an error, never
+/// tried again.
+fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let args: CancelPrompt = serde_json::from_value(arguments)?;
+    control.require_owner_or_worker(name)?;
+    let prompts = control
+        .prompts
+        .clone()
+        .context("Prompts are not tracked here")?;
+    let refused =
+        |reason: &str| json!({"prompt": args.prompt, "cancelled": false, "reason": reason});
+    let withdrawable = prompts.lock().unwrap().withdrawable(&args.prompt);
+    let (target, command) = match withdrawable {
+        Ok(held) => held,
+        Err(why) => return Ok(refused(why.reason())),
+    };
+    // Only the exact process it went to can still hold it.
+    if crate::agents::discovery::process_start(target.pid) != target.start {
+        return Ok(refused("gone"));
+    }
+    match crate::agents::prompts::withdraw(&target, &command) {
+        Ok(()) => {
+            prompts
+                .lock()
+                .unwrap()
+                .cancel(&args.prompt, chrono::Utc::now().timestamp_millis());
+            Ok(json!({"prompt": args.prompt, "cancelled": true}))
+        }
+        // No longer held: it went to the agent, or is going.
+        Err(error) if crate::agents::interactive::rejected(&error) => Ok(refused("delivered")),
+        Err(error) => {
+            eprintln!(
+                "vendetta: withdrawing prompt {} is uncertain: {error:#}",
+                args.prompt
+            );
+            Err(error.context("Whether the prompt was withdrawn is unknown; it is not tried again"))
+        }
+    }
 }
 
 /// Where a listed agent works: its work tree's top and branch, read with

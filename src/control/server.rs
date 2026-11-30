@@ -2274,14 +2274,15 @@ impl Observed {
 }
 
 /// Follows each sent prompt until it lands, a tick at a time, and says when
-/// one is added: a host linked to this worker in a machine reads them again.
+/// one is added or withdrawn: a host linked to this worker in a machine reads
+/// them again.
 fn fates_loop(hub: &Mutex<Hub>, stop: &AtomicBool) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Prompt fates", Duration::from_secs(120));
     let mut added = 0;
     while !stop.load(Ordering::Acquire) {
         heartbeat.beat();
         let prompts = hub.lock().unwrap().prompts.clone();
-        let now = prompts.lock().unwrap().added();
+        let now = prompts.lock().unwrap().revision();
         if crate::agents::prompts::refresh(&prompts) || now != added {
             hub.lock().unwrap().publish(&Event::Prompts);
         }

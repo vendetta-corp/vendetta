@@ -37,6 +37,8 @@ pub enum Delivery {
     Waiting,
     Read,
     Dropped,
+    /// The owner withdrew it while it was still held: it never reached the agent.
+    Cancelled,
 }
 
 /// A permission dialog as the Mod describes it: which call asks, the first

@@ -828,6 +828,13 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_cancel.py"
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "src/agents/prompts.rs", "src/agents/interactive.rs", "tests/claude_cancel.py", "tests/claude_slash.py"]
+before = ["itest"]
+needs = "claude"
+note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: a prompt and a slash command held mid-turn are withdrawn with cancel_prompt and never reach the model, while one beside them still goes."
+
+[[test]]
 run = "python3 tests/claude_approval.py"
 paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]

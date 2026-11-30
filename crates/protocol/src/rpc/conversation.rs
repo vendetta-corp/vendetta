@@ -141,6 +141,16 @@ pub struct RecordPrompt {
 
 request!(RecordPrompt = "record_prompt");
 
+/// Withdraws a prompt `send_message` accepted that still waits where its
+/// harness holds it (`cancellable` in `prompts`), by its `prompt` id.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CancelPrompt {
+    pub prompt: String,
+}
+
+request!(CancelPrompt = "cancel_prompt");
+
 /// An agent's messages since a cursor.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

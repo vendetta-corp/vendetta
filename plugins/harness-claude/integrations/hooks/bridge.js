@@ -981,6 +981,7 @@ export class NativeBridge {
     if (this.pending || command.session_id !== this.session || this.suspended || socket !== this.socket) return this.settle(api, command, 'rejected', socket);
     if (command.op === 'interrupt') return this.interrupt(api, command, socket);
     if (command.op === 'approve') return this.approve(api, command, socket);
+    if (command.op === 'withdraw') return this.withdraw(api, command, socket);
     if (command.op === 'answer') {
       const wire = this.question();
       const entry = [...this.tools.values()].find(t => t.wire === wire && wire !== null);
@@ -1270,6 +1271,25 @@ export class NativeBridge {
     if (flush && status === 'accepted' && this.currentTurn === null) await this.flushHeld(api);
     void this.publish(api);
     return status;
+  }
+  // The owner withdraws a held prompt or command by its command id, only while
+  // it is still held: one already joined, flushed to Claude's queue, or run is
+  // refused. Taking it out is the versioned write a join or flush races with,
+  // so exactly one of them has it. Its fate is cancelled; never sent again.
+  async withdraw(api, command, socket) {
+    this.pending = command;
+    let status = 'rejected';
+    let taken = [];
+    if (/^[a-f0-9]{32}$/.test(command.prompt ?? '')) {
+      try {
+        taken = await this.takeHeld(api, prompt => prompt.id === command.prompt);
+        status = taken.length ? 'accepted' : 'rejected';
+      } catch { status = 'uncertain'; }
+    }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket);
+    if (status === 'accepted') await this.delivered(api, [command.prompt], 'cancelled');
+    void this.publish(api);
   }
   // The held prompts `take` picks, removed from the session's; the rest,
   // invalid ones aside, stay held.

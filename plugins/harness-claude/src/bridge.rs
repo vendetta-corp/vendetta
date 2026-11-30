@@ -303,6 +303,9 @@ enum Operation {
         approval_id: String,
         allow: bool,
     },
+    Withdraw {
+        prompt: String,
+    },
 }
 struct Pending {
     id: String,
@@ -1411,6 +1414,19 @@ impl Host {
                 Ok(Some(
                     json!({"op":"approve","approval_id":approval_id,"allow":allow}),
                 ))
+            }
+            Operation::Withdraw { prompt } => {
+                // The Mod takes it out only while it still holds it.
+                ensure!(
+                    self.fresh()
+                        && self.pending.is_none()
+                        && prompt.len() == 32
+                        && prompt
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+                    "Withdraw unavailable"
+                );
+                Ok(Some(json!({"op":"withdraw","prompt":prompt})))
             }
         }
     }
