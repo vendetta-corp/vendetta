@@ -85,6 +85,26 @@ fn home_short_in(path: &str, home: &str) -> String {
     }
 }
 
+/// What a press tells the owner of a card it can no longer answer.
+pub fn unanswerable_notice(answerable: &Answerable) -> &'static str {
+    match (answerable.by, answerable.reason) {
+        (AnswerBy::Message, _) | (_, Some(UnanswerableReason::Exited)) => {
+            "The agent exited, so this can no longer be answered here. Send a message to continue its conversation. Nothing was sent."
+        }
+        (_, Some(UnanswerableReason::Restarted)) => {
+            "The agent restarted, so this can no longer be answered. Nothing was sent."
+        }
+        (_, Some(UnanswerableReason::VendettaRestarted)) => {
+            "Vendetta restarted since this was asked, so it can no longer be answered here. One still open is asked again. Nothing was sent."
+        }
+        (_, Some(UnanswerableReason::Answered)) => "This was answered already. Nothing was sent.",
+        (_, Some(UnanswerableReason::Unreachable)) => {
+            "Vendetta cannot reach the agent's session to answer this. Answer it in the agent's terminal. Nothing was sent."
+        }
+        _ => "This closed or changed in the agent's terminal. Nothing was sent.",
+    }
+}
+
 #[cfg(test)]
 mod home_tests {
     #[test]

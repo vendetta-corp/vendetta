@@ -462,6 +462,11 @@ int8_t uniffi_vendetta_kit_fn_func_agent_needs_attention(RustBuffer state, RustC
 RustBuffer uniffi_vendetta_kit_fn_func_alert_label(RustBuffer sound, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_ANSWERABLE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_ANSWERABLE_NOTE
+RustBuffer uniffi_vendetta_kit_fn_func_answerable_note(RustBuffer answerable, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_APPROVAL_CARD
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_APPROVAL_CARD
 RustBuffer uniffi_vendetta_kit_fn_func_approval_card(RustBuffer approval, RustCallStatus *_Nonnull out_status
@@ -1542,6 +1547,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_agent_needs_attention(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_ALERT_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_ALERT_LABEL
 uint16_t uniffi_vendetta_kit_checksum_func_alert_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_ANSWERABLE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_ANSWERABLE_NOTE
+uint16_t uniffi_vendetta_kit_checksum_func_answerable_note(void
     
 );
 #endif

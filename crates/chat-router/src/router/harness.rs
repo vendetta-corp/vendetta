@@ -306,6 +306,8 @@ pub struct Harness {
     pub dialog_receipt: Option<Value>,
     /// How each settled permission dialog ended, by its message.
     pub settled: Vec<(String, crate::app_wire::ApprovalDecision)>,
+    /// Cards that lost their buttons saying how they can still be answered.
+    pub unanswerable: Vec<(String, crate::app_wire::Answerable)>,
     /// The chats the transport was last told of.
     pub chats: Option<Vec<crate::Chat>>,
     /// A mute reaches listings only when the test says so.
@@ -827,8 +829,23 @@ impl Transport for FakeTransport {
         destination: &Destination,
         id: &str,
         decision: crate::app_wire::ApprovalDecision,
+        answerable: Option<crate::app_wire::Answerable>,
     ) -> Result<()> {
-        self.0.lock().settled.push((id.into(), decision));
+        let mut harness = self.0.lock();
+        harness.settled.push((id.into(), decision));
+        if let Some(answerable) = answerable {
+            harness.unanswerable.push((id.into(), answerable));
+        }
+        drop(harness);
+        self.clear_keyboard(destination, id)
+    }
+    fn clear_unanswerable(
+        &mut self,
+        destination: &Destination,
+        id: &str,
+        answerable: crate::app_wire::Answerable,
+    ) -> Result<()> {
+        self.0.lock().unanswerable.push((id.into(), answerable));
         self.clear_keyboard(destination, id)
     }
     fn clear_keyboard(&mut self, destination: &Destination, id: &str) -> Result<()> {

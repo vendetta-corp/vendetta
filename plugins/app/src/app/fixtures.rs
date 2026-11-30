@@ -1251,6 +1251,7 @@ fn approval() -> Value {
         new: None,
         reason: Some("This requires explicit approval.".into()),
         decision: None,
+        answerable: Some(wire::Answerable::NOW),
     };
     let edit = wire::Approval {
         tool: "Edit".into(),
@@ -1261,6 +1262,7 @@ fn approval() -> Value {
         new: Some("let a = 2;".into()),
         reason: None,
         decision: None,
+        answerable: Some(wire::Answerable::NOW),
     };
     let first = card("301", bash.clone());
     let mut allowed = first.clone();
@@ -1271,8 +1273,10 @@ fn approval() -> Value {
     let third = card("303", bash);
     let mut asking = topic("t1", "⚠ vendetta / Survey", Some("g1"), 0);
     asking.state = TopicState::Approval;
+    let exited = wire::Answerable::message(wire::UnanswerableReason::Exited);
     let mut closed = second.approval.clone().unwrap();
     closed.decision = Some(wire::ApprovalDecision::Closed);
+    closed.answerable = Some(exited.clone());
     let frames = vec![
         snapshot(
             "a",
@@ -1286,12 +1290,12 @@ fn approval() -> Value {
         event(14, json!({"type": "message", "message": second})),
         event(
             15,
-            json!({"type": "buttons_cleared", "topic": "t1", "id": "302"}),
+            json!({"type": "buttons_cleared", "topic": "t1", "id": "302", "answerable": exited}),
         ),
         event(16, json!({"type": "message", "message": third})),
     ];
     json!({
-        "description": "Approvals in a row: one answered in place by an edit, one closed by `buttons_cleared`, one open; `approvals` holds the card each must end with.",
+        "description": "Approvals in a row: one answered in place by an edit, one closed by `buttons_cleared` when its agent exited, which a message still answers, one open; `approvals` holds the card each must end with.",
         "frames": frames,
         "expect": {
             "topics": [{"id": "t1", "title": "Survey", "state": "approval", "read": 0}],

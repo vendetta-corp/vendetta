@@ -1250,6 +1250,12 @@ impl Router {
             self.state.topics[index].pending.is_none(),
             "Agent topic has an uncertain operation"
         );
+        // What it still asked can be answered only by a message now, which
+        // resumes the conversation.
+        self.retire_asks(
+            index,
+            crate::app_wire::Answerable::message(crate::app_wire::UnanswerableReason::Exited),
+        )?;
         let key = self.state.topics[index].conversation_key.clone();
         if let Some(agent) = self.handles.get(&key).cloned() {
             match self.drain(index, &agent) {

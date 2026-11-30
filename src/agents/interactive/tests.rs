@@ -297,14 +297,16 @@ fn reads_bounded_native_commands_without_emitting_mutations() {
 
 #[test]
 fn rejects_stale_nonce_and_unauthorized_answer_without_dispatch() {
-    for (nonce, answer) in [
-        (OTHER_NONCE, selection()),
+    // A stale question is closed; an answer it does not offer, refused.
+    for (nonce, answer, why) in [
+        (OTHER_NONCE, selection(), Refusal::Closed),
         (
             NONCE,
             Answer {
                 selected_options: vec!["not offered".into()],
                 ..selection()
             },
+            Refusal::Invalid,
         ),
     ] {
         let fixture = Fixture::new();
@@ -315,6 +317,7 @@ fn rejects_stale_nonce_and_unauthorized_answer_without_dispatch() {
             .err()
             .unwrap();
         assert!(rejected(&error));
+        assert_eq!(refusal_of(&error), Some(why));
         let requests = server.join().unwrap();
         assert_eq!(requests[0]["op"], "inspect");
         fixture.no_dispatch();
@@ -464,6 +467,8 @@ fn classifies_missing_question_and_invalid_cancel_as_preflight_rejections() {
         .err()
         .unwrap();
     assert!(rejected(&error));
+    // No question open: it closed.
+    assert_eq!(refusal_of(&error), Some(Refusal::Closed));
     server.join().unwrap();
     fixture.no_dispatch();
     let error = fixture
@@ -472,6 +477,7 @@ fn classifies_missing_question_and_invalid_cancel_as_preflight_rejections() {
         .err()
         .unwrap();
     assert!(rejected(&error));
+    assert_eq!(refusal_of(&error), Some(Refusal::Invalid));
     fixture.no_dispatch();
 }
 

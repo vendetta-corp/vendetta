@@ -306,6 +306,7 @@ impl Draft {
                 extras: Vec::new(),
                 submits_on_pick: false,
                 resolved: false,
+                answerable: Some(crate::app_wire::Answerable::NOW),
             });
         }
         let item = &self.question.questions[self.page];
@@ -364,6 +365,7 @@ impl Draft {
                 .collect(),
             submits_on_pick: !item.multi && self.selections.len() == 1,
             resolved: false,
+            answerable: Some(crate::app_wire::Answerable::NOW),
         })
     }
 

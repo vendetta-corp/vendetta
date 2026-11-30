@@ -58,6 +58,67 @@ impl App {
         Ok(destination.thread.clone())
     }
 
+    /// A message's buttons go; a question menu stays a card, marked
+    /// resolved, an approval says it closed, and with `answerable` both say
+    /// how they can still be answered. For one issued before a restart,
+    /// which clients may still show with its buttons, they hear it.
+    fn cleared(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        answerable: Option<wire::Answerable>,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let mut frame = json!({"type": "buttons_cleared", "topic": topic, "id": message_id});
+        if let Some(answerable) = &answerable {
+            frame["answerable"] = serde_json::to_value(answerable)?;
+        }
+        let Some(current) = state.message_mut(&topic, message_id) else {
+            state.issued(message_id).context("Unknown app message")?;
+            state.emit(frame);
+            drop(state);
+            self.hub.changed.notify_all();
+            return Ok(());
+        };
+        if std::mem::take(&mut current.buttons).is_empty() {
+            return Ok(());
+        }
+        if let Some(question) = current.question.as_mut() {
+            question.resolved = true;
+            if answerable.is_some() {
+                question.answerable.clone_from(&answerable);
+            }
+        }
+        if let Some(approval) = current.approval.as_mut() {
+            approval
+                .decision
+                .get_or_insert(wire::ApprovalDecision::Closed);
+            if answerable.is_some() {
+                approval.answerable.clone_from(&answerable);
+            }
+        }
+        // A secret request's card that loses its buttons ended.
+        if let Some(secret) = current.secret.as_mut() {
+            secret.command = None;
+            secret.decision.get_or_insert(wire::SecretDecision {
+                state: wire::SecretState::Closed,
+                scope: None,
+                vault: None,
+            });
+        }
+        state.emit(frame);
+        // Answered: its notice is stale on every device.
+        state.clear_notices(vec![crate::apns::Cleared {
+            topic: topic.clone(),
+            upto: None,
+            message: Some(message_id.to_owned()),
+        }]);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
     /// Validate an exact bound destination and return its topic key.
     pub(super) fn check(state: &State, destination: &Destination) -> Result<Option<String>> {
         let topic = Self::topic_key(destination)?;
@@ -746,46 +807,16 @@ impl Transport for App {
     }
 
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()> {
-        let mut state = self.hub.lock();
-        let topic = Self::check(&state, destination)?;
-        let Some(current) = state.message_mut(&topic, message_id) else {
-            // Issued before a restart: clients may still show its buttons.
-            state.issued(message_id).context("Unknown app message")?;
-            state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
-            drop(state);
-            self.hub.changed.notify_all();
-            return Ok(());
-        };
-        if !std::mem::take(&mut current.buttons).is_empty() {
-            // A question menu stays a card, marked resolved, not its text.
-            if let Some(question) = current.question.as_mut() {
-                question.resolved = true;
-            }
-            if let Some(approval) = current.approval.as_mut() {
-                approval
-                    .decision
-                    .get_or_insert(wire::ApprovalDecision::Closed);
-            }
-            // A secret request's card that loses its buttons ended.
-            if let Some(secret) = current.secret.as_mut() {
-                secret.command = None;
-                secret.decision.get_or_insert(wire::SecretDecision {
-                    state: wire::SecretState::Closed,
-                    scope: None,
-                    vault: None,
-                });
-            }
-            state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
-            // Answered: its notice is stale on every device.
-            state.clear_notices(vec![crate::apns::Cleared {
-                topic: topic.clone(),
-                upto: None,
-                message: Some(message_id.to_owned()),
-            }]);
-            drop(state);
-            self.hub.changed.notify_all();
-        }
-        Ok(())
+        self.cleared(destination, message_id, None)
+    }
+
+    fn clear_unanswerable(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        answerable: wire::Answerable,
+    ) -> Result<()> {
+        self.cleared(destination, message_id, Some(answerable))
     }
 
     /// The card stays, saying how the dialog ended, without its buttons.
@@ -794,17 +825,21 @@ impl Transport for App {
         destination: &Destination,
         message_id: &str,
         decision: wire::ApprovalDecision,
+        answerable: Option<wire::Answerable>,
     ) -> Result<()> {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(current) = state.message_mut(&topic, message_id) else {
             drop(state);
-            return self.clear_keyboard(destination, message_id);
+            return self.cleared(destination, message_id, answerable);
         };
         let before = current.clone();
         current.buttons.clear();
         if let Some(approval) = current.approval.as_mut() {
             approval.decision = Some(decision);
+            if answerable.is_some() {
+                approval.answerable = answerable;
+            }
         }
         if *current != before {
             state.emit_change(&topic, message_id, Some(before));

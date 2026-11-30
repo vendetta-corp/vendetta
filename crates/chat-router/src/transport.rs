@@ -1090,13 +1090,24 @@ pub trait Transport: Send {
         message: &Rendered,
     ) -> Result<()>;
     fn clear_keyboard(&mut self, destination: &Destination, message_id: &str) -> Result<()>;
+    /// Takes a question's or approval's buttons away where it can no longer
+    /// be answered from them, saying how it still can be, or why not.
+    fn clear_unanswerable(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        _answerable: app_wire::Answerable,
+    ) -> Result<()> {
+        self.clear_keyboard(destination, message_id)
+    }
     /// Takes a permission dialog's buttons away and shows how it ended where
-    /// they were.
+    /// they were, and, when it ended unanswered, how it still can be answered.
     fn settle_approval(
         &mut self,
         destination: &Destination,
         message_id: &str,
         _decision: app_wire::ApprovalDecision,
+        _answerable: Option<app_wire::Answerable>,
     ) -> Result<()> {
         self.clear_keyboard(destination, message_id)
     }

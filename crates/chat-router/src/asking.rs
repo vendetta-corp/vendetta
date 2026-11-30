@@ -1,8 +1,62 @@
 //! What an agent asks: todos, structured questions and their menus, and approvals with their buttons.
 
 use super::*;
+use crate::app_wire::{Answerable, UnanswerableReason as Why, unanswerable_notice};
+
+/// A worker's refusal `reason` as a card shows it; `None` when the card can
+/// still be answered: the answer itself was refused, the refusal may pass
+/// (a dialog not on screen yet), or it gave no reason.
+fn refused_as(reason: &Value) -> Option<Answerable> {
+    match reason.as_str()? {
+        "exited" => Some(Answerable::message(Why::Exited)),
+        "closed" => Some(Answerable::no_longer(Why::Closed)),
+        "unreachable" | "unavailable" | "terminal_only" | "no_tmux" => {
+            Some(Answerable::no_longer(Why::Unreachable))
+        }
+        _ => None,
+    }
+}
 
 impl Router {
+    /// Why the process that asked can no longer take an answer from here:
+    /// it exited, or another process took its conversation over.
+    pub(super) fn gone_as(&mut self, key: &str, process_key: &str) -> Answerable {
+        match self.target(key, false) {
+            Ok(agent) if agent.process_key != process_key => Answerable::no_longer(Why::Restarted),
+            Ok(_) => Answerable::no_longer(Why::Closed),
+            Err(_) => Answerable::message(Why::Exited),
+        }
+    }
+
+    /// The topic's open question menus and approval lose their buttons, each
+    /// saying how it can still be answered: the agent exited or restarted.
+    pub(super) fn retire_asks(&mut self, index: usize, answerable: Answerable) -> Result<()> {
+        let Some(destination) = self.state.topics[index].destination.clone() else {
+            return Ok(());
+        };
+        let menus = std::mem::take(&mut self.state.topics[index].question_menus);
+        let approval = self.state.topics[index].approval.take();
+        if menus.is_empty() && approval.is_none() {
+            return Ok(());
+        }
+        // Forgotten before the cleanup, which is never retried.
+        self.save()?;
+        for id in menus {
+            let _ = self
+                .transport
+                .clear_unanswerable(&destination, &id, answerable.clone());
+        }
+        if let Some(menu) = approval {
+            let _ = self.transport.settle_approval(
+                &destination,
+                &menu.message,
+                crate::app_wire::ApprovalDecision::Closed,
+                Some(answerable),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn read_todos(&mut self, agent: &Agent) -> Result<Todos> {
         let value = self.call("read_agent_todos", json!({"id":agent.id}))?;
         ensure!(
@@ -375,10 +429,16 @@ impl Router {
             // Forgotten before the cleanup, which is never retried.
             self.state.topics[index].approval = None;
             self.save()?;
+            let why = if menu.process_key == agent.process_key {
+                Why::Closed
+            } else {
+                Why::Restarted
+            };
             let _ = self.transport.settle_approval(
                 &destination,
                 &menu.message,
                 crate::app_wire::ApprovalDecision::Closed,
+                Some(Answerable::no_longer(why)),
             );
         }
         let Some(open) = open else {
@@ -498,6 +558,8 @@ impl Router {
                     .as_ref()
                     .is_some_and(|menu| menu.token == token)
         }) else {
+            // Settled already, perhaps by an edit whose outcome is unknown,
+            // which is never replayed.
             self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
             return Ok(());
         };
@@ -513,36 +575,51 @@ impl Router {
         self.save()?;
         use crate::app_wire::ApprovalDecision;
         let Some(agent) = current else {
+            let answerable = self.gone_as(&key, &menu.process_key);
             let _ = self.transport.settle_approval(
                 &update.destination,
                 &menu.message,
                 ApprovalDecision::Closed,
+                Some(answerable.clone()),
             );
-            self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
+            self.callback_notice(update, unanswerable_notice(&answerable));
             return Ok(());
         };
         let answer = self.call(
             "answer_agent_approval",
             json!({"id": agent.id, "approval_id": menu.id, "allow": allow}),
         );
-        // The card says how it ended, in place of its buttons.
-        let decision = match &answer {
-            Ok(receipt) if receipt["answered"] == true && allow => ApprovalDecision::Allowed,
-            Ok(receipt) if receipt["answered"] == true => ApprovalDecision::Denied,
-            _ => ApprovalDecision::Closed,
+        // The card says how it ended, in place of its buttons, and when it
+        // was refused, why it can no longer be answered.
+        let (decision, answerable) = match &answer {
+            Ok(receipt) if receipt["answered"] == true && allow => {
+                (ApprovalDecision::Allowed, None)
+            }
+            Ok(receipt) if receipt["answered"] == true => (ApprovalDecision::Denied, None),
+            Ok(receipt) => (
+                ApprovalDecision::Closed,
+                Some(
+                    refused_as(&receipt["reason"])
+                        .unwrap_or_else(|| Answerable::no_longer(Why::Closed)),
+                ),
+            ),
+            Err(_) => (ApprovalDecision::Closed, None),
         };
-        let _ = self
-            .transport
-            .settle_approval(&update.destination, &menu.message, decision);
+        let _ = self.transport.settle_approval(
+            &update.destination,
+            &menu.message,
+            decision,
+            answerable.clone(),
+        );
         match answer {
             Ok(receipt) if receipt["answered"] == true => {
                 self.answered_approvals.insert(agent.process_key.clone());
                 self.callback_notice(update, if allow { "Allowed" } else { "Denied" });
             }
-            Ok(_) => self.callback_notice(
-                update,
-                "The dialog changed or was answered in the terminal. Nothing was sent.",
-            ),
+            Ok(_) => {
+                let answerable = answerable.unwrap_or_else(|| Answerable::no_longer(Why::Closed));
+                self.callback_notice(update, unanswerable_notice(&answerable));
+            }
             Err(_) => self.callback_notice(
                 update,
                 "The answer's outcome is unknown; check the agent before answering again.",
@@ -582,6 +659,7 @@ impl Router {
             .is_some_and(|id| self.state.topics[index].question_menus.contains(id));
         let Some(draft) = self.questions.get_mut(key) else {
             if update.callback.is_some() {
+                // Its menu's cleanup, perhaps uncertain, is never replayed.
                 self.callback_notice(update, "This question is no longer active.");
                 return Ok(true);
             }
@@ -727,10 +805,16 @@ impl Router {
                     } else {
                         self.save()?;
                     }
-                    self.callback_notice(
-                        update,
-                        "Question changed or was answered locally. Nothing was submitted.",
-                    );
+                    match refused_as(&receipt["reason"]) {
+                        Some(answerable) => {
+                            self.retire_menu(index, update, answerable.clone());
+                            self.callback_notice(update, unanswerable_notice(&answerable));
+                        }
+                        None => self.callback_notice(
+                            update,
+                            "That answer was refused. Nothing was submitted.",
+                        ),
+                    }
                     self.sync_question(index, agent, true)?;
                     return Ok(true);
                 }
@@ -738,6 +822,29 @@ impl Router {
             }
         }
         Ok(true)
+    }
+
+    /// The menu a refused answer came from loses its buttons, saying why; a
+    /// reply to the menu retires the menu it replied to.
+    fn retire_menu(&mut self, index: usize, update: &Incoming, answerable: Answerable) {
+        let menu = match &update.callback {
+            Some(callback) => Some(callback.message_id.clone()),
+            None => update.reply_to.clone(),
+        };
+        let Some(menu) = menu else {
+            return;
+        };
+        let menus = &mut self.state.topics[index].question_menus;
+        let Some(at) = menus.iter().position(|id| *id == menu) else {
+            return;
+        };
+        // Forgotten before the cleanup, which is never retried.
+        menus.remove(at);
+        if self.save().is_ok() {
+            let _ = self
+                .transport
+                .clear_unanswerable(&update.destination, &menu, answerable);
+        }
     }
 
     /// The agent took the owner's answer to its open question: its menus lose
@@ -827,10 +934,17 @@ impl Router {
         self.state.topics[index].pending = None;
         if receipt["rejected"] == true {
             self.refuse_input(update, Refusal::AnswerRefused)?;
-            self.callback_notice(
-                update,
-                "The dialog changed or was answered in the terminal. Nothing was typed.",
-            );
+            match refused_as(&receipt["reason"]) {
+                Some(answerable) => {
+                    self.retire_menu(index, update, answerable.clone());
+                    self.callback_notice(update, unanswerable_notice(&answerable));
+                }
+                None if receipt["reason"] == "not_on_screen" => self.callback_notice(
+                    update,
+                    "The dialog is not on the agent's screen right now. Nothing was typed.",
+                ),
+                None => self.callback_notice(update, "That answer was refused. Nothing was typed."),
+            }
             self.sync_question(index, agent, true)?;
             return Ok(true);
         }

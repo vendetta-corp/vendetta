@@ -227,6 +227,42 @@ public struct WireQuestionOption: Codable, Equatable, Sendable {
 	}
 }
 
+public enum WireAnswerBy: String, Codable, Equatable, Sendable {
+	/// In the agent's live session: its buttons, or a reply to the card.
+	case now
+	/// Only by sending a message: the agent exited, and a message resumes
+	/// its conversation.
+	case message
+	/// Not at all any more.
+	case noLonger = "no_longer"
+}
+
+public enum WireUnanswerableReason: String, Codable, Equatable, Sendable {
+	/// The agent exited.
+	case exited
+	/// Another process took the conversation over.
+	case restarted
+	/// Vendetta restarted and lost it; one still open is asked again.
+	case vendettaRestarted = "vendetta_restarted"
+	/// It closed or changed in the agent's terminal.
+	case closed
+	/// It was answered already.
+	case answered
+	/// Vendetta cannot reach the agent's live session.
+	case unreachable
+}
+
+/// How an approval or question can be answered from here, and why not.
+public struct WireAnswerable: Codable, Equatable, Sendable {
+	public let by: WireAnswerBy
+	public let reason: WireUnanswerableReason?
+
+	public init(by: WireAnswerBy, reason: WireUnanswerableReason?) {
+		self.by = by
+		self.reason = reason
+	}
+}
+
 /// One page of a native question menu.
 public struct WireQuestion: Codable, Equatable, Sendable {
 	/// The page's place among several questions; absent on the review page.
@@ -248,8 +284,10 @@ public struct WireQuestion: Codable, Equatable, Sendable {
 	/// The menu takes no more answers: answered, cancelled, or resolved in the
 	/// agent's terminal. Its buttons are gone.
 	public let resolved: Bool?
+	/// How it can be answered from here.
+	public let answerable: WireAnswerable?
 
-	public init(step: UInt32?, steps: UInt32?, review: Bool, prompt: String, multi: Bool, freeform: Bool, options: [WireQuestionOption], actions: [WireButton], extras: [String], submits_on_pick: Bool, resolved: Bool?) {
+	public init(step: UInt32?, steps: UInt32?, review: Bool, prompt: String, multi: Bool, freeform: Bool, options: [WireQuestionOption], actions: [WireButton], extras: [String], submits_on_pick: Bool, resolved: Bool?, answerable: WireAnswerable?) {
 		self.step = step
 		self.steps = steps
 		self.review = review
@@ -261,6 +299,7 @@ public struct WireQuestion: Codable, Equatable, Sendable {
 		self.extras = extras
 		self.submits_on_pick = submits_on_pick
 		self.resolved = resolved
+		self.answerable = answerable
 	}
 }
 
@@ -322,8 +361,10 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	public let reason: String?
 	/// Absent while the dialog is open.
 	public let decision: WireApprovalDecision?
+	/// How it can be answered from here.
+	public let answerable: WireAnswerable?
 
-	public init(tool: String, title: String?, code: String?, path: String?, old: String?, new: String?, reason: String?, decision: WireApprovalDecision?) {
+	public init(tool: String, title: String?, code: String?, path: String?, old: String?, new: String?, reason: String?, decision: WireApprovalDecision?, answerable: WireAnswerable?) {
 		self.tool = tool
 		self.title = title
 		self.code = code
@@ -332,6 +373,7 @@ public struct WireApproval: Codable, Equatable, Sendable {
 		self.new = new
 		self.reason = reason
 		self.decision = decision
+		self.answerable = answerable
 	}
 }
 

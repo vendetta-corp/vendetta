@@ -2,6 +2,9 @@
   "approvals": {
     "t1": {
       "301": {
+        "answerable": {
+          "by": "now"
+        },
         "code": "rg -n 'call\\(' src |\n  sort",
         "decision": "allowed",
         "reason": "This requires explicit approval.",
@@ -9,6 +12,10 @@
         "tool": "Bash"
       },
       "302": {
+        "answerable": {
+          "by": "message",
+          "reason": "exited"
+        },
         "decision": "closed",
         "new": "let a = 2;",
         "old": "let a = 1;",
@@ -16,6 +23,9 @@
         "tool": "Edit"
       },
       "303": {
+        "answerable": {
+          "by": "now"
+        },
         "code": "rg -n 'call\\(' src |\n  sort",
         "reason": "This requires explicit approval.",
         "title": "List the call sites",
@@ -23,7 +33,7 @@
       }
     }
   },
-  "description": "Approvals in a row: one answered in place by an edit, one closed by `buttons_cleared`, one open; `approvals` holds the card each must end with.",
+  "description": "Approvals in a row: one answered in place by an edit, one closed by `buttons_cleared` when its agent exited, which a message still answers, one open; `approvals` holds the card each must end with.",
   "expect": {
     "messages": {
       "t1": [
@@ -122,6 +132,9 @@
     {
       "message": {
         "approval": {
+          "answerable": {
+            "by": "now"
+          },
           "code": "rg -n 'call\\(' src |\n  sort",
           "reason": "This requires explicit approval.",
           "title": "List the call sites",
@@ -157,6 +170,9 @@
     {
       "message": {
         "approval": {
+          "answerable": {
+            "by": "now"
+          },
           "code": "rg -n 'call\\(' src |\n  sort",
           "decision": "allowed",
           "reason": "This requires explicit approval.",
@@ -181,6 +197,9 @@
     {
       "message": {
         "approval": {
+          "answerable": {
+            "by": "now"
+          },
           "new": "let a = 2;",
           "old": "let a = 1;",
           "path": "/src/a.rs",
@@ -214,6 +233,10 @@
       "type": "message"
     },
     {
+      "answerable": {
+        "by": "message",
+        "reason": "exited"
+      },
       "id": "302",
       "seq": 15,
       "topic": "t1",
@@ -222,6 +245,9 @@
     {
       "message": {
         "approval": {
+          "answerable": {
+            "by": "now"
+          },
           "code": "rg -n 'call\\(' src |\n  sort",
           "reason": "This requires explicit approval.",
           "title": "List the call sites",

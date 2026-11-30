@@ -136,6 +136,16 @@ export interface QuestionOption {
 	data: string;
 }
 
+export type AnswerBy = "now" | "message" | "no_longer";
+
+export type UnanswerableReason = "exited" | "restarted" | "vendetta_restarted" | "closed" | "answered" | "unreachable";
+
+/** How an approval or question can be answered from here, and why not. */
+export interface Answerable {
+	by: AnswerBy;
+	reason?: UnanswerableReason;
+}
+
 /** One page of a native question menu. */
 export interface Question {
 	/** The page's place among several questions; absent on the review page. */
@@ -159,6 +169,8 @@ export interface Question {
 	 * agent's terminal. Its buttons are gone.
 	 */
 	resolved?: boolean;
+	/** How it can be answered from here. */
+	answerable?: Answerable;
 }
 
 /** One question of an answer, as asked, with what was picked or typed. */
@@ -202,6 +214,8 @@ export interface Approval {
 	reason?: string;
 	/** Absent while the dialog is open. */
 	decision?: ApprovalDecision;
+	/** How it can be answered from here. */
+	answerable?: Answerable;
 }
 
 /** The agent that asks. */

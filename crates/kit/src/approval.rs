@@ -2,9 +2,11 @@
 //! what the call is for, its command folded to a few lines, an edit as the
 //! lines it takes out and puts in, why the provider asks, and once answered
 //! one quiet line saying how it ended. Approvals in a row show as one group.
+//! A card that can no longer be answered from its buttons says how it still
+//! can be, or why not (`answerable_note`), as a question's card does.
 use crate::markdown::{self, ToolKind};
 use serde::{Deserialize, Serialize};
-use vendetta_app_wire::{Approval, ApprovalDecision};
+use vendetta_app_wire::{AnswerBy, Answerable, Approval, ApprovalDecision, UnanswerableReason};
 
 /// Lines a command or an edit shows before it is opened.
 pub const FOLDED_LINES: usize = 4;
@@ -41,6 +43,9 @@ pub struct ApprovalCard {
     pub open: bool,
     /// How it ended, as the folded line says: `Allowed · runs once`, `Denied`, `Closed`.
     pub outcome: Option<String>,
+    /// How it can still be answered, or why not, once its buttons went
+    /// without an answer from here.
+    pub note: Option<String>,
 }
 
 /// Where a message sits in a run of approvals.
@@ -54,6 +59,31 @@ pub enum GroupPlace {
     First,
     Middle,
     Last,
+}
+
+/// The line a question's or approval's card shows once it can no longer be
+/// answered from its buttons: how it still can be, or why not. None while
+/// it can be answered now.
+pub fn answerable_note(answerable: Option<&Answerable>) -> Option<String> {
+    let answerable = answerable?;
+    let note = match (answerable.by, answerable.reason) {
+        (AnswerBy::Now, _) => return None,
+        (AnswerBy::Message, _) | (_, Some(UnanswerableReason::Exited)) => {
+            "The agent exited. Send a message to continue its conversation."
+        }
+        (_, Some(UnanswerableReason::Restarted)) => "No longer answerable: the agent restarted.",
+        (_, Some(UnanswerableReason::VendettaRestarted)) => {
+            "No longer answerable: Vendetta restarted. One still open is asked again."
+        }
+        (_, Some(UnanswerableReason::Answered)) => "No longer answerable: it was answered already.",
+        (_, Some(UnanswerableReason::Unreachable)) => {
+            "No longer answerable from here: answer it in the agent's terminal."
+        }
+        (_, Some(UnanswerableReason::Closed) | None) => {
+            "No longer answerable: it closed or changed in the agent's terminal."
+        }
+    };
+    Some(note.to_owned())
 }
 
 pub fn outcome(decision: ApprovalDecision) -> &'static str {
@@ -146,6 +176,7 @@ pub fn card(approval: &Approval) -> ApprovalCard {
         outcome: approval
             .decision
             .map(|decision| outcome(decision).to_owned()),
+        note: answerable_note(approval.answerable.as_ref()),
     }
 }
 

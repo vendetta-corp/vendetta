@@ -128,6 +128,9 @@
               "text": "Cancel"
             }
           ],
+          "answerable": {
+            "by": "now"
+          },
           "extras": [],
           "freeform": false,
           "multi": false,
@@ -218,6 +221,9 @@
               "text": "Cancel"
             }
           ],
+          "answerable": {
+            "by": "now"
+          },
           "extras": [],
           "freeform": false,
           "multi": false,
@@ -275,6 +281,9 @@
             "text": "Cancel"
           }
         ],
+        "answerable": {
+          "by": "now"
+        },
         "extras": [],
         "freeform": false,
         "multi": false,
