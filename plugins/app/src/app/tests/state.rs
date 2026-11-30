@@ -516,3 +516,53 @@ fn devices_hear_each_change_of_the_workers_and_nothing_when_none_changed() {
         json!([{"id": "8899aabbccddeeff", "name": "vm", "state": "unreachable"}])
     );
 }
+
+#[test]
+fn commands_outlive_a_restart_and_one_running_then_reads_uncertain() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let hub = Hub::open(directory.path().to_path_buf()).unwrap();
+    {
+        let mut state = hub.lock();
+        state
+            .record_command(
+                "phone",
+                "c-1",
+                ledger::Outcome::Sent {
+                    message: "7".into(),
+                },
+            )
+            .unwrap();
+        state
+            .record_command(
+                "phone",
+                "r-1",
+                ledger::Outcome::Running {
+                    reply: "agents_result".into(),
+                    action: "interrupt".into(),
+                },
+            )
+            .unwrap();
+    }
+    drop(hub);
+    let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
+    let state = reopened.lock();
+    assert_eq!(
+        state.command("phone", "c-1"),
+        Some(ledger::Outcome::Sent {
+            message: "7".into()
+        })
+    );
+    assert_eq!(
+        state.command("tablet", "c-1"),
+        None,
+        "IDs are each device's own"
+    );
+    let Some(ledger::Outcome::Done { reply }) = state.command("phone", "r-1") else {
+        panic!("a running request reads done after a restart");
+    };
+    assert_eq!(
+        (reply["ok"].clone(), reply["uncertain"].clone()),
+        (json!(false), json!(true))
+    );
+}
