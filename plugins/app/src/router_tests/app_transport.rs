@@ -1326,6 +1326,61 @@ fn app_chats_show_the_tool_calls_in_flight_or_the_newest_done() {
 }
 
 #[test]
+fn app_chats_show_their_working_subagents_whatever_their_state() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    let progress = |turn: Option<&str>, subagents: Value| {
+        let mut harness = harness.lock();
+        let cursor = format!("progress-{}", harness.calls.len());
+        harness.commentary.push_back(json!({
+            "supported":true,"cursor":cursor,"turn_id":turn,"text":"","reset":false,"tools":[],
+            "subagents":subagents,
+        }));
+    };
+    progress(Some("turn-1"), json!([]));
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("subagents").is_none());
+    let review = json!([{"id":"child","description":"Review the diff","status":"running","kind":"Explore",
+        "model":"claude-sonnet-5-5","started_ms":1700000000000_i64,"tools":[{"name":"Read","detail":"src/lib.rs"}]}]);
+    progress(Some("turn-1"), review.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["subagents"], review);
+    // The turn ended; a background subagent still works, and the chat shows it.
+    harness.lock().agents = vec![agent("idle")];
+    progress(None, review.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["state"], "idle");
+    assert_eq!(app_topic(&hub)["subagents"], review);
+    let waiting = json!([{"id":"child","description":"Review the diff","status":"waiting"}]);
+    progress(None, waiting.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["subagents"], waiting);
+    progress(None, json!([]));
+    router.tick().unwrap();
+    assert!(
+        app_topic(&hub).get("subagents").is_none(),
+        "a finished one leaves"
+    );
+    progress(None, review.clone());
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["subagents"], review);
+    prepare_dead_resume(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(app_topic(&hub)["state"], "exited");
+    assert!(
+        app_topic(&hub).get("subagents").is_none(),
+        "an exited agent's ended with it"
+    );
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .all(|message| !message.to_string().contains("Review the diff")),
+        "never history"
+    );
+}
+
+#[test]
 fn app_progress_after_an_owner_prompt_starts_below_it() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
     commentary(&harness, "turn-1", "");

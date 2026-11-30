@@ -57,6 +57,7 @@ fn host() -> Host {
             todos_supported: false,
             tools: Vec::new(),
             shown: Vec::new(),
+            subagents: Vec::new(),
             usage: None,
             stopped: false,
             approval: None,
@@ -397,6 +398,58 @@ fn an_open_permission_dialog_reads_as_an_approval_that_takes_no_input() {
     let record: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
     assert_eq!(record.state, State::Approval);
     assert_eq!(record.detail, "claude-native-approval");
+}
+#[test]
+fn working_subagents_are_served_with_their_calls_shown_whatever_the_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let subagents = |host: &Host| {
+        let request = External {
+            v: 1,
+            identity: host.identity.clone(),
+            op: Operation::Tools,
+        };
+        let mut response = host.response();
+        assert_eq!(host.operation(request, &mut response).unwrap(), None);
+        response["subagents"].clone()
+    };
+    let state = |seq: u64, subagents: Value| {
+        serde_json::to_vec(&json!({"v":1,"seq":seq,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"subagents":subagents})).unwrap()
+    };
+    host.control("/state", &state(2, json!([
+        {"id":"child","description":"Review the diff","status":"running","kind":"Explore","model":"claude-sonnet-5-5","started_ms":1700000000000_i64,"activity":"Reading","future":1,
+         "tools":[{"tool":"Bash","input":{"command":"cargo test","description":"Run"},"done":false}]},
+        {"id":"parked","description":"Wait","status":"waiting","tools":[]},
+        // Unreadable rows are left out, never the state.
+        {"id":"","description":"No id","status":"running","tools":[]},
+        {"id":"bad","description":"Bad call","status":"running","tools":[{"tool":"Bash","input":{"timeout":5},"done":false}]},
+    ]))).unwrap();
+    assert_eq!(
+        subagents(&host),
+        json!([
+            {"id":"child","description":"Review the diff","status":"running","kind":"Explore","model":"claude-sonnet-5-5","started_ms":1700000000000_i64,"activity":"Reading","tools":[{"name":"Bash","detail":"cargo test"}]},
+            {"id":"parked","description":"Wait","status":"waiting"},
+        ])
+    );
+    // An unknown status leaves the list out; the state still counts.
+    host.control(
+        "/state",
+        &state(3, json!([{"id":"x","description":"x","status":"later"}])),
+    )
+    .unwrap();
+    assert_eq!(subagents(&host), json!([]));
+    assert_eq!(host.seq, 3);
+    let many = (0..20)
+        .map(|n| json!({"id":format!("a{n}"),"description":"task","status":"running"}))
+        .collect::<Vec<_>>();
+    host.control("/state", &state(4, json!(many))).unwrap();
+    assert_eq!(
+        subagents(&host).as_array().unwrap().len(),
+        native::MAX_SUBAGENTS
+    );
+    host.healthy = None;
+    assert_eq!(subagents(&host), json!([]), "stale");
 }
 #[test]
 fn subagent_calls_are_served_as_shown_lines_without_their_input() {

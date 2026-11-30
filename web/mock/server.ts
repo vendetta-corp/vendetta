@@ -15,10 +15,10 @@ import { mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { VM, coordinatorDown, fleetFields, fleetRequest, renumbered, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
-import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
+import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { fleetChats, projectSet, recordNamed, resetProjects, setWorktreeChats } from "./projects";
-import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -458,6 +458,16 @@ Bun.serve({
       setTools(topic, JSON.parse(url.searchParams.get("tools") ?? "[]"));
       return new Response("set");
     }
+    if (url.pathname === "/subagents") {
+      // A chat's working subagents change, whatever its state: `subagents` is their JSON list, none when left out;
+      // `age` (ms before now, by id) sets when each started.
+      const topic = url.searchParams.get("topic") ?? "";
+      if (!topics[topic]) return new Response("no such topic", { status: 404 });
+      const age: Record<string, number> = JSON.parse(url.searchParams.get("age") ?? "{}");
+      const list: J[] = JSON.parse(url.searchParams.get("subagents") ?? "[]");
+      setSubagents(topic, list.map((s) => (age[s.id] !== undefined ? { ...s, started_ms: Date.now() - age[s.id] } : s)));
+      return new Response("set");
+    }
     if (url.pathname === "/state") {
       // An agent changes state on its own: its chat's devices get its topic event.
       const topic = url.searchParams.get("topic") ?? "";
@@ -708,6 +718,8 @@ if (!process.env.MOCK_QUIET) {
     setTools("t1", toolCycle[next++ % toolCycle.length]);
   }, 3000);
 }
+// Its subagents work beside it: one reading, one waiting on a dialog, one started minutes ago.
+if (!process.env.MOCK_QUIET) setSubagents("t1", demoSubagents(Date.now()));
 // And finishes its turn a little later.
 if (!process.env.MOCK_QUIET) setTimeout(() => {
   emit({ type: "message", message: add({ topic: "t1", from: "agent", ts: Date.now(), text: "The composer is wired. Voice notes record as WAV and send in one tap." }) });

@@ -20,6 +20,7 @@ import { chatMedia } from "../model/viewer";
 import { MessageRow } from "./MessageRow";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
+import { SubagentStrip } from "./Subagents";
 import { chatTarget, deleteConfirmation, renameConfirmation, stopConfirmation, stopItem, useStopControl } from "./chatActions";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
@@ -850,6 +851,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {topic && info?.start && <StartCard topic={topic} start={info.start} />}
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
         {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !away && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {topic && info?.subagents?.length ? <SubagentStrip subagents={info.subagents} /> : null}
         {away ? (
           <div className="shared-line" role="status">
             <Server size={14} aria-hidden />

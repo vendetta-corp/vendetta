@@ -816,6 +816,46 @@ test('a turn that ends while background work runs names it for the worker and ta
   }
 });
 
+test('working subagents are listed for the apps with their task, model, start, and calls, whatever the turn', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  let agents = [];
+  harness.$.agent = { list: async () => agents };
+  const local = deferred();
+  let call;
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'go' }, async () => ({ turnId: 'turn' }));
+    agents = [{ id: 'child', status: 'running', description: 'Review the diff', type: 'Explore', model: 'claude-sonnet-5-5',
+      startTime: 1700000000000, label: 'Reading src/lib.rs', kind: 'local_agent' },
+      { id: 'done', status: 'completed', description: 'Old task', type: 'general-purpose' },
+      { id: 'parked', status: 'waiting', description: '  Wait\n for review ', startTime: 1700000001000, label: 'Wait for review' }];
+    await harness.invoke('turn.start', { turnId: 'child-turn', text: 'review', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'answer', isAborted: false }, async () => ({ text: 'Started.' }));
+    const idle = harness.states.at(-1);
+    assert.equal(idle.state, 'idle', 'the list is display only');
+    assert.deepEqual(idle.subagents, [
+      { id: 'child', description: 'Review the diff', status: 'running', kind: 'Explore', model: 'claude-sonnet-5-5',
+        started_ms: 1700000000000, activity: 'Reading src/lib.rs', tools: [] },
+      { id: 'parked', description: 'Wait for review', status: 'waiting', started_ms: 1700000001000, tools: [] },
+    ], 'working ones only, oldest started first; an activity that repeats the task is left out');
+    call = harness.invoke('tool.call', { tool: 'Read', tool_use_id: 'child-read', agentId: 'child', file_path: '/repo/src/lib.rs' },
+      () => local.promise);
+    const reading = await harness.stateWhere(state => state.subagents?.[0]?.tools.length === 1);
+    assert.deepEqual(reading.subagents[0].tools, [{ tool: 'Read', input: { file_path: '/repo/src/lib.rs' }, done: false }]);
+    assert.deepEqual(reading.tools, [], 'outside a turn no line joins the main loop\'s');
+    local.resolve({ result: 'ok' });
+    await call;
+    const read = await harness.stateWhere(state => state.subagents?.[0]?.tools[0]?.done === true);
+    assert.deepEqual(read.subagents[0].tools, [{ tool: 'Read', input: { file_path: '/repo/src/lib.rs' }, done: true }]);
+    agents = [];
+    await harness.invoke('turn.complete', { turnId: 'child-turn', agentId: 'child', reason: 'answer', isAborted: false }, async () => ({ text: 'report' }));
+    await harness.stateWhere(state => state.subagents.length === 0);
+  } finally {
+    local.resolve({ result: 'ok' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
 test('Claude\'s own forks never keep a turn that ended running', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   harness.$.agent = { list: async () => [] };

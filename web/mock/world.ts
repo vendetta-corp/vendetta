@@ -26,6 +26,27 @@ export const groups = [
   { id: "g-billing", name: "billing" },
 ];
 
+/** Web client parity's subagents in the dev mock: one reading, one waiting on a dialog, one started minutes ago. */
+export function demoSubagents(at: number): J[] {
+  return [
+    {
+      id: "sa-explore",
+      description: "Find where the composer sends voice notes",
+      status: "running",
+      kind: "Explore",
+      model: "claude-haiku-5-5",
+      started_ms: at - 6 * minute - 12_000,
+      activity: "Reading the composer's send path",
+      tools: [
+        { name: "Grep", detail: "sendVoice in web/src", done: true },
+        { name: "Read", detail: "web/src/ui/Composer.tsx" },
+      ],
+    },
+    { id: "sa-tests", description: "Run the e2e suite for the working line", status: "waiting", kind: "general-purpose", model: "claude-sonnet-5-5", started_ms: at - 95_000, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
+    { id: "sa-review", description: "Review the voice note diff", status: "pending", kind: "code-reviewer", started_ms: at - 4_000 },
+  ];
+}
+
 export const topics: Record<string, J> = {
   master: { id: "master", title: "Master", state: "idle", group: "g-chats", master: true, read: "0", created_ms: now - 600 * minute },
   // Running, with a tool call in flight: live state that never shows in its messages.
