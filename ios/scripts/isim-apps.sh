@@ -3,7 +3,7 @@
 # In use row opens the gym log in the viewer with its chat folded under it, which opens as a
 # sheet with Open Chat; on an iPad the chat sits beside the page; the session the agent
 # writes reaches the open page; a preview runs without a chat; a page sent in a chat offers
-# Save as App, which puts the ask in its chat's composer. Each case its own isim process,
+# Save as App, which puts the ask in its chat's composer; its links open outside it. Each case its own isim process,
 # one at a time, light then dark. With SHOTS set, the screenshots are copied there.
 #
 # Usage: [S=<isim build>] [SHOTS=<dir>] ios/scripts/isim-apps.sh [--build]
@@ -92,14 +92,27 @@ save() {
   until_has page-view-open-chat
   look saved$theme; to "shot $out/saved$theme.png"
 }
+# A link tapped in a page opens outside it, with target="_blank" or without, and the page stays.
+# Needs isim's web engine, which logs the taps.
+link() {
+  open vendetta://view/2026-10-31-training-log page-save-as-app
+  [ -n "${ISIM_WEBKIT_HELPER:-}" ] || return 0
+  page_drawn
+  to "tap 90 598"
+  until_logged "isim: open URL https://example.com/bench-press"
+  to "tap 50 640"
+  until_logged "isim: open URL https://example.com/dips"
+  to "wait 2"
+  look link$theme; to "shot $out/link$theme.png"
+}
 # An iPhone on its side.
 landscape() {
   open vendetta://view/2026-10-31-training-log page-save-as-app
   to "rotate left; wait 3"
   look landscape$theme; to "shot $out/landscape$theme.png"
 }
-# CASES picks some: row live send preview save wide landscape.
-cases=${CASES:-row live send preview save wide landscape}
+# CASES picks some: row live send preview save link wide landscape.
+cases=${CASES:-row live send preview save link wide landscape}
 for name in $cases; do
   case $name in
     wide) ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1 MUX_SYNTHETIC_TAPS=1 ;;
@@ -134,6 +147,13 @@ if [ -n "${ISIM_WEBKIT_HELPER:-}" ] && ran send; then
 fi
 ran save && check has "save$theme" page-save-as-app
 ran save && check has "saved$theme" page-view-open-chat
+# Each link opened once, outside the page, which never loaded anything else and stays open.
+if [ -n "${ISIM_WEBKIT_HELPER:-}" ] && ran link; then
+  check test "$(grep -ca "isim: open URL https://example.com/bench-press" "$out/link.log")" -eq 1
+  check test "$(grep -ca "isim: open URL https://example.com/dips" "$out/link.log")" -eq 1
+  check test "$(grep -caE "isim-webkit <- html" "$out/link.log")" -eq 1
+  check has "link$theme" page-save-as-app
+fi
 ran landscape && check has "landscape$theme" page-save-as-app
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
 exit $failed

@@ -133,7 +133,7 @@ struct TasksView: View {
                 Section {
                     if let name = group.project {
                         Button {
-                            model.show(.projectTasks(name))
+                            model.push(.projectTasks(name))
                         } label: {
                             SectionLabel(title: name) {
                                 Image(systemName: "chevron.right")

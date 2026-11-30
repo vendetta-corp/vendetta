@@ -387,6 +387,7 @@ struct PageWebView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.navigationDelegate = context.coordinator
+        view.uiDelegate = context.coordinator
         let coordinator = context.coordinator
         coordinator.webView = view
         coordinator.bridge.model = model
@@ -527,7 +528,7 @@ struct PageWebView: UIViewRepresentable {
         """
 
     @MainActor
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         let bridge: PageBridge
         weak var webView: WKWebView?
         var loaded: String?
@@ -599,21 +600,37 @@ struct PageWebView: UIViewRepresentable {
             }
         }
 
-        /// Links never navigate the page away; it stays what the agent wrote.
+        /// Where a page's link may lead outside it: the web, mail, and calls.
+        nonisolated static func opensOutside(_ url: URL?) -> Bool {
+            ["http", "https", "mailto", "tel"].contains(url?.scheme?.lowercased() ?? "")
+        }
+
+        /// Links never navigate the page away; it stays what the agent wrote. The selector
+        /// is named so the method binds where WebKit's handler type has no `@MainActor`, as in isim.
+        @objc(webView:decidePolicyForNavigationAction:decisionHandler:)
         func webView(
             _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
             decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
         ) {
-            // A link the owner taps opens outside the page, in Safari or the app it names;
-            // the page itself never navigates away.
-            if action.navigationType == .linkActivated, let url = action.request.url,
-               ["http", "https", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") {
-                UIApplication.shared.open(url)
+            // A link the owner taps, `target="_blank"` or not, opens outside the page, in
+            // Safari or the app it names; the page itself never navigates away.
+            if action.navigationType == .linkActivated, let url = action.request.url, Self.opensOutside(url) {
+                if !bridge.preview { UIApplication.shared.open(url) }
                 decisionHandler(.cancel)
                 return
             }
             let local = action.request.url.map { $0.scheme == "about" || $0.scheme == "data" } ?? true
             decisionHandler(local || action.navigationType == .other ? .allow : .cancel)
+        }
+
+        /// `window.open` from a tap opens the address outside the page, as a link does;
+        /// the page never gets a window of its own.
+        func webView(
+            _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+            for action: WKNavigationAction, windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if let url = action.request.url, Self.opensOutside(url), !bridge.preview { UIApplication.shared.open(url) }
+            return nil
         }
     }
 }

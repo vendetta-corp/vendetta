@@ -34,6 +34,8 @@ extension MockSocket {
         <button id="add">Add set</button></div>
         <ol id="sets"></ol><p id="status"></p>
         <button id="send" class="primary">Send to coach</button>
+        <p><a href="https://example.com/bench-press" target="_blank" rel="noopener">Bench press form ↗</a></p>
+        <p><a href="https://example.com/dips">Dips form</a></p>
         <script>
         const sets = [];
         const $ = (id) => document.getElementById(id);
