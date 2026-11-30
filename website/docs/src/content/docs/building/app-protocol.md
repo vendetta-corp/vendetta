@@ -2,7 +2,7 @@
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
-lastUpdated: 2026-11-29
+lastUpdated: 2026-11-30
 lead: false
 ---
 
