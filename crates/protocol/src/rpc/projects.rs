@@ -47,6 +47,10 @@ pub struct Checkout {
     pub seen_ms: i64,
     #[serde(default)]
     pub state: CheckoutState,
+    /// A linked worktree, not the repository's main checkout: a start there
+    /// takes the main checkout when the place has one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worktree: bool,
 }
 
 impl Checkout {
