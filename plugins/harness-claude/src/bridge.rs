@@ -22,7 +22,7 @@ use vendetta_harness::Reported;
 use vendetta_harness::native::{
     self, Approval, Delivery, Known, Naming, NativeRecord, Usage, earlier_records,
 };
-use vendetta_harness::status::HookRecord;
+use vendetta_harness::status::{Background, HookRecord, MAX_BACKGROUND};
 use vendetta_harness::wire::ToolCall;
 use vendetta_protocol::State;
 use vendetta_protocol::plan::TodoSnapshot;
@@ -92,6 +92,8 @@ struct WireSnapshot {
     terminal_prompt: Option<Value>,
     #[serde(default)]
     dialog: Option<Value>,
+    #[serde(default)]
+    background: Option<Value>,
 }
 /// A part of a snapshot in this build's shape, or left out.
 fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<T> {
@@ -127,6 +129,9 @@ struct Snapshot {
     /// A dialog open in Claude's terminal that the Mod did not raise and
     /// cannot answer.
     dialog: Option<native::Dialog>,
+    /// Work the session's turn left running in the background: sub-agents
+    /// Claude lists as working, and the tasks its last turn's end named.
+    background: Vec<Background>,
 }
 impl Snapshot {
     fn read(bytes: &[u8]) -> Result<Self> {
@@ -149,6 +154,7 @@ impl Snapshot {
             terminal_prompt: part::<String>(wire.terminal_prompt)
                 .filter(|name| !name.is_empty() && name.len() <= 64),
             dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
+            background: part(wire.background).unwrap_or_default(),
         })
     }
 }
@@ -883,14 +889,14 @@ impl Host {
         self.healthy = None;
     }
     fn persist(&mut self) -> Result<()> {
-        let state = if self.fresh() {
-            self.snapshot
-                .as_ref()
-                .map(|s| s.state)
-                .unwrap_or(State::Unknown)
-        } else {
-            State::Unknown
+        let (state, background) = match self.snapshot.as_ref().filter(|_| self.fresh()) {
+            Some(s) => (s.state, s.background.clone()),
+            None => (State::Unknown, Vec::new()),
         };
+        let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
+        // The main loop's own state, unless background work it waits on keeps
+        // its ended turn working.
+        let state = vendetta_harness::status::shown_state(state, question, "", &background);
         let detail = native::detail(
             ID,
             match state {
@@ -901,7 +907,6 @@ impl Host {
                 State::Unknown => "unknown",
             },
         );
-        let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         let now = chrono::Utc::now().timestamp_millis();
         // Heartbeats prove liveness only; activity time moves on observed changes.
         // Unknown (a restarting helper or a stale Mod) is no activity: it keeps the
@@ -939,6 +944,7 @@ impl Host {
             cwd: String::new(),
             terminal: Vec::new(),
             stale: false,
+            background,
         };
         let known = if state == State::Unknown {
             known
@@ -1014,6 +1020,11 @@ impl Host {
                 ensure!(
                     snapshot.usage.as_ref().is_none_or(Usage::valid),
                     "Invalid usage"
+                );
+                ensure!(
+                    snapshot.background.len() <= MAX_BACKGROUND
+                        && snapshot.background.iter().all(Background::valid),
+                    "Invalid background work"
                 );
                 snapshot.shown = std::mem::take(&mut snapshot.tools)
                     .into_iter()

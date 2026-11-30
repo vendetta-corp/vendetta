@@ -110,6 +110,7 @@ impl Reader {
             terminal: vendetta_protocol::process::terminal_variables(self.agent.pid),
             heartbeat_ms: 0,
             stale: false,
+            background: Vec::new(),
         };
         if record.write(directory).is_ok() {
             self.written = Some(status);

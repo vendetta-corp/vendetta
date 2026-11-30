@@ -62,6 +62,7 @@ fn host() -> Host {
             approval: None,
             terminal_prompt: None,
             dialog: None,
+            background: Vec::new(),
         }),
         healthy: Some(Instant::now()),
         pending: None,
@@ -143,6 +144,42 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     let changed = read(&host);
     assert_eq!(changed.state, State::Running);
     assert!(changed.updated_ms > first.updated_ms);
+}
+#[test]
+fn background_work_it_waits_on_keeps_a_finished_turn_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let read = |host: &Host| -> HookRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    let snapshot = |host: &mut Host, background: &str| {
+        let seq = host.seq + 1;
+        let body = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":{background}}}"#
+        );
+        host.control("/state", body.as_bytes()).unwrap();
+    };
+    // A dev server the agent does not wait on leaves the ended turn idle.
+    snapshot(&mut host, r#"[{"id":"b1","kind":"shell","waited":false}]"#);
+    assert_eq!(read(&host).state, State::Idle);
+    // A sub-agent keeps it running, and the record names it; the session still
+    // takes prompts as its idle main loop does.
+    snapshot(
+        &mut host,
+        r#"[{"id":"b1","kind":"shell","waited":false},{"id":"a1","kind":"subagent"}]"#,
+    );
+    let record = read(&host);
+    assert_eq!(record.state, State::Running);
+    assert_eq!(record.detail, "claude-native-running");
+    assert_eq!(record.background.len(), 2);
+    assert!(host.ready());
+    // Its end, the turn it woke ended too: idle.
+    snapshot(&mut host, "[]");
+    assert_eq!(read(&host).state, State::Idle);
+    // A kind this build does not know counts as a task.
+    snapshot(&mut host, r#"[{"id":"w1","kind":"later_kind"}]"#);
+    assert_eq!(read(&host).state, State::Running);
 }
 #[test]
 fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {

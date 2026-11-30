@@ -940,3 +940,37 @@ test("this repository's omp extension refuses builds outside tests/slot and send
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("omp names its running async jobs as background work while they run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-test-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dir;
+  const handlers = new Map<string, Function>();
+  const api = { on: (event: string, handler: Function) => handlers.set(event, handler) };
+  let running: Array<{ id: string; type: string; status: string; label: string; startTime: number }> = [];
+  const ctx = { hasUI: false, cwd: dir, isIdle: () => true, getAsyncJobSnapshot: () => ({ running, recent: [], delivery: {} }),
+    sessionManager: { getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl") } };
+  const file = join(dir, "vendetta", `omp-${process.pid}.json`);
+  const state = () => JSON.parse(readFileSync(file, "utf8"));
+  const emit = async (name: string, event = {}) => handlers.get(name)!(event, ctx);
+  try {
+    extension(api as unknown as Parameters<typeof extension>[0]);
+    await emit("session_start");
+    await emit("agent_start");
+    running = [{ id: "task-1", type: "task", status: "running", label: "review", startTime: 1 },
+      { id: "bash-1", type: "bash", status: "running", label: "dev server", startTime: 1 }];
+    await emit("agent_end", { messages: [] });
+    // The turn ended; the worker reads the subagent as keeping it working.
+    expect(state().state).toBe("input");
+    expect(state().background).toEqual([{ id: "task-1", kind: "subagent" }, { id: "bash-1", kind: "shell", waited: false }]);
+    // A job that ends without waking the session is published all the same.
+    running = [];
+    const deadline = Date.now() + 5000;
+    while (state().background && Date.now() < deadline) await delay(50);
+    expect(state().background).toBeUndefined();
+    await emit("session_shutdown");
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
