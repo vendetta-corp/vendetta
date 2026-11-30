@@ -239,14 +239,15 @@ def timings_file():
     return Path(locks) / 'timings.tsv'
 
 
-def run(command, integration, timings, exclusive=False, capture=False):
+def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False):
     """Runs `command` in a slot; returns its exit code and records its time. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
     started = Path(name)
     marked = f'date +%s.%N > {shlex.quote(str(started))}; {command}'
-    flags = ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else [])] if integration else []
+    flags = ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else []),
+             *(['--real-dirs'] if real_dirs else [])] if integration else []
     argv = [slot(), *flags, 'bash', '-c', marked]
     if not capture:
         print(f'\n$ {command}', flush=True)
@@ -439,6 +440,8 @@ def main():
                 print(f'      exclusive: one at a time with other {entry["exclusive"]} checks')
             elif entry.get('exclusive'):
                 print('      exclusive: runs alone')
+            if entry.get('dirs') == 'real':
+                print('      dirs: the real XDG folders, for rootless Podman')
             if entry.get('note'):
                 print(f'      note: {entry["note"]}')
             if isinstance(entry.get('impact'), str):
@@ -475,7 +478,8 @@ def main():
         integration = not builds_rust_tests(entry)
         exclusive = entry.get('exclusive') or False
         try:
-            if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
+            if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
+                   real_dirs=entry.get('dirs') == 'real'):
                 failed.append(entry['run'])
         finally:
             with wake:

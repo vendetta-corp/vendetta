@@ -98,8 +98,9 @@ Rust changes need `cargo fmt --all --check`, `tests/rust-tests`, and
 `cargo clippy --workspace --all-targets --locked -- -D warnings`. Extension changes:
 `bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts tests/opencode.test.ts`.
 
-Run every build and test through `tests/slot` (shared, low-priority, capped slots). A new test gets a map entry, marked
-`exclusive` if it holds the desktop, a fixed port, the container runtime, or timing, and
+Run every build and test through `tests/slot` (shared, low-priority, capped slots); an integration test
+there gets its own XDG folders and fails if it leaves files in the real runtime folder. A new test gets a map entry, marked
+`exclusive` if it holds the desktop, a fixed port, the container runtime, or timing, `dirs = "real"` if it runs rootless Podman, and
 waits on events and `VENDETTA_TEST_<NAME>_MS` timers, never fixed sleeps.
 
 Live tests must use their own sessions and clients, preserve user sessions, and
