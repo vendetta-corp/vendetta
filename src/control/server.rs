@@ -1177,7 +1177,11 @@ fn serve_connection(
                             )
                         });
                     }
-                    let allowed = vendetta_plugins::services::callers(service, method)?;
+                    let allowed =
+                        vendetta_plugins::services::callers(service, method).map_err(|error| {
+                            let config = crate::config::load_current().ok();
+                            starting(service, error, config.as_ref().map(|c| &c.plugins))
+                        })?;
                     let plugin = as_proxy.map(str::to_owned).or_else(|| peer.plugin());
                     let caller = service_caller(&mut control, plugin, &allowed).map_err(|why| {
                         anyhow::anyhow!(
@@ -1612,6 +1616,27 @@ fn serve_connection(
         hub.publish(&Event::Dictation);
     }
     result
+}
+
+/// A service no plugin serves yet whose plugin, by its name, is enabled: it
+/// is starting, or starting again, and will serve it; callers may wait for
+/// it rather than take it for one that is not set up.
+fn starting(
+    service: &str,
+    unknown: anyhow::Error,
+    plugins: Option<&vendetta_plugins::Plugins>,
+) -> anyhow::Error {
+    let starting = unknown
+        .to_string()
+        .starts_with("service_unknown: no service")
+        && plugins.is_some_and(|plugins| {
+            vendetta_plugins::enabled_plugins(plugins).any(|(name, _)| name == service)
+        });
+    if starting {
+        anyhow::anyhow!("service_starting: {service}'s plugin is starting")
+    } else {
+        unknown
+    }
 }
 
 /// Who calls a `secret_*` method: a supervised plugin by its live manifest,

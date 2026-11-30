@@ -918,3 +918,25 @@ fn a_refused_read_of_the_secrets_page_is_answered_and_the_connection_serves_on()
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+#[test]
+fn a_service_whose_enabled_plugin_has_not_served_it_yet_is_starting() {
+    let plugins = |toml: &str| -> vendetta_plugins::Plugins { toml::from_str(toml).unwrap() };
+    let unknown = || anyhow::anyhow!("service_unknown: no service speech");
+    let said = |plugins: Option<&vendetta_plugins::Plugins>| {
+        starting("speech", unknown(), plugins).to_string()
+    };
+    let enabled = plugins("[speech.transcription]\nprovider = \"x\"\n");
+    assert!(said(Some(&enabled)).starts_with("service_starting"));
+    // No speech plugin, or one turned off: it is not set up, and says so at once.
+    assert!(said(Some(&plugins(""))).starts_with("service_unknown"));
+    assert!(said(Some(&plugins("[speech]\nenabled = false\n"))).starts_with("service_unknown"));
+    assert!(said(None).starts_with("service_unknown"));
+    // A method its plugin does not serve is no plugin starting.
+    let method = starting(
+        "speech",
+        anyhow::anyhow!("service_unknown: speech has no method x"),
+        Some(&enabled),
+    );
+    assert!(method.to_string().starts_with("service_unknown"));
+}
