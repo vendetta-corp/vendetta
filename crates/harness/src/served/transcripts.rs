@@ -1395,13 +1395,16 @@ fn continued(file: &File, provider: &Kit, offset: u64, end: u64) -> Result<Optio
 const LINKS_WAIT_MS: i64 = 5_000;
 
 /// A final reply whose links its integration checks before the turn ends.
+/// A final whose harness marks a turn's true end waits for that mark; one
+/// whose harness does not, only while it links `vendetta://`.
 fn sent_back_maybe(provider: &Kit, value: &Value) -> bool {
     provider.checks_links()
         && provider.is_final_record(value)
-        && value["message"]["content"]
-            .to_string()
-            .to_ascii_lowercase()
-            .contains("vendetta://")
+        && (provider.marks_turn_end()
+            || value["message"]["content"]
+                .to_string()
+                .to_ascii_lowercase()
+                .contains("vendetta://"))
 }
 
 fn links_waited_out(value: &Value) -> bool {
@@ -1433,10 +1436,12 @@ fn links_continued(file: &File, provider: &Kit, offset: u64, end: u64) -> Result
         if provider.is_links_continuation(&value) {
             return Ok(Some(true));
         }
-        if matches!(
-            value["type"].as_str(),
-            Some("user" | "assistant" | "message")
-        ) || provider.is_user_input(&value)
+        if provider.is_turn_end_record(&value)
+            || matches!(
+                value["type"].as_str(),
+                Some("user" | "assistant" | "message")
+            )
+            || provider.is_user_input(&value)
             || provider.is_final_record(&value)
         {
             return Ok(Some(false));

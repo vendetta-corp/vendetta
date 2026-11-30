@@ -448,7 +448,7 @@ both! {
         );
     }
 
-    fn claude_finals_its_mod_sent_back_for_links_are_hidden() {
+    fn claude_finals_sent_back_are_hidden_and_others_wait_for_the_turn_end() {
         let dir = tempdir();
         let (path, mut file) = claude_file(dir.path());
         let answer = |id: &str, text: &str, fresh: bool| {
@@ -464,21 +464,19 @@ both! {
             }
             record
         };
-        let sent_back = |id: &str| {
+        let sent_back = |id: &str, notice: &str| {
             let mut record = claude_record(
                 dir.path(),
                 id,
                 "user",
                 "",
-                json!(format!(
-                    "Stop hook feedback:\n{}\n- vendetta://conversation/00: no conversation",
-                    vendetta_harness::native::LINKS_NOTICE
-                )),
+                json!(format!("Stop hook feedback:\n{notice}\n- the details")),
             );
             record["isMeta"] = json!(true);
             record
         };
         let snapshot = json!({"type":"attachment","sessionId":CLAUDE_SESSION,"attachment":{"type":"prompt_snapshot"}});
+        let ended = json!({"type":"system","subtype":"turn_duration","sessionId":CLAUDE_SESSION});
         let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None).unwrap();
         let mut cursor = base.cursor;
         let mut texts = |records: Vec<Value>| {
@@ -500,20 +498,28 @@ both! {
                 .map(|message| message.text)
                 .collect::<Vec<_>>()
         };
-        // A fresh final with links waits for the Mod's check, sent back stays hidden.
+        // A fresh final waits for the Stop hooks: one sent back stays hidden,
+        // for links or for uncommitted edits alike.
         let bad = "See [it](vendetta://conversation/00).";
         assert!(texts(vec![answer("a1", bad, true), snapshot.clone()]).is_empty());
-        assert!(texts(vec![sent_back("s1")]).is_empty());
-        assert_eq!(texts(vec![answer("a2", "Fixed: no link.", true)]), ["Fixed: no link."]);
-        // One its check passed, or that waited out, is shown; one without links at once.
+        assert!(texts(vec![sent_back("s1", vendetta_harness::native::LINKS_NOTICE)]).is_empty());
+        assert!(texts(vec![answer("a2", "Done, uncommitted.", true)]).is_empty());
+        assert!(texts(vec![sent_back("s2", vendetta_harness::native::COMMIT_NOTICE)]).is_empty());
+        assert_eq!(
+            texts(vec![answer("a3", "Committed.", true), ended.clone()]),
+            ["Committed."]
+        );
+        // The turn's end, the owner's next prompt, or the wait run out shows one.
         let prompt = claude_record(dir.path(), "owner", "user", "", json!("again"));
-        assert_eq!(texts(vec![answer("a3", bad, true), prompt]), [bad]);
-        assert_eq!(texts(vec![answer("a4", bad, false)]), [bad]);
-        assert_eq!(texts(vec![answer("a5", "plain", true)]), ["plain"]);
+        assert_eq!(texts(vec![answer("a4", bad, true), prompt]), [bad]);
+        assert_eq!(texts(vec![answer("a5", bad, false)]), [bad]);
+        assert!(texts(vec![answer("a6", "plain", true)]).is_empty());
+        assert_eq!(texts(vec![ended]), ["plain"]);
         let history = history("claude", CLAUDE_SESSION, Some(&path), 50, false)
             .unwrap()
             .unwrap();
         assert!(!history.iter().any(|entry| entry.text.contains("Stop hook")));
+        assert!(!history.iter().any(|entry| entry.text == "Done, uncommitted."));
         assert_eq!(
             history.iter().filter(|entry| entry.text == bad).count(),
             2,

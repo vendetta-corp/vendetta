@@ -255,10 +255,8 @@ impl Plugin for Omp {
         value["type"] == "custom_message"
             && value["customType"] == "session-stop-continuation"
             && match &value["content"] {
-                Value::String(text) => text.contains(vendetta_harness::native::LINKS_NOTICE),
-                content => content
-                    .to_string()
-                    .contains(vendetta_harness::native::LINKS_NOTICE),
+                Value::String(text) => vendetta_harness::native::sends_back(text),
+                content => vendetta_harness::native::sends_back(&content.to_string()),
             }
     }
     fn turn_event(&self, value: &Value, offset: u64) -> TurnEvent {

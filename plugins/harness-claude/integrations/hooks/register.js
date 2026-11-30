@@ -251,12 +251,12 @@ export const register = on => {
   let linksChecked = null;
   on('classic.Stop', async ($, e, next) => {
     const result = await next(e);
-    if (result.block !== undefined || result.preventContinuation || e.stop_hook_active || turn === null ||
-        linksChecked === turn) return result;
+    if (result.preventContinuation || e.stop_hook_active || turn === null || linksChecked === turn) return result;
     linksChecked = turn;
     const unresolved = await brokenLinks(nativeApi($), e.last_assistant_message);
     if (!unresolved.length) return result;
-    return { ...result, block: linksNotice(unresolved) };
+    // Another hook's block, such as this repository's for uncommitted edits, goes with it.
+    return { ...result, block: result.block ? `${result.block}\n\n${linksNotice(unresolved)}` : linksNotice(unresolved) };
   });
 
   // A vendetta.toml the agent just wrote is checked as the worker will check

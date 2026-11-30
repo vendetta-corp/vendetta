@@ -899,3 +899,44 @@ test("a vendetta.toml the agent writes is checked, and only an error goes back w
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("this repository's omp extension refuses builds outside tests/slot and sends its own uncommitted edits back once", async () => {
+  const { default: dev } = await import("../.omp/extensions/vendetta-dev");
+  const { execFileSync } = await import("node:child_process");
+  const { copyFileSync, mkdirSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-dev-"));
+  const slice = process.env.VENDETTA_IN_SLICE;
+  delete process.env.VENDETTA_IN_SLICE;
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+    "-c", "commit.gpgsign=false", ...args], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+  try {
+    git("init", "-q", "-b", "main");
+    mkdirSync(join(dir, "scripts/dev-hooks"), { recursive: true });
+    copyFileSync(join(import.meta.dir, "../scripts/dev-hooks/check.py"), join(dir, "scripts/dev-hooks/check.py"));
+    writeFileSync(join(dir, "mine.txt"), "mine\n");
+    writeFileSync(join(dir, "theirs.txt"), "theirs\n");
+    git("add", "-A"); git("commit", "-q", "-m", "start");
+    const handlers = new Map<string, Function>();
+    dev({ on: (event: string, handler: Function) => handlers.set(event, handler) } as unknown as ExtensionAPI);
+    const ctx = { cwd: dir };
+    const call = (event: object) => handlers.get("tool_call")!(event, ctx);
+    const refused = await call({ toolName: "bash", input: { command: "cd web && cargo build" } });
+    expect(refused.block).toBe(true);
+    expect(refused.reason).toContain("tests/slot");
+    expect(await call({ toolName: "bash", input: { command: "tests/slot cargo build" } })).toBeUndefined();
+    // Quiet while nothing it edited is dirty, someone else's change aside.
+    await call({ toolName: "write", input: { path: "mine.txt" } });
+    writeFileSync(join(dir, "theirs.txt"), "theirs, changed\n");
+    const stop = (active = false) => handlers.get("session_stop")!({ stop_hook_active: active }, ctx);
+    expect(await stop()).toBeUndefined();
+    writeFileSync(join(dir, "mine.txt"), "mine, changed\n");
+    const sent = await stop();
+    expect(sent.decision).toBe("block");
+    expect(sent.reason).toStartWith("Vendetta: uncommitted changes you made: mine.txt.");
+    expect(sent.reason).not.toContain("theirs.txt");
+    expect(await stop(true)).toBeUndefined();
+  } finally {
+    if (slice !== undefined) process.env.VENDETTA_IN_SLICE = slice;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

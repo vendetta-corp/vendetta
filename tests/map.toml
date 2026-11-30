@@ -84,7 +84,7 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts"
-paths = ["plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml", "package.json", "bun.lock"]
+paths = ["plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", ".omp/extensions/**", "scripts/dev-hooks/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml", "package.json", "bun.lock"]
 before = ["bun"]
 
 [[test]]
@@ -729,6 +729,16 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_project_check.py"
 paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/main.rs", "crates/harness/src/native.rs", "src/control/methods/projects.rs", "tests/claude_project_check.py"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
+run = "python3 tests/dev_hooks.py"
+paths = ["scripts/dev-hooks/**", ".githooks/**", "tests/dev_hooks.py"]
+
+[[test]]
+run = "python3 tests/claude_dev_hooks.py"
+paths = [".claude/settings.json", "scripts/dev-hooks/**", "plugins/harness-claude/integrations/hooks/register.js", "crates/harness/src/served/transcripts.rs", "plugins/harness-claude/src/lib.rs", "tests/claude_dev_hooks.py"]
 before = ["itest"]
 needs = "claude"
 

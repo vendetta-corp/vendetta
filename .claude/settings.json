@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --show-toplevel 2>/dev/null)/scripts/dev-hooks/check.py\"; [ -f \"$f\" ] && python3 \"$f\" pre-tool; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --show-toplevel 2>/dev/null)/scripts/dev-hooks/check.py\"; [ -f \"$f\" ] && python3 \"$f\" stop; exit 0",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

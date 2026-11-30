@@ -405,8 +405,21 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// The record that sends a final reply back for its broken links.
+    /// The record that sends a final reply back for its broken links, or
+    /// for edits it left uncommitted ([`crate::native::sends_back`]).
     fn is_links_continuation(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// It writes a record once a turn has truly ended, past any stop hook
+    /// that could send its final back ([`Self::is_turn_end_record`]): every
+    /// final then waits for it, or a continuation, before it is read.
+    fn marks_turn_end(&self) -> bool {
+        false
+    }
+
+    /// That record.
+    fn is_turn_end_record(&self, _value: &Value) -> bool {
         false
     }
 

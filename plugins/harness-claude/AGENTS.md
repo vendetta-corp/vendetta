@@ -95,8 +95,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   and closes with its ElicitationResult.
   A final reply whose `vendetta://` links open nothing (the worker's `check_links`,
   3 s in all, any failure passing) is sent back once per turn through Claude's Stop
-  hook, so the turn goes on and ends once; the transcript reader holds such a final
-  up to 5 s and skips one sent back, so only the fixed reply reaches the owner.
+  hook, so the turn goes on and ends once; another Stop hook's block (this repository's
+  for uncommitted edits) keeps its text, the links' after it. The transcript reader holds
+  every final until Claude's `turn_duration` (at most 5 s) and skips one sent back, for
+  links or uncommitted edits, so only the fixed reply reaches the owner.
   A `vendetta.toml` a Write or Edit wrote is checked (`check_project_file`, 3 s, any
   failure silent); its error joins the tool's result through PostToolUse context.
   Claude conversation reset stays local: reject remote /new and /clear before

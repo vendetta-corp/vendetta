@@ -393,6 +393,15 @@ impl Plugin for Claude {
         true
     }
 
+    fn marks_turn_end(&self) -> bool {
+        true
+    }
+
+    /// Claude closes a turn with its duration, once its Stop hooks let it end.
+    fn is_turn_end_record(&self, value: &Value) -> bool {
+        value["type"] == "system" && value["subtype"] == "turn_duration"
+    }
+
     /// Claude writes a Stop hook's block as a meta prompt: the Mod's names
     /// a final's broken links.
     fn is_links_continuation(&self, value: &Value) -> bool {
@@ -401,7 +410,7 @@ impl Plugin for Claude {
             && value["isMeta"] == true
             && value["message"]["content"].as_str().is_some_and(|text| {
                 text.starts_with("Stop hook feedback:")
-                    && text.contains(vendetta_harness::native::LINKS_NOTICE)
+                    && vendetta_harness::native::sends_back(text)
             })
     }
 
