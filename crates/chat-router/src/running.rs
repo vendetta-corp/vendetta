@@ -94,12 +94,22 @@ impl Router {
                         && batch.text.len() <= 64 * 1024
                         && batch.turn_id.as_deref().is_none_or(|id| bounded(id, 256))
                         && batch.tools.len() <= 4
-                        && batch.tools.iter().all(|tool| {
-                            bounded(&tool.name, 256)
-                                && tool
-                                    .detail
+                        && batch.tools.iter().all(shown_tool)
+                        && batch.subagents.len() <= 16
+                        && batch.subagents.iter().all(|subagent| {
+                            bounded(&subagent.id, 128)
+                                && bounded(&subagent.description, 1024)
+                                && subagent
+                                    .activity
                                     .as_deref()
-                                    .is_none_or(|detail| bounded(detail, 1024))
+                                    .is_none_or(|text| bounded(text, 1024))
+                                && [&subagent.kind, &subagent.name, &subagent.model]
+                                    .iter()
+                                    .all(|text| {
+                                        text.as_deref().is_none_or(|text| bounded(text, 256))
+                                    })
+                                && subagent.tools.len() <= 4
+                                && subagent.tools.iter().all(shown_tool)
                         })
                 });
             if batch.is_none() {
@@ -113,6 +123,7 @@ impl Router {
             // Outside a turn only subagents' calls are in flight.
             if let Some(destination) = &self.state.topics[index].destination {
                 self.transport.show_tools(destination, &batch.tools);
+                self.transport.show_subagents(destination, &batch.subagents);
             }
             if batch.reset || live.turn_id != batch.turn_id {
                 live.text.clear();
@@ -817,4 +828,12 @@ pub(crate) fn cut_reply(text: &mut String) {
     }
     text.truncate(end);
     text.push_str(&said);
+}
+
+fn shown_tool(tool: &crate::app_wire::ToolCall) -> bool {
+    bounded(&tool.name, 256)
+        && tool
+            .detail
+            .as_deref()
+            .is_none_or(|detail| bounded(detail, 1024))
 }

@@ -1534,6 +1534,7 @@ impl Chat {
         state.features.admin = false;
         for topic in state.topics.values_mut() {
             topic.tools.clear();
+            topic.subagents.clear();
             topic.reload_pending = false;
             topic.stale_ms = None;
             topic.stopping_ms = None;

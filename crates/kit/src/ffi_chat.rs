@@ -302,6 +302,8 @@ pub struct KitTopic {
     pub emoji: Option<String>,
     pub image: Option<String>,
     pub tools: Vec<KitTool>,
+    /// The working subagents, as their wire JSON array; none when empty.
+    pub subagents: Option<String>,
     pub pins: Vec<KitPin>,
     pub muted: bool,
     pub kept: bool,
@@ -365,6 +367,7 @@ fn topic(t: &Topic) -> KitTopic {
         stale_ms: t.stale_ms,
         stopping_ms: t.stopping_ms,
         deletes_ms: t.deletes_ms,
+        subagents: (!t.subagents.is_empty()).then(|| json(&t.subagents)),
         machine: some_json(&t.machine),
         worker: some_json(&t.worker),
         checkout: some_json(&t.checkout),

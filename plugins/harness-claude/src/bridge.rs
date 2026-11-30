@@ -83,6 +83,8 @@ struct WireSnapshot {
     #[serde(default)]
     tools: Option<Value>,
     #[serde(default)]
+    subagents: Option<Value>,
+    #[serde(default)]
     usage: Option<Value>,
     #[serde(default)]
     stopped: bool,
@@ -115,6 +117,9 @@ struct Snapshot {
     tools: Vec<Call>,
     /// The same calls as shown; their input is dropped on arrival.
     shown: Vec<ToolCall>,
+    /// The subagents Claude lists as working, whatever the main loop's state;
+    /// display only.
+    subagents: Vec<native::Subagent>,
     /// What Claude's status line reads, once the Mod has a reading.
     usage: Option<Usage>,
     /// Escape in the terminal stopped the session, and nobody has typed
@@ -148,6 +153,13 @@ impl Snapshot {
             todos_supported: wire.todos_supported,
             tools: part(wire.tools).unwrap_or_default(),
             shown: Vec::new(),
+            subagents: part::<Vec<Listed>>(wire.subagents)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(Listed::shown)
+                .filter(native::Subagent::valid)
+                .take(native::MAX_SUBAGENTS)
+                .collect(),
             usage: part(wire.usage),
             stopped: wire.stopped,
             approval: part(wire.approval),
@@ -182,6 +194,42 @@ impl Call {
             detail,
             done: self.done,
         }
+    }
+}
+/// A working subagent as the Mod lists it, its calls as it sends them.
+#[derive(Deserialize)]
+struct Listed {
+    id: String,
+    description: String,
+    status: native::SubagentStatus,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    started_ms: Option<i64>,
+    #[serde(default)]
+    activity: Option<String>,
+    #[serde(default)]
+    tools: Vec<Call>,
+}
+impl Listed {
+    /// Its calls are checked as the main loop's are, then shown; a subagent
+    /// with one that fails is left out, as is any the build cannot read.
+    fn shown(self) -> Option<native::Subagent> {
+        (self.tools.len() <= 4 && self.tools.iter().all(Call::valid)).then(|| native::Subagent {
+            id: self.id,
+            description: self.description,
+            status: self.status,
+            kind: self.kind,
+            name: self.name,
+            model: self.model,
+            started_ms: self.started_ms,
+            activity: self.activity,
+            tools: self.tools.into_iter().map(Call::shown).collect(),
+        })
     }
 }
 /// The session's slash commands as the Mod reads them from `$.command.list()`.
@@ -1238,6 +1286,12 @@ impl Host {
                         .as_ref()
                         .filter(|_| self.fresh())
                         .map_or(&[][..], |s| s.shown.as_slice())
+                );
+                response["subagents"] = json!(
+                    self.snapshot
+                        .as_ref()
+                        .filter(|_| self.fresh())
+                        .map_or(&[][..], |s| s.subagents.as_slice())
                 );
                 Ok(None)
             }

@@ -147,6 +147,10 @@ impl App {
         if current != TopicState::Running {
             state.tools.remove(&topic);
         }
+        // An exited agent's subagents ended with it.
+        if current == TopicState::Exited {
+            state.subagents.remove(&topic);
+        }
         state.emit_topic(&meta);
         state.observe_state(&topic, current);
         if current == TopicState::Approval && previous_state != Some(TopicState::Approval) {
@@ -193,6 +197,7 @@ impl App {
         state.forget_avatar(avatar.as_ref());
         state.messages.remove(&Some(topic.clone()));
         state.tools.remove(&topic);
+        state.subagents.remove(&topic);
         state.shown_pins.remove(&topic);
         state.emit(json!({"type": "topic_deleted", "topic": topic}));
         drop(state);

@@ -202,21 +202,27 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         control.transcript_paths.insert(args.id.clone(), path);
     }
     let mut tools = result.tools;
+    let mut subagents = Vec::new();
     // A Mod-bridged session's subagents run apart from its transcript; its
-    // Mod tells their calls. Progress never waits on them.
+    // Mod tells them and their calls. Progress never waits on them.
     if crate::agents::harness::capabilities(&provider).has_mod
         && let Ok((_, agent)) = control.resolve(&args.id)
         && let Some(identity) = control.agents.get(&args.id)
     {
-        let subagents = crate::agents::interactive::read_tools(&agent, &identity.start);
-        tools = transcripts::with_subagent_tools(tools, subagents.unwrap_or_default());
+        let (calls, listed) =
+            crate::agents::interactive::read_tools(&agent, &identity.start).unwrap_or_default();
+        tools = transcripts::with_subagent_tools(tools, calls);
+        subagents = listed;
     }
+    // TODO(#25): Codex and omp start subagents of their own; list them here
+    // once their harnesses report them live.
     Ok(json!({
         "id": args.id,
         "supported": result.supported,
         "cursor": result.cursor,
         "text": result.text,
         "tools": tools,
+        "subagents": subagents,
         "turn_id": result.turn_id,
         "schedule_run": result.schedule_run,
         "reset": result.reset,

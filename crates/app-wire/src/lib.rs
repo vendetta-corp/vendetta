@@ -2159,6 +2159,11 @@ pub struct Topic {
     /// never history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
+    /// The agent's subagents its harness lists as working, oldest started
+    /// first, whatever the chat's state (background ones outlive a turn):
+    /// live state, never history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<Subagent>,
     /// The pages pinned to this chat, in the order they were pinned.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<Pin>,
@@ -2249,6 +2254,44 @@ pub struct ToolCall {
     /// Its result arrived: no call is open, and this was the turn's newest.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub done: bool,
+}
+
+/// A subagent working for a chat's agent, as its harness lists it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Subagent {
+    /// Its harness's id, stable while it runs.
+    pub id: String,
+    /// Its task, as the call that started it described it.
+    pub description: String,
+    pub status: SubagentStatus,
+    /// Its agent type, such as `Explore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// When it started, for its running time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<Millis>,
+    /// What its harness says it is doing, when that differs from its task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    /// Its calls in flight, oldest first, or with none open its newest, done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolCall>,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+    Pending,
+    Running,
+    /// Waiting on a permission dialog or its parent.
+    Waiting,
 }
 
 /// A chat's picture: exactly one of an emoji or an image.

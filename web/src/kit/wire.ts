@@ -1225,6 +1225,27 @@ export interface ToolCall {
 	done?: boolean;
 }
 
+export type SubagentStatus = "pending" | "running" | "waiting";
+
+/** A subagent working for a chat's agent, as its harness lists it. */
+export interface Subagent {
+	/** Its harness's id, stable while it runs. */
+	id: string;
+	/** Its task, as the call that started it described it. */
+	description: string;
+	status: SubagentStatus;
+	/** Its agent type, such as `Explore`. */
+	kind?: string;
+	name?: string;
+	model?: string;
+	/** When it started, for its running time. */
+	started_ms?: number;
+	/** What its harness says it is doing, when that differs from its task. */
+	activity?: string;
+	/** Its calls in flight, oldest first, or with none open its newest, done. */
+	tools?: ToolCall[];
+}
+
 /** A page pinned to a chat, as its file now is. */
 export interface Pin {
 	/**
@@ -1299,6 +1320,12 @@ export interface Topic {
 	 * never history.
 	 */
 	tools?: ToolCall[];
+	/**
+	 * The agent's subagents its harness lists as working, oldest started
+	 * first, whatever the chat's state (background ones outlive a turn):
+	 * live state, never history.
+	 */
+	subagents?: Subagent[];
 	/** The pages pinned to this chat, in the order they were pinned. */
 	pins?: Pin[];
 	/** The agent is muted: its chat notifies no one, but for its alerts. */

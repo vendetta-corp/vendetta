@@ -6690,6 +6690,10 @@ public struct KitTopic {
     public var emoji: String?
     public var image: String?
     public var tools: [KitTool]
+    /**
+     * The working subagents, as their wire JSON array; none when empty.
+     */
+    public var subagents: String?
     public var pins: [KitPin]
     public var muted: Bool
     public var kept: Bool
@@ -6718,7 +6722,10 @@ public struct KitTopic {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, stoppingMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], 
+        /**
+         * The working subagents, as their wire JSON array; none when empty.
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, stoppingMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6740,6 +6747,7 @@ public struct KitTopic {
         self.emoji = emoji
         self.image = image
         self.tools = tools
+        self.subagents = subagents
         self.pins = pins
         self.muted = muted
         self.kept = kept
@@ -6800,6 +6808,9 @@ extension KitTopic: Equatable, Hashable {
             return false
         }
         if lhs.tools != rhs.tools {
+            return false
+        }
+        if lhs.subagents != rhs.subagents {
             return false
         }
         if lhs.pins != rhs.pins {
@@ -6866,6 +6877,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(emoji)
         hasher.combine(image)
         hasher.combine(tools)
+        hasher.combine(subagents)
         hasher.combine(pins)
         hasher.combine(muted)
         hasher.combine(kept)
@@ -6906,6 +6918,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 emoji: FfiConverterOptionString.read(from: &buf), 
                 image: FfiConverterOptionString.read(from: &buf), 
                 tools: FfiConverterSequenceTypeKitTool.read(from: &buf), 
+                subagents: FfiConverterOptionString.read(from: &buf), 
                 pins: FfiConverterSequenceTypeKitPin.read(from: &buf), 
                 muted: FfiConverterBool.read(from: &buf), 
                 kept: FfiConverterBool.read(from: &buf), 
@@ -6938,6 +6951,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.emoji, into: &buf)
         FfiConverterOptionString.write(value.image, into: &buf)
         FfiConverterSequenceTypeKitTool.write(value.tools, into: &buf)
+        FfiConverterOptionString.write(value.subagents, into: &buf)
         FfiConverterSequenceTypeKitPin.write(value.pins, into: &buf)
         FfiConverterBool.write(value.muted, into: &buf)
         FfiConverterBool.write(value.kept, into: &buf)
