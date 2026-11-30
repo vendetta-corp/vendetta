@@ -608,7 +608,10 @@ def main():
                 smoke_env = {**env, 'VENDETTA_LIFECYCLE_SOCKET': socket,
                              'VENDETTA_LIFECYCLE_IDS': json.dumps(ids),
                              'VENDETTA_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
-                             'VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN': transcription_token}
+                             'VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN': transcription_token,
+                             # Each smoke's worker starts speech beside it: the router asks
+                             # again for its transcription, as the plugin does, only sooner.
+                             'VENDETTA_TEST_VOICE_RECHECK_MS': '200'}
 
                 def run_smoke(test, extra_env=None):
                     """The test is the messaging plugin of an owned worker serving this tmux socket."""
@@ -1395,8 +1398,13 @@ def main():
 
                 smoke = start_master_router()
 
-                def bound_master():
+                def bound_master(since=None):
+                    # With `since` (ms), only a status of a tick that began after it: the
+                    # fake Bot API records a send before it answers, so an older status may
+                    # predate a delivery the test already saw, still awaiting its answer.
                     s = status()
+                    if since is not None and s.get('tick_ms', 0) < since:
+                        return None
                     agents = [a for a in s.get('agents', []) if a['project'] == owned_worker.CHATS]
                     topics = [t for t in s.get('topics', []) if not t['deleted']]
                     if len(agents) == len(topics) == 1:
@@ -1472,7 +1480,8 @@ def main():
                 print('PASS concurrent Master creation, old-history restore and scheduled resume enforce singleton')
 
                 # A fresh router must retain the same binding and accept another explicit reset.
-                wait_for(bound_master, 'Master checkpoint remained busy')
+                settled = time.time() * 1000
+                wait_for(lambda: bound_master(settled), 'Master checkpoint remained busy')
                 smoke.terminate()
                 smoke.wait(timeout=10)
                 smoke = start_master_router()
@@ -1514,7 +1523,8 @@ def main():
                                     for method, payload in api_requests),
                          'Fresh worker reply missed original Telegram topic')
                 wait_for(live_master, 'Fresh worker did not finish')
-                wait_for(bound_master, 'Worker checkpoint remained busy')
+                settled = time.time() * 1000
+                wait_for(lambda: bound_master(settled), 'Worker checkpoint remained busy')
                 smoke.terminate()
                 smoke.wait(timeout=10)
                 smoke = start_master_router(worker=True)
@@ -1713,6 +1723,9 @@ def main():
                     before_requests = len(model_requests)
                     before_agents = {a['process_key'] for a in status()['agents']}
                     before_topics = sum(m == 'createForumTopic' for m, _ in api_requests)
+                    if voice:
+                        wait_for(lambda: status().get('transcription'),
+                                 'The router never had the worker\'s transcription')
                     first_sequence = inject(None if voice else first_message, voice=voice)
                     picker = wait_for(lambda: menu('wizard-project', destination),
                                       'First message did not open running-session picker')

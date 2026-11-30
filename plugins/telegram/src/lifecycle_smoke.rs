@@ -157,7 +157,28 @@ fn telegram_owned_lifecycle_smoke() {
     );
 }
 
+/// Asks the worker for its transcription again now and then, as the plugin's
+/// own loop does: a router opened before the speech plugin served it has none.
+fn recheck_transcription(router: &mut Router) {
+    static CHECKED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut checked = CHECKED.lock().unwrap();
+    if checked.is_some_and(|at| at.elapsed() < vendetta_chat_router::voice_recheck()) {
+        return;
+    }
+    *checked = Some(Instant::now());
+    let control = PathBuf::from(std::env::var(vendetta_protocol::SOCKET_ENV).unwrap());
+    if let Ok(client) = vendetta_protocol::Client::connect(&control, crate::PLUGIN) {
+        if let Ok(offered) =
+            vendetta_transcription::Worker::offered(&client, control.clone(), crate::PLUGIN)
+        {
+            router.offer_worker_transcription(offered.map(|worker| Box::new(worker) as _));
+        }
+        client.close();
+    }
+}
+
 fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64>) {
+    recheck_transcription(router);
     let reset_pending = router
         .state
         .topics
@@ -233,7 +254,7 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
     };
     let status = json!({"router_pid": std::process::id(), "agents": agents["agents"], "history": history["entries"],
         "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets, "todos": todos,
-        "tick_ms": tick_ms});
+        "tick_ms": tick_ms, "transcription": router.transcriber.is_some()});
     fs::write(
         owned.join("status.next"),
         serde_json::to_vec(&status).unwrap(),
