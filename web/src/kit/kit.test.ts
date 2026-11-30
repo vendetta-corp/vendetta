@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMOJI_SECTIONS, avatarArgs, base64Payload, lastEmoji, squareCrop } from "./avatar";
 import * as chat from "./chatState";
-import { type Message, currentTool, fromWire, inFlight, isFinal, latestLine, rowMessages, toolText } from "./models";
+import { type Message, currentTool, fromWire, inFlight, isFinal, latestLine, rowMessages, subagentLine, subagentStatus, subagentTool, subagentsLabel, toolText } from "./models";
 import { questionCard } from "./question";
 import { taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
@@ -670,6 +670,42 @@ describe("starting agents", () => {
     expect(shownEntry(entry, new Map(), exited)).toBe(entry);
     expect(shownEntry(entry, resuming("k3"), exited)).toMatchObject({ state: "starting", exited: false });
     expect(shownEntry(entry, new Map(), topics)).toMatchObject({ state: "idle", exited: false });
+  });
+});
+
+describe("subagents", () => {
+  const explore: Wire.Subagent = {
+    id: "a1",
+    description: "Find the composer's send path",
+    status: "running",
+    kind: "Explore",
+    model: "claude-haiku-5-5",
+    started_ms: 1_000,
+    tools: [{ name: "Grep", detail: "send in web/src", done: true }, { name: "Read", detail: "web/src/ui/Composer.tsx" }],
+  };
+  const waiting: Wire.Subagent = { id: "a2", description: "Run the e2e suite", status: "waiting" };
+
+  it("arrive on a chat whatever its state, and leave with the next topic event that has none", () => {
+    let state = step(chat.emptyState(), { ...snapshot, topics: [{ ...topic("t1", "tests", "idle", "g1"), subagents: [explore, waiting] }] });
+    const messages = state.messages.t1;
+    expect(state.topics.t1.subagents).toEqual([explore, waiting]);
+    state = step(state, { type: "topic", seq: 6, topic: topic("t1", "tests", "idle", "g1") });
+    expect(state.topics.t1.subagents).toBeUndefined();
+    // Never messages.
+    expect(state.messages.t1).toBe(messages);
+  });
+
+  it("read their heading, status, line, and current call", () => {
+    expect(subagentsLabel(1)).toBe("1 subagent working");
+    expect(subagentsLabel(3)).toBe("3 subagents working");
+    expect(subagentStatus("running")).toBe("Running");
+    expect(subagentStatus("waiting")).toBe("Waiting");
+    expect(subagentStatus("pending")).toBe("Pending");
+    expect(subagentTool(explore)).toEqual({ name: "Read", detail: "web/src/ui/Composer.tsx" });
+    expect(subagentTool({ ...explore, tools: [{ name: "Grep", done: true }] })).toEqual({ name: "Grep", done: true });
+    expect(subagentTool(waiting)).toBeUndefined();
+    expect(subagentLine(explore)).toBe("Explore · claude-haiku-5-5 · Read(web/src/ui/Composer.tsx)");
+    expect(subagentLine(waiting)).toBe("");
   });
 });
 

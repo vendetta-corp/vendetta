@@ -128,6 +128,8 @@ export interface Topic {
   /** The tool calls the running agent has in flight, oldest first, or with none open
    *  the turn's newest, done: live state, never history. */
   tools?: ToolCall[];
+  /** Its subagents its harness lists as working, oldest started first, whatever its state: live state, never history. */
+  subagents?: Subagent[];
   /** The pages pinned to this chat, in the order they were pinned. */
   pins?: Pin[];
   /** Nothing about it notifies the owner, but for its alerts; its chat still counts unread. */
@@ -244,6 +246,30 @@ export function currentTool(tools: ToolCall[]): { call: ToolCall; more: number }
   const open = tools.filter((t) => !t.done);
   const call = open.at(-1) ?? tools.at(-1);
   return call && { call, more: Math.max(0, open.length - 1) };
+}
+
+/** A subagent working for a chat's agent, as its harness lists it (`Wire.Subagent`). */
+export type Subagent = Wire.Subagent;
+
+/** What a subagent is doing: its newest call in flight, else its newest, done. */
+export function subagentTool(subagent: Subagent): ToolCall | undefined {
+  return currentTool((subagent.tools ?? []) as ToolCall[])?.call;
+}
+
+/** The strip's heading: "1 subagent working", "3 subagents working". */
+export function subagentsLabel(count: number): string {
+  return `${count} ${count === 1 ? "subagent" : "subagents"} working`;
+}
+
+/** A subagent's status in words. */
+export function subagentStatus(status: Wire.SubagentStatus): string {
+  return status === "waiting" ? "Waiting" : status === "pending" ? "Pending" : "Running";
+}
+
+/** A subagent's second line: its type, model, and what it is doing, those it has. */
+export function subagentLine(subagent: Subagent): string {
+  const tool = subagentTool(subagent);
+  return [subagent.kind, subagent.model, tool && toolText(tool)].filter(Boolean).join(" · ");
 }
 
 /** A tool call as a terminal agent writes it: `Bash(cargo test)`. */

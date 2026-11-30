@@ -182,6 +182,14 @@ export function setTools(topic: string, tools: J[]) {
   emit({ type: "topic", topic: topics[topic] });
 }
 
+/** A chat's working subagents, oldest started first, whatever its state; a topic event follows each change. */
+export function setSubagents(topic: string, subagents: J[]) {
+  if (!topics[topic]) return;
+  const { subagents: _, ...rest } = topics[topic];
+  topics[topic] = subagents.length ? { ...rest, subagents } : rest;
+  emit({ type: "topic", topic: topics[topic] });
+}
+
 export function reply(topic: string | null, text: string, delay = 600, extra: J = {}) {
   later(() => emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
 }

@@ -225,6 +225,11 @@ message does; the agent learns which item you mean. In the chat, a plan shows on
 full when the agent makes it, then one short line per change: done, started, added,
 removed. The bar shows no tool call.
 
+**Subagents** a Claude agent runs show above the composer while they work, background
+ones after its turn ends too: each one's task, type, model, what it is calling now, and
+how long it has run. Tap or click one for what it is doing: its status, when it started,
+and its calls in flight.
+
 Agents link other chats, or one reply in one, as `vendetta://conversation/…` links,
 as a manager does for its team's results. Tapping or clicking one opens that chat, scrolls to the
 reply, and highlights it for a moment; a reply no longer there opens the chat at its
