@@ -243,6 +243,17 @@ show `team_working` as its own status, "Team working", wherever they show an age
 A manager is done only when it and its whole tree are idle. `list_history` marks live entries
 the same way. A member's change is an `agents` event, so its managers' marks change with it.
 
+`close_agent {id, guard_state?}` stops an agent with one SIGTERM to its exact process and
+waits up to 5 s for its exit: `{id, terminated: true}` once it exited, `{id, terminated:
+false, rejected: true}` when nothing was signaled, and `{id, terminated: false, stopping:
+true}` when the SIGTERM went and the process runs on. From then until it exits, its
+`list_agents` entry carries `stopping_ms`, when the first Stop reached it; another Stop
+keeps that time. Surfaces show it stopping, with the time since, and after
+`FORCE_STOP_AFTER_MS` (10 s) offer Force stop: `kill_agent {id}` sends SIGKILL to that
+process alone and replies `{id, killed: true}` once it exited. It is refused, `{id, killed:
+false, rejected: true, reason}`, for a process no Stop reached, a new run of the same
+conversation included; an exit it cannot confirm is an error, never retried.
+
 ## Annotations and notes
 
 A supervised plugin marks agents with `annotate_agents {set: [{conversation_key, key,

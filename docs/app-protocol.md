@@ -90,7 +90,7 @@ Events (`type`):
 - `workers` `{workers}`: the coordinator's workers changed; see [Workers](#workers).
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -148,6 +148,8 @@ Events (`type`):
   `stale_ms`, live state, is when the agent's status was last reported, present only
   while it reports no more (its harness's native bridge stopped; its `state` is `unknown`).
   Clients show "Status stale for 3h" in quiet text on the chat's row and header.
+  `stopping_ms`, live state, is when the owner's Stop reached the chat's agent, present
+  only while that process runs on: see `stop`.
   `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](project-file.md) declares: it always runs, a stop pauses it,
   `idle_stopped` says its file let it stop while idle and a message starts it, and
@@ -1447,6 +1449,14 @@ chat's `topic` event then shows `exited`, and a later prompt there resumes the
 conversation. `ok: false` means nothing was stopped (no live agent, several,
 or a question or approval to resolve in the agent's terminal first), unless it
 is `uncertain`. Typing `/stop` keeps working as before.
+
+An agent the SIGTERM does not end within 5 s is stopping: `stop` replies `{stopping:
+true}`, and the chat's `topic` carries `stopping_ms` until the process exits. Clients
+show the control as "Stopping 0:07", counting from `stopping_ms`, and once
+`FORCE_STOP_AFTER_MS` (10 s) passed as Force stop (the kit's `stop_control`), which sends
+`force_stop {topic}`: SIGKILL to that same process (`kill_agent`), even with a question
+or approval open. It replies `{}` once the process exited; `ok: false` when the chat's
+agent is not the process the Stop reached, such as a new run of its conversation.
 
 `interrupt {topic}` ends the agent's current turn, as Escape does in its
 terminal (`interrupt_agent`); the agent keeps running and waits for the next
