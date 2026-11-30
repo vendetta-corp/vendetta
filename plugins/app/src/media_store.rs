@@ -149,6 +149,17 @@ impl Staged {
         &self.temporary
     }
 
+    /// Its bytes.
+    pub(crate) fn size(&self) -> u64 {
+        self.meta.size
+    }
+
+    /// Names it, as its download is saved.
+    pub(crate) fn named(mut self, name: String) -> Self {
+        self.meta.name = Some(name);
+        self
+    }
+
     pub(crate) fn meta(&self) -> &Meta {
         &self.meta
     }
@@ -926,6 +937,26 @@ impl Store {
                 refusal.topic == topic && refusal.anchor == anchor && refusal.path == path
             })
             .and_then(|refusal| Refusal::from_code(&refusal.reason))
+    }
+
+    /// The replies' videos whose conversion was waiting or running when the
+    /// last decision about them was taken: `(topic, anchor, path)`.
+    pub(crate) fn converting(&self) -> Vec<(Option<String>, String, PathBuf)> {
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        for refusal in self.index.reply_refusals.iter().rev() {
+            if !seen.insert((&refusal.topic, &refusal.anchor, &refusal.path)) {
+                continue;
+            }
+            if refusal.reason == Refusal::Converting.code() {
+                found.push((
+                    Some(refusal.topic.clone()).filter(|topic| !topic.is_empty()),
+                    refusal.anchor.clone(),
+                    refusal.path.clone(),
+                ));
+            }
+        }
+        found
     }
 
     pub(crate) fn record_reply_refusal(

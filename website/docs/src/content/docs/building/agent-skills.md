@@ -45,7 +45,7 @@ In Claude Code, omp, and Codex, a local file linked in the final reply is attach
 | Kind | Formats | Limits |
 | --- | --- | --- |
 | Images | PNG, JPEG, WebP | 10 per reply, 8 MiB each |
-| Videos | MP4 or MOV, H.264 or HEVC video, AAC audio | 10 per reply, 256 MiB each, 1 GiB together |
+| Videos | MP4, MOV, WebM, MKV, AVI; converted to H.264 and AAC when needed | 10 per reply, 256 MiB each, 1 GiB together |
 | Audio | M4A (AAC), MP3, WAV (PCM), FLAC | 20 per reply, 256 MiB each |
 
 - Only the final reply counts. A path inside a code span or block stays text, and a web URL stays a link Vendetta never fetches.

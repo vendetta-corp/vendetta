@@ -14,6 +14,8 @@ impl App {
             None => {
                 let hub = Arc::new(Hub::open(options.directory.clone())?);
                 crate::app_server::start(settings, options, hub.clone(), stop.clone())?;
+                // Conversions a restart cut off go on.
+                convert::resume(&hub);
                 let service = Arc::new(Service { hub });
                 SERVICE.get_or_init(|| service).clone()
             }

@@ -497,7 +497,7 @@ needs = "bun"
 
 [[test]]
 run = "python3 tests/app_media.py"
-paths = ["plugins/app/src/media_store.rs", "plugins/app/src/app_media.rs", "crates/chat-router/src/marks.rs", "crates/media/**", "plugins/speech/**"]
+paths = ["plugins/app/src/media_store.rs", "plugins/app/src/app_media.rs", "plugins/app/src/app/media.rs", "plugins/app/src/app/convert.rs", "crates/chat-router/src/marks.rs", "crates/media/**", "plugins/speech/**", "tests/app_media.py"]
 before = ["itest"]
 needs = "omp"
 

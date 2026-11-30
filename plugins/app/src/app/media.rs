@@ -228,12 +228,32 @@ impl App {
             Ok(metadata) => metadata.len(),
             Err(_) => return refuse(Refusal::Unreadable),
         };
+        // A video too large to keep as it is may convert smaller.
+        let convert = |refusal: Refusal| match super::convert::enqueue(
+            &self.hub, topic, anchor, path, size, self.quiet,
+        ) {
+            Ok(()) => refuse(Refusal::Converting),
+            Err(Refusal::NoConverter) if refusal == Refusal::Unsupported => {
+                refuse(Refusal::NoConverter)
+            }
+            Err(Refusal::NoConverter) => refuse(refusal),
+            Err(why) => refuse(why),
+        };
+        if kind == vendetta_media::video::Linked::Video
+            && size > vendetta_media::video::MAX_VIDEO_BYTES
+        {
+            return convert(Refusal::TooLarge);
+        }
         if self.hub.media().reply_bytes(topic, anchor) + size > MAX_REPLY_VIDEO_BYTES {
             return refuse(Refusal::ReplyTooLarge);
         }
         // Copying and hashing take the time; the store is locked only to keep it.
         let staged = match Store::stage_media(&directory, path, kind) {
             Ok(staged) => staged,
+            // Phones and browsers cannot play it as it is: converted, it follows.
+            Err(Refusal::Unsupported) if kind == vendetta_media::video::Linked::Video => {
+                return convert(Refusal::Unsupported);
+            }
             Err(refusal) => return refuse(refusal),
         };
         let mut media = self.hub.media();

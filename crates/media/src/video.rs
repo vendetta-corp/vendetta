@@ -24,7 +24,9 @@ pub const MAX_AUDIO: usize = 20;
 const MAX_MOOV: u64 = 16 * 1024 * 1024;
 const MAX_TOP_BOXES: usize = 4096;
 const MAX_SIDE: u32 = 16_384;
-const VIDEO_EXTENSIONS: [&str; 3] = ["mp4", "m4v", "mov"];
+/// Links to these are videos: the first three play as they are when their
+/// codecs do, the rest only once the app converts them.
+const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "m4v", "mov", "webm", "mkv", "avi"];
 const AUDIO_EXTENSIONS: [&str; 4] = ["m4a", "mp3", "wav", "flac"];
 
 /// What a link's extension makes it a candidate for. A video's file may still
@@ -60,6 +62,14 @@ pub enum Refusal {
     Unkept,
     /// The reply's videos together would pass what one reply may keep.
     ReplyTooLarge,
+    /// A video phones and browsers cannot play, being converted: it follows.
+    Converting,
+    /// A video that needs converting, with no ffmpeg to convert it.
+    NoConverter,
+    /// A video that needs converting while others wait for it.
+    Busy,
+    /// Its conversion failed, ran out of time, or came out too large.
+    NotConverted,
 }
 
 impl Refusal {
@@ -72,6 +82,10 @@ impl Refusal {
             Self::Unreadable => "unreadable",
             Self::Unkept => "unkept",
             Self::ReplyTooLarge => "reply_too_large",
+            Self::Converting => "converting",
+            Self::NoConverter => "no_converter",
+            Self::Busy => "busy",
+            Self::NotConverted => "not_converted",
         }
     }
 
@@ -83,6 +97,10 @@ impl Refusal {
             Self::Unreadable,
             Self::Unkept,
             Self::ReplyTooLarge,
+            Self::Converting,
+            Self::NoConverter,
+            Self::Busy,
+            Self::NotConverted,
         ]
         .into_iter()
         .find(|refusal| refusal.code() == code)
@@ -98,6 +116,12 @@ impl std::fmt::Display for Refusal {
             Self::Unreadable => "the file could not be read",
             Self::Unkept => "Vendetta could not keep a copy",
             Self::ReplyTooLarge => "the reply's videos and audio pass 1 GiB together",
+            Self::Converting => "it is being converted to play here, and follows",
+            Self::NoConverter => {
+                "not an H.264 or HEVC MP4/MOV, and ffmpeg, which would convert it, is not installed"
+            }
+            Self::Busy => "other videos are being converted; link it again later",
+            Self::NotConverted => "it could not be converted to play here",
         })
     }
 }

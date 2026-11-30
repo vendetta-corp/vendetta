@@ -95,8 +95,8 @@ you saw it, so you can compare the two.
 
 - **To render:** whatever it uses on your computer, such as `ffmpeg`. Vendetta plays
   files; it doesn't make them.
-- **A format the apps play:** MP4 or MOV with H.264 video (or HEVC, which not every
-  browser plays) and AAC audio, linked in its final reply.
+- **A video file:** MP4, MOV, WebM, MKV, or AVI, linked in its final reply. The app
+  converts one that isn't H.264 or HEVC with AAC, with `ffmpeg` installed.
 - **Text tracks for the Cues list:** SRT or WebVTT files named after the video, such as
   `intro.narration.srt` and `intro.onscreen.srt`, linked next to it. A video takes up
   to 6 tracks.
