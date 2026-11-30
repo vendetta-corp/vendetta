@@ -52,6 +52,9 @@ apple)
   if ! diff -rq "$out/VendettaKitFFI.xcframework" "$pkg/FFI/VendettaKitFFI.xcframework" > /dev/null 2>&1; then
     rm -rf "$pkg/FFI/VendettaKitFFI.xcframework"
     mv "$out/VendettaKitFFI.xcframework" "$pkg/FFI/VendettaKitFFI.xcframework"
+    echo "kit: XCFramework replaced" >&2
+  else
+    echo "kit: XCFramework unchanged" >&2
   fi
   ;;
 *)
