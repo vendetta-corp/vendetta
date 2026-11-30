@@ -10,8 +10,11 @@ as before. `--real` keeps the real folders: rootless Podman's run root is the re
 folder, its config and images under the real XDG_CONFIG_HOME and XDG_DATA_HOME, and it
 refuses another.
 
-Either way, the check fails when it leaves anything new in the real runtime folder's
-`vendetta`: a check running beside it with `--real` may be what left it.
+Either way, the check fails when it leaves a socket or lock in the real runtime folder's
+vendetta/{control,harnesses,hosts}: one named, as the core names them, after the state folder
+of a process the check started. While it runs, the processes carrying its mark
+(`VENDETTA_OWN_FOLDERS`) are sampled for the state folder they use; files of other checks
+and workers beside it are none of its.
 """
 
 import os
@@ -20,22 +23,55 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 FOLDERS = ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME')
+MARK = 'VENDETTA_OWN_FOLDERS'
+# Where the core names files after a worker's state folder: `HASH.sock`, `HASH-tmux.sock`...
+WATCHED = ('control', 'harnesses', 'hosts')
+SAMPLE_SECONDS = float(os.environ.get('VENDETTA_TEST_OWN_FOLDERS_MS', '300')) / 1000
 
 
 def real_runtime():
     return Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
 
 
-def listing(folder):
-    """Every path under `folder`, relative to it."""
+def state_hash(state_home):
+    """The name the core gives files of the worker whose XDG_STATE_HOME is `state_home`."""
+    value = 0xcbf29ce484222325
+    for byte in os.fsencode(os.path.join(state_home, 'vendetta')):
+        value = ((value ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return f'{value:016x}'
+
+
+def listing(runtime):
+    """Every file under `runtime`/vendetta's watched folders, relative to `runtime`/vendetta."""
     found = set()
-    for parent, directories, files in os.walk(folder):
-        for name in directories + files:
-            found.add(os.path.relpath(os.path.join(parent, name), folder))
+    for folder in WATCHED:
+        try:
+            found.update(f'{folder}/{name}' for name in os.listdir(runtime / 'vendetta' / folder))
+        except OSError:
+            pass
     return found
+
+
+def sample(token, real, states):
+    """Adds the state folder of each marked process that uses the real runtime folder."""
+    marker = f'{MARK}={token}'.encode()
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            entries = Path('/proc', pid, 'environ').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if marker not in entries:
+            continue
+        env = dict(entry.decode(errors='replace').split('=', 1) for entry in entries if b'=' in entry)
+        runtime = env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+        if os.path.realpath(runtime) == os.path.realpath(real):
+            states.add(env.get('XDG_STATE_HOME') or os.path.join(env.get('HOME', ''), '.local/state'))
 
 
 def own(real):
@@ -65,21 +101,31 @@ def main(argv):
     if not command:
         raise SystemExit(__doc__)
     real = real_runtime()
-    watched = real / 'vendetta'
-    before = listing(watched)
+    before = listing(real)
     root, env = (None, dict(os.environ)) if keep else own(real)
-    child = subprocess.Popen(command, env=env)
+    token = uuid.uuid4().hex
+    child = subprocess.Popen(command, env={**env, MARK: token})
     for name in ('SIGINT', 'SIGTERM', 'SIGHUP'):
         signal.signal(getattr(signal, name), lambda number, _: child.send_signal(number))
-    code = child.wait()
+    states = set()
+    while True:
+        sample(token, real, states)
+        try:
+            code = child.wait(timeout=SAMPLE_SECONDS)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+    sample(token, real, states)
     if root is not None:
         shutil.rmtree(root, ignore_errors=True)
-    left = sorted(path for path in listing(watched) - before if (watched / path).exists())
+    hashes = {state_hash(state) for state in states}
+    left = sorted(path for path in listing(real) - before
+                  if path.split('/', 1)[1][:16] in hashes and (real / 'vendetta' / path).exists())
     if left:
-        shown = '\n  '.join(str(watched / path) for path in left[:20])
+        shown = '\n  '.join(str(real / 'vendetta' / path) for path in left[:20])
         more = f'\n  ... and {len(left) - 20} more' if len(left) > 20 else ''
-        print(f'FAIL {" ".join(command)} left {len(left)} new paths in the real runtime folder '
-              f'(or a check beside it with real folders did):\n  {shown}{more}', file=sys.stderr)
+        print(f'FAIL {" ".join(command)[:200]} left {len(left)} files in the real runtime folder:\n  {shown}{more}',
+              file=sys.stderr)
         return code or 1
     return code
 
