@@ -1003,6 +1003,19 @@ mod tests {
                 false,
             ),
             notice(&[member(Kind::Exited, "Sub", "", "k-g")], true),
+            notice(
+                &[
+                    Event {
+                        change: Some(("Retry fix".into(), "vendetta://page/diff/change-ab".into())),
+                        ..member(Kind::Finished, "Retry", "Merged.", "k-h")
+                    },
+                    Event {
+                        change: Some(("Docs".into(), "vendetta://page/diff/change-cd".into())),
+                        ..member(Kind::Finished, "Docs", "", "k-i")
+                    },
+                ],
+                false,
+            ),
         ];
         for (index, text) in notices.iter().enumerate() {
             assert_eq!(cases[index]["text"].as_str(), Some(text.as_str()), "{text}");
