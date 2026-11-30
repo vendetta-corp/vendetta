@@ -16,14 +16,24 @@ DERIVED=${IPA_DERIVED_DATA:-$WORK/DerivedData}
 if ! xcodebuild archive -project Vendetta.xcodeproj -scheme Vendetta -configuration Release \
   -destination generic/platform=iOS -archivePath "$WORK/Vendetta.xcarchive" \
   -derivedDataPath "$DERIVED" \
-  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-  ${BUILD:+CURRENT_PROJECT_VERSION=$BUILD MARKETING_VERSION=$(cat VERSION).$BUILD} > "$WORK/archive.log" 2>&1; then
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > "$WORK/archive.log" 2>&1; then
   grep -E "error:|\*\* " "$WORK/archive.log" | tail -40 || true
   tail -40 "$WORK/archive.log"
   exit 1
 fi
 mkdir "$WORK/Payload"
 cp -R "$WORK/Vendetta.xcarchive/Products/Applications/Vendetta.app" "$WORK/Payload/"
+# The build number goes into the bundles' Info.plists here, not into Xcode's build settings,
+# which would make a kept build compile everything again for each new number.
+if [ -n "$BUILD" ]; then
+  for plist in "$WORK/Payload/Vendetta.app/Info.plist" "$WORK"/Payload/Vendetta.app/{PlugIns,Extensions}/*.appex/Info.plist; do
+    [ -f "$plist" ] || continue
+    plutil -extract CFBundleVersion raw "$plist" > /dev/null 2>&1 || continue
+    plutil -replace CFBundleVersion -string "$BUILD" "$plist"
+    plutil -replace CFBundleShortVersionString -string "$(cat VERSION).$BUILD" "$plist"
+    echo "${plist#"$WORK/Payload/"}: $(plutil -extract CFBundleShortVersionString raw "$plist") ($(plutil -extract CFBundleVersion raw "$plist"))"
+  done
+fi
 mkdir -p "$(dirname "$OUTPUT")"
 rm -f "$OUTPUT"
 (cd "$WORK" && /usr/bin/zip -qry "$OUTPUT" Payload)
