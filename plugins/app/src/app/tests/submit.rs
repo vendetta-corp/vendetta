@@ -331,3 +331,72 @@ fn a_voice_note_is_kept_with_the_chats_media_and_replays() {
         0o600
     );
 }
+
+#[test]
+fn a_send_lost_in_a_restart_before_the_router_took_it_runs_again() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let send = |hub: &Hub, client: &str| {
+        hub.submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: client.into(),
+            device: Some("phone".into()),
+            topic: destination.thread.clone(),
+            text: Some("run the tests".into()),
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap()
+    };
+    let first = send(&hub, "first");
+    let second = send(&hub, "second");
+    let sequence = |hub: &Hub, id: &str| {
+        hub.lock()
+            .incoming
+            .iter()
+            .find(|update| update.message_id.as_deref() == Some(id))
+            .unwrap()
+            .sequence
+    };
+    let (first_at, second_at) = (sequence(&hub, &first), sequence(&hub, &second));
+    assert!(first_at < second_at);
+    // Waiting for the router, a send again is answered with it.
+    assert!(matches!(
+        hub.lock().command("phone", "first"),
+        Some(ledger::Outcome::Queued { message, .. }) if message == first
+    ));
+    // The router durably takes the first update, its offset now past it, and
+    // the plugin stops before it hears so, with the second still in memory.
+    drop(app);
+    drop(hub);
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let mut app = App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
+    // The router's first poll since: its offset takes the one below it.
+    let offset = first_at + 1;
+    assert!(app.poll(Some(offset), &[], &[]).unwrap().is_empty());
+    let state = reopened.lock();
+    assert_eq!(
+        state.command("phone", "first"),
+        Some(ledger::Outcome::Sent {
+            message: first.clone()
+        }),
+        "taken by the router before the restart: done"
+    );
+    assert_eq!(
+        state.command("phone", "second"),
+        None,
+        "lost in the restart: forgotten"
+    );
+    drop(state);
+    // So the same send again runs, and the agent gets it.
+    let again = send(&reopened, "second");
+    assert_ne!(again, second);
+    let delivered = app.poll(Some(offset), &[], &[]).unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].message_id.as_deref(), Some(again.as_str()));
+}

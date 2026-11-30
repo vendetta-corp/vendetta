@@ -67,8 +67,10 @@ pub(super) fn handle(
                 let client_id =
                     short_field(&value["client_id"], "Missing client message ID")?.to_owned();
                 // The same send again, after a dropped link: its first result, run once.
-                if let Some(crate::app::ledger::Outcome::Sent { message }) =
-                    shared.hub.lock().command(device, &client_id)
+                if let Some(
+                    crate::app::ledger::Outcome::Sent { message }
+                    | crate::app::ledger::Outcome::Queued { message, .. },
+                ) = shared.hub.lock().command(device, &client_id)
                 {
                     return Ok(Some(
                         json!({"type":"sent","client_id":client_id,"id":message}),

@@ -214,6 +214,9 @@ pub(crate) struct State {
     page_cache: RefCell<HashMap<String, PageInfo>>,
     /// Connections that sent a still-running command again, by device and ID.
     command_waiters: HashMap<(String, String), Vec<u64>>,
+    /// Whether the router's first poll since the plugin started settled the
+    /// sends it left waiting.
+    sends_settled: bool,
     /// The pins each chat's last `topic` event showed.
     shown_pins: HashMap<String, Vec<wire::Pin>>,
     pins_checked: Option<Instant>,
@@ -401,6 +404,7 @@ impl Hub {
                 pages: pages_directory(),
                 page_cache: RefCell::default(),
                 command_waiters: HashMap::new(),
+                sends_settled: false,
                 shown_pins: HashMap::new(),
                 pins_checked: None,
                 teams: HashMap::new(),

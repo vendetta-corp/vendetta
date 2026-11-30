@@ -3,6 +3,12 @@
 //! saved, with its effect, so the same command again (a retry after a dropped
 //! link) is answered with its first result and runs nothing. IDs and results
 //! only: never a prompt's text.
+//!
+//! A send waits in memory, as prompt text is never saved, until the router
+//! has durably taken it: until then it is `Queued` with its last update's
+//! sequence. The router's offset settles it, after a restart too: below it,
+//! taken (`Sent`); not below it and gone from memory, lost in a restart, so it
+//! is forgotten and the same send again runs.
 use super::*;
 
 /// The most commands kept, newest last, and how long one is.
@@ -22,8 +28,10 @@ pub(crate) struct Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Outcome {
-    /// A send, now the chat's message `message`.
+    /// A send the router has taken, now the chat's message `message`.
     Sent { message: String },
+    /// A send waiting in memory for the router, whose last update is `sequence`.
+    Queued { message: String, sequence: i64 },
     /// A request still running, answered with its reply type and action.
     Running { reply: String, action: String },
     /// A request that ended with this reply.
@@ -90,6 +98,33 @@ impl State {
             return Err(error.context("The command could not be saved, so it did not run"));
         }
         Ok(())
+    }
+
+    /// Settles the sends waiting for the router, given the offset below which
+    /// it has durably taken every update (none before its first) and the
+    /// updates still waiting in memory.
+    pub(crate) fn settle_sends(&mut self, offset: Option<i64>) {
+        let waiting: HashSet<i64> = self.incoming.iter().map(|update| update.sequence).collect();
+        let mut changed = false;
+        self.persisted.commands.retain_mut(|command| {
+            let Outcome::Queued { message, sequence } = &command.outcome else {
+                return true;
+            };
+            if offset.is_some_and(|offset| *sequence < offset) {
+                command.outcome = Outcome::Sent {
+                    message: message.clone(),
+                };
+                changed = true;
+                return true;
+            }
+            // Lost with the memory it waited in: the same send again runs.
+            let kept = waiting.contains(sequence);
+            changed |= !kept;
+            kept
+        });
+        if changed && let Err(error) = self.save() {
+            eprintln!("app: sends the router took were not saved: {error:#}");
+        }
     }
 
     /// Forgets a command that never ran.

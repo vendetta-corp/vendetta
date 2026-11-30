@@ -731,13 +731,15 @@ impl Hub {
             message.same.push(crate::page_marks::key(&marked.block));
             message.page_marks = marked.shown;
         }
-        // Saved before it goes on: the same send again is answered with it.
+        // Saved before it goes on: the same send again is answered with it
+        // while it waits for the router, and once the router has taken it.
         if let Some(device) = &input.device {
             state.record_command(
                 device,
                 &input.client_id,
-                ledger::Outcome::Sent {
+                ledger::Outcome::Queued {
                     message: message_id.clone(),
+                    sequence: updates.last().map_or(0, |update| update.sequence),
                 },
             )?;
         }
