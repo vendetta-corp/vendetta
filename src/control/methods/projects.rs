@@ -14,7 +14,18 @@ use vendetta_protocol::rpc::projects::{
 pub(super) const METHODS: &[Method] = &[
     ("list_projects", list_projects),
     ("project_set", project_set),
+    ("check_project_file", check_project_file),
 ];
+
+/// A `vendetta.toml` as an agent just wrote it: `{error}`, null when it checks.
+fn check_project_file(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let path = arguments["path"]
+        .as_str()
+        .context("check_project_file takes {path}")?;
+    let error =
+        crate::projects::file::check_written(std::path::Path::new(path), control.master_project())?;
+    Ok(json!({ "path": path, "error": error }))
+}
 
 fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: ListProjects = serde_json::from_value(arguments)?;

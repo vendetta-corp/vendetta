@@ -568,6 +568,39 @@ pub(super) fn check(
     })
 }
 
+/// Checks a `vendetta.toml` as an agent just wrote it, in its working copy,
+/// as the worker checks one it reads from the default branch: why not, when
+/// it does not check. Trust, which only the owner gives, is not looked at.
+pub(crate) fn check_written(path: &Path, master: Option<&str>) -> Result<Option<String>> {
+    use std::io::Read;
+    ensure!(
+        path.is_absolute() && path.file_name().is_some_and(|name| name == "vendetta.toml"),
+        "Name an absolute path to a vendetta.toml"
+    );
+    let metadata = std::fs::symlink_metadata(path).context("The file is not there")?;
+    ensure!(
+        metadata.is_file(),
+        "{} is not a regular file",
+        path.display()
+    );
+    if metadata.len() > MAX_FILE {
+        return Ok(Some(format!("it is larger than {} KiB", MAX_FILE / 1024)));
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE + 1)
+        .read_to_string(&mut text)
+        .context("The file is not UTF-8 text")?;
+    let folder = path
+        .parent()
+        .context("The file has no folder")?
+        .canonicalize()
+        .context("The file's folder is not there")?;
+    Ok(check(&folder, &text, master, None)
+        .err()
+        .map(|error| format!("{error:#}")))
+}
+
 /// What a project's `vendetta.toml` holds on its default branch, as last
 /// fetched (`branch.rs`): `None` when the branch has none, or no branch was
 /// fetched yet. `folder` is a checkout of the repository.
@@ -1844,6 +1877,11 @@ pub(crate) enum Command {
     /// project, or start a paused or failed agent, from the chooser or the
     /// Vendetta app: only the owner may, and a shell cannot prove it is them.
     Status,
+    /// Check a vendetta.toml as written, before it is committed: prints
+    /// `{path, error}`, error null when it checks, and exits 1 when not.
+    /// Trust is not looked at. Claude's and omp's integrations run it after
+    /// an agent writes one.
+    Check { path: PathBuf },
     /// Bind a declared agent to one already running its work, so trusting
     /// the project starts none beside it. Only the owner, from a terminal
     /// they see. AGENT is its conversation or process key (`vendetta agent list`).
@@ -1861,6 +1899,14 @@ pub(crate) fn command(command: Command) -> Result<()> {
         Command::Status => {
             let value = client.call("project_files", json!({}))?;
             print!("{}", render(&value));
+        }
+        Command::Check { path } => {
+            let path = std::path::absolute(&path)?;
+            let value = client.call("check_project_file", json!({ "path": path }))?;
+            println!("{value}");
+            if !value["error"].is_null() {
+                std::process::exit(1);
+            }
         }
         Command::Adopt { folder, id, agent } => {
             let folder = canonical(&folder)?;

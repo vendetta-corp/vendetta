@@ -6,7 +6,7 @@ resumed in its own conversation; quick exits back off and a crash loop fails
 it, with the owner told; closing pauses it, and starting it resumes it;
 deleting its conversation pauses it and its next start is fresh; an invalid
 file changes nothing; file schedules follow the file, refuse edits, and
-still pause and run now. Every agent is a harmless fixture `omp` that logs
+still pause and run now; `project check` names a written file's error. Every agent is a harmless fixture `omp` that logs
 its input and keeps its conversation in an owned session folder."""
 import json
 import shutil
@@ -309,6 +309,21 @@ def run(temp, env, shop, sessions, socket, config, log):
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'waiting for trust' in status.stdout and 'agent lead (Lead)' in status.stdout, status
     print('PASS project status shows the file and its agents waiting for trust')
+
+    # A file as written is checked as the worker checks one, trust aside: it checks
+    # while untrusted; an error is named, and the branch the worker reads is untouched.
+    written = shop / 'vendetta.toml'
+    good = written.read_text()
+    check = lambda: subprocess.run([str(BINARY), 'project', 'check', str(written)], env=env,
+                                   capture_output=True, text=True)
+    fine = check()
+    assert fine.returncode == 0 and json.loads(fine.stdout)['error'] is None, fine
+    written.write_text(good + '\n[agents.broken]\nbogus = 1\n')
+    bad = check()
+    assert bad.returncode == 1 and 'bogus' in json.loads(bad.stdout)['error'], bad
+    written.write_text(good)
+    assert check().returncode == 0
+    print('PASS project check names a written file\'s error, and nothing for one that checks, trusted or not')
 
     # An agent may not trust it, even from a window detached from its ancestry.
     by = bystander_pid(temp)

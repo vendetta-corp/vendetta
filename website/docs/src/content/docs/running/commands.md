@@ -860,6 +860,19 @@ Project files Vendetta found, and each declared agent's state. Trust a project, 
 vendetta project status [OPTIONS]
 ```
 
+### `vendetta project check`
+
+Check a vendetta.toml as written, before it is committed: prints `{path, error}`, error null when it checks, and exits 1 when not. Trust is not looked at. Claude's and omp's integrations run it after an agent writes one
+
+```text
+vendetta project check [OPTIONS] <PATH>
+```
+
+```text
+Arguments:
+  <PATH>  
+```
+
 ### `vendetta project adopt`
 
 Bind a declared agent to one already running its work, so trusting the project starts none beside it. Only the owner, from a terminal they see. AGENT is its conversation or process key (`vendetta agent list`)
