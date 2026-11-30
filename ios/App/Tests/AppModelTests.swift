@@ -816,9 +816,12 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        // The mock's Cart totals: one read, one dropped, one waiting behind the running turn.
+        // The mock's Cart totals: one read, one dropped, one cancelled, one waiting behind the running turn.
         let cart = model.state.messages["t-thinking"]?.filter { $0.from == .owner } ?? []
-        XCTAssertEqual(cart.map(\.receipt), [.read, .dropped, .waiting])
+        XCTAssertEqual(cart.map(\.receipt), [.read, .dropped, .cancelled, .waiting])
+        // Only the waiting one may still be taken back.
+        XCTAssertEqual(cart.map(\.cancellable), [nil, nil, nil, true])
+        XCTAssertEqual(cart.map { model.canCancel($0) }, [false, false, false, true])
         model.send(text: "Rerun the totals", topic: "t-coach")
         let waiting = await wait { model.state.messages["t-coach"]?.last { $0.from == .owner }?.receipt == .waiting }
         XCTAssertTrue(waiting)
@@ -1150,6 +1153,56 @@ final class AppModelTests: XCTestCase {
         // Pressed again, it no longer waits.
         model.sendNow(held)
         let refused = await wait { model.toast?.text == "That message is no longer waiting." }
+        XCTAssertTrue(refused)
+    }
+
+    /// Cancel on a prompt Claude holds mid-turn presses `n:cancel` on it: it
+    /// is taken back, never sent, and its receipt says cancelled.
+    func testCancelTakesBackAPromptWaitingMidTurn() async throws {
+        MockSocket.turnSeconds = 60
+        defer {
+            MockSocket.turnSeconds = 4
+            MockSocket.turnRuns = [:]
+            MockSocket.midTurn = [:]
+            MockSocket.cancelled = []
+            MockSocket.running.remove("t-checklist")
+            MockSocket.presses = []
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        model.send(text: "Start on the copy", topic: "t-checklist")
+        let running = await wait { model.state.topics["t-checklist"]?.state == .running }
+        XCTAssertTrue(running)
+        model.send(text: "Actually, shorter please", topic: "t-checklist")
+        let waiting = await wait {
+            let last = model.state.messages["t-checklist"]?.last
+            return last?.text == "Actually, shorter please" && last?.receipt == .waiting && last?.cancellable == true
+        }
+        XCTAssertTrue(waiting)
+        let held = try XCTUnwrap(model.state.messages["t-checklist"]?.last)
+        XCTAssertTrue(model.canCancel(held))
+        // Not one Vendetta can no longer keep from the agent.
+        var taken = held
+        taken.cancellable = nil
+        XCTAssertFalse(model.canCancel(taken))
+        model.cancelWaiting(held)
+        let toasted = await wait { model.toast?.text == "Cancelled. It will not be sent." }
+        XCTAssertTrue(toasted)
+        let press = try XCTUnwrap(MockSocket.presses.last)
+        XCTAssertEqual(press["data"], "n:cancel")
+        XCTAssertEqual(press["topic"], "t-checklist")
+        XCTAssertEqual(press["message"].string, held.id)
+        let cancelled = await wait { model.state.find("t-checklist", id: held.id)?.receipt == .cancelled }
+        XCTAssertTrue(cancelled)
+        let after = try XCTUnwrap(model.state.find("t-checklist", id: held.id))
+        XCTAssertNil(after.cancellable)
+        XCTAssertFalse(model.canCancel(after))
+        XCTAssertFalse(model.canSendNow(after))
+        XCTAssertTrue(MockSocket.midTurn["t-checklist"]?.isEmpty ?? true)
+        // Pressed again, it is no longer there to take back.
+        model.cancelWaiting(held)
+        let refused = await wait { model.toast?.text == "It already went to the agent." }
         XCTAssertTrue(refused)
     }
 

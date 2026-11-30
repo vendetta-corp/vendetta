@@ -87,6 +87,7 @@ pub struct KitMessage {
     pub edited: Option<i64>,
     pub delivery: Option<String>,
     pub receipt: Option<String>,
+    pub cancellable: bool,
     pub error: Option<String>,
     pub reason: Option<String>,
     pub refusal: Option<String>,
@@ -215,6 +216,7 @@ impl Pack {
         self.opt(m.edited, |p, v| p.i64(v));
         self.ostr(m.delivery.as_ref().map(name).as_deref());
         self.ostr(m.receipt.as_ref().map(name).as_deref());
+        self.bool(m.cancellable);
         self.ostr(m.error.as_deref());
         self.ostr(m.reason.as_deref());
         self.ostr(m.refusal.as_ref().map(name).as_deref());
@@ -1029,7 +1031,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         blobs: m.blobs.into_iter().map(wire_blob).collect(),
         delivery: m.delivery.as_deref().and_then(named),
         receipt: m.receipt.as_deref().and_then(named),
-        cancellable: false,
+        cancellable: m.cancellable,
         refusal: m.refusal.as_deref().and_then(named),
         progress: parsed(&m.progress),
         progress_update: parsed(&m.progress_update),

@@ -804,6 +804,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // Mid-turn, Claude and omp hold a prompt for the turn's end: waiting until then, or Send now.
             let chat = topic.string ?? ""
             let midTurn = tracked && Self.turnChats.contains(chat) && Self.running.contains(chat) && frame["reply_to"].isNull
+            // Held behind the question, or by Claude mid-turn: the owner may still take it back.
+            if held || midTurn { message["cancellable"] = true }
             event(["type": "message", "message": .object(message)])
             if awaitingApproval {
                 // Refused, then why, as the server says it: two outcomes.
@@ -897,6 +899,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             Self.presses.append(frame)
             if frame["data"] == "n:now" {
                 sendNow(frame)
+            } else if frame["data"] == "n:cancel" {
+                cancelWaiting(frame)
             } else if pressDialog(frame["data"].string ?? "") {
             } else if pressApproval(frame["data"].string ?? "") || pressSecret(frame["data"].string ?? "", vault: frame["vault"].string) {
             } else if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
@@ -1442,7 +1446,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         running.insert("t-checklist")
         midTurn["t-checklist"] = [[
             "id": "midturn-1", "topic": "t-checklist", "from": "owner", "ts": .number(ts), "kind": "text",
-            "format": "plain", "text": .string(text), "receipt": "waiting",
+            "format": "plain", "text": .string(text), "receipt": "waiting", "cancellable": true,
         ]]
     }
     /// The `press` frames the app sent, for tests.
@@ -1483,6 +1487,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             event(["type": "outcome", "topic": .string(topic), "id": owner["id"] ?? .null, "outcome": "accepted"])
             owner["outcome"] = "accepted"
             owner["receipt"] = "read"
+            owner["cancellable"] = nil
             event(["type": "edit", "message": .object(owner)])
         }
         playTurn(topic, prompt: waiting.compactMap { $0["text"].string }.joined(separator: "\n\n"))
@@ -1504,6 +1509,32 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             self.runWaiting(topic)
         }
     }
+
+    /// Cancel (`n:cancel` on a waiting prompt): taken back before the agent has it, never sent.
+    private func cancelWaiting(_ frame: JSON) {
+        let topic = frame["topic"].string ?? ""
+        let id = frame["message"].string ?? ""
+        var taken: JSON?
+        if let index = Self.midTurn[topic]?.firstIndex(where: { $0["id"] == .string(id) }) {
+            taken = Self.midTurn[topic]?.remove(at: index)
+            if Self.midTurn[topic]?.isEmpty == true { Self.midTurn[topic] = nil }
+        } else if topic == "t-question", let index = Self.asked.held.firstIndex(where: { $0["id"] == .string(id) }) {
+            taken = Self.asked.held.remove(at: index)
+        }
+        guard case .object(var owner)? = taken else {
+            push(["type": "toast", "text": "It already went to the agent."])
+            return
+        }
+        push(["type": "toast", "text": "Cancelled. It will not be sent."])
+        owner["outcome"] = "accepted"
+        owner["receipt"] = "cancelled"
+        owner["cancellable"] = nil
+        Self.cancelled.append(.object(owner))
+        event(["type": "edit", "message": .object(owner)])
+    }
+
+    /// Prompts the owner took back, as the router keeps their receipts.
+    nonisolated(unsafe) static var cancelled: [JSON] = []
 
     /// The coach answers a set: working, then its reply, then an alert when the rest is over.
     private func coach(after text: String) {

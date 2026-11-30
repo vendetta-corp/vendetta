@@ -2,7 +2,8 @@
 # A question card in isim, on the app's own mock (-UITestScenario paired): tapping
 # Other / custom puts the composer in reply to the card, saying "Your answer";
 # a message sent while the question waits shows Waiting beside the one card;
-# one sent while the agent runs a turn shows Waiting with Send now; Claude's own
+# one sent while the agent runs a turn shows Waiting with Send now, and with Cancel,
+# which takes it back and marks it Cancelled; Claude's own
 # dialog (MUX_DIALOG) is a card of three options and no Cancel, which one tap on
 # Not now answers once, its card then answered. A press on a card that can no
 # longer be answered (MUX_UNANSWERABLE) is refused: the question's card loses its
@@ -51,6 +52,16 @@ now() {
   wait_for sent_now
   look sent
 }
+# Cancel: the same waiting prompt, Claude holding it, beside Send now; taken back, it shows Cancelled.
+waiting_cancel() { grep -q 'id=receipt-cancel\b' "$1" && grep -q 'text=Actually, shorter please$' "$1"; }
+cancelled() { grep -q 'id=receipt-cancelled\b' "$1" && ! grep -q 'id=receipt-cancel\b' "$1"; }
+cancel() {
+  until_says Master; to "openurl vendetta://topic/t-checklist"
+  wait_for waiting_cancel
+  look cancel; to "shot $out/cancel.png; tapid receipt-cancel"
+  wait_for cancelled
+  look cancelled; to "shot $out/cancelled.png"
+}
 # Claude's dialog: no action row at all; tapped twice, one press reaches the mock.
 # The row's own id names the first option's control, so its text says it is there.
 answered() { grep -q 'text=Answered$' "$1"; }
@@ -82,6 +93,7 @@ drive hold hold MUX_DRAFT="Also check evictions" MUX_DRAFT_CHAT=t-question
 drive now now MUX_MIDTURN="Actually, shorter please" MUX_TURN_SECONDS=600
 drive unanswered unanswered MUX_UNANSWERABLE=exited
 drive approval approval MUX_UNANSWERABLE=restarted
+drive cancel cancel MUX_MIDTURN="Actually, shorter please" MUX_TURN_SECONDS=600
 cases_done
 
 check replying "$out/custom.txt"
@@ -98,6 +110,12 @@ check has unanswered answerable-note
 check not has unanswered action-Cancel
 check restarted "$out/approval.txt"
 check not has approval "approval-Allow once"
+check waiting_cancel "$out/cancel.txt"
+check says cancel "Send now"
+check cancelled "$out/cancelled.txt"
+check not has cancelled receipt-waiting
+check not has cancelled receipt-resend
+check says cancelled "Cancelled"
 check says dialog "How does this work?"
 check has dialog option-2
 check has dialog option-3
@@ -111,6 +129,6 @@ check not has dialog-answered option-3
 check [ "$(grep -c 'MOCK dialog press: dlg:mods:pick:2' "$out/dialog.log")" = 1 ]
 check [ "$(grep -c 'MOCK dialog press:' "$out/dialog.log")" = 1 ]
 
-if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/custom.png "$out"/held.png "$out"/now.png "$out"/dialog.png "$out"/dialog-answered.png "$SHOTS"/; fi
+if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/custom.png "$out"/held.png "$out"/now.png "$out"/cancel.png "$out"/cancelled.png "$out"/dialog.png "$out"/dialog-answered.png "$SHOTS"/; fi
 [ $failed = 0 ] && echo "isim question passed" || echo "isim question FAILED"
 exit $failed
