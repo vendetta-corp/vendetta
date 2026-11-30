@@ -234,11 +234,8 @@ prompt = "Review last week's work."
   it within 5 minutes.
 - `on` picks where an agent runs: `os`, a place's `tag`, or a `machine` name
   (`host` is this computer). An agent no place matches waits for one.
-- A declared agent leads a team only if `manager = true` or another declared
-  agent names it in `manager = "ID"`. One in a team with no declared members of
-  its own, such as `manager = "lead"`, is not a manager: the agents it starts
-  land outside every team until it adopts them (see *Starting agents in your
-  team*). Say so in the brief of any such agent that will start agents.
+- A declared agent leads a team when `manager = true`, another declared agent
+  names it in `manager = "ID"`, or it starts agents of its own, which join its team.
 
 ## Changes
 
@@ -327,8 +324,9 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
   folders yourself.
 - Name an agent by the `process_key` or `conversation_key` from `list`. If a
   team command refuses a process key, use the conversation key.
-- An agent you `create` joins your team only if you already manage one. Read
-  *Starting agents in your team* before your first `create`.
+- An agent you `create` joins your team, muted, making you a manager if you were
+  not one: its finished turns, questions, and errors reach you, not the owner. See
+  *Managing a team*.
 - `--place` starts it elsewhere: a project machine, or, when your owner's computers
   share a coordinator, another computer (`--place desk`, `--place desk/MACHINE`).
   `vendetta agent options` lists the places (`places`). There, `--cwd` is that
@@ -489,25 +487,11 @@ prompt, so you are the owner's news of them:
 
 ### Starting agents in your team
 
-Every agent you start for a task is your team member, so the owner sees it under you.
-`create` puts it there only if you already manage a team; otherwise it lands at the top
-level, as nobody's.
-
-1. Before your first `create`, run `vendetta agent team`. If it says you manage no team,
-   run `vendetta agent adopt KEY` with the new agent's key right after that `create`.
-   This makes you a manager, and your later `create`s join your team on their own.
-   Adopting an agent you started yourself needs no request from the owner.
-2. After every `create`, check that `vendetta agent team` lists the new agent. If it
-   doesn't, adopt it.
-3. `create` mutes the members it adds, but `adopt` doesn't: `vendetta agent mute KEY`
-   each adopted one, so its news reaches you, not the owner.
-4. An agent that will start agents of its own, such as a lead over helpers, is a
-   sub-manager: start it with `create --manager --task …`, so its agents nest under it.
-5. Delete each member with `vendetta agent delete KEY` once its task is done, and check
-   the reply says `deleted: true`. If it is refused as working while the member is idle
-   or Unknown, `vendetta agent close KEY`, then delete again. Remove a member's worktree
-   or folder only after the delete succeeded: a live agent whose folder is gone loses its
-   integration, shows Unknown, and can't be deleted until closed.
+- An agent that will start agents of its own, such as a lead over helpers, is a
+  sub-manager: start it with `create --manager --task …`, so its agents nest under it.
+- Delete each member with `vendetta agent delete KEY` once its task is done, and check
+  the reply says `deleted: true`. Remove a member's worktree or folder only after the
+  delete succeeded: a live agent whose folder is gone loses its integration.
 
 Never adopt agents you didn't start unless the owner asks.
 

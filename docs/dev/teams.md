@@ -31,15 +31,16 @@ These rules are the owner's: change them only when asked, and add new ones here.
   folds a manager's team on Space, remembered in `chooser.json` (`folded_teams`), its
   row counting what it hides and the most urgent need among them. Teams nest
   to any depth: a manager may be a member of others' teams, never in a cycle (no agent
-  is its own manager at any depth), and the Master neither manages nor joins one. A
-  manager a manager creates is a muted member of its team; a member's events reach its
+  is its own manager at any depth), and the Master neither manages nor joins one. An
+  agent another agent (never the Master) creates is a muted member of its team, the
+  caller becoming a manager if it was not one: a manager it creates is a sub-manager; a member's events reach its
   direct managers only. An agent releases only its own members; the owner may name any
   manager, or none (every team). `delete_agent` refuses a member another manager
   leads. Teams are kept by conversation key (process key until
   the provider names one) and follow resumes. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team
   changes through `send_message`'s guards. A refused or failed notice never undoes the
-  change and is never retried. Agents a manager creates start muted. A muted agent
+  change and is never retried. Agents an agent creates start muted. A muted agent
   alerts the owner nowhere but through its own alerts and timers; a muted member's
   finished turns, questions, approvals, errors, and exit reach each of its managers, one
   notice per manager per 20 s, its text quoted as untrusted, through `send_message`'s
