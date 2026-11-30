@@ -5,6 +5,10 @@ use super::*;
 /// The most chats one `read` marks.
 pub(super) const MAX_READS: usize = 2000;
 
+/// A prompt for a chat another worker of the fleet runs, sent directly to this one.
+pub(super) const ELSEWHERE: &str =
+    "This chat's worker cannot be reached from here; nothing was sent.";
+
 /// A request's short ID: a string of 1 to 64 bytes.
 fn short_field<'a>(value: &'a Value, missing: &'static str) -> Result<&'a str> {
     value
@@ -63,6 +67,13 @@ pub(super) fn handle(
                 let client_id =
                     short_field(&value["client_id"], "Missing client message ID")?.to_owned();
                 let outcome = (|| -> Result<String> {
+                    // Another worker's chat, direct to this one: it would never arrive.
+                    if let Some(topic) = topic_arg(value)?
+                        && !super::coordinator::own_app()
+                        && shared.hub.lock().elsewhere(&topic)
+                    {
+                        bail!("{ELSEWHERE}");
+                    }
                     if let Some(topic) = topic_arg(value)?
                         && starting::starting_chat(shared, &topic)
                     {

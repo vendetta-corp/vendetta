@@ -229,6 +229,47 @@ fn the_admin_flag_is_read_again_before_refusing_admin_only() {
 }
 
 #[test]
+fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app.create("✓ checkout copy", None).unwrap().thread.unwrap();
+    let (vm, desk) = ("8899aabbccddeeff", "00112233aabbccdd");
+    let inner = vendetta_protocol::serialized_key("conversation", &["omp", "session-a"]);
+    {
+        let mut state = fixture.hub.lock();
+        state.set_worker_id(Some(desk.to_owned()));
+        state.set_chats(vec![crate::app::BoundChat {
+            topic: topic.clone(),
+            conversation_key: vendetta_protocol::worker_key(vm, &inner).unwrap(),
+            ..Default::default()
+        }]);
+    }
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"lost","topic":topic,"text":"hello"}),
+    );
+    let failed = next_of(&mut socket, "send_failed");
+    assert_eq!(failed["client_id"], "lost");
+    assert_eq!(failed["message"], ELSEWHERE);
+    assert!(
+        fixture.hub.lock().snapshot_json()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["topic"] != json!(topic)),
+        "nothing kept for the chat"
+    );
+    // The worker's own chat takes it.
+    fixture.hub.lock().set_worker_id(Some(vm.to_owned()));
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"kept","topic":topic,"text":"hello"}),
+    );
+    assert_eq!(next_of(&mut socket, "sent")["client_id"], "kept");
+}
+
+#[test]
 fn machine_refusals_reach_devices_as_a_reason_and_a_sentence() {
     let mut payload = json!({});
     explain(
