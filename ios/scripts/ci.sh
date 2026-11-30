@@ -46,9 +46,11 @@ tail -5 "$OUT/kit.log"
 step "unsigned ipa"
 # Xcode's build is kept in build/ between runs (the CI checkout is kept on the Mac). A kit that
 # failed above is built again there, never taken from an earlier run.
-if bounded 1800 env KIT_BUILT=$kit_built IPA_DERIVED_DATA="$PWD/build/ipa-DerivedData" \
+if bounded 1800 env KIT_BUILT=$kit_built IPA_DERIVED_DATA="$PWD/build/ipa-DerivedData" IPA_LOG="$OUT/archive.log" \
   scripts/build-ipa.sh "$OUT/Vendetta.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
   echo "ipa: built $(stat -f %z "$OUT/Vendetta.ipa") bytes" | tee -a "$OUT/summary.txt"
+  # What Xcode compiled again: a cached build compiles only what changed.
+  echo "ipa: $(grep -cE '^(SwiftCompile|CompileSwift) ' "$OUT/archive.log" 2>/dev/null) Swift compiles, $(grep -c '^CompileC ' "$OUT/archive.log" 2>/dev/null) C" | tee -a "$OUT/summary.txt"
 else
   echo "ipa: FAILED" | tee -a "$OUT/summary.txt"; status=1
 fi
