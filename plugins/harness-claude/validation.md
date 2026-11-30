@@ -44,7 +44,9 @@ In a project machine (`VENDETTA_MACHINE` set) install also writes `vendetta-page
 or a same-named skill that is not ours; `tests/machines.py` checks a machine holds all three.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
 prompt sent while the model answers or a tool runs shows above Claude's prompt within a
-second, and is read once.
+second, and is read once, and `python3 tests/claude_slash.py`, which checks a slash command
+sent while a tool runs settles at once, leaves the session taking prompts, never joins the
+turn as text, and runs once after it ends.
 Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
 supervised stand-in for the app decline and approve a real Claude permission dialog.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,

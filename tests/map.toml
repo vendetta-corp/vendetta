@@ -803,6 +803,12 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_slash.py"
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_slash.py"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_approval.py"
 paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]

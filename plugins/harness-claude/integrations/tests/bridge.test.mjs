@@ -957,20 +957,17 @@ test('remote reset text is rejected without native submission or pending state',
   }
 });
 
-test('slash commands run natively, never as prompt text or a held prompt', async () => {
-  for (const state of ['idle', 'running']) {
-    const { bridge, $, calls } = fixture();
-    bridge.state = state; if (state === 'running') bridge.currentTurn = 'turn';
-    const runs = []; let submitted = 0;
-    $.prompt.submit = async () => { submitted++; return { text: 'x' }; };
-    $.state = { get: async () => { throw new Error('held prompts are not touched'); } };
-    $.command = { list: async () => [{ name: 'goal' }, { name: 'rename' }], run: async input => { runs.push(input); return { context: [] }; } };
-    await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: ' /goal clear now ', require_idle: false }, bridge.socket);
-    assert.deepEqual(runs, [{ command: 'goal', args: 'clear now' }]);
-    assert.equal(submitted, 0);
-    assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, 'accepted');
-    assert.equal(bridge.pending, null);
-  }
+test('slash commands run natively, never as prompt text', async () => {
+  const { bridge, $, calls } = fixture();
+  const runs = []; let submitted = 0;
+  $.prompt.submit = async () => { submitted++; return { text: 'x' }; };
+  $.held = { get: async () => { throw new Error('held prompts are not touched'); } };
+  $.command = { list: async () => [{ name: 'goal' }, { name: 'rename' }], run: async input => { runs.push(input); return { context: [] }; } };
+  await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: ' /goal clear now ', require_idle: false }, bridge.socket);
+  assert.deepEqual(runs, [{ command: 'goal', args: 'clear now' }]);
+  assert.equal(submitted, 0);
+  assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, 'accepted');
+  assert.equal(bridge.pending, null);
 });
 
 test('unknown slash text is rejected before dispatch; a failed run is uncertain', async () => {
@@ -1370,6 +1367,59 @@ test('held prompts Claude refuses as the turn ends, as after Escape, are dropped
     assert.deepEqual(harness.deliveries.map(({ id, state }) => [id[0], state]), [['4', 'dropped']]);
     assert.deepEqual(harness.store.get('held').value, []);
   } finally { await harness.close(); }
+});
+
+test('a slash command sent mid-turn is held, takes no tool result, and runs once as the turn ends', async () => {
+  const { bridge, $, calls } = fixture();
+  bridge.state = 'running'; bridge.currentTurn = 'turn';
+  const runs = []; const submitted = [];
+  const run = deferred();
+  $.held = heldStore();
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  $.command = { list: async () => [{ name: 'probe' }, { name: 'model' }], run: input => { runs.push(input); return run.promise; } };
+  await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/probe now', require_idle: false }, bridge.socket);
+  // Accepted at once as waiting, and the session takes more input meanwhile.
+  const settle = calls.find(c => c.url.endsWith('/settle')).body;
+  assert.deepEqual([settle.status, settle.delivery], ['accepted', 'waiting']);
+  assert.equal(bridge.pending, null);
+  assert.equal(bridge.canSubmit(), true);
+  assert.deepEqual(runs, []);
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'also this', require_idle: false }, bridge.socket);
+  assert.deepEqual((await $.held.get()).value.map(({ text }) => text), ['/probe now', 'also this']);
+  // A tool result takes the prompt, never the command.
+  const row = { message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'ok' }] } };
+  const joined = await bridge.deliverHeld($, row, async e => e);
+  assert.equal(joined.message.content.length, 2);
+  assert.match(joined.message.content[1].text, /also this/);
+  assert.deepEqual((await $.held.get()).value.map(({ text }) => text), ['/probe now']);
+  // The turn ends: the command runs, once, and is read once it has.
+  bridge.turnEnded({ turnId: 'turn', reason: 'end_turn' });
+  await bridge.flushHeld($);
+  await bridge.flushHeld($);
+  assert.deepEqual(runs, [{ command: 'probe', args: 'now' }]);
+  assert.deepEqual(submitted, []);
+  assert.deepEqual((await $.held.get()).value, []);
+  const deliveries = () => calls.filter(c => c.url.endsWith('/delivery')).map(c => [c.body.id, c.body.state]);
+  assert.deepEqual(deliveries().filter(([which]) => which === id), []);
+  run.resolve({ context: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(deliveries().filter(([which]) => which === id), [[id, 'read']]);
+});
+
+test('held prompts and commands run in the order they came; a refused command is dropped', async () => {
+  const { bridge, $, calls } = fixture();
+  const order = [];
+  $.held = heldStore();
+  await $.held.set([held(1, 'one'), held(2, 'two'), held(3, '/model opus'), held(4, 'four'), held(5, '/probe')], 0);
+  $.prompt.submit = async ({ text }) => { order.push(text); return { text }; };
+  $.command = { run: input => { order.push(`/${input.command} ${input.args}`); return input.command === 'probe' ? Promise.reject(new Error('refused')) : new Promise(() => {}); } };
+  await bridge.flushHeld($);
+  assert.deepEqual(order, ['one\n\ntwo', '/model opus', 'four', '/probe ']);
+  // The owner's model switch from an app passes Claude's check while it runs.
+  assert.equal(bridge.switchChosen({ source: 'command', requested_model: 'opus' }), true);
+  await new Promise(resolve => setImmediate(resolve));
+  const dropped = calls.filter(c => c.url.endsWith('/delivery') && c.body.state === 'dropped').map(c => c.body.id);
+  assert.deepEqual(dropped, ['5'.repeat(32)]);
 });
 
 test('a composer drawn while the session starts reads idle once it has, with no frame after', { timeout: 2000 }, async () => {

@@ -32,6 +32,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   of what Claude's status line shows, figures only.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload;
+  a mid-turn slash command Claude knows is held with them, never joins a tool result,
+  and runs through Claude's command API at turn end or reload, in the order it came,
+  so the session keeps taking Vendetta input (Claude's run of a command queued behind
+  a turn settles only once it has run);
   a turn Vendetta interrupts keeps them out of its refused tools' results, so they run
   as the next turn (the apps' Send now). An interrupt holds until its turn ends: a call
   queued behind the refused ones, or streamed after them, is refused before it starts;
