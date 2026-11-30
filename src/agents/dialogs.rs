@@ -16,6 +16,9 @@ const CLOSE_WAIT: Duration = Duration::from_secs(6);
 /// for Claude's form to move to its next row (60 ms lost the second Enter).
 const KEY_GAP: Duration = Duration::from_millis(60);
 const ENTER_GAP: Duration = Duration::from_millis(400);
+/// How long a dialog stays drawn before its keys are typed: Claude refuses
+/// keys for 150 ms after it paints a dialog, and each refused key restarts that.
+const OPENING_GRACE: Duration = Duration::from_millis(300);
 /// Dialogs that stayed open after an answer was typed, never typed into again.
 const MAX_UNCLOSED: usize = 32;
 static UNCLOSED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
@@ -140,10 +143,11 @@ pub(crate) fn answer(
     let Some(pane) = pane.filter(|_| in_tmux(pane)) else {
         return Ok(Outcome::Refused("no_tmux"));
     };
-    if !host
-        .capture(pane, 0)
-        .is_ok_and(|screen| on_screen(&dialog, choice, &screen))
-    {
+    let shown = || {
+        host.capture(pane, 0)
+            .is_ok_and(|screen| on_screen(&dialog, choice, &screen))
+    };
+    if !drawn_past_grace(shown, std::thread::sleep) {
         return Ok(Outcome::Refused("not_on_screen"));
     }
     let input = host.pin(pane)?;
@@ -180,6 +184,16 @@ pub(crate) fn answer(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Whether the dialog is drawn, and still is once Claude's opening grace has
+/// passed since it was first seen, so the keys typed next are taken.
+fn drawn_past_grace(mut shown: impl FnMut() -> bool, sleep: impl Fn(Duration)) -> bool {
+    if !shown() {
+        return false;
+    }
+    sleep(OPENING_GRACE);
+    shown()
 }
 
 fn remember_unclosed_on_failure(id: &str, typing: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -265,6 +279,21 @@ mod tests {
             &unticked.replace('☐', "☒")
         ));
         assert!(!on_screen(&ticked, &DialogChoice::Option(0), unticked));
+    }
+
+    #[test]
+    fn keys_wait_until_the_dialog_stayed_drawn_past_its_opening_grace() {
+        let slept = std::cell::Cell::new(Duration::ZERO);
+        let sleep = |gap| slept.set(slept.get() + gap);
+        let mut looks = vec![true, true].into_iter();
+        assert!(drawn_past_grace(|| looks.next().unwrap(), sleep));
+        assert_eq!(slept.get(), OPENING_GRACE);
+        // Closed meanwhile: nothing is typed.
+        let mut looks = vec![true, false].into_iter();
+        assert!(!drawn_past_grace(|| looks.next().unwrap(), sleep));
+        slept.set(Duration::ZERO);
+        assert!(!drawn_past_grace(|| false, sleep));
+        assert_eq!(slept.get(), Duration::ZERO, "not drawn: refused at once");
     }
 
     #[test]

@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -53,6 +54,8 @@ CHECK_PROMPT = 'SYNTHETIC ASK A CHECKBOX'
 NUMBER_PROMPT = 'SYNTHETIC ASK A NUMBER'
 ELICITED = 'SYNTHETIC ELICITED DONE'
 MODS = 'Turn on the mods Claude writes in this session?'
+# Claude refuses keys for 150 ms after it draws a dialog.
+OPENING_GRACE = 0.3
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/elicit_mcp.py'
 
 folders = []
@@ -280,8 +283,12 @@ def main():
         write_mod('owned-second')
         wait(lambda: MODS in screen(), lambda: f'Claude did not ask again:\n{screen()}', timeout=60)
         card = device.card(chat, 'Mods', mark)
-        # The first dialog's answer line names it too: type only once this one is drawn.
+        # The first dialog's answer line names it too: type only once this one is drawn,
+        # and past the grace after drawing it in which Claude refuses keys.
         wait(lambda: '3. Not now' in screen(), lambda: f'The second dialog was not drawn:\n{screen()}')
+        drawn = time.monotonic()
+        wait(lambda: time.monotonic() - drawn > OPENING_GRACE and '3. Not now' in screen(),
+             lambda: f'The second dialog closed unanswered:\n{screen()}')
         tmux('send-keys', '-t', 'dialog', '3')
         device.wait(lambda f: f['type'] == 'buttons_cleared' and f['id'] == card['id'],
                     'answered in the terminal, the card kept its buttons', since=mark)
