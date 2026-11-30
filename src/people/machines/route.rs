@@ -182,6 +182,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             return keys_call(control, &links, name, args, &["process_key"]);
         }
         "read_final" => return read_final(&links, args),
+        "cancel_prompt" => return cancel_prompt(control, &links, args),
         "create_agent" => return create(control, &links, args),
         "start_master" if crate::people::person::is_person() => start_master(control, &links),
         "bind_session_profile" => {
@@ -527,6 +528,28 @@ fn keys_call(
     let link = link(links, name)?;
     let mut result = link.call(method, args.clone(), timeout(method, &args))?;
     wrap(name, &mut result);
+    Ok(Some(result))
+}
+
+/// A machine's prompt, `NAME:<id>` as `prompts` lists it, withdrawn in its
+/// machine; the owner's alone, as at home.
+fn cancel_prompt(control: &mut Control, links: &Links, args: &Value) -> Result<Option<Value>> {
+    let Some((name, id)) = args["prompt"]
+        .as_str()
+        .and_then(|prompt| prompt.split_once(':'))
+    else {
+        return Ok(None);
+    };
+    let Some(link) = links.get(name) else {
+        return Ok(None);
+    };
+    control.require_owner_or_worker("cancel_prompt")?;
+    let mut result = link.call(
+        "cancel_prompt",
+        json!({"prompt": id}),
+        Duration::from_secs(60),
+    )?;
+    result["prompt"] = json!(format!("{name}:{id}"));
     Ok(Some(result))
 }
 
