@@ -43,7 +43,7 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
             menu["approval"],
             json!({"tool": "Bash", "title": "Remove the archive",
                    "code": "rm -f /tmp/scratch/archive.zip\nls /tmp/scratch",
-                   "reason": "rm can delete files"})
+                   "reason": "rm can delete files", "answerable": {"by": "now"}})
         );
         // The buttons replace the notice that sent the owner to the terminal.
         assert!(!harness.lock().sent.iter().any(|sent| {
@@ -1226,4 +1226,108 @@ fn a_chat_service_only_tells_of_a_dialog_the_app_could_answer() {
             .any(|sent| sent["reply_markup"]["inline_keyboard"].is_array())
     );
     assert!(dialog_calls(&harness).is_empty());
+}
+
+#[test]
+fn a_refused_approval_says_why_it_can_no_longer_be_answered() {
+    use crate::app_wire::{Answerable, UnanswerableReason};
+    for (reason, expected, notice) in [
+        (
+            "exited",
+            Answerable::message(UnanswerableReason::Exited),
+            "Send a message",
+        ),
+        (
+            "closed",
+            Answerable::no_longer(UnanswerableReason::Closed),
+            "closed or changed in the agent's terminal",
+        ),
+        (
+            "unreachable",
+            Answerable::no_longer(UnanswerableReason::Unreachable),
+            "cannot reach the agent's session",
+        ),
+    ] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        router.tick().unwrap();
+        let menu = harness.lock().tracked[0].1.clone();
+        harness.lock().approval_receipt =
+            Some(json!({"id": "live-a", "answered": false, "rejected": true, "reason": reason}));
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        click(&harness, 1, destination, &button(&harness, "Allow once"));
+        router.tick().unwrap();
+        assert_eq!(harness.lock().unanswerable, [(menu, expected)], "{reason}");
+        assert!(
+            harness
+                .lock()
+                .callbacks
+                .iter()
+                .any(|(_, text)| text.contains(notice) && text.contains("Nothing was sent")),
+            "{reason}: {:?}",
+            harness.lock().callbacks
+        );
+    }
+}
+
+#[test]
+fn a_restarted_agent_retires_what_the_process_before_asked() {
+    use crate::app_wire::{Answerable, UnanswerableReason};
+    let (_directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let menus: Vec<String> = harness
+        .lock()
+        .tracked
+        .iter()
+        .map(|(_, id)| id.clone())
+        .collect();
+    assert!(!menus.is_empty());
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["process_key"] = json!("replacement-process");
+        harness.agents[0]["id"] = json!("replacement-handle");
+    }
+    let _ = router.tick();
+    let restarted = Answerable::no_longer(UnanswerableReason::Restarted);
+    let unanswerable = harness.lock().unanswerable.clone();
+    assert_eq!(
+        unanswerable,
+        menus
+            .iter()
+            .map(|menu| (menu.clone(), restarted.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(router.state.topics[0].question_menus.is_empty());
+}
+
+#[test]
+fn an_exited_agents_approval_is_answered_by_a_message() {
+    use crate::app_wire::{Answerable, ApprovalDecision, UnanswerableReason};
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().approval_buttons = true;
+    router.tick().unwrap();
+    open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    let menu = harness.lock().tracked[0].1.clone();
+    {
+        let mut harness = harness.lock();
+        let mut entry = harness.agents[0].clone();
+        harness.agents.clear();
+        entry["exited"] = json!(true);
+        harness.history = vec![entry];
+    }
+    router.tick().unwrap();
+    assert!(router.state.topics[0].closed);
+    assert!(router.state.topics[0].approval.is_none());
+    assert_eq!(
+        harness.lock().unanswerable,
+        [(
+            menu.clone(),
+            Answerable::message(UnanswerableReason::Exited)
+        )]
+    );
+    assert_eq!(harness.lock().settled, [(menu, ApprovalDecision::Closed)]);
 }

@@ -323,6 +323,71 @@ pub struct Question {
     /// agent's terminal. Its buttons are gone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resolved: bool,
+    /// How it can be answered from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answerable: Option<Answerable>,
+}
+
+/// How an approval or question can be answered from here, and why not.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answerable {
+    pub by: AnswerBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<UnanswerableReason>,
+}
+
+impl Answerable {
+    pub const NOW: Self = Self {
+        by: AnswerBy::Now,
+        reason: None,
+    };
+
+    pub fn message(reason: UnanswerableReason) -> Self {
+        Self {
+            by: AnswerBy::Message,
+            reason: Some(reason),
+        }
+    }
+
+    pub fn no_longer(reason: UnanswerableReason) -> Self {
+        Self {
+            by: AnswerBy::NoLonger,
+            reason: Some(reason),
+        }
+    }
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerBy {
+    /// In the agent's live session: its buttons, or a reply to the card.
+    Now,
+    /// Only by sending a message: the agent exited, and a message resumes
+    /// its conversation.
+    Message,
+    /// Not at all any more.
+    NoLonger,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnanswerableReason {
+    /// The agent exited.
+    Exited,
+    /// Another process took the conversation over.
+    Restarted,
+    /// Vendetta restarted and lost it; one still open is asked again.
+    VendettaRestarted,
+    /// It closed or changed in the agent's terminal.
+    Closed,
+    /// It was answered already.
+    Answered,
+    /// Vendetta cannot reach the agent's live session.
+    Unreachable,
 }
 
 /// What the owner answered to an agent's question, once the agent took it.
@@ -404,6 +469,9 @@ pub struct Approval {
     /// Absent while the dialog is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<ApprovalDecision>,
+    /// How it can be answered from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answerable: Option<Answerable>,
 }
 
 /// What a secret request asks for: to read items, or to save a new one.

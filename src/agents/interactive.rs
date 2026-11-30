@@ -179,7 +179,29 @@ struct ImagePayload<'a> {
 }
 
 #[derive(Debug)]
-struct Rejected(&'static str);
+struct Rejected(&'static str, Refusal);
+
+/// Why nothing was sent, as an app card says it (docs/app-protocol.md,
+/// "Answerable").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// What it answers is no longer open: answered, closed, or changed.
+    Closed,
+    /// The session cannot be reached to answer it.
+    Unreachable,
+    /// The answer itself was refused; it can still be answered.
+    Invalid,
+}
+
+impl Refusal {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Unreachable => "unreachable",
+            Self::Invalid => "invalid",
+        }
+    }
+}
 
 impl std::fmt::Display for Rejected {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -190,7 +212,16 @@ impl std::fmt::Display for Rejected {
 impl std::error::Error for Rejected {}
 
 fn rejection(message: &'static str) -> anyhow::Error {
-    anyhow::Error::new(Rejected(message))
+    refusal(message, Refusal::Unreachable)
+}
+
+fn refusal(message: &'static str, why: Refusal) -> anyhow::Error {
+    anyhow::Error::new(Rejected(message, why))
+}
+
+/// Why a [`rejected`] error sent nothing.
+pub(crate) fn refusal_of(error: &anyhow::Error) -> Option<Refusal> {
+    error.downcast_ref::<Rejected>().map(|rejected| rejected.1)
 }
 
 /// True only when no mutation was attempted, or the matching native peer explicitly
@@ -429,7 +460,7 @@ pub(crate) fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool
         .ok()
         .flatten()
         .filter(|approval| approval.id == approval_id);
-    current.ok_or_else(|| rejection("That permission dialog is no longer open"))?;
+    current.ok_or_else(|| refusal("That permission dialog is no longer open", Refusal::Closed))?;
     let response = client
         .exchange(Operation::Approve { approval_id, allow })?
         .context("Native approval outcome is unknown")?;
@@ -550,28 +581,21 @@ impl Client {
     }
 
     fn answer(&self, question_id: &str, answers: &[Answer], cancel: bool) -> Result<()> {
-        let preflight = || -> Result<()> {
-            ensure!(valid_nonce(question_id), "Invalid native question identity");
-            ensure!(
-                !cancel || answers.is_empty(),
-                "Cancellation cannot include native answers"
-            );
-            let inspection = self
-                .inspect()?
-                .ok_or_else(|| anyhow!("Native interaction is unavailable"))?;
-            let question = inspection
-                .question
-                .ok_or_else(|| anyhow!("No native question is pending"))?;
-            ensure!(
-                question.id == question_id,
-                "Native question identity is stale"
-            );
-            if !cancel {
-                question.validate_answers(answers)?;
+        let preflight = || -> Result<(), Refusal> {
+            if !valid_nonce(question_id) || (cancel && !answers.is_empty()) {
+                return Err(Refusal::Invalid);
+            }
+            let inspection = self.inspect().ok().flatten().ok_or(Refusal::Unreachable)?;
+            let question = inspection.question.ok_or(Refusal::Closed)?;
+            if question.id != question_id {
+                return Err(Refusal::Closed);
+            }
+            if !cancel && question.validate_answers(answers).is_err() {
+                return Err(Refusal::Invalid);
             }
             Ok(())
         };
-        preflight().map_err(|_| rejection("Native answer preflight was rejected"))?;
+        preflight().map_err(|why| refusal("Native answer preflight was rejected", why))?;
         let response = self
             .exchange(Operation::Answer {
                 question_id,
@@ -701,24 +725,22 @@ impl Client {
                 response.submitted != Some(true) && response.question.is_none(),
                 "Contradictory native submission receipt"
             );
+            let why = match response.error.as_deref() {
+                Some("stale_question" | "busy" | "idle") => Some(Refusal::Closed),
+                Some("invalid_question" | "invalid_answer" | "invalid_request") => {
+                    Some(Refusal::Invalid)
+                }
+                Some("stale_identity" | "unsupported" | "unavailable") => {
+                    Some(Refusal::Unreachable)
+                }
+                _ => None,
+            };
             if response.rejected == Some(true)
-                && matches!(
-                    response.error.as_deref(),
-                    Some(
-                        "stale_identity"
-                            | "stale_question"
-                            | "invalid_question"
-                            | "invalid_answer"
-                            | "invalid_request"
-                            | "busy"
-                            | "idle"
-                            | "unsupported"
-                            | "unavailable"
-                    )
-                )
+                && let Some(why) = why
             {
-                return Err(rejection(
+                return Err(refusal(
                     "Native interaction was rejected before submission",
+                    why,
                 ));
             }
             // Run, and a dialog it opened waits in the terminal.

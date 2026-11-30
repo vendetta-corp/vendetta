@@ -63,6 +63,14 @@ pub fn approval_card(approval: &str) -> Option<String> {
     serde_json::to_string(&crate::approval::card(&approval)).ok()
 }
 
+/// How a question or approval can still be answered, or why not, from its
+/// wire `answerable` JSON; none while it can be answered now.
+#[wasm_bindgen(js_name = answerableNote)]
+pub fn answerable_note(answerable: &str) -> Option<String> {
+    let answerable = serde_json::from_str(answerable).ok()?;
+    crate::approval::answerable_note(Some(&answerable))
+}
+
 /// Where each message sits among the approvals next to it: `none`, `alone`,
 /// `first`, `middle`, or `last`; the flags say which are approvals (1).
 #[wasm_bindgen(js_name = approvalGroupPlaces)]

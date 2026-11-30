@@ -489,6 +489,7 @@ impl OpenApproval {
             new: text("new_string").or_else(|| text("content")),
             reason: self.reason.clone().filter(|reason| !reason.is_empty()),
             decision: None,
+            answerable: Some(crate::app_wire::Answerable::NOW),
         }
     }
 }

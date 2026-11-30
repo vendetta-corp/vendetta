@@ -297,6 +297,16 @@ impl Router {
     }
 
     pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {
+        // What the process before asked, another process cannot answer.
+        let topic = &self.state.topics[index];
+        if !topic.process_key.is_empty() && topic.process_key != agent.process_key {
+            let _ = self.retire_asks(
+                index,
+                crate::app_wire::Answerable::no_longer(
+                    crate::app_wire::UnanswerableReason::Restarted,
+                ),
+            );
+        }
         let transcripts = self.has(agent.provider.as_str(), Capability::Transcripts);
         let topic = &mut self.state.topics[index];
         topic.process_key.clone_from(&agent.process_key);

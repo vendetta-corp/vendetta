@@ -267,6 +267,7 @@ mod tests {
             extras: Vec::new(),
             submits_on_pick: false,
             resolved: false,
+            answerable: None,
         }
     }
 

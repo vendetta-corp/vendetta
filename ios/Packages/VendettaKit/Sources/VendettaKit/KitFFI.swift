@@ -1310,6 +1310,11 @@ public struct ApprovalCard {
      * How it ended, as the folded line says: `Allowed · runs once`, `Denied`, `Closed`.
      */
     public var outcome: String?
+    /**
+     * How it can still be answered, or why not, once its buttons went
+     * without an answer from here.
+     */
+    public var note: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1341,7 +1346,11 @@ public struct ApprovalCard {
          */`open`: Bool, 
         /**
          * How it ended, as the folded line says: `Allowed · runs once`, `Denied`, `Closed`.
-         */outcome: String?) {
+         */outcome: String?, 
+        /**
+         * How it can still be answered, or why not, once its buttons went
+         * without an answer from here.
+         */note: String?) {
         self.kind = kind
         self.tool = tool
         self.title = title
@@ -1353,6 +1362,7 @@ public struct ApprovalCard {
         self.reason = reason
         self.`open` = `open`
         self.outcome = outcome
+        self.note = note
     }
 }
 
@@ -1396,6 +1406,9 @@ extension ApprovalCard: Equatable, Hashable {
         if lhs.outcome != rhs.outcome {
             return false
         }
+        if lhs.note != rhs.note {
+            return false
+        }
         return true
     }
 
@@ -1411,6 +1424,7 @@ extension ApprovalCard: Equatable, Hashable {
         hasher.combine(reason)
         hasher.combine(`open`)
         hasher.combine(outcome)
+        hasher.combine(note)
     }
 }
 
@@ -1433,7 +1447,8 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
                 diffFolded: FfiConverterUInt32.read(from: &buf), 
                 reason: FfiConverterOptionString.read(from: &buf), 
                 open: FfiConverterBool.read(from: &buf), 
-                outcome: FfiConverterOptionString.read(from: &buf)
+                outcome: FfiConverterOptionString.read(from: &buf), 
+                note: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -1449,6 +1464,7 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterBool.write(value.`open`, into: &buf)
         FfiConverterOptionString.write(value.outcome, into: &buf)
+        FfiConverterOptionString.write(value.note, into: &buf)
     }
 }
 
@@ -9641,6 +9657,17 @@ public func alertLabel(sound: String) -> String  {
 })
 }
 /**
+ * How a question or approval can still be answered, or why not, from its
+ * wire `answerable` JSON; none while it can be answered now.
+ */
+public func answerableNote(answerable: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_answerable_note(
+        FfiConverterString.lower(answerable),$0
+    )
+})
+}
+/**
  * A permission dialog's card, from its wire JSON; none when it is not one.
  */
 public func approvalCard(approval: String) -> ApprovalCard?  {
@@ -11219,6 +11246,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_alert_label() != 8265) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_answerable_note() != 24306) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_approval_card() != 59587) {

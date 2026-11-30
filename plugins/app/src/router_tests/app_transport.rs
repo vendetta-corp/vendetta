@@ -379,7 +379,8 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
     assert_eq!(buttons[1]["role"], "cancel");
     assert_eq!(
         menu["approval"],
-        json!({"tool": "Bash", "code": "rm -f /tmp/scratch/archive.zip"})
+        json!({"tool": "Bash", "code": "rm -f /tmp/scratch/archive.zip",
+               "answerable": {"by": "now"}})
     );
     assert!(!messages.iter().any(|message| {
         message["text"]
@@ -411,7 +412,7 @@ fn an_edit_approval_is_a_card_that_says_how_it_ended_in_place() {
             card["approval"],
             json!({"tool": "Edit", "path": "/src/a.rs",
                    "old": "let a = 1;\nlet b = 1;", "new": "let a = 2;\nlet b = 1;",
-                   "reason": "Edits need approval"})
+                   "reason": "Edits need approval", "answerable": {"by": "now"}})
         );
         assert!(app_press(&hub, &topic, label));
         router.tick().unwrap();

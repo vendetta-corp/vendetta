@@ -768,9 +768,25 @@ impl Hub {
         let destination = state
             .destination(topic.as_deref())
             .context("Unknown or deleted app topic")?;
-        let target = state
-            .message(&topic, message)
-            .context("The message is no longer available")?;
+        let Some(target) = state.message(&topic, message) else {
+            // Shown before Vendetta restarted, which forgot it: its card says
+            // so on every device, and the press fails with why.
+            ensure!(
+                state.issued(message).is_some(),
+                "The message is no longer available"
+            );
+            let answerable =
+                wire::Answerable::no_longer(wire::UnanswerableReason::VendettaRestarted);
+            let mut frame =
+                serde_json::json!({"type": "buttons_cleared", "topic": topic, "id": message});
+            frame["answerable"] = serde_json::to_value(&answerable)?;
+            state.emit(frame);
+            drop(state);
+            self.changed.notify_all();
+            anyhow::bail!(vendetta_chat_router::app_wire::unanswerable_notice(
+                &answerable
+            ));
+        };
         // Send now, on the owner's message while it waits for the agent.
         let send_now = data == crate::SEND_NOW;
         ensure!(

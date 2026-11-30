@@ -414,12 +414,12 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
 fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
-    let refused = json!({"id": args.id, "answered": false, "rejected": true});
+    let refused = |reason: &str| json!({"id": args.id, "answered": false, "rejected": true, "reason": reason});
     let Ok((_, agent)) = control.resolve(&args.id) else {
-        return Ok(refused);
+        return Ok(refused("exited"));
     };
     if agent.state != State::Approval {
-        return Ok(refused);
+        return Ok(refused("closed"));
     }
     let start = control
         .agents
@@ -429,16 +429,21 @@ fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) ->
         .clone();
     match crate::agents::interactive::approve(&agent, &start, &args.approval_id, args.allow) {
         Ok(()) => Ok(json!({"id": args.id, "answered": true, "allow": args.allow})),
-        Err(error) if crate::agents::interactive::rejected(&error) => Ok(refused),
+        Err(error) if crate::agents::interactive::rejected(&error) => Ok(refused(
+            crate::agents::interactive::refusal_of(&error).map_or("unreachable", |why| why.code()),
+        )),
         Err(error) => Err(error),
     }
 }
 
 fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: AnswerAgentQuestion = serde_json::from_value(arguments)?;
+    let refused =
+        |reason: &str| Ok(json!({"id":args.id,"submitted":false,"rejected":true,"reason":reason}));
     let (_, agent) = match control.writable(&args.id, false) {
         Ok(target) => target,
-        Err(_) => return Ok(json!({"id":args.id,"submitted":false,"rejected":true})),
+        Err(_) if control.resolve(&args.id).is_err() => return refused("exited"),
+        Err(_) => return refused("closed"),
     };
     let start = &control
         .agents
@@ -453,9 +458,9 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
         args.cancel,
     ) {
         Ok(()) => Ok(json!({"id":args.id,"submitted":true})),
-        Err(error) if crate::agents::interactive::rejected(&error) => {
-            Ok(json!({"id":args.id,"submitted":false,"rejected":true}))
-        }
+        Err(error) if crate::agents::interactive::rejected(&error) => refused(
+            crate::agents::interactive::refusal_of(&error).map_or("unreachable", |why| why.code()),
+        ),
         Err(error) => Err(error),
     }
 }

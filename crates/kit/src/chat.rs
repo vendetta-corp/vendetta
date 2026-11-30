@@ -963,18 +963,29 @@ impl Chat {
                 }
             }
             "buttons_cleared" => {
+                // How it can still be answered, or why not, when it says.
+                let answerable: Option<wire::Answerable> = frame
+                    .get("answerable")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value(value).ok());
                 // A question menu that loses its buttons takes no more answers.
                 if let Some(id) = id(frame, "id") {
                     self.update(text(frame, "topic").as_deref(), &id, |m| {
                         m.buttons.clear();
                         if let Some(question) = m.question.as_mut() {
                             question.resolved = true;
+                            if answerable.is_some() {
+                                question.answerable.clone_from(&answerable);
+                            }
                         }
                         // As does a permission dialog: it closed.
                         if let Some(approval) = m.approval.as_mut() {
                             approval
                                 .decision
                                 .get_or_insert(wire::ApprovalDecision::Closed);
+                            if answerable.is_some() {
+                                approval.answerable.clone_from(&answerable);
+                            }
                         }
                         // And a secret request's card: it ended.
                         if let Some(secret) = m.secret.as_mut() {

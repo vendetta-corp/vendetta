@@ -83,6 +83,14 @@ pub fn approval_card(approval: String) -> Option<crate::approval::ApprovalCard> 
         .map(|approval| crate::approval::card(&approval))
 }
 
+/// How a question or approval can still be answered, or why not, from its
+/// wire `answerable` JSON; none while it can be answered now.
+#[uniffi::export]
+pub fn answerable_note(answerable: String) -> Option<String> {
+    let answerable = serde_json::from_str(&answerable).ok()?;
+    crate::approval::answerable_note(Some(&answerable))
+}
+
 /// Where each message sits among the approvals next to it.
 #[uniffi::export]
 pub fn approval_group_places(approvals: Vec<bool>) -> Vec<crate::approval::GroupPlace> {

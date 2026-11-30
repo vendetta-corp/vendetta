@@ -400,3 +400,49 @@ fn a_send_lost_in_a_restart_before_the_router_took_it_runs_again() {
     assert_eq!(delivered.len(), 1);
     assert_eq!(delivered[0].message_id.as_deref(), Some(again.as_str()));
 }
+
+#[test]
+fn a_press_on_a_card_from_before_a_restart_fails_saying_why() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Approval needed",
+                "reply_markup":{"inline_keyboard":[[{"text":"Allow once","callback_data":"a:t:allow"}]]}})),
+        )
+        .unwrap();
+    let topic = destination.thread.clone();
+    drop(app);
+    drop(hub);
+    // Messages live in memory: a restarted plugin no longer has the card.
+    let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let error = hub
+        .press(1, topic.clone(), &id, "a:t:allow", None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Vendetta restarted"), "{error}");
+    assert!(hub.lock().incoming.is_empty());
+    let cleared: Vec<Value> = hub
+        .lock()
+        .recorded()
+        .into_iter()
+        .map(|(_, event)| serde_json::from_str(&event).unwrap())
+        .filter(|event: &Value| event["type"] == "buttons_cleared")
+        .collect();
+    assert_eq!(cleared.len(), 1);
+    assert_eq!(
+        (&cleared[0]["id"], &cleared[0]["answerable"]),
+        (
+            &json!(id),
+            &json!({"by": "no_longer", "reason": "vendetta_restarted"})
+        )
+    );
+    // A message never issued is unknown, as before.
+    assert!(
+        hub.press(1, topic, "999999999999999999", "a:t:allow", None)
+            .unwrap_err()
+            .to_string()
+            .contains("no longer available")
+    );
+}

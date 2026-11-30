@@ -18,7 +18,8 @@
         "diff_folded": 0,
         "reason": "This command could not be checked for dangerous rm operations: the shell may read it differently than it was parsed. This requires explicit approval.",
         "open": true,
-        "outcome": null
+        "outcome": null,
+        "note": null
       }
     },
     {
@@ -39,7 +40,8 @@
         "diff_folded": 0,
         "reason": null,
         "open": false,
-        "outcome": "Allowed · runs once"
+        "outcome": "Allowed · runs once",
+        "note": null
       }
     },
     {
@@ -79,7 +81,8 @@
         "diff_folded": 4,
         "reason": "Edits need approval",
         "open": false,
-        "outcome": "Denied"
+        "outcome": "Denied",
+        "note": null
       }
     },
     {
@@ -133,7 +136,8 @@
         "diff_folded": 4,
         "reason": null,
         "open": false,
-        "outcome": "Closed"
+        "outcome": "Closed",
+        "note": null
       }
     },
     {
@@ -163,7 +167,8 @@
         "diff_folded": 2,
         "reason": null,
         "open": true,
-        "outcome": null
+        "outcome": null,
+        "note": null
       }
     },
     {
@@ -182,7 +187,156 @@
         "diff_folded": 0,
         "reason": null,
         "open": true,
-        "outcome": null
+        "outcome": null,
+        "note": null
+      }
+    },
+    {
+      "approval": {
+        "tool": "Bash",
+        "code": "cargo test",
+        "answerable": {
+          "by": "now"
+        }
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "Bash",
+        "code": "cargo test",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": true,
+        "outcome": null,
+        "note": null
+      }
+    },
+    {
+      "approval": {
+        "tool": "Bash",
+        "code": "cargo test",
+        "decision": "closed",
+        "answerable": {
+          "by": "message",
+          "reason": "exited"
+        }
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "Bash",
+        "code": "cargo test",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": false,
+        "outcome": "Closed",
+        "note": "The agent exited. Send a message to continue its conversation."
+      }
+    },
+    {
+      "approval": {
+        "tool": "Bash",
+        "code": "cargo test",
+        "decision": "closed",
+        "answerable": {
+          "by": "no_longer",
+          "reason": "restarted"
+        }
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "Bash",
+        "code": "cargo test",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": false,
+        "outcome": "Closed",
+        "note": "No longer answerable: the agent restarted."
+      }
+    },
+    {
+      "approval": {
+        "tool": "Bash",
+        "code": "cargo test",
+        "decision": "closed",
+        "answerable": {
+          "by": "no_longer",
+          "reason": "vendetta_restarted"
+        }
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "Bash",
+        "code": "cargo test",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": false,
+        "outcome": "Closed",
+        "note": "No longer answerable: Vendetta restarted. One still open is asked again."
+      }
+    },
+    {
+      "approval": {
+        "tool": "Bash",
+        "code": "cargo test",
+        "decision": "closed",
+        "answerable": {
+          "by": "no_longer",
+          "reason": "closed"
+        }
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "Bash",
+        "code": "cargo test",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": false,
+        "outcome": "Closed",
+        "note": "No longer answerable: it closed or changed in the agent's terminal."
+      }
+    },
+    {
+      "approval": {
+        "tool": "Bash",
+        "code": "cargo test",
+        "decision": "closed",
+        "answerable": {
+          "by": "no_longer",
+          "reason": "unreachable"
+        }
+      },
+      "card": {
+        "kind": "terminal",
+        "tool": "Bash",
+        "title": "Bash",
+        "code": "cargo test",
+        "code_folded": null,
+        "path": null,
+        "diff": [],
+        "diff_folded": 0,
+        "reason": null,
+        "open": false,
+        "outcome": "Closed",
+        "note": "No longer answerable from here: answer it in the agent's terminal."
       }
     }
   ],
