@@ -920,6 +920,35 @@ describe("the browser's own notifications", () => {
     expect(shown).toEqual([{ title: "tq-i-toi", body: "It means B." }]);
     vi.unstubAllGlobals();
   });
+
+  it("shows a message for another chat in the page while the tab is in front, never the browser's", () => {
+    const shown: string[] = [];
+    class FakeNotification {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string) {
+        shown.push(title);
+      }
+      close() {}
+    }
+    vi.stubGlobal("Notification", FakeNotification);
+    if (typeof window !== "undefined") (window as unknown as { Notification: unknown }).Notification = FakeNotification;
+    const { store, receive } = connected();
+    Object.assign(store, { notificationsEnabled: true, pushEnabled: true, foreground: true, route: { kind: "topic", topic: "t2" } });
+    const topic = { id: "t1", title: "tq-i-toi", state: "running", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false };
+    receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [topic], messages: [], root_read: "0", queues: [] });
+    receive({ type: "message", seq: 2, message: { id: "12", topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "It means B.", format: "markdown" } });
+    expect(shown).toEqual([]);
+    expect(store.alertNotice).toMatchObject({ chat: "tq-i-toi", text: "It means B.", message: { topic: "t1" } });
+    expect(store.alertNotice?.sound).toBeUndefined();
+    // The chat list shows it already, as the server pushes nothing there.
+    store.dismissAlertNotice();
+    Object.assign(store, { route: { kind: "home" } });
+    receive({ type: "message", seq: 3, message: { id: "13", topic: "t1", from: "agent", ts: Date.now(), kind: "text", text: "And C.", format: "markdown" } });
+    expect(store.alertNotice).toBeUndefined();
+    expect(shown).toEqual([]);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("plugin pages", () => {

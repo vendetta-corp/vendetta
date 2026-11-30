@@ -45,7 +45,7 @@
 }
 
 /*
- * An agent's alert over a screen that hides its chat: a quiet card at the top, a hairline
+ * An agent's alert, or a message for another chat, over a screen that hides its chat: a quiet card at the top, a hairline
  * and no shadow; only the bell's mark carries its sound's tint, calm to urgent (the alarm is red).
  */
 .alert-banner {
@@ -85,6 +85,9 @@
 }
 .alert-banner--alarm {
   --alert-tint: var(--tone-alarm);
+}
+.alert-banner--message {
+  --alert-tint: var(--q-ink-2);
 }
 .alert-banner__icon {
   flex: none;

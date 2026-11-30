@@ -33,6 +33,7 @@ struct RootView: View {
             .overlay(alignment: .top) { ToastView(overStack: true) }
             .overlay(alignment: .top) { AlertBannerView(overStack: true) }
             .animation(.snappy, value: model.alertNotice?.id)
+            .animation(.snappy, value: model.pushNotice?.id)
             .overlay(alignment: .bottom) {
                 // Voice mode follows you around the app; its chat shows the full controls.
                 // Chats place it above their composer instead.

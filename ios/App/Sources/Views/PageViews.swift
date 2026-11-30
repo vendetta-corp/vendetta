@@ -154,6 +154,7 @@ struct PageViewer: View {
             .overlay(alignment: .top) { ToastView() }
             .overlay(alignment: .top) { AlertBannerView(leave: { dismiss() }) }
             .animation(.snappy, value: model.alertNotice?.id)
+            .animation(.snappy, value: model.pushNotice?.id)
             .navigationTitle(pin?.title ?? page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

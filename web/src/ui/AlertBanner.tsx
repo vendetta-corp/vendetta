@@ -1,6 +1,7 @@
-// An agent's alert over a screen that hides its chat: tinted by its sound, with the
-// chat's name (in the root chat, what sounded it) and the alert's text. A tap opens the chat; a swipe up dismisses it.
-import { BellRing } from "lucide-react";
+// An agent's alert, or a message for another chat while the tab is in front, over a screen
+// that hides its chat: an alert tinted by its sound, with the chat's name (in the root chat,
+// what sounded it) and the text. A tap opens the chat; a swipe up dismisses it.
+import { BellRing, MessageSquare } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { store, useApp } from "../model/store";
 
@@ -23,15 +24,16 @@ export function AlertBanner() {
     } catch {}
   }, [notice]);
   if (!notice) return null;
-  const text = notice.message.text || "Alert";
+  const text = notice.text ?? (notice.message.text || "Alert");
+  const kind = notice.sound ? "Alert" : "Message";
   return (
     <button
       ref={ref}
       key={notice.id}
       type="button"
       popover="manual"
-      className={`alert-banner alert-banner--${notice.sound}`}
-      aria-label={`${notice.source ? `Alert, ${notice.chat}` : `Alert from ${notice.chat}`}: ${text}`}
+      className={`alert-banner alert-banner--${notice.sound ?? "message"}`}
+      aria-label={`${notice.source ? `${kind}, ${notice.chat}` : `${kind} from ${notice.chat}`}: ${text}`}
       title="Opens the chat"
       onPointerDown={(event) => {
         drag.current = { x: event.clientX, y: event.clientY, moved: false };
@@ -68,7 +70,7 @@ export function AlertBanner() {
       }}
     >
       <span className="alert-banner__icon" aria-hidden>
-        <BellRing size={19} />
+        {notice.sound ? <BellRing size={19} /> : <MessageSquare size={19} />}
       </span>
       <span className="alert-banner__text">
         <span className="alert-banner__chat">{notice.chat}</span>

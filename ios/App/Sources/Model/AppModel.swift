@@ -2073,6 +2073,25 @@ final class AppModel {
         alertNotice = AlertNotice(message: message, chat: source ?? state.displayName(message.topic))
     }
 
+    /// A push for another chat while the app is open.
+    var pushNotice: PushNotice?
+
+    /// Whether the system shows a push that came while the app is open: never
+    /// as a banner. A push for another chat shows in the app; an agent's alert
+    /// already sounded and showed through the live connection, or, offline,
+    /// shows in the app and plays its sound.
+    func presentPush(topic: String?, title: String, body: String, alert: Bool) -> UNNotificationPresentationOptions {
+        if isViewing(topic) { return [] }
+        if alert && isOnline { return [] }
+        if !alert, let topic, state.topics[topic]?.muted == true { return [] }
+        let text = body.isEmpty ? title : body
+        guard !text.isEmpty else { return alert ? [.sound] : [] }
+        let chat = topic.flatMap { state.topics[$0]?.title } ?? (title.isEmpty ? "Vendetta" : title)
+        if !alert { Haptics.send() }
+        withAnimation(.quietMotion) { pushNotice = PushNotice(topic: topic, chat: chat, text: text) }
+        return alert ? [.sound] : []
+    }
+
     // MARK: Narration
 
     /// The server's voice service reading text aloud, each piece's audio handed

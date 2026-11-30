@@ -284,7 +284,10 @@ export const UNCONFIRMED = "Not confirmed";
 
 type Listener = () => void;
 
-/** An agent's alert shown over a screen that hides its chat: the message, its chat's name, and its sound. */
+/**
+ * An agent's alert, or a message for another chat while this tab is in front, shown over a
+ * screen that hides its chat: the message, its chat's name, and an alert's sound.
+ */
 export interface AlertNotice {
   id: number;
   message: Message;
@@ -292,7 +295,10 @@ export interface AlertNotice {
   chat: string;
   /** `chat` names the alert's source, not its chat. */
   source?: boolean;
-  sound: AlertSound;
+  /** An alert's sound; a message has none. */
+  sound?: AlertSound;
+  /** A message's preview, in place of its text. */
+  text?: string;
 }
 
 /** Pages shown full screen over a chat, which hide it as another screen does. */
@@ -302,6 +308,8 @@ function pagesOpen(): Element[] {
 
 /** How long the alert banner shows, as iOS shows it. */
 export const ALERT_NOTICE_MS = 8000;
+/** How long a message for another chat shows in the page. */
+export const MESSAGE_NOTICE_MS = 5000;
 
 let toastSeq = 0;
 let inspectionSeq = 0;
@@ -2053,9 +2061,16 @@ export class AppStore {
   /** Only a focused, visible tab counts as looking: a background tab must not silence the phone. */
   sendPresence() {
     const frame: Record<string, unknown> = { type: "presence", foreground: this.foreground };
-    if (this.route.kind === "topic") frame.topic = this.route.topic ?? null;
-    else if (this.route.kind === "command") frame.topic = this.command?.lookingAt?.topic ?? this.masterTopic ?? null;
+    const topic = this.presenceTopic();
+    if (topic !== undefined) frame.topic = topic;
     this.sendFrame(frame);
+  }
+
+  /** The chat presence names; null, the root chat, and none, a screen of chats, hold back every push. */
+  private presenceTopic(): string | null | undefined {
+    if (this.route.kind === "topic") return this.route.topic ?? null;
+    if (this.route.kind === "command") return this.command?.lookingAt?.topic ?? this.masterTopic ?? null;
+    return undefined;
   }
 
   private updateBadge() {
@@ -2082,15 +2097,22 @@ export class AppStore {
   }
 
   private notify(message: Message) {
-    if (!this.notificationsEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
-    // In the background the server's push shows it.
-    if (this.pushEnabled && !this.foreground) return;
+    if (!this.notificationsEnabled && !this.pushEnabled) return;
     // A muted chat notifies no one; its alerts still sound, as `alert` does.
     if (message.topic && (!this.state.topics[message.topic] || this.state.topics[message.topic].muted)) return;
     // A turn's in-between responses notify no one, as the server's pushes do not: only its end does.
     if (!notifies(message)) return;
     const body = chat.preview(this.state, message);
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
+    // In front, it shows in the page, as the iPhone app shows a push for another chat; over the
+    // root chat or a screen of chats, where the server pushes nothing, the screen shows it.
+    if (this.foreground) {
+      if (this.presenceTopic()) this.noticeAlert({ id: ++toastSeq, message, chat: title, text: body || "New message" });
+      return;
+    }
+    // In the background the server's push shows it.
+    if (this.pushEnabled) return;
+    if (!this.notificationsEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
     const n = new Notification(title, { body: body || "New message", tag: `vendetta-${message.topic ?? "root"}` });
     n.onclick = () => {
       window.focus();
@@ -2121,7 +2143,7 @@ export class AppStore {
   private noticeAlert(notice: AlertNotice) {
     this.alertNotice = notice;
     this.changed();
-    setTimeout(() => this.dismissAlertNotice(notice.id), ALERT_NOTICE_MS);
+    setTimeout(() => this.dismissAlertNotice(notice.id), notice.sound ? ALERT_NOTICE_MS : MESSAGE_NOTICE_MS);
   }
 
   /** Takes the alert banner away: that one, or whichever shows. */

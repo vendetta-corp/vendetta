@@ -80,8 +80,8 @@ struct AlertBubble: View {
     }
 }
 
-/// An agent's alert over a screen that hides its chat; a tap opens the chat,
-/// and it leaves by itself or with a swipe up.
+/// An agent's alert, or a push for another chat, over a screen that hides its
+/// chat; a tap opens the chat, and it leaves by itself or with a swipe up.
 struct AlertBannerView: View {
     @Environment(AppModel.self) private var model
     /// Closes the screen it shows over before the chat opens, as a page full screen.
@@ -89,27 +89,60 @@ struct AlertBannerView: View {
     /// Over the navigation stack, which spans the whole screen.
     var overStack = false
 
+    private struct Shown {
+        var id: UUID
+        var topic: String?
+        var chat: String
+        var text: String
+        /// An alert's sound; nil for a push.
+        var sound: AlertSound?
+    }
+
+    private var shown: Shown? {
+        if let notice = model.alertNotice {
+            let message = notice.message
+            return Shown(
+                id: notice.id, topic: message.topic, chat: notice.chat, text: message.text, sound: message.alert ?? .ping)
+        }
+        if let notice = model.pushNotice {
+            return Shown(id: notice.id, topic: notice.topic, chat: notice.chat, text: notice.text)
+        }
+        return nil
+    }
+
+    private func clear(_ id: UUID) {
+        if model.alertNotice?.id == id { model.alertNotice = nil }
+        if model.pushNotice?.id == id { model.pushNotice = nil }
+    }
+
     var body: some View {
         if overStack { banner.belowStatusBar() } else { banner }
     }
 
     @ViewBuilder private var banner: some View {
-        if let notice = model.alertNotice {
-            let sound = notice.message.alert ?? .ping
+        if let shown {
             Button {
                 Haptics.select()
                 leave?()
-                model.alertNotice = nil
-                model.show(.topic(notice.message.topic))
+                clear(shown.id)
+                model.show(.topic(shown.topic))
             } label: {
                 HStack(spacing: 12) {
-                    AlertIcon(sound: sound, size: 38)
+                    if let sound = shown.sound {
+                        AlertIcon(sound: sound, size: 38)
+                    } else {
+                        Image(systemName: "bubble.left")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(Quiet.ink2)
+                            .frame(width: 38, height: 38)
+                            .background(Quiet.paper3, in: Circle())
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(notice.chat)
+                        Text(shown.chat)
                             .font(Quiet.Fonts.meta)
                             .foregroundStyle(Quiet.muted)
                             .lineLimit(1)
-                        Text(notice.message.text)
+                        Text(shown.text)
                             .font(Quiet.Fonts.rowTitle)
                             .foregroundStyle(Quiet.ink)
                             .lineLimit(2)
@@ -130,18 +163,18 @@ struct AlertBannerView: View {
             .transition(.opacity)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12).onEnded { value in
-                    if value.translation.height < -16 { withAnimation(.quietMotion) { model.alertNotice = nil } }
+                    if value.translation.height < -16 { withAnimation(.quietMotion) { clear(shown.id) } }
                 }
             )
-            .task(id: notice.id) {
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
-                guard !Task.isCancelled, model.alertNotice?.id == notice.id else { return }
-                withAnimation(.quietMotion) { model.alertNotice = nil }
+            .task(id: shown.id) {
+                try? await Task.sleep(nanoseconds: shown.sound == nil ? 5_000_000_000 : 8_000_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.quietMotion) { clear(shown.id) }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Alert, \(notice.chat): \(notice.message.text)")
+            .accessibilityLabel("\(shown.sound == nil ? "Message" : "Alert"), \(shown.chat): \(shown.text)")
             .accessibilityHint("Opens the chat")
-            .accessibilityIdentifier("alert-banner")
+            .accessibilityIdentifier(shown.sound == nil ? "push-banner" : "alert-banner")
         }
     }
 }
