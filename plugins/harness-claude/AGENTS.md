@@ -84,7 +84,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   or checkbox field, the box as the Mod read it) the owner, alone, may answer it
   from an app device the app plugin serves (`answer_agent_dialog`, supervised
   plugins and the chooser only). The worker types the keys into the agent's tmux pane through its pinned-pane guard,
-  only once its screen shows that dialog, never in another host or outside tmux;
+  only once its screen has shown that dialog past the 150 ms after drawing it in which Claude refuses keys, never in another host or outside tmux;
   it counts once the Mod sees it closed. One still open after its keys is the
   terminal's, never typed into again. Never Escape, a cancel, or Claude's settings.
   The app's devices get it as the chat's question card; the chats are told of any
