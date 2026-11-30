@@ -30,7 +30,7 @@ def main():
     parser.add_argument('--calls', type=int, default=20)
     args = parser.parse_args()
     binary = (args.bin / 'vendetta').resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='vt-cb-') as temporary, \
+    with tempfile.TemporaryDirectory(prefix='vt-') as temporary, \
             contextlib.ExitStack() as stack:
         temp = Path(temporary)
         base = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}

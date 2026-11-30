@@ -109,7 +109,7 @@ def connect(port):
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-capps-', dir='/tmp') as temporary, \
+    with tempfile.TemporaryDirectory(prefix='vt-ca-', dir='/tmp') as temporary, \
             contextlib.ExitStack() as stack:
         temp = Path(temporary)
         base = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}

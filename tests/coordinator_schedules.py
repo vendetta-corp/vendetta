@@ -32,7 +32,7 @@ WAIT = 60
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='vendetta-cs-') as temporary, contextlib.ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix='vt-') as temporary, contextlib.ExitStack() as stack:
         temp = Path(temporary)
         base = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
 
