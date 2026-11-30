@@ -162,8 +162,11 @@ struct Plugin {
     /// them as it is written, and at its turn's end, until [`MARKS_FOR`]
     /// passes. A transcript written with no such message holds none.
     prompted: HashMap<String, Instant>,
-    /// When each agent's current turn began, as the plugin saw it start.
+    /// When each agent's current turn began: after the state it was last
+    /// seen in, by its own records.
     turn_began: HashMap<String, i64>,
+    /// Each idle agent's newest final reply, by anchor, as last read.
+    last_final: HashMap<String, String>,
     /// When the plugin started: a turn it did not see begin began no later.
     started_ms: i64,
     /// Each live agent's current change as last annotated: (link, title, pull request).
@@ -357,26 +360,38 @@ impl Plugin {
             }
         }
         self.turn_began.retain(|key, _| live.contains_key(key));
-        let mut ended: Vec<String> = Vec::new();
-        for (key, before) in &self.live {
+        // A turn ended: seen running, now idle; or, too quick for two reads to
+        // see it run, an idle time that moved on with a new final reply. An
+        // idle agent's time also moves without a turn, as when it is renamed.
+        let mut ended: Vec<(String, i64)> = Vec::new();
+        let seen: Vec<(String, Live)> = self
+            .live
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (key, before) in &seen {
             let Some(after) = live.get(key).filter(|after| after.state == "idle") else {
                 continue;
             };
             if working(before) {
-                ended.push(key.clone());
-            } else if before.state == "idle" && after.updated_ms > before.updated_ms {
-                // A whole turn between two reads: it began after the idle seen before.
+                // Its newest reply, for telling a quick turn later.
+                self.replied_since(key, after);
+                ended.push((key.clone(), after.updated_ms));
+            } else if before.state == "idle"
+                && after.updated_ms > before.updated_ms
+                && self.replied_since(key, after)
+            {
                 if let Some(began) = since(before) {
                     self.turn_began.insert(key.clone(), began);
                 }
-                ended.push(key.clone());
+                ended.push((key.clone(), after.updated_ms));
             }
         }
         self.live = live;
         self.archived = archived;
         self.context.people = people;
         self.context.managers = managers;
-        for key in ended {
+        for (key, ended_ms) in ended {
             // Its open Uncommitted views read the work tree again.
             let pages: Vec<String> = self
                 .held
@@ -396,7 +411,7 @@ impl Plugin {
             {
                 eprintln!("vendetta-diff: comments of {key}: {error:#}");
             }
-            if let Err(error) = self.turn_ended(&key) {
+            if let Err(error) = self.turn_ended(&key, ended_ms) {
                 eprintln!("vendetta-diff: checking {key}'s branch: {error:#}");
             }
             // A pull request it may have opened this turn: its replies link the change.
@@ -432,11 +447,34 @@ impl Plugin {
         git::place(&cwd).ok()
     }
 
+    /// Whether an idle agent wrote a final reply since its newest one known;
+    /// the first asked of an agent only learns which is newest.
+    fn replied_since(&mut self, key: &str, live: &Live) -> bool {
+        let Ok(history) = self.client.call_timeout(
+            "read_agent_history",
+            json!({"id": live.id, "limit": 4}),
+            CALL_TIME,
+        ) else {
+            return false;
+        };
+        let newest = history["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .rev()
+            .find(|entry| entry["owner"] != true && entry["anchor"].is_string())
+            .and_then(|entry| entry["anchor"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let known = self.last_final.insert(key.to_owned(), newest.clone());
+        known.is_some_and(|known| known != newest)
+    }
+
     /// An agent ended its turn: its changes follow its branch; commits it
     /// made this turn on a branch none of its changes follows open one,
     /// titled as the agent is, else by the branch's first commit. Commits
     /// in none of its changes are noted on its pages.
-    fn turn_ended(&mut self, key: &str) -> Result<()> {
+    fn turn_ended(&mut self, key: &str, ended_ms: i64) -> Result<()> {
         let Some(live) = self.live.get(key).cloned() else {
             return Ok(());
         };
@@ -489,16 +527,18 @@ impl Plugin {
             self.context.uncovered.remove(key);
             return Ok(());
         }
-        // Committed this turn (commit times are whole seconds), on
-        // a branch none of its changes follows: a change of its own.
+        // Committed this turn, by the agent's own records of when it began and
+        // went idle, on a branch none of its changes follows: a change of its
+        // own. A commit made after, by anyone, is not this turn's.
         let began = self.turn_began.get(key).copied().unwrap_or(self.started_ms);
+        let this_turn = |time_ms: i64| in_turn(time_ms, began, ended_ms);
         let followed = self
             .store
             .changes
             .values()
             .filter(mine)
             .any(|c| c.branch.as_deref() == Some(branch.as_str()));
-        if !followed && uncovered.iter().any(|c| c.time_ms >= began - 2_000) {
+        if !followed && uncovered.iter().any(|c| this_turn(c.time_ms)) {
             // An untitled agent is listed by its project or folder: no title.
             let folder = place.top.file_name().map(|n| n.to_string_lossy());
             let title = self
@@ -1245,6 +1285,14 @@ impl Plugin {
     }
 }
 
+/// Whether a commit made at `time_ms` belongs to a turn that began at
+/// `began` and went idle at `ended` (0 or earlier than `began`: unknown),
+/// with 2 s either side, as commit times are whole seconds.
+fn in_turn(time_ms: i64, began: i64, ended: i64) -> bool {
+    let ended = if ended >= began { ended } else { i64::MAX };
+    time_ms >= began - 2_000 && time_ms <= ended.saturating_add(2_000)
+}
+
 /// A change's link, which the apps open.
 fn change_link(id: &str) -> String {
     format!("vendetta://page/{PLUGIN}/{}", pages::change_page(id, None))
@@ -1289,6 +1337,7 @@ fn run() -> Result<()> {
         said: HashMap::new(),
         prompted: HashMap::new(),
         turn_began: HashMap::new(),
+        last_final: HashMap::new(),
         started_ms: now_ms(),
         annotated: HashMap::new(),
     };
@@ -1408,4 +1457,26 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::in_turn;
+
+    #[test]
+    fn a_commit_belongs_to_the_turn_it_was_made_in() {
+        // Began at 10 s, idle at 20 s.
+        assert!(in_turn(15_000, 10_000, 20_000));
+        assert!(
+            in_turn(9_000, 10_000, 20_000),
+            "whole-second times round down"
+        );
+        assert!(in_turn(21_000, 10_000, 20_000));
+        assert!(!in_turn(7_000, 10_000, 20_000), "before the turn");
+        // Made after the agent went idle, though seen at a late turn end.
+        assert!(!in_turn(23_000, 10_000, 20_000));
+        // An end unknown, or older than the start: no upper bound.
+        assert!(in_turn(99_000, 10_000, 0));
+        assert!(in_turn(99_000, 10_000, 5_000));
+    }
 }

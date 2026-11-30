@@ -209,12 +209,16 @@ and shown in place on its own.
   answer comment marks with new commits on the same change and `vendetta diff addressed`.
 - When a conversation's turn ends, its repo's current branch, not the base, has commits
   beyond the base in none of that conversation's changes not closed: when one was
-  committed during that turn (its committer time no earlier than the turn's start, as
-  the plugin saw it, less 2 s) and none of those changes follows the branch, the
+  committed during that turn and none of those changes follows the branch, the
   plugin opens one for it, titled as the agent is listed (not its project or folder),
   else by the branch's first commit. Otherwise (a split's later commits, a turn that
   committed nothing) a notice on its `agent:` page and the team page ("3 commits not
   in a change"). Uncommitted work is never checked.
+- A turn ended when the agent was seen running and is now idle, or, too quick for two
+  reads to see it run, when its idle time (`updated_ms`) moved on and its newest final
+  reply changed: a rename moves the time alone. Committed during it: a committer time
+  from the state it was last seen in before the turn to the time it went idle, both by
+  its own `updated_ms`, 2 s either side, as commit times are whole seconds.
 - Each live agent's newest active change not closed is its `change` and
   `change_title` annotation; the manager relay links it on the member's finished turn,
   so managers need no `diff list --team`.
