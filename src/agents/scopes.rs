@@ -132,8 +132,7 @@ fn properties(settings: &Settings) -> Vec<String> {
 
 /// `systemd-run` placing what follows in a new scope `unit` with `settings`'
 /// limits, then `sh` writing its pid to `marker`. Both exec the command, so the
-/// agent keeps the pane's process and that pid. No `$$`: tmux's command queue
-/// would make it `$`.
+/// agent keeps the pane's process and that pid.
 fn scoped(
     program: &Path,
     unit: &str,
@@ -150,6 +149,8 @@ fn scoped(
         format!("--slice={SLICE}"),
         format!("--unit={unit}"),
         "--description=Vendetta agent".into(),
+        // The agent's arguments are its own: never `$VAR`-expanded.
+        "--expand-environment=no".into(),
     ];
     for property in properties(settings) {
         out.extend(["-p".into(), property]);
