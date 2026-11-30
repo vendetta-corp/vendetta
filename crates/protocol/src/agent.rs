@@ -63,6 +63,9 @@ pub struct Placement {
     pub window_name: String,
 }
 
+/// How long after a Stop an agent that has not exited is offered Force stop.
+pub const FORCE_STOP_AFTER_MS: i64 = 10_000;
+
 /// A `list_agents` entry, as every client reads it. Other fields are ignored;
 /// fields added later default when an older core omits them, and an optional
 /// part a client cannot read, from a worker of another build, is left out.
@@ -172,6 +175,10 @@ pub struct AgentInfo {
     /// Its provider has reported nothing since it started.
     #[serde(default)]
     pub starting: bool,
+    /// When a Stop's SIGTERM reached this process, while it has not exited:
+    /// after [`FORCE_STOP_AFTER_MS`], surfaces offer Force stop (`kill_agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopping_ms: Option<i64>,
     /// When its native bridge last reported, while it reports no more: its
     /// state reads unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]

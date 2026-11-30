@@ -112,6 +112,7 @@ const BY_ID: &[&str] = &[
     "send_message",
     "interrupt_agent",
     "close_agent",
+    "kill_agent",
     "close_idle_agent",
     "idle_agent_status",
     "wait_for_agent",

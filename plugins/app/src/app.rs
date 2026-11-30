@@ -242,6 +242,8 @@ pub(crate) struct State {
     reloading: HashSet<String>,
     /// When each chat's Claude Mod last reported, while it reports no more.
     stale: HashMap<String, i64>,
+    /// When the owner's Stop reached each chat's agent, while it runs on.
+    stopping: HashMap<String, i64>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -328,6 +330,7 @@ pub(crate) struct BoundChat {
     pub shares: Vec<wire::ShareTo>,
     pub reload_pending: bool,
     pub stale_ms: Option<i64>,
+    pub stopping_ms: Option<i64>,
     /// The worker marks its agent the Master.
     pub master: bool,
 }
@@ -416,6 +419,7 @@ impl Hub {
                 ephemeral: HashSet::new(),
                 reloading: HashSet::new(),
                 stale: HashMap::new(),
+                stopping: HashMap::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
                 topic_workers: HashMap::new(),

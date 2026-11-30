@@ -236,6 +236,11 @@ impl Pinned {
         self.0.terminate()
     }
 
+    /// Send SIGKILL to the pinned process alone: a force stop.
+    pub fn kill(&self) -> std::io::Result<()> {
+        self.0.kill()
+    }
+
     /// Wait up to `timeout` for the pinned process to exit: `true` once it
     /// has.
     pub fn wait(&self, timeout: std::time::Duration) -> std::io::Result<bool> {

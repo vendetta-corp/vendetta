@@ -67,6 +67,7 @@ const BOUNDS: Bounds = Bounds {
         "resume_agent",
         "delete_agent",
         "close_agent",
+        "kill_agent",
         "close_idle_agent",
     ],
     long: Duration::from_secs(180),
@@ -134,6 +135,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         | "send_image"
         | "interrupt_agent"
         | "close_agent"
+        | "kill_agent"
         | "close_idle_agent"
         | "idle_agent_status"
         | "wait_for_agent"
@@ -370,10 +372,11 @@ fn declared_guard(
         "close_agent" => {
             let paused = crate::projects::file::pause(&refs)?;
             let result = forward(links, target, method, args.clone());
-            // Not stopped after all: not paused either.
+            // Not stopped after all: not paused either. One still stopping
+            // got the SIGTERM, and may be force stopped: it stays paused.
             if !result
                 .as_ref()
-                .is_ok_and(|result| result["terminated"] == true)
+                .is_ok_and(|result| result["terminated"] == true || result["stopping"] == true)
             {
                 let _ = crate::projects::file::unpause(&paused, &keys);
             }

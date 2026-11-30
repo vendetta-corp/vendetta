@@ -173,6 +173,7 @@ const CHANGES_AGENTS: &[&str] = &[
     "create_agent",
     "resume_agent",
     "close_agent",
+    "kill_agent",
     "close_idle_agent",
     "delete_agent",
     "delete_selection",
@@ -2185,6 +2186,11 @@ impl Control {
             if closed["terminated"] != true && stuck {
                 closed = self.close_agent(id, false)?;
             }
+            if closed["stopping"] == true {
+                return Ok(Err(
+                    "It did not exit after Stop; force stop it, then delete it",
+                ));
+            }
             if closed["terminated"] != true {
                 return Ok(Err(
                     "It changed while being stopped and was left running; inspect it before trying again",
@@ -2456,6 +2462,9 @@ impl Control {
             "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start)});
         if let Some(at) = agent.bridge_stale_ms {
             described["bridge_stale_ms"] = json!(at);
+        }
+        if let Some(at) = crate::agents::stopping::since(&process_key) {
+            described["stopping_ms"] = json!(at);
         }
         let located = crate::projects::registry::locate(&agent.cwd);
         described["project_id"] = json!(located.id);
@@ -3034,6 +3043,13 @@ impl Control {
         if identity.executable.as_os_str().is_empty() {
             return Ok(rejected());
         }
+        let key = process_key(
+            &identity.boot,
+            &identity.provider,
+            identity.pid,
+            &identity.start,
+        );
+        let (pid, start) = (identity.pid, identity.start.clone());
         let process = match AgentProcess::pin(agent.pid) {
             Ok(process) => process,
             Err(_) => return Ok(rejected()),
@@ -3060,8 +3076,55 @@ impl Control {
         } else {
             process.terminate()?;
         }
-        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        crate::agents::stopping::record(&key, pid, &start);
+        // Still running past the wait: it is stopping, and may be force stopped.
+        if !process.exited(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))? {
+            return Ok(json!({"id":id,"terminated":false,"stopping":true}));
+        }
+        crate::agents::stopping::forget(&key);
         Ok(json!({"id":id,"terminated":true}))
+    }
+
+    /// Force stop: SIGKILL to the exact process a Stop did not end. Any other
+    /// process, a new run of the conversation included, is refused.
+    fn kill_agent(&mut self, id: &str) -> Result<Value> {
+        let rejected =
+            |reason: &str| json!({"id":id,"killed":false,"rejected":true,"reason":reason});
+        let Ok((_, agent)) = self.controllable(id) else {
+            return Ok(rejected(
+                "It is no longer running; nothing was force stopped.",
+            ));
+        };
+        let identity = self.agents.get(id).context("Agent identity unavailable")?;
+        let key = process_key(
+            &identity.boot,
+            &identity.provider,
+            identity.pid,
+            &identity.start,
+        );
+        if identity.executable.as_os_str().is_empty()
+            || agent.pid != identity.pid
+            || crate::agents::stopping::since(&key).is_none()
+        {
+            return Ok(rejected(
+                "not_stopping: Force stop ends only an agent a Stop did not end; stop it first.",
+            ));
+        }
+        let Ok(process) = AgentProcess::pin(agent.pid) else {
+            return Ok(rejected(
+                "It is no longer running; nothing was force stopped.",
+            ));
+        };
+        // The pidfd pins a process: check that it is still the stopped one.
+        if self.controllable(id).is_err() || crate::agents::stopping::since(&key).is_none() {
+            return Ok(rejected(
+                "It is no longer running; nothing was force stopped.",
+            ));
+        }
+        process.kill()?;
+        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        crate::agents::stopping::forget(&key);
+        Ok(json!({"id":id,"killed":true}))
     }
 
     /// Whether the agent may be stopped for inactivity, and its activity key.
@@ -3908,6 +3971,7 @@ const ACTS: &[&str] = &[
     "answer_agent_dialog",
     "interrupt_agent",
     "close_agent",
+    "kill_agent",
     "rename_agent",
     "release_agents",
     "delete_agent",
@@ -4088,6 +4152,20 @@ impl AgentProcess {
         self.0
             .terminate()
             .context("Agent termination failed; outcome is uncertain, do not retry")
+    }
+
+    fn kill(&self) -> Result<()> {
+        // Only the pinned process; never retried.
+        self.0
+            .kill()
+            .context("Agent force stop failed; outcome is uncertain, do not retry")
+    }
+
+    /// Whether it exited within `timeout`.
+    fn exited(&self, timeout: Duration) -> Result<bool> {
+        self.0
+            .wait(timeout)
+            .context("Agent exit could not be observed; outcome is uncertain, do not retry")
     }
 
     fn wait_for_exit(&self, timeout: Duration) -> Result<()> {

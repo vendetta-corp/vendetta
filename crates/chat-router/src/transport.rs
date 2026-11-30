@@ -733,6 +733,9 @@ pub struct Chat {
     /// When its native bridge last reported, while it reports no more: its
     /// status is stale since then.
     pub stale_ms: Option<i64>,
+    /// When a Stop reached its agent, which has not exited since: after
+    /// `FORCE_STOP_AFTER_MS`, Force stop.
+    pub stopping_ms: Option<i64>,
     /// It is the Master's chat, by the worker's `master` flag.
     pub master: bool,
 }

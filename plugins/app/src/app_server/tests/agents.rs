@@ -690,6 +690,105 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
 }
 
 #[test]
+fn a_stop_the_agent_outlives_reads_stopping_and_force_stop_ends_that_run_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+    let recorded = calls.clone();
+    serve_control(socket_path.clone(), move |connection, method, params| {
+        recorded
+            .lock()
+            .unwrap()
+            .push((method.to_owned(), params.clone()));
+        let id = |name: &str| format!("agent-{connection}-{name}");
+        let agent = |name: &str, state: &str| {
+            json!({"id": id(name), "conversation_key": format!("conv-{name}"),
+                   "process_key": format!("process-{name}"), "state": state,
+                   "question_pending": name == "asking"})
+        };
+        match method {
+            "list_agents" => Some(Ok(json!({"agents": [
+                agent("stuck", "running"), agent("asking", "input"), agent("fresh", "idle"),
+            ]}))),
+            "list_history" => Some(Ok(json!({"entries": []}))),
+            "close_agent" => Some(Ok(
+                json!({"id": params["id"], "terminated": false, "stopping": true}),
+            )),
+            "kill_agent" if params["id"] == id("fresh") => Some(Ok(json!({
+                "id": params["id"], "killed": false, "rejected": true,
+                "reason": "not_stopping: Force stop ends only an agent a Stop did not end; stop it first."
+            }))),
+            "kill_agent" => Some(Ok(json!({"id": params["id"], "killed": true}))),
+            _ => Some(Err("unexpected".into())),
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let mut chats = std::collections::HashMap::new();
+    let mut bound = Vec::new();
+    for name in ["stuck", "asking", "fresh"] {
+        let thread = app
+            .create(&format!("▶ vendetta / {name}"), Some(&group))
+            .unwrap()
+            .thread
+            .unwrap();
+        bound.push(json!({"conversation_key": format!("conv-{name}"),
+                          "destination": {"channel":"app","thread":thread}}));
+        chats.insert(name, thread);
+    }
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({ "topics": bound }).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let mut act = |request: &str, action: &str, topic: &str| {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":request,"action":action,"args":{"topic":topic}}),
+        );
+        loop {
+            let reply = next(&mut socket);
+            if reply["type"] == "agents_result" {
+                assert_eq!(reply["request"], request);
+                return reply;
+            }
+        }
+    };
+    // The SIGTERM went, the agent runs on: stopping, not uncertain.
+    let stopping = act("1", "stop", &chats["stuck"]);
+    assert_eq!(stopping["ok"], true, "{stopping}");
+    assert_eq!(stopping["value"], json!({"stopping": true}));
+    let forced = act("2", "force_stop", &chats["stuck"]);
+    assert_eq!(forced["ok"], true, "{forced}");
+    assert_eq!(forced["value"], json!({}));
+    // A question open never holds a force stop back.
+    assert_eq!(act("3", "force_stop", &chats["asking"])["ok"], true);
+    // One the worker holds no Stop for is refused, in words.
+    let refused = act("4", "force_stop", &chats["fresh"]);
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["uncertain"], false, "{refused}");
+    assert_eq!(
+        refused["message"],
+        "Force stop ends only an agent a Stop did not end; stop it first."
+    );
+    let kills: Vec<Value> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "kill_agent")
+        .map(|(_, params)| params.clone())
+        .collect();
+    assert_eq!(kills.len(), 3, "{kills:?}");
+    assert!(
+        kills
+            .iter()
+            .all(|params| params.as_object().unwrap().len() == 1)
+    );
+}
+
+#[test]
 fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");

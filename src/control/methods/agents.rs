@@ -2,8 +2,8 @@
 
 use super::*;
 use vendetta_protocol::rpc::agents::{
-    AgentInWindow, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, ListHistory,
-    ProcessReplaced, ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
+    AgentInWindow, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, KillAgent,
+    ListHistory, ProcessReplaced, ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
 };
 use vendetta_protocol::rpc::harnesses::HarnessLogo;
 
@@ -24,6 +24,7 @@ pub(super) const METHODS: &[Method] = &[
     ("idle_agent_status", idle_agent_status),
     ("close_idle_agent", close_idle_agent),
     ("close_agent", close_agent),
+    ("kill_agent", kill_agent),
     ("bind_session_profile", bind_session_profile),
     ("project_files", project_files),
     ("trust_project", project_item),
@@ -414,6 +415,11 @@ fn close_idle_agent(control: &mut Control, _name: &str, arguments: Value) -> Res
 fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: CloseAgent = serde_json::from_value(arguments)?;
     control.close_agent(&args.id, args.guard_state)
+}
+
+fn kill_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: KillAgent = serde_json::from_value(arguments)?;
+    control.kill_agent(&args.id)
 }
 
 fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
