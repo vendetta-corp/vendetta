@@ -3,9 +3,11 @@
 // nothing is answered automatically.
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { answerableNote } from "../kit/approval";
 import type { Answered, Choice, Message } from "../kit/models";
 import { type AskedPage as AskedPageData, type QuestionCard as Card, askedPages, questionCount, questionTitle } from "../kit/question";
 import { store } from "../model/store";
+import { AnswerableNote } from "./ApprovalCard";
 import { Button, cx } from "./common";
 
 /** `onReply` puts the composer in reply to the card: Other / custom and the note are typed there. */
@@ -134,13 +136,15 @@ export function ChoiceButtons({ message }: { message: Message }) {
 
 /**
  * A question that takes no more answers, as one quiet line: how it ended and
- * what it asked. Opened, it shows each question as last asked, read-only.
+ * what it asked, and when it ended unanswered from here, how it still can be
+ * answered or why not. Opened, it shows each question as last asked, read-only.
  */
 export function ResolvedQuestion({ message, highlighted }: { message: Message; highlighted?: boolean }) {
   const [open, setOpen] = useState(false);
   const run = message.questionRun ?? [message];
   const ended = message.resolution ?? "resolved";
   const count = questionCount(run);
+  const note = answerableNote(run.at(-1)?.question?.answerable);
   return (
     <section className={cx("asked", open && "is-open", highlighted && "is-found")} aria-label={`Question ${ended}`}>
       <button type="button" className="asked__line" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -150,6 +154,7 @@ export function ResolvedQuestion({ message, highlighted }: { message: Message; h
         {count > 1 && <span className="asked__count">{count} questions</span>}
         <ChevronDown size={14} className={cx("asked__chevron", open && "is-open")} aria-hidden />
       </button>
+      {note && <AnswerableNote note={note} />}
       {open && (
         <div className="asked__pages">
           {askedPages(run).map(({ page, replies }, index) => (

@@ -171,6 +171,12 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   meanwhile wait. Other MCP forms, such as one of several fields or a number, Claude outside tmux, and Telegram
   and Discord get a message instead, "Claude is asking in its terminal:", with the
   question and its choices; answer it there.
+- **A card that can no longer be answered** loses its buttons in the iPhone and web
+  apps and says why. If the agent exited, the card says to send a message, which resumes
+  the conversation. If another process took the conversation over, the dialog closed or
+  changed in the terminal, or Vendetta can no longer reach the session, nothing here
+  answers it. A question still open when Vendetta restarts is asked again on a new card.
+  Pressing such a card sends nothing and tells you why.
 - **Photos**: JPEG, PNG, and WebP images up to 8 MiB each:
   - omp and OpenCode receive them natively;
   - other providers get a private file path.

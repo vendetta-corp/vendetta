@@ -309,3 +309,23 @@
   color: var(--q-paper);
   cursor: default;
 }
+
+/* How a card that lost its buttons can still be answered, or why not. */
+.answerable-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 0 var(--space-md) 10px;
+  font-size: var(--q-meta);
+  line-height: 1.45;
+  color: var(--q-ink-2);
+}
+.answerable-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--q-muted);
+}
+.asked .answerable-note {
+  padding: 0 10px 8px;
+}

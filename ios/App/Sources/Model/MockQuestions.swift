@@ -138,6 +138,10 @@ extension MockSocket {
             push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
             return
         }
+        if refuseUnanswerable(topic: "t-question", message: menu) {
+            Self.asked.page = nil
+            return
+        }
         let action = parts[3].split(separator: "-").first.map(String.init) ?? ""
         let option = parts.count > 4 ? Int(parts[4]) : nil
         switch action {

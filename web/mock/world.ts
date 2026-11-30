@@ -670,6 +670,30 @@ export const sentPhotos: { topic: string | null; mime: string; size: number; typ
 export const drops = new Set<string>();
 /** Conversations deleted from history, by conversation key. */
 export const deletedHistory = new Set<string>();
+/**
+ * Test hook: with a reason (`exited`, `restarted`, `vendetta_restarted`, `closed`,
+ * `unreachable`), every press on an open approval or question is refused as the router
+ * refuses one that can no longer be answered: its card loses its buttons saying why.
+ */
+export let unanswerable: string | null = null;
+export function setUnanswerable(reason: string | null) {
+  unanswerable = reason;
+}
+/** What the router's toast says of a press on a card that can no longer be answered. */
+export function unanswerableNotice(reason: string): string {
+  switch (reason) {
+    case "exited":
+      return "The agent exited, so this can no longer be answered here. Send a message to continue its conversation. Nothing was sent.";
+    case "restarted":
+      return "The agent restarted, so this can no longer be answered. Nothing was sent.";
+    case "vendetta_restarted":
+      return "Vendetta restarted since this was asked, so it can no longer be answered here. One still open is asked again. Nothing was sent.";
+    case "unreachable":
+      return "Vendetta cannot reach the agent's session to answer this. Answer it in the agent's terminal. Nothing was sent.";
+    default:
+      return "This closed or changed in the agent's terminal. Nothing was sent.";
+  }
+}
 /** Whether history lists the Master's conversation too, as a worker may. */
 export let masterInHistory = false;
 export function setMasterInHistory(listed: boolean) {

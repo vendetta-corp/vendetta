@@ -90,6 +90,12 @@ public struct QuestionThread: Equatable, Sendable, Identifiable {
     /// whose answers the menus that follow carry.
     public var replies: [Message]
     public var ending: Ending
+
+    /// How the question can still be answered, or why not, when it ended
+    /// without an answer from here.
+    public var note: String? {
+        Approvals.note(menus.last?.question?.answerable)
+    }
     /// The answer's receipt right after the menus, shown in their place.
     public var receipt: Message?
 

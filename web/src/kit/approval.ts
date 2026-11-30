@@ -1,6 +1,6 @@
 // A provider's permission dialog as the chat's card shows it, from the shared kit.
 import type { Message, ToolKind } from "./models";
-import { approvalCard, approvalGroupPlaces } from "./rust";
+import { answerableNote as kitAnswerableNote, approvalCard, approvalGroupPlaces } from "./rust";
 import type * as Wire from "./wire";
 
 export interface DiffLine {
@@ -25,6 +25,8 @@ export interface ApprovalCard {
   open: boolean;
   /** How it ended, as the folded line says. */
   outcome: string | null;
+  /** How it can still be answered, or why not, once its buttons went without an answer from here. */
+  note: string | null;
 }
 
 export type GroupPlace = "none" | "alone" | "first" | "middle" | "last";
@@ -39,6 +41,11 @@ export function cardOf(approval: Wire.Approval | undefined): ApprovalCard | unde
     cards.set(approval, json ? (JSON.parse(json) as ApprovalCard) : undefined);
   }
   return cards.get(approval);
+}
+
+/** How a question or approval can still be answered, or why not; undefined while it can be answered now. */
+export function answerableNote(answerable: Wire.Answerable | undefined): string | undefined {
+  return answerable ? (kitAnswerableNote(JSON.stringify(answerable)) ?? undefined) : undefined;
 }
 
 /** Where each message sits among the approvals next to it. */
