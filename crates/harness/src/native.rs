@@ -374,6 +374,15 @@ fn remaining(deadline: Instant) -> io::Result<std::time::Duration> {
 /// (plugins/harness-claude/integrations/hooks/bridge.js, plugins/harness-omp/integrations/omp.ts).
 pub const LINKS_NOTICE: &str = "Vendetta: these links in your reply open nothing:";
 
+/// What this repository's development hooks (scripts/dev-hooks/check.py) tell
+/// an agent ending its turn with its own edits uncommitted, as it begins.
+pub const COMMIT_NOTICE: &str = "Vendetta: uncommitted changes you made:";
+
+/// Whether `text` sends a final reply back: one of the notices above.
+pub fn sends_back(text: &str) -> bool {
+    text.contains(LINKS_NOTICE) || text.contains(COMMIT_NOTICE)
+}
+
 /// `check-project PATH`, run by a harness's integration after its agent
 /// writes a `vendetta.toml`: the worker's `check_project_file` answer on
 /// stdout, `{path, error}`. Without a worker, nothing is said.

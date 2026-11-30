@@ -2055,6 +2055,15 @@ test('a final reply with broken vendetta links is sent back once, and its turn e
     harness.$.process.spawn = async function* () { yield { stream: 'stdout', text: 'not json' }; return { code: 1 }; };
     assert.deepEqual(await stop(false), {});
     assert.equal(checked.length, 1);
+    // Another hook's block in a turn keeps its text, the links' after it.
+    harness.$.process.spawn = async function* () {
+      yield { stream: 'stdout', text: JSON.stringify({ unresolved: [{ link: 'vendetta://conversation/00', reason: 'gone' }] }) };
+      return { code: 0, signal: null };
+    };
+    await harness.invoke('turn.start', { turnId: 't4', text: 'go' }, async () => ({ turnId: 't4' }));
+    const both = await harness.invoke('classic.Stop', { hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: reply },
+      async () => ({ block: 'Vendetta: uncommitted changes you made: a.rs.' }));
+    assert.match(both.block, /^Vendetta: uncommitted changes you made: a.rs.\n\nVendetta: these links/);
   } finally { await harness.close(); }
 });
 

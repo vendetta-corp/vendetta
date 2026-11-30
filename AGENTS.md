@@ -52,6 +52,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | `plugins/apps`, `marketplace/` | `plugins/apps/AGENTS.md` |
 | `src/coordinator/` | `docs/dev/coordinator*.md` |
 | `website/` | `website/AGENTS.md` |
+| this repository's own hooks: `.claude/`, `.omp/extensions/`, `scripts/dev-hooks/`, `.githooks/` | `docs/dev/dev-hooks.md` |
 
 ## Behavior every change preserves
 
