@@ -110,6 +110,63 @@ fn an_opened_chat_gets_the_first_reply_written_before_it_was_bound() {
 }
 
 #[test]
+fn an_opened_codex_chat_gets_the_first_reply_written_before_it_was_bound() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let opened = destination(Some("t7"));
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["provider"] = json!("codex");
+        harness
+            .opened
+            .insert("process-a".into(), crate::Opened::Bind(opened.clone()));
+        harness
+            .batches
+            .insert(None, batch("end", &[("first", "First reply")], false));
+        harness.batches.insert(
+            Some("since-start".into()),
+            batch("after-first", &[("first", "First reply")], false),
+        );
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["First reply"]);
+}
+
+#[test]
+fn an_opened_chat_of_a_harness_reading_no_time_baselines_at_the_end() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let opened = destination(Some("t7"));
+    // Transcripts, but no `reads_since_start`.
+    let harnesses = super::harness::fixture_harnesses()
+        .iter()
+        .cloned()
+        .map(|mut info| {
+            info.capabilities
+                .retain(|capability| *capability != Capability::ReadsSinceStart);
+            info
+        })
+        .collect();
+    router.configure_harnesses(vendetta_protocol::Harnesses::new(harnesses));
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["provider"] = json!("codex");
+        harness
+            .opened
+            .insert("process-a".into(), crate::Opened::Bind(opened.clone()));
+        harness
+            .batches
+            .insert(None, batch("end", &[("first", "First reply")], false));
+        harness.batches.insert(
+            Some("since-start".into()),
+            batch("after-first", &[("first", "First reply")], false),
+        );
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(replies(&harness).is_empty(), "read from the end");
+}
+
+#[test]
 fn a_chat_the_router_made_baselines_at_the_end() {
     let (_directory, harness, mut router) = fixture("idle");
     harness.lock().batches.insert(

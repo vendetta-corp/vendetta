@@ -66,6 +66,7 @@ impl Plugin for Codex {
                 ConversationTitles,
                 TranscriptStatus,
                 IndexTitles,
+                ReadsSinceStart,
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["codex"]),
@@ -228,6 +229,11 @@ impl Plugin for Codex {
         (value["type"] == "event_msg" && value["payload"]["type"] == "user_message")
             .then(|| value["payload"]["message"].as_str().map(str::to_owned))
             .flatten()
+    }
+
+    /// Its `user_message` event, never the instructions it logs as user messages.
+    fn is_user_input(&self, value: &Value) -> bool {
+        value["type"] == "event_msg" && value["payload"]["type"] == "user_message"
     }
 
     /// It logs each prompt twice; the event is the one without injected context.

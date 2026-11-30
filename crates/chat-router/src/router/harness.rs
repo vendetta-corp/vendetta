@@ -29,6 +29,7 @@ fn fixture_harnesses_json() -> Value {
             "launch",
             "transcripts",
             "defers_baseline",
+            "reads_since_start",
             "native_interaction",
             "mod_bridge",
             "delivers_now",
@@ -49,7 +50,7 @@ fn fixture_harnesses_json() -> Value {
         harness(
             "codex",
             "Codex",
-            &["launch", "transcripts", "usage_limits"],
+            &["launch", "transcripts", "usage_limits", "reads_since_start"],
             true
         ),
         harness(
@@ -59,6 +60,7 @@ fn fixture_harnesses_json() -> Value {
                 "launch",
                 "transcripts",
                 "defers_baseline",
+                "reads_since_start",
                 "native_images",
                 "native_interaction",
                 "native_reports",

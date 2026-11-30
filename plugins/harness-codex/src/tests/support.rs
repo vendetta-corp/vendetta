@@ -37,6 +37,29 @@ pub(super) fn read(
     testing::read(harness(), session_id, conversation, hint, cursor)
 }
 
+/// A read with no cursor from `since_ms`, as the worker makes one for an
+/// agent from its process's start: its cursor.
+pub(super) fn read_since(
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    since_ms: i64,
+) -> String {
+    let read = harness()
+        .messages(&vendetta_harness::wire::MessagesRead {
+            session: vendetta_harness::wire::SessionRef {
+                session_id: session_id.into(),
+                hint: hint.map(Path::to_path_buf),
+            },
+            conversation: conversation.into(),
+            cursor: None,
+            since_ms: Some(since_ms),
+        })
+        .unwrap();
+    assert!(read.messages.is_empty() && !read.has_more && read.path.is_none());
+    read.cursor.0
+}
+
 pub(super) fn read_progress(
     provider: &str,
     session_id: &str,

@@ -43,6 +43,8 @@ pub struct Capabilities {
     pub session_profiles: bool,
     /// Creates the transcript only after the first input.
     pub defers_baseline: bool,
+    /// Reads on from the first owner input after a time (`is_user_input`).
+    pub reads_since_start: bool,
     /// Atomically rewrites earlier transcript records during a live turn.
     pub rewrites_transcripts: bool,
     /// Moves a running agent to another model or effort with its own commands.
@@ -94,6 +96,7 @@ impl Capabilities {
             question_notes: has(Capability::QuestionNotes),
             session_profiles: has(Capability::SessionProfiles),
             defers_baseline: has(Capability::DefersBaseline),
+            reads_since_start: has(Capability::ReadsSinceStart),
             rewrites_transcripts: has(Capability::RewritesTranscripts),
             changes_model_live: has(Capability::ChangesModelLive),
             conversation_titles: has(Capability::ConversationTitles),
@@ -382,7 +385,7 @@ pub trait Plugin: Send + Sync {
         std::borrow::Cow::Borrowed(input)
     }
 
-    /// A user input record that appeared after a deferred baseline.
+    /// The owner's input record, which a cursor from a time reads on from.
     fn is_user_input(&self, _value: &Value) -> bool {
         false
     }
