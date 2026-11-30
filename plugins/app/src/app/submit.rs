@@ -5,6 +5,10 @@ use super::*;
 /// Owner input decoded by the server, already authenticated.
 pub(crate) struct OwnerInput {
     pub client_id: String,
+    /// The device that sent it, whose `client_id` is recorded with the
+    /// message, so the same send again is answered with it; none for input
+    /// the plugin makes itself.
+    pub device: Option<String>,
     pub topic: Option<String>,
     pub text: Option<String>,
     pub reply_to: Option<String>,
@@ -726,6 +730,16 @@ impl Hub {
         if let Some(marked) = input.page_marks {
             message.same.push(crate::page_marks::key(&marked.block));
             message.page_marks = marked.shown;
+        }
+        // Saved before it goes on: the same send again is answered with it.
+        if let Some(device) = &input.device {
+            state.record_command(
+                device,
+                &input.client_id,
+                ledger::Outcome::Sent {
+                    message: message_id.clone(),
+                },
+            )?;
         }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;

@@ -393,6 +393,7 @@ fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_push
         preamble: marker.clone(),
         postscript: Some(notice.clone()),
         client_id: "client-marked".into(),
+        device: None,
         topic: Some(topic.clone()),
         text: Some("What's going on?".into()),
         reply_to: None,

@@ -66,6 +66,14 @@ pub(super) fn handle(
             "send" => {
                 let client_id =
                     short_field(&value["client_id"], "Missing client message ID")?.to_owned();
+                // The same send again, after a dropped link: its first result, run once.
+                if let Some(crate::app::ledger::Outcome::Sent { message }) =
+                    shared.hub.lock().command(device, &client_id)
+                {
+                    return Ok(Some(
+                        json!({"type":"sent","client_id":client_id,"id":message}),
+                    ));
+                }
                 let outcome = (|| -> Result<String> {
                     // Another worker's chat, direct to this one: it would never arrive.
                     if let Some(topic) = topic_arg(value)?
@@ -106,6 +114,7 @@ pub(super) fn handle(
                         .collect();
                     shared.hub.submit(OwnerInput {
                         client_id: client_id.clone(),
+                        device: Some(device.to_owned()),
                         topic: topic_arg(value)?,
                         text: value["text"]
                             .as_str()
@@ -590,14 +599,41 @@ pub(super) fn handle(
                 let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 let action = value["action"].as_str().unwrap_or_default();
                 if kind == "agents" && matches!(action, "stop" | "interrupt") {
+                    // The same request again, after a dropped link: its first
+                    // result, or that once it ends; it runs once.
+                    match shared.hub.lock().command(device, &request) {
+                        Some(crate::app::ledger::Outcome::Done { reply }) => {
+                            let mut reply = reply;
+                            reply["request"] = json!(request);
+                            return Ok(Some(reply));
+                        }
+                        Some(crate::app::ledger::Outcome::Running { .. }) => {
+                            shared
+                                .hub
+                                .lock()
+                                .await_command(device, &request, connection);
+                            return Ok(None);
+                        }
+                        _ => {}
+                    }
                     let conversation = stop_args(shared, &value["args"], action)?;
                     let topic = value["args"]["topic"].as_str().map(str::to_owned);
                     let stop = action == "stop";
-                    spawn_request(
+                    shared.hub.lock().record_command(
+                        device,
+                        &request,
+                        crate::app::ledger::Outcome::Running {
+                            reply: format!("{kind}_result"),
+                            action: action.to_owned(),
+                        },
+                    )?;
+                    let recorded = (device.to_owned(), request.clone());
+                    let spawned = spawn_recorded(
                         shared,
                         connection,
+                        recorded,
                         kind,
-                        request,
+                        request.clone(),
                         action.to_owned(),
                         move |worker| {
                             if stop {
@@ -613,7 +649,12 @@ pub(super) fn handle(
                                 Ok(done)
                             }
                         },
-                    )?;
+                    );
+                    if let Err(error) = spawned {
+                        // Too busy to start: it never ran.
+                        shared.hub.lock().forget_command(device, &request);
+                        return Err(error);
+                    }
                     return Ok(None);
                 }
                 if kind == "agents" && action == "mute" {
@@ -956,6 +997,40 @@ pub(super) fn spawn_request(
 ) -> Result<()> {
     let reply_type = format!("{kind}_result");
     spawn_reply(shared, connection, move |worker| {
+        request_reply(worker, reply_type, request, action, work)
+    })
+}
+
+/// [`spawn_request`] for a command recorded under its device and ID: its
+/// reply is recorded too, and goes to each connection that sent it again.
+pub(super) fn spawn_recorded(
+    shared: &Arc<Shared>,
+    connection: u64,
+    (device, id): (String, String),
+    kind: &str,
+    request: String,
+    action: String,
+    work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
+) -> Result<()> {
+    let reply_type = format!("{kind}_result");
+    spawn_reply(shared, connection, move |worker| {
+        let payload = request_reply(worker, reply_type, request, action, work);
+        let mut state = worker.hub.lock();
+        state.finish_command(&device, &id, &payload);
+        drop(state);
+        worker.hub.changed.notify_all();
+        payload
+    })
+}
+
+fn request_reply(
+    worker: &Shared,
+    reply_type: String,
+    request: String,
+    action: String,
+    work: impl FnOnce(&Shared) -> Result<Value>,
+) -> Value {
+    {
         let mut payload = json!({"type":reply_type,"request":request,"action":action});
         match work(worker) {
             Ok(value) => {
@@ -975,7 +1050,7 @@ pub(super) fn spawn_request(
             }
         }
         payload
-    })
+    }
 }
 
 /// A failure's `message`, and for a machine refusal its `reason` with the

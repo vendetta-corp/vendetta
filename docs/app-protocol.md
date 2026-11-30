@@ -462,6 +462,16 @@ with each step's strip and an item reply's prompt.
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
 
+A send's `client_id` and a `stop`'s or `interrupt`'s `request` are the device's
+own IDs for them, unique on that device. The server saves each with what it
+does, before it runs, so the same one sent again by that device, as after a
+dropped link, runs nothing: a send is answered with its first `sent`, a request
+with its first `agents_result`, or with that once it ends. `sent` means the
+message is saved and on its way to the agent, not that the agent has read it.
+A send refused (`send_failed`) is not kept, so it may go again under the same
+ID. A `press` needs no ID: once the first press is taken its buttons go, and the
+same press again is refused, having run nothing. IDs are kept for a day.
+
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
 nothing for 70 seconds; a pong to its ping counts, so a client with nothing to say stays
 connected.

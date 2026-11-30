@@ -654,6 +654,18 @@ describe("the owner's sends", () => {
     expect(UNCONFIRMED).toBe("Not confirmed");
   });
 
+  it("go again under their own ID when sent again, so Vendetta runs one at most once", async () => {
+    const { store, checked } = sending("unconfirmed");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    expect(checked.map((frame) => frame.client_id)).toEqual([clientId, clientId]);
+    expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
+    expect(mine(store, clientId).delivery).toBe("sending");
+  });
+
   it("read as not sent without a session", async () => {
     const store = new AppStore();
     (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(snapshot);

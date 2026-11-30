@@ -1679,6 +1679,17 @@ final class AppModel {
         case .rejected where message.marks != nil:
             // The rejected message stays as the server keeps it; the send goes again whole.
             _ = resendMarks(message)
+        case .failed where message.blobs.isEmpty:
+            // Text alone goes again under its own ID: if Vendetta got it before
+            // the link dropped, it answers with that message and runs nothing twice.
+            guard let client = message.clientId,
+                !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                !refusedUnreachable(message.topic)
+            else { return }
+            change { $0.discard(clientId: client) }
+            post(
+                text: message.text, topic: message.topic, replyTo: message.replyTo,
+                mentions: Self.photoMentions(message.text, []), clientId: client)
         case .failed:
             guard let client = message.clientId else { return }
             // Kept on this device until sent or discarded, across launches.

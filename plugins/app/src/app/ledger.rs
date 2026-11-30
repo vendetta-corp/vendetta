@@ -1,0 +1,137 @@
+//! The commands each device sent, by the ID it made for them: a send's
+//! `client_id`, a stop's or an interrupt's `request`. Each is recorded, and
+//! saved, with its effect, so the same command again (a retry after a dropped
+//! link) is answered with its first result and runs nothing. IDs and results
+//! only: never a prompt's text.
+use super::*;
+
+/// The most commands kept, newest last, and how long one is.
+const MAX_COMMANDS: usize = 1024;
+const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Command {
+    device: String,
+    id: String,
+    at_ms: i64,
+    outcome: Outcome,
+}
+
+/// What became of a command.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Outcome {
+    /// A send, now the chat's message `message`.
+    Sent { message: String },
+    /// A request still running, answered with its reply type and action.
+    Running { reply: String, action: String },
+    /// A request that ended with this reply.
+    Done { reply: Value },
+}
+
+/// Commands that ran while the plugin stopped have no result it knows.
+pub(super) fn restarted(commands: &mut [Command]) {
+    for command in commands {
+        if let Outcome::Running { reply, action } = &command.outcome {
+            command.outcome = Outcome::Done {
+                reply: json!({"type": reply, "action": action, "ok": false, "uncertain": true,
+                    "message": "Vendetta restarted while it ran; check before trying again."}),
+            };
+        }
+    }
+}
+
+pub(super) fn valid(commands: &[Command]) -> bool {
+    commands.len() <= MAX_COMMANDS
+        && commands.iter().all(|command| {
+            !command.device.is_empty()
+                && command.device.len() <= 128
+                && !command.id.is_empty()
+                && command.id.len() <= 64
+        })
+}
+
+impl State {
+    /// What became of `device`'s command `id`, when it sent it before.
+    pub(crate) fn command(&self, device: &str, id: &str) -> Option<Outcome> {
+        self.persisted
+            .commands
+            .iter()
+            .rev()
+            .find(|command| command.device == device && command.id == id)
+            .map(|command| command.outcome.clone())
+    }
+
+    /// Records `device`'s command `id` and saves it before its effect goes
+    /// on: an error leaves nothing recorded, and the command must not run.
+    pub(crate) fn record_command(
+        &mut self,
+        device: &str,
+        id: &str,
+        outcome: Outcome,
+    ) -> Result<()> {
+        let now = crate::app_devices::now_ms();
+        let before = self.persisted.commands.clone();
+        let commands = &mut self.persisted.commands;
+        commands.retain(|command| {
+            !(command.device == device && command.id == id) && now - command.at_ms < KEPT_MS
+        });
+        commands.push(Command {
+            device: device.to_owned(),
+            id: id.to_owned(),
+            at_ms: now,
+            outcome,
+        });
+        let excess = commands.len().saturating_sub(MAX_COMMANDS);
+        commands.drain(..excess);
+        if let Err(error) = self.save() {
+            self.persisted.commands = before;
+            return Err(error.context("The command could not be saved, so it did not run"));
+        }
+        Ok(())
+    }
+
+    /// Forgets a command that never ran.
+    pub(crate) fn forget_command(&mut self, device: &str, id: &str) {
+        self.persisted
+            .commands
+            .retain(|command| !(command.device == device && command.id == id));
+        self.command_waiters
+            .remove(&(device.to_owned(), id.to_owned()));
+        let _ = self.save();
+    }
+
+    /// A connection that sent a running command again hears its result too.
+    pub(crate) fn await_command(&mut self, device: &str, id: &str, connection: u64) {
+        let waiters = self
+            .command_waiters
+            .entry((device.to_owned(), id.to_owned()))
+            .or_default();
+        if waiters.len() < 16 && !waiters.contains(&connection) {
+            waiters.push(connection);
+        }
+    }
+
+    /// A request ended with `reply`: recorded, and told to every connection
+    /// that sent it again meanwhile. Recording it is best effort: its effect
+    /// is done either way.
+    pub(crate) fn finish_command(&mut self, device: &str, id: &str, reply: &Value) {
+        if let Err(error) = self.record_command(
+            device,
+            id,
+            Outcome::Done {
+                reply: reply.clone(),
+            },
+        ) {
+            eprintln!("app: a request's result was not saved: {error:#}");
+        }
+        for connection in self
+            .command_waiters
+            .remove(&(device.to_owned(), id.to_owned()))
+            .unwrap_or_default()
+        {
+            self.reply(connection, reply.clone());
+        }
+    }
+}
