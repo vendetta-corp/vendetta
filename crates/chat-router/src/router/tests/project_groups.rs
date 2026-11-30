@@ -559,3 +559,98 @@ fn groups_and_chats_take_the_records_name_not_a_sessions() {
         names(&router)
     );
 }
+
+fn groups_of(router: &Router) -> Vec<Option<String>> {
+    router
+        .state
+        .topics
+        .iter()
+        .map(|topic| topic.destination.as_ref().unwrap().group.clone())
+        .collect()
+}
+
+/// A group keyed by a terminal session's name, from before project records,
+/// merges into its record's group once its live agents report that record:
+/// its ended chats move too, and the group goes.
+#[test]
+fn a_sessions_group_merges_into_its_records() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    harness.lock().agents = vec![
+        project_agent("api-cron", "a"),
+        project_agent("api-cron", "b"),
+    ];
+    router.tick().unwrap();
+    assert_eq!(
+        groups_of(&router),
+        [Some("group-1".into()), Some("group-1".into())]
+    );
+    // b ends; a's worker now keeps records.
+    let api = "git:https://git.example.dev/a/api";
+    harness.lock().agents = vec![named_agent(api, "api-cron", "api", "a")];
+    router.tick().unwrap();
+    assert_eq!(
+        groups_of(&router),
+        [Some("group-2".into()), Some("group-2".into())]
+    );
+    assert_eq!(
+        harness.lock().moved_chats,
+        [("group-1".into(), "group-2".into(), None)]
+    );
+    assert_eq!(harness.lock().group_creates, ["api-cron", api]);
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .all(|group| group.id.as_deref() != Some("group-1"))
+    );
+    // Settled: nothing moves again.
+    router.tick().unwrap();
+    assert_eq!(harness.lock().moved_chats.len(), 1);
+}
+
+/// A session's group holding agents of two records moves only their live
+/// chats, each to its record's group; an agent with no record stays.
+#[test]
+fn a_mixed_sessions_group_moves_only_live_chats() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    harness.lock().agents = vec![
+        project_agent("work", "a"),
+        project_agent("work", "b"),
+        project_agent("work", "c"),
+    ];
+    router.tick().unwrap();
+    let api = "git:https://git.example.dev/a/api";
+    let site = "git:https://git.example.dev/a/site";
+    harness.lock().agents = vec![
+        named_agent(api, "work", "api", "a"),
+        named_agent(site, "work", "site", "b"),
+        project_agent("work", "c"),
+    ];
+    router.tick().unwrap();
+    let threads: Vec<String> = router
+        .state
+        .topics
+        .iter()
+        .map(|topic| topic.destination.as_ref().unwrap().thread.clone().unwrap())
+        .collect();
+    let groups = groups_of(&router);
+    assert_eq!(groups[2].as_deref(), Some("group-1"));
+    assert_ne!(groups[0], groups[1]);
+    assert!(
+        groups[..2]
+            .iter()
+            .all(|group| group.as_deref() != Some("group-1"))
+    );
+    let moved = harness.lock().moved_chats.clone();
+    assert_eq!(moved.len(), 2);
+    assert_eq!(moved[0].2, Some(vec![threads[0].clone()]));
+    assert_eq!(moved[1].2, Some(vec![threads[1].clone()]));
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .any(|group| group.id.as_deref() == Some("group-1"))
+    );
+}

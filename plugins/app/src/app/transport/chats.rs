@@ -40,6 +40,51 @@ impl App {
         Ok(())
     }
 
+    /// Chats of group `from` moved into `into`, `threads` or every one; with
+    /// every one, `from` goes, and devices drop it on `group_removed`.
+    pub(super) fn move_chats(
+        &mut self,
+        from: &str,
+        into: &str,
+        threads: Option<&[String]>,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        ensure!(
+            state.persisted.groups.contains_key(into),
+            "Unknown app project group"
+        );
+        let moved: Vec<TopicMeta> = state
+            .persisted
+            .topics
+            .values_mut()
+            .filter(|topic| {
+                topic.group.as_deref() == Some(from)
+                    && threads.is_none_or(|threads| threads.contains(&topic.id))
+            })
+            .map(|topic| {
+                topic.group = Some(into.to_owned());
+                topic.clone()
+            })
+            .collect();
+        let removed = threads.is_none() && state.persisted.groups.remove(from).is_some();
+        if removed {
+            state.persisted.group_names.remove(from);
+        }
+        if moved.is_empty() && !removed {
+            return Ok(());
+        }
+        state.save()?;
+        for topic in moved.iter().filter(|topic| !topic.deleted) {
+            state.emit_topic(topic);
+        }
+        if removed {
+            state.emit(json!({"type": "group_removed", "id": from}));
+        }
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
     pub(super) fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
         let mut state = self.hub.lock();
         ensure!(
