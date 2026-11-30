@@ -147,7 +147,6 @@ mod tests {
             "claude",
             "opencode",
             "gemini",
-            "aider",
             "node",
             "nodejs",
             "bun",
@@ -169,16 +168,11 @@ mod tests {
             "",
             "claude",
             "gemini",
-            "aider",
-            "vendetta-aider",
             "codex",
             "fixture",
             "opencode",
             "/usr/bin/claude",
             "/opt/gemini",
-            "/home/me/.local/bin/aider",
-            "/home/me/.local/bin/vendetta-aider",
-            "/tmp/vendetta-aider.py",
             "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js",
             "/tmp/claude-code/cli.js",
             "cli.js",
@@ -207,13 +201,12 @@ mod tests {
             "__fixture_worker_embed",
             "Explain browser-relay",
             "master",
-            "aider.main",
         ];
         let mut checked = 0;
         for name in names {
             for first in entries {
                 for second in entries {
-                    for third in ["", "serve", "aider", "browser-relay", "claude"] {
+                    for third in ["", "serve", "browser-relay", "claude"] {
                         let mut line = format!("{name}\0{first}\0{second}\0");
                         if !third.is_empty() {
                             line.push_str(third);

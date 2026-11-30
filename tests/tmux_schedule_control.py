@@ -179,7 +179,7 @@ def main():
             recovery = record()
             history = call('schedule_history')
             for changes in [dict(session_id='another-owned-absent-conversation'),
-                            dict(provider='aider'), dict(cwd=str(root)),
+                            dict(provider='opencode'), dict(cwd=str(root)),
                             dict(tmux_session='different-placement'),
                             dict(session_file=str(root / 'transcript.jsonl'))]:
                 unchanged_on_error('update_schedule', {**config, **changes})

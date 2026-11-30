@@ -13,7 +13,7 @@ The first public release. It contains:
 
 ### Agents
 
-- Finds Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions from the process list, in tmux or in any terminal, and identifies each by boot, PID, and start time.
+- Finds Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions from the process list, in tmux or in any terminal, and identifies each by boot, PID, and start time.
 - Live state from each provider's own hooks, extension, plugin, or Mod: working, waiting on a question, waiting on an approval, ready, or exited.
 - Questions as buttons for Claude Code, omp, and OpenCode. Claude Code's permission dialog as a card in the apps, with Allow once and Deny.
 - Agents Vendetta starts on your computer ask before they run commands. Agents in a container project don't ask.

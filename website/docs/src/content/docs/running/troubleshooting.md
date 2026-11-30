@@ -26,13 +26,12 @@ Its :term[integration] is not loaded. An agent without one is still found and ti
 | omp | `vendetta install-omp`, then restart omp and resume. `/reload` does not reload extensions. |
 | OpenCode | `vendetta install-opencode`, then restart OpenCode. |
 | Gemini CLI | `vendetta install-gemini`, then restart Gemini and review `/hooks`. Its settings file must be strict JSON. |
-| Aider | Start it with `vendetta-aider` instead of `aider`. Versions other than 0.86.2 run unobserved with a warning. |
 
 Agents that were running when you installed need a restart to load the integration.
 
 ### omp or OpenCode reports no state on macOS
 
-Their integrations read `/proc`, which macOS does not have. Those agents are listed and report no state there. Claude Code, Codex, Gemini CLI, and Aider report state on macOS.
+Their integrations read `/proc`, which macOS does not have. Those agents are listed and report no state there. Claude Code, Codex, and Gemini CLI report state on macOS.
 
 ### An OpenCode pane shows as a process only
 
@@ -53,7 +52,7 @@ Gemini has no cancel or error hook. The state corrects itself at its next event.
 | --- | --- |
 | A question or an approval is open | Answer it first. While a permission dialog is open the agent takes no remote input. |
 | Its state is unknown | Load its integration, above |
-| Codex, Gemini CLI, or Aider outside tmux and Kitty | Their prompts are typed into a terminal, so they need a host. See [Terminals](/running/terminals/). |
+| Codex or Gemini CLI outside tmux and Kitty | Their prompts are typed into a terminal, so they need a host. See [Terminals](/running/terminals/). |
 | It runs in a project machine whose link is down | It shows as unreachable and refuses input until the link is back. Nothing is queued. |
 
 A refused message is never sent again for you. In the apps, **Resend** sends it as a new message.

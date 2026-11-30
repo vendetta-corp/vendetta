@@ -98,7 +98,7 @@ pub(crate) mod tests {
 
     #[test]
     fn providers_without_records_give_only_their_provider() {
-        for provider in ["opencode", "gemini", "aider", "unknown"] {
+        for provider in ["opencode", "gemini", "unknown"] {
             let (info, path) = read(provider, "session", None).unwrap();
             assert_eq!(
                 info,

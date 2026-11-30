@@ -9,7 +9,7 @@ Short answers for anyone deciding whether Vendetta fits, or working out why it b
 
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and Claude Code, omp, and OpenCode take prompts natively.
 
-tmux adds pane navigation, live terminal previews, and :term[managed agents]{id=managed-agent}. Codex, Gemini CLI, and Aider need tmux or Kitty for remote prompts. See [Without a host](/using/chooser/#without-a-host).
+tmux adds pane navigation, live terminal previews, and :term[managed agents]{id=managed-agent}. Codex and Gemini CLI need tmux or Kitty for remote prompts. See [Without a host](/using/chooser/#without-a-host).
 
 ## What leaves my machine?
 
@@ -27,7 +27,7 @@ The web client and the iPhone app connect to your own machine. The app port list
 
 ## Which agents does it work with?
 
-Claude Code 2.1.296 or newer, Codex, omp, OpenCode, Gemini CLI, and Aider 0.86.2. What each one gets differs: questions arrive as buttons from Claude Code, omp, and OpenCode, and Gemini CLI and Aider are listed but not started by Vendetta. [Providers](/running/requirements/#providers) has the table.
+Claude Code 2.1.296 or newer, Codex, omp, OpenCode, and Gemini CLI. What each one gets differs: questions arrive as buttons from Claude Code, omp, and OpenCode, and Gemini CLI is listed but not started by Vendetta. [Providers](/running/requirements/#providers) has the table.
 
 Vendetta brings no agent of its own. You bring the providers and their logins.
 

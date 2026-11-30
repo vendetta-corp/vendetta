@@ -6988,14 +6988,6 @@
    "launchable": false,
    "name": "Gemini",
    "running": true
-  },
-  {
-   "capabilities": [],
-   "efforts": [],
-   "id": "aider",
-   "launchable": false,
-   "name": "Aider",
-   "running": true
   }
  ]
 }

@@ -721,9 +721,7 @@ mod tests {
 
     #[test]
     fn unsupported_provider_fails_instead_of_getting_an_empty_policy() {
-        for provider in ["gemini", "aider"] {
-            assert!(Settings::default().policy(provider).is_err(), "{provider}");
-        }
+        assert!(Settings::default().policy("gemini").is_err());
     }
 
     #[test]

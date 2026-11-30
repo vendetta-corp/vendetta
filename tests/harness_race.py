@@ -24,7 +24,7 @@ from fixtures import build  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 CODEX = build.BIN / 'vendetta-harness-codex'
-SHIPPED = ('gemini', 'aider', 'opencode', 'codex', 'omp', 'claude')
+SHIPPED = ('gemini', 'opencode', 'codex', 'omp', 'claude')
 # How late the plugin starts, and how long a call waits for a starting harness.
 LATE, HELD = 3, 10
 

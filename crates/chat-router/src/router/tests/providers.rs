@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn every_provider_routes_to_its_exact_topic_and_survives_restart() {
     let (directory, harness, mut router) = fixture("idle");
-    let providers = ["omp", "codex", "claude", "opencode", "gemini", "aider"];
+    let providers = ["omp", "codex", "claude", "opencode", "gemini"];
     harness.lock().agents = providers
         .iter()
         .map(|provider| {
@@ -14,7 +14,7 @@ fn every_provider_routes_to_its_exact_topic_and_survives_restart() {
             value["id"] = json!(format!("{provider}-handle"));
             value["process_key"] = json!(format!("{provider}-process"));
             value["conversation_key"] = json!(format!("{provider}-conversation"));
-            if matches!(*provider, "gemini" | "aider") {
+            if *provider == "gemini" {
                 value["session_id"] = json!("");
                 value["conversation_key"] = value["process_key"].clone();
             }
@@ -85,7 +85,7 @@ fn codex_uses_completed_replies_not_terminal_snapshots() {
 
 #[test]
 fn terminal_providers_deliver_observed_completion_once_without_startup_replay() {
-    for provider in ["opencode", "gemini", "aider"] {
+    for provider in ["opencode", "gemini"] {
         let (directory, harness, mut router) = fixture("unknown");
         harness.lock().agents[0]["provider"] = json!(provider);
         router.tick().unwrap();

@@ -153,8 +153,8 @@ def main():
             f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n'
             # A harness plugin whose agents' status is their transcripts', under
             # an id agents carry today, in place of the shipped one.
-            '[plugins.harness-aider]\nenabled = false\n'
-            + harness_table('harness-status', echo, 'aider', 'statusagent', reports))
+            '[plugins.harness-gemini]\nenabled = false\n'
+            + harness_table('harness-status', echo, 'gemini', 'statusagent', reports))
         echo_table = harness_table('harness-echo', echo, 'echo', 'vendetta-echo-agent', reports)
         config_file.write_text(base_config + echo_table)
         kept = Path(env['XDG_STATE_HOME']) / 'vendetta/harnesses'
@@ -287,18 +287,18 @@ def main():
                 print('PASS a harness plugin watches its agents\' transcripts and writes their status')
                 status_plugin = wait_for(lambda: harness_plugin(worker.pid, 'statusagent'),
                                   'The status harness plugin was not found')
-                watches = reports.read_text().count('aider call watch')
+                watches = reports.read_text().count('gemini call watch')
                 os.kill(status_plugin, signal.SIGKILL)
                 # The agent's turn ends while its harness is down.
                 with transcript.open('a') as file:
                     file.write(json.dumps({'session': 'status-session', 'state': 'input'}) + '\n')
-                wait_for(lambda: reported('aider accepted') == 2, 'The restarted status harness was not accepted')
+                wait_for(lambda: reported('gemini accepted') == 2, 'The restarted status harness was not accepted')
                 accepted = time.monotonic()
                 wait_for(lambda: status_state() == 'input',
                          lambda: f'The restarted harness did not catch the status up: {status_state()}')
-                after = reports.read_text().split('aider accepted')[-1]
-                assert after.lstrip('\n').startswith('aider call watch'), after
-                assert reports.read_text().count('aider call watch') > watches
+                after = reports.read_text().split('gemini accepted')[-1]
+                assert after.lstrip('\n').startswith('gemini call watch'), after
+                assert reports.read_text().count('gemini call watch') > watches
                 print(f'PASS a restarted harness plugin is sent its watch set first and catches its agents\' '
                       f'status up from their transcripts ({time.monotonic() - accepted:.1f} s)')
             finally:

@@ -42,7 +42,6 @@ bin vendetta-apps
 bin vendetta-proton-pass
 bin vendetta-forges
 bin vendetta-harness-gemini
-bin vendetta-harness-aider
 bin vendetta-harness-opencode
 bin vendetta-harness-omp
 bin vendetta-hud optional

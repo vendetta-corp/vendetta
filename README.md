@@ -27,7 +27,7 @@
 
 [![One conversation on three screens: an agent's question in the terminal, on an iPhone, and in the browser](docs/images/readme/one-conversation.jpg)](https://vendetta.sh/tour)
 
-Vendetta finds the Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions on
+Vendetta finds the Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions on
 your machine, whether they run in tmux or a plain terminal, and gives each one a chat on
 your phone. Answer its question, approve a command, or start new work from wherever you
 are. At your desk, one key shows which agents are working and which are waiting, and
@@ -68,7 +68,6 @@ The command is `vendetta`, or `vt` for short.
 | [omp](https://omp.sh) | Extension | From its transcript | Yes | Yes |
 | [OpenCode](https://opencode.ai) | Plugin | Terminal snapshot | Yes | Yes |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Hooks | Terminal snapshot | No | Listed when you start it |
-| [Aider](https://aider.chat) 0.86.2 | The `vendetta-aider` launcher | Terminal snapshot | No | Listed when you start it |
 
 Each is a harness plugin that ships with Vendetta. Another agent program is one more
 plugin: [Writing a harness](https://docs.vendetta.sh/running/plugins/#writing-a-harness).
@@ -295,7 +294,7 @@ and enter the server and code. The iPhone app is on TestFlight:
 ## How it works
 
 ```text
-  Claude Code   Codex   omp   OpenCode   Gemini   Aider
+  Claude Code   Codex   omp   OpenCode   Gemini
        │          found through /proc, reporting through
        │          their own hooks, extensions, and Mods
        ▼
@@ -359,7 +358,7 @@ Everything is at [docs.vendetta.sh](https://docs.vendetta.sh).
 **Do I need tmux?**
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and
 Claude Code, omp, and OpenCode take prompts natively. tmux adds pane navigation, live
-terminal previews, and managed agents, and Codex, Gemini, and Aider need it for remote
+terminal previews, and managed agents, and Codex and Gemini need it for remote
 prompts. [Without a host](https://docs.vendetta.sh/using/chooser/#without-a-host)
 
 **What leaves my machine?**

@@ -3064,9 +3064,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
     });
     let base = panes().remove(0);
     // The shipped harnesses, then one the worker does not list, recorded only.
-    let providers = [
-        "codex", "omp", "claude", "opencode", "gemini", "aider", "newcode",
-    ];
+    let providers = ["codex", "omp", "claude", "opencode", "gemini", "newcode"];
     for (index, provider) in providers.into_iter().enumerate() {
         let mut pane = base.clone();
         pane.id = format!("%{index}");
@@ -3095,8 +3093,8 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
         app.panes.push(pane);
     }
     let mut terminal = base;
-    terminal.id = "%7".into();
-    terminal.index = 7;
+    terminal.id = "%6".into();
+    terminal.index = 6;
     app.panes.push(terminal);
     let check = |app: &mut App, view: &str, expected: &[usize], recorded: &[usize]| {
         app.rebuild();
@@ -3117,16 +3115,15 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
         assert_eq!(visible_history, expected_history, "{view}");
     };
     // Cycling visits each listed harness in the worker's order.
-    let every = [0, 1, 2, 3, 4, 5, 6];
+    let every = [0, 1, 2, 3, 4, 5];
     for (view, expected, recorded) in [
-        ("all", &[0, 1, 2, 3, 4, 5, 6, 7][..], &every[..]),
-        ("agents", &[0, 1, 2, 3, 4, 5], &every),
+        ("all", &[0, 1, 2, 3, 4, 5, 6][..], &every[..]),
+        ("agents", &[0, 1, 2, 3, 4], &every),
         ("codex", &[0], &[0]),
         ("omp", &[1], &[1]),
         ("claude", &[2], &[2]),
         ("opencode", &[3], &[3]),
         ("gemini", &[4], &[4]),
-        ("aider", &[5], &[5]),
     ] {
         let config: Config = toml::from_str(&format!("view = '{view}'")).unwrap();
         assert_eq!(app.agent_filter, config.view);
@@ -3136,7 +3133,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
     assert_eq!(app.agent_filter, View::All);
     // One the worker does not list is still configurable.
     app.agent_filter = toml::from_str::<Config>("view = 'newcode'").unwrap().view;
-    check(&mut app, "newcode", &[], &[6]);
+    check(&mut app, "newcode", &[], &[5]);
     assert!(toml::from_str::<Config>("view = 'Not An Id'").is_err());
 }
 

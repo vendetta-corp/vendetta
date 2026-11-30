@@ -52,14 +52,6 @@
    "launchable": false,
    "name": "Gemini",
    "running": true
-  },
-  {
-   "capabilities": [],
-   "efforts": [],
-   "id": "aider",
-   "launchable": false,
-   "name": "Aider",
-   "running": true
   }
  ],
  "history": {
@@ -218,10 +210,6 @@
   {
    "name": "Gemini",
    "provider": "gemini"
-  },
-  {
-   "name": "Aider",
-   "provider": "aider"
   },
   {
    "name": "Agent",
@@ -590,8 +578,7 @@
     "codex",
     "omp",
     "opencode",
-    "gemini",
-    "aider"
+    "gemini"
    ],
    "target": "session"
   }

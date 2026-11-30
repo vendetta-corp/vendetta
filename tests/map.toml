@@ -91,11 +91,6 @@ before = ["bun"]
 run = "node --test plugins/harness-claude/integrations/tests/*.test.mjs"
 paths = ["plugins/harness-claude/integrations/**"]
 
-[[test]]
-run = "python3 tests/aider_launcher.py"
-paths = ["plugins/harness-aider/integrations/vendetta-aider", "tests/aider_launcher.py"]
-note = "Also an owned real `aider-chat==0.86.2` smoke run, with model traffic on a synthetic loopback fixture."
-
 # Chooser (docs/dev/chooser.md)
 
 [[test]]

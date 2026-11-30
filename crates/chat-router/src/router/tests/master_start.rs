@@ -109,7 +109,7 @@ fn root_master_start_retains_process_only_provider_identity() {
     {
         let mut h = harness.lock();
         let ready = &mut h.started_agents.as_mut().unwrap()[0];
-        ready["provider"] = json!("aider");
+        ready["provider"] = json!("gemini");
         ready["session_id"] = json!("");
         ready["conversation_key"] = ready["process_key"].clone();
     }
@@ -119,7 +119,7 @@ fn root_master_start_retains_process_only_provider_identity() {
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(router.state.topics.len(), 1);
     let topic = &router.state.topics[0];
-    assert_eq!(topic.provider, "aider");
+    assert_eq!(topic.provider, "gemini");
     assert_eq!(topic.conversation_key, topic.process_key);
     assert!(!topic.session_known);
     assert!(topic.pending.is_none());

@@ -45,7 +45,7 @@ print("\\x1b]2;" + sys.argv[2] + "\\x07", flush=True)
 while True:
     time.sleep(.05)
 ''')
-    providers = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
+    providers = ('codex', 'omp', 'claude', 'opencode', 'gemini')
     # A harness plugin runs only while its program is on PATH: one this
     # computer lacks stands in, never launched.
     stand_ins = temp / 'bin'
@@ -80,7 +80,7 @@ while True:
 
         wait_for(lambda: set(agents()) == set(providers), 'native provider detection failed')
         assert all(agent['state'] == 'unknown' and agent['source'] == 'process' for agent in agents().values())
-        print('PASS native Claude/OpenCode/Gemini/Aider detection without guessed activity')
+        print('PASS native Claude/OpenCode/Gemini detection without guessed activity')
         elsewhere = [str(BINARY), '--socket', str(temp / 'other-server'), '--config', str(config), 'snapshot']
         assert json.loads(subprocess.check_output(elsewhere, env=ENV, text=True, timeout=5)) == [], \
             'A process naming another tmux server reached this one'
@@ -155,7 +155,7 @@ while True:
         with (temp / 'worker.log').open('w') as log:
             worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
         wait_for(lambda: 'host-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tmux host did not start')
-        for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('gemini', 'Gemini'), ('aider', 'Aider')):
+        for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('gemini', 'Gemini')):
             wait_for(lambda: badge in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}') and f'{provider}-task' in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}'), f'{provider} tab mislabeled')
         tmux('respawn-pane', '-k', '-t', panes['claude'], 'sleep', '300')
         wait_for(lambda: 'claude' not in agents(), 'closed Claude remained live')

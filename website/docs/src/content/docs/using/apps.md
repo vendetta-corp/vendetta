@@ -153,7 +153,7 @@ bubble says what the agent did with it:
   text), whenever the chat takes a prompt: idle, at work, or exited, which it
   resumes; not while a question or approval waits. Nothing is resent for you.
 
-Messages to OpenCode, Gemini, and Aider agents, photos and albums, and slash commands
+Messages to OpenCode and Gemini agents, photos and albums, and slash commands
 show only how they arrived. A mark the worker forgets, as when it restarts, goes
 away; it never turns into Read. On Telegram a dropped message's 👍 turns 👎, with one
 "Not delivered" reply to it; Discord sends the reply alone.

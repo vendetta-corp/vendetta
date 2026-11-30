@@ -29,7 +29,7 @@ The four selling points of `plan/positioning.md`, in their order, between the he
 | What it is, inside five seconds | open |
 | Your agents are where you left them: on your computer, in the terminal you started them in | left |
 | It adds to your workflow; nothing is wrapped or replaced. A question reaches the phone and is answered there | adds |
-| It doesn't depend on one harness: Claude Code, Codex, omp, OpenCode, Gemini CLI, Aider side by side | harness |
+| It doesn't depend on one harness: Claude Code, Codex, omp, OpenCode, Gemini CLI side by side | harness |
 | The apps go far beyond chatting and approving: voice notes, Listen, marks on a video frame, diffs, pages, schedules, timers | apps |
 | Open source, runs on your computer | outro |
 

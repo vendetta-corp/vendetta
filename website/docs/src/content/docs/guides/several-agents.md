@@ -111,7 +111,7 @@ stops after a failed one. See [A nightly job with run history](/guides/nightly-j
 ## Without tmux, without the iPhone app
 
 - **No tmux:** agents in any terminal are listed, and Claude Code, omp, and OpenCode
-  take prompts and answers from the apps. Codex, Gemini CLI, and Aider need tmux or
+  take prompts and answers from the apps. Codex and Gemini CLI need tmux or
   Kitty for remote prompts, and so do agents Vendetta starts for you. See
   [Without a host](/using/chooser/#without-a-host).
 - **No iPhone:** the web client does the same in any phone's browser. Pair it as a
