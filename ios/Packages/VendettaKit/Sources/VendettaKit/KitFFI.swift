@@ -3893,6 +3893,7 @@ public struct KitMessage {
     public var edited: Int64?
     public var delivery: String?
     public var receipt: String?
+    public var cancellable: Bool
     public var error: String?
     public var reason: String?
     public var refusal: String?
@@ -3926,7 +3927,7 @@ public struct KitMessage {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, secret: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, cancellable: Bool, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, secret: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -3943,6 +3944,7 @@ public struct KitMessage {
         self.edited = edited
         self.delivery = delivery
         self.receipt = receipt
+        self.cancellable = cancellable
         self.error = error
         self.reason = reason
         self.refusal = refusal
@@ -4029,6 +4031,9 @@ extension KitMessage: Equatable, Hashable {
             return false
         }
         if lhs.receipt != rhs.receipt {
+            return false
+        }
+        if lhs.cancellable != rhs.cancellable {
             return false
         }
         if lhs.error != rhs.error {
@@ -4141,6 +4146,7 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(edited)
         hasher.combine(delivery)
         hasher.combine(receipt)
+        hasher.combine(cancellable)
         hasher.combine(error)
         hasher.combine(reason)
         hasher.combine(refusal)
@@ -4199,6 +4205,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 edited: FfiConverterOptionInt64.read(from: &buf), 
                 delivery: FfiConverterOptionString.read(from: &buf), 
                 receipt: FfiConverterOptionString.read(from: &buf), 
+                cancellable: FfiConverterBool.read(from: &buf), 
                 error: FfiConverterOptionString.read(from: &buf), 
                 reason: FfiConverterOptionString.read(from: &buf), 
                 refusal: FfiConverterOptionString.read(from: &buf), 
@@ -4249,6 +4256,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.edited, into: &buf)
         FfiConverterOptionString.write(value.delivery, into: &buf)
         FfiConverterOptionString.write(value.receipt, into: &buf)
+        FfiConverterBool.write(value.cancellable, into: &buf)
         FfiConverterOptionString.write(value.error, into: &buf)
         FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterOptionString.write(value.refusal, into: &buf)

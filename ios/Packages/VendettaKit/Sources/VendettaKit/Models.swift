@@ -571,8 +571,10 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var edited: Int64?
     public var delivery: Delivery?
     /// What became of an accepted owner prompt, as the server knows it:
-    /// waiting, read, or dropped; nil when untracked or no longer known.
+    /// waiting, read, dropped, or cancelled; nil when untracked or no longer known.
     public var receipt: WireReceipt?
+    /// While it waits, the owner may take it back (`n:cancel`).
+    public var cancellable: Bool?
     public var error: String?
     /// Why the worker refused this owner message, once it says: only while
     /// `rejected`, several reasons one per line.
@@ -765,6 +767,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         rev = wire.rev
         interrupted = wire.interrupted == true ? true : nil
         receipt = wire.receipt
+        cancellable = wire.cancellable == true && wire.receipt == .waiting ? true : nil
         reason = delivery == .rejected ? wire.reason : nil
         if wire.from == .owner, let sender = wire.origin {
             // A prompt someone else sent is not the owner's to track.
@@ -773,6 +776,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
                 topic: sender.topic.flatMap { $0.isEmpty ? nil : $0 }, via: sender.via)
             self.delivery = nil
             receipt = nil
+            cancellable = nil
         } else if wire.from != .owner, alert != nil || timer != nil, let sender = wire.origin,
             sender.kind == .process || sender.kind == .plugin
         {

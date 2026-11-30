@@ -99,8 +99,8 @@ struct MessageRow: View, Equatable {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("reply-prompt")
                 }
-                // A prompt that needs the owner shows its mark wherever it is in a run.
-                if lastInRun || message.receipt == .dropped || message.delivery == .failed { footer }
+                // A prompt that needs the owner, or that the owner took back, shows its mark wherever it is in a run.
+                if lastInRun || [.dropped, .cancelled].contains(message.receipt) || message.delivery == .failed { footer }
             }
             if !owner {
                 // Beside the message being read aloud: a spinner while its
@@ -357,14 +357,17 @@ struct RefusalSheet: View {
     }
 }
 
-/// What became of a prompt Vendetta took: waiting for the agent, read, or
-/// dropped, which the owner may send again as a new message.
+/// What became of a prompt Vendetta took: waiting for the agent, read,
+/// dropped, which the owner may send again as a new message, or cancelled by
+/// the owner before the agent had it.
 struct ReceiptMark: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let receipt: WireReceipt
     /// Send now was pressed: it waits for the router's answer.
     @State private var sentNow = false
+    /// Cancel was pressed: it waits for the router's answer.
+    @State private var cancelled = false
 
     var body: some View {
         switch receipt {
@@ -388,6 +391,23 @@ struct ReceiptMark: View {
                     .accessibilityHint("Stops the agent's turn so this message goes now")
                     .accessibilityIdentifier("receipt-send-now")
                 }
+                if model.canCancel(message) {
+                    Button {
+                        cancelled = true
+                        model.cancelWaiting(message)
+                    } label: {
+                        Text("Cancel")
+                            .fixedSize()
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(cancelled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(cancelled)
+                    .accessibilityHint("Takes it back; it is never sent")
+                    .accessibilityIdentifier("receipt-cancel")
+                }
             }
             .task(id: message.id) {
                 // Send now needs the chat's harness, which history names.
@@ -397,6 +417,8 @@ struct ReceiptMark: View {
             }
         case .read:
             mark("Read", "checkmark.circle.fill").accessibilityIdentifier("receipt-read")
+        case .cancelled:
+            mark("Cancelled", "xmark.circle").accessibilityIdentifier("receipt-cancelled")
         case .dropped:
             HStack(spacing: 6) {
                 mark("Not delivered", "exclamationmark.circle.fill")

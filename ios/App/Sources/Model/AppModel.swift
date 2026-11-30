@@ -1786,6 +1786,18 @@ final class AppModel {
 
     static let sendNow = "n:now"
 
+    /// Whether a waiting prompt offers Cancel: Vendetta can still keep it from the agent.
+    func canCancel(_ message: Message) -> Bool {
+        message.isOwn && message.receipt == .waiting && message.cancellable == true && isOnline
+    }
+
+    /// Takes a waiting prompt back before the agent has it; a toast says how it went.
+    func cancelWaiting(_ message: Message) {
+        press(Choice(text: "Cancel", data: Self.cancelWaiting), on: message)
+    }
+
+    static let cancelWaiting = "n:cancel"
+
     /// Sends a dropped prompt's text again as a new message, or a voice note's
     /// transcript; the dropped one stays as it was. Nothing is replayed.
     func resendDropped(_ message: Message) {

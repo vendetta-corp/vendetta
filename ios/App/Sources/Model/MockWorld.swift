@@ -300,6 +300,8 @@ extension MockSocket {
         }
         // Prompts waiting for a played turn's end (`MUX_MIDTURN` starts with one, for isim).
         messages += Self.midTurn.keys.sorted().flatMap { Self.midTurn[$0] ?? [] }
+        // And those the owner took back from it.
+        messages += Self.cancelled
         // A prompt the worker refused while Deploy waited on its approval, with why.
         messages.append(message(
             90, "t-approval", "owner", 5.5, "Push the release tag too",
@@ -372,7 +374,8 @@ extension MockSocket {
             45, "t-media", "owner", 4.8, "Tighten the script",
             ["reply_to": .string(intro), "marks": .array(cueMarks), "marked": [refs["m-vid-intro"]!], "outcome": "accepted"]))
         // Prompts as the worker tracked them: read, dropped (Escape in its
-        // terminal), and one still waiting behind the running turn.
+        // terminal), one the owner took back, and one still waiting behind the
+        // running turn, which Claude holds, so it may still be taken back.
         messages.append(message(
             16, "t-thinking", "owner", 6, "Some cart totals are a cent off. Find out why.",
             ["outcome": "accepted", "receipt": "read"]))
@@ -380,8 +383,11 @@ extension MockSocket {
             22, "t-thinking", "owner", 6.2, "Check the tax rounding too",
             ["outcome": "accepted", "receipt": "dropped"]))
         messages.append(message(
+            29, "t-thinking", "owner", 6.25, "Skip the currency conversion",
+            ["outcome": "accepted", "receipt": "cancelled"]))
+        messages.append(message(
             23, "t-thinking", "owner", 6.3, "Then add a test for three items at 3.335",
-            ["outcome": "accepted", "receipt": "waiting"]))
+            ["outcome": "accepted", "receipt": "waiting", "cancellable": true]))
         messages.append(message(
             17, "t-thinking", "agent", 6.5, "",
             ["format": "progress",

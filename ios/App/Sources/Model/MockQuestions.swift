@@ -239,6 +239,7 @@ extension MockSocket {
             event(["type": "outcome", "topic": "t-question", "id": message["id"] ?? .null, "outcome": "accepted"])
             message["outcome"] = "accepted"
             message["receipt"] = "read"
+            message["cancellable"] = nil
             event(["type": "edit", "message": .object(message)])
             event(["type": "message", "message": [
                 "id": .string(next()), "topic": "t-question", "from": "agent", "ts": now(), "kind": "text",

@@ -291,7 +291,7 @@ extension Message {
             bold: flat(bold),
             buttons: buttons.map { $0.map { KitChoice(text: $0.text, data: $0.data, role: $0.role?.rawValue) } },
             replyPrompt: replyPrompt, replyTo: replyTo, blobs: blobs.map(\.kit), clientId: clientId, edited: edited,
-            delivery: delivery?.rawValue, receipt: receipt?.rawValue, error: error, reason: reason, refusal: refusal?.rawValue,
+            delivery: delivery?.rawValue, receipt: receipt?.rawValue, cancellable: cancellable == true, error: error, reason: reason, refusal: refusal?.rawValue,
             history: history == true, transcript: transcript, interrupted: interrupted == true, responses: responses,
             thinking: thinking?.map(UInt32.init), progress: progress.flatMap(encoded),
             progressUpdate: progressUpdate.flatMap(encoded), progressItem: progressItem.flatMap(encoded), question: question.flatMap(encoded),
@@ -475,6 +475,7 @@ struct Pack {
             buttons: buttons, replyPrompt: replyPrompt, replyTo: replyTo, blobs: blobs, clientId: clientId, edited: edited,
             delivery: delivery)
         message.receipt = ostr().flatMap(WireReceipt.init(rawValue:))
+        message.cancellable = bool() ? true : nil
         message.error = ostr()
         message.reason = ostr()
         message.refusal = ostr().flatMap(WireRefusal.init(rawValue:))
