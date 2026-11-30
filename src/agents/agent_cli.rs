@@ -1227,6 +1227,10 @@ fn conversation(client: &Client, reference: &str) -> Result<String> {
         .filter(|entry| entry["process_key"] == reference || entry["conversation_key"] == reference)
         .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
         .collect();
+    if found.is_empty() && in_team(&client.call("teams", json!({}))?, reference) {
+        // One that never took a prompt is in no listing once it ended, only in its team.
+        found.push(reference.to_owned());
+    }
     found.sort();
     found.dedup();
     match found.len() {
@@ -1236,6 +1240,16 @@ fn conversation(client: &Client, reference: &str) -> Result<String> {
         ),
         count => bail!("{count} conversations have that key; name one by its conversation_key"),
     }
+}
+
+/// Whether `teams`, the `teams` listing, names `key` as a manager or member.
+fn in_team(teams: &Value, key: &str) -> bool {
+    teams["teams"].as_array().into_iter().flatten().any(|team| {
+        team["manager"] == key
+            || team["members"]
+                .as_array()
+                .is_some_and(|members| members.iter().any(|member| member == key))
+    })
 }
 
 fn conversations(client: &Client, references: &[String]) -> Result<Vec<String>> {
@@ -1297,6 +1311,13 @@ fn stdin() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_only_a_team_holds_names_its_manager_or_member() {
+        let teams = json!({"teams": [{"manager": "M", "members": ["A", "B"]}]});
+        assert!(in_team(&teams, "M") && in_team(&teams, "B"));
+        assert!(!in_team(&teams, "C") && !in_team(&json!({}), "A"));
+    }
 
     #[test]
     fn a_resumed_process_is_matched_as_the_app_matches_it() {
