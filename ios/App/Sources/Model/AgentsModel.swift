@@ -500,6 +500,21 @@ extension AppModel {
         stopping.insert(topic)
         defer { stopping.remove(topic) }
         switch await request("agents", "stop", ["topic": .string(topic)]) {
+        case .done(let value):
+            // Still running: the chat's `stopping_ms` shows it stopping, then Force stop.
+            if value["stopping"].bool != true { Haptics.success() }
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        }
+    }
+
+    /// Ends with SIGKILL the agent process a Stop reached that ran on; its
+    /// conversation stays and resumes with the next prompt.
+    func forceStop(topic: String) async {
+        guard forceStopping.insert(topic).inserted else { return }
+        defer { forceStopping.remove(topic) }
+        switch await request("agents", "force_stop", ["topic": .string(topic)]) {
         case .done:
             Haptics.success()
         case .failed(let message), .uncertain(let message):

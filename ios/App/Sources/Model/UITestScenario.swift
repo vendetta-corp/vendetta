@@ -353,6 +353,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var names: [String: String] = [:]
     /// Chats whose agent the stop action ended.
     nonisolated(unsafe) static var stopped: Set<String> = []
+    /// Payment retries' agent runs on after a Stop: when the Stop reached it, until Force stop ends it.
+    nonisolated(unsafe) static var stoppingSince: [String: Double] = [:]
+    /// The chat whose agent ignores Stop, as one stuck in a tool does.
+    static let stubborn = "t-payments"
     /// How many times the app read `history`.
     nonisolated(unsafe) static var historyReads = 0
     /// Conversations the owner keeps from auto-delete, by conversation key: the coach is.
@@ -1161,7 +1165,26 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 ]]
             case "stop":
                 // As the server: the agent exits and its chat says so; nothing is added to it.
+                // The stubborn one runs on, stopping, until Force stop.
                 let topic = frame["args"]["topic"].string ?? ""
+                if topic == Self.stubborn, !Self.stopped.contains(topic) {
+                    // MUX_STOPPING_LEAD_MS stamps the Stop that much later, so a slow isim run still sees it stopping.
+                    let lead = Double(ProcessInfo.processInfo.environment["MUX_STOPPING_LEAD_MS"] ?? "") ?? 0
+                    if Self.stoppingSince[topic] == nil { Self.stoppingSince[topic] = (Date().timeIntervalSince1970 * 1000 + lead).rounded() }
+                    value = ["stopping": true]
+                } else {
+                    Self.stopped.insert(topic)
+                    value = [:]
+                }
+                renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
+            case "force_stop":
+                // As the server: only the process a Stop reached is ended, and the chat then shows it exited.
+                let topic = frame["args"]["topic"].string ?? ""
+                guard Self.stoppingSince.removeValue(forKey: topic) != nil else {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "This chat's agent isn't the one Stop reached. Nothing was force stopped."])
+                    return
+                }
                 Self.stopped.insert(topic)
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }

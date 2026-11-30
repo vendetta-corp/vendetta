@@ -399,6 +399,8 @@ final class AppModel {
     var renaming: Set<String> = []
     /// Chats whose agent is being stopped, until the server answers.
     var stopping: Set<String> = []
+    /// Chats whose agent is being force stopped, until the server answers.
+    var forceStopping: Set<String> = []
     /// Chats whose agent's turn is being interrupted, until the server answers.
     var interrupting: Set<String> = []
     /// Turns this device interrupted, by chat: when. The server adds nothing
