@@ -2388,6 +2388,48 @@ fn a_layout_that_makes_no_sense_falls_back_and_says_why() {
 }
 
 #[test]
+fn stop_on_an_agent_a_stop_did_not_end_waits_then_force_stops_it() {
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    for pane in &mut app.panes {
+        pane.agents[0].pid = std::process::id();
+    }
+    app.rebuild();
+    let first = app
+        .rows
+        .iter()
+        .position(|row| row.kind != Kind::Session && row.members.len() == 1)
+        .unwrap();
+    app.selected = first;
+    let agent = app.panes[app.rows[first].members[0]].agents[0].clone();
+    let key = "conversation-stuck".to_owned();
+    app.teams
+        .live
+        .insert((agent.provider.to_string(), agent.pid), key.clone());
+    let now = chrono::Utc::now().timestamp_millis();
+    // Stopped a moment ago: still stopping, nothing to confirm yet.
+    app.teams.stopping.insert(key.clone(), now - 2_000);
+    app.stop_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.error.starts_with("Still stopping: "), "{}", app.error);
+    // Past the wait: confirming force stops that run.
+    app.error.clear();
+    app.teams
+        .stopping
+        .insert(key, now - vendetta_kit::stop::FORCE_STOP_AFTER_MS - 1);
+    app.stop_mode();
+    let Mode::Stop(targets) = &app.mode else {
+        panic!("no force stop to confirm: {}", app.error);
+    };
+    assert_eq!(targets.len(), 1);
+    assert!(targets[0].stopping_ms.is_some());
+    assert!(rendered(&mut app, 200, 50).contains("Force stop this agent?"));
+}
+
+#[test]
 fn stop_targets_the_selection_or_every_tagged_row_without_duplicates() {
     // Live PIDs, so each target pins a real process start.
     let live = [std::process::id(), std::os::unix::process::parent_id()];

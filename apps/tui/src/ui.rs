@@ -165,6 +165,9 @@ struct Teams {
     /// When each live agent's status was last reported, while it reports no
     /// more, by conversation.
     stale: HashMap<String, i64>,
+    /// When a Stop reached each live agent that has not exited since, by
+    /// conversation.
+    stopping: HashMap<String, i64>,
     /// Project machines' agents and conversations, by their handles.
     machines: crate::machines_ui::Machines,
     /// Every container project, agents or none, as `list_machines` lists them.
@@ -359,6 +362,9 @@ impl Teams {
             }
             if let Some(at) = value["bridge_stale_ms"].as_i64() {
                 teams.stale.insert(key.to_owned(), at);
+            }
+            if let Some(at) = value["stopping_ms"].as_i64() {
+                teams.stopping.insert(key.to_owned(), at);
             }
             let managers: Vec<String> = value["managers"]
                 .as_array()
@@ -732,6 +738,9 @@ struct StopTarget {
     title: String,
     project: String,
     state: State,
+    /// When a Stop reached it, while it has not exited: past
+    /// `FORCE_STOP_AFTER_MS`, confirming force stops it (`kill_agent`).
+    stopping_ms: Option<i64>,
 }
 
 /// How a confirmation names a planned topic: by its platform's word for it.
@@ -3036,6 +3045,24 @@ impl App {
         }
         let at = *self.teams.deletes.get(&self.conversation(entry))?;
         Some(deletes_in(at, chrono::Utc::now().timestamp_millis()))
+    }
+
+    /// A live agent a Stop has not ended, as "stopping 0:07", or "force stop
+    /// with S" once it may be.
+    fn stopping_for(&self, entry: &vendetta_protocol::history::Entry) -> Option<String> {
+        if entry.exited {
+            return None;
+        }
+        let at = *self.teams.stopping.get(&self.conversation(entry))?;
+        let control =
+            vendetta_kit::stop::stop_control(Some(at), chrono::Utc::now().timestamp_millis());
+        Some(match control.action.as_deref() {
+            Some("force_stop") => format!(
+                "did not stop: {} force stops",
+                self.config.keys.label(Action::Stop)
+            ),
+            _ => control.label.to_lowercase(),
+        })
     }
 
     /// How long a live agent's status has gone unreported, as "status stale

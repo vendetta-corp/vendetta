@@ -1249,6 +1249,7 @@ impl App {
                 title: agent.title.clone(),
                 project: project.to_owned(),
                 state: agent.state,
+                stopping_ms: None,
             });
         };
         if self.focus == Focus::History && self.tags.is_empty() {
@@ -1285,8 +1286,46 @@ impl App {
                 }
             }
         }
+        // One a Stop has not ended is force stopped, once the kit offers it;
+        // until then it is left stopping.
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut waiting = Vec::new();
+        for target in &mut targets {
+            target.stopping_ms = self
+                .teams
+                .live
+                .get(&(target.provider.clone(), target.pid))
+                .and_then(|key| self.teams.stopping.get(key))
+                .copied();
+            if let Some(at) = target.stopping_ms
+                && vendetta_kit::stop::stop_control(Some(at), now)
+                    .action
+                    .is_none()
+            {
+                waiting.push(if target.title.is_empty() {
+                    target.provider.clone()
+                } else {
+                    clean(&target.title)
+                });
+            }
+        }
+        targets.retain(|target| {
+            target.stopping_ms.is_none_or(|at| {
+                vendetta_kit::stop::stop_control(Some(at), now)
+                    .action
+                    .is_some()
+            })
+        });
         if targets.is_empty() {
-            self.error = "No running agent is selected.".into();
+            self.error = if waiting.is_empty() {
+                "No running agent is selected.".into()
+            } else {
+                format!(
+                    "Still stopping: {}. Force stop is offered {} s after the Stop.",
+                    waiting.join(", "),
+                    vendetta_kit::stop::FORCE_STOP_AFTER_MS / 1000
+                )
+            };
             return;
         }
         self.help_scroll = 0;
@@ -1738,6 +1777,7 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
             // Record restorable metadata before any process exits.
             control.call("list_history", serde_json::json!({}))?;
             let (mut stopped, mut skipped, mut uncertain) = (0, Vec::new(), Vec::new());
+            let (mut forced, mut still) = (0, Vec::new());
             for target in &targets {
                 let name = if target.title.is_empty() {
                     target.provider.clone()
@@ -1764,19 +1804,44 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
                     skipped.push(name);
                     continue;
                 };
+                // One a Stop did not end: SIGKILL to that same process.
+                if target.stopping_ms.is_some() {
+                    match control.call("kill_agent", serde_json::json!({"id": id})) {
+                        Ok(receipt) if receipt["killed"] == true => forced += 1,
+                        Ok(_) => skipped.push(name),
+                        Err(_) => uncertain.push(name),
+                    }
+                    continue;
+                }
                 match control.call(
                     "close_agent",
                     serde_json::json!({"id": id, "guard_state": true}),
                 ) {
                     Ok(receipt) if receipt["terminated"] == true => stopped += 1,
+                    Ok(receipt) if receipt["stopping"] == true => still.push(name),
                     Ok(_) => skipped.push(name),
                     Err(_) => uncertain.push(name),
                 }
             }
-            let mut message = format!(
-                "Stopped {stopped} agent{}; conversations stay in history.",
-                if stopped == 1 { "" } else { "s" }
-            );
+            let mut message = if forced > 0 && stopped == 0 {
+                format!(
+                    "Force stopped {forced} agent{}; conversations stay in history.",
+                    if forced == 1 { "" } else { "s" }
+                )
+            } else {
+                format!(
+                    "Stopped {} agent{}; conversations stay in history.",
+                    stopped + forced,
+                    if stopped + forced == 1 { "" } else { "s" }
+                )
+            };
+            if !still.is_empty() {
+                message.push_str(&format!(
+                    " Still stopping: {}; force stop is offered {} s after the Stop.",
+                    still.join(", "),
+                    vendetta_kit::stop::FORCE_STOP_AFTER_MS / 1000
+                ));
+            }
             if !skipped.is_empty() {
                 message.push_str(&format!(
                     " Left running (question, approval, or changed): {}.",
@@ -1789,7 +1854,10 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
                     uncertain.join(", ")
                 ));
             }
-            Ok((skipped.is_empty() && uncertain.is_empty(), message))
+            Ok((
+                skipped.is_empty() && uncertain.is_empty() && still.is_empty(),
+                message,
+            ))
         })();
         let _ =
             sender.send(result.unwrap_or_else(|error| (false, format!("Stop failed: {error:#}"))));
