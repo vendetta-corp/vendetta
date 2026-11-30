@@ -11,7 +11,7 @@ import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerMark, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, LimitedWords, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerMark, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -643,7 +643,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                 ) : !(simple && simpleState(info.state) === "idle") && (
                   <>
                     <StateGlyph state={simple ? simpleState(info.state) : info.state} size={8} />
-                    <span className="chat__state">{simple && info.state === "starting" ? "Starting…" : stateLabel[simple ? simpleState(info.state) : info.state]}</span>
+                    <span className={cx("chat__state", info.state === "limited" && "tone-limit-text")}>{info.state === "limited" ? <LimitedWords resetsMs={info.limitResetsMs} /> : simple && info.state === "starting" ? "Starting…" : stateLabel[simple ? simpleState(info.state) : info.state]}</span>
                   </>
                 )}
                 <StaleFor staleMs={info.staleMs} className="chat__stale" />

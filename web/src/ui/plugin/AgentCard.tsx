@@ -13,7 +13,7 @@ import { isManager, managersOf, teamSize } from "../../kit/teams";
 import { type UiOn, lastReply, teamBadge, todoShare } from "../../kit/ui";
 import { store, useApp } from "../../model/store";
 import { forceStopConfirmation, resumeConfirmation, stopConfirmation, stopItem, useStopControl } from "../chatActions";
-import { Button, type Confirmation, Menu, type MenuItem, ProviderIcon, StateGlyph, colorStyle, colored, cx, useMenu, useProjectColor } from "../common";
+import { Button, type Confirmation, LimitedWords, Menu, type MenuItem, ProviderIcon, StateGlyph, colorStyle, colored, cx, useMenu, useProjectColor } from "../common";
 import { Age } from "./motion";
 import { UiIcon } from "./icons";
 
@@ -207,6 +207,12 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
     line = (
       <p className="dash-card__line">
         <span className="dash-card__kicker tone-alarm-text">Approval</span> <code className="dash-card__code">{agent.detail}</code>
+      </p>
+    );
+  } else if (state === "limited") {
+    line = (
+      <p className="dash-card__line tone-limit-text">
+        <LimitedWords resetsMs={live?.limitResetsMs} />
       </p>
     );
   } else if (state === "running" || state === "starting") {
