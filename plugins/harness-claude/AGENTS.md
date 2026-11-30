@@ -29,6 +29,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   server never does. A subagent's report waking it is an ordinary new turn. The
   calls in flight of working subagents join its tool calls, as a shown line only.
   Claude's own forks never count.
+  Those subagents, each with its task, type, model, start, and newest calls, go
+  to the apps as `subagents` whatever the main loop's state: display only, never
+  the session's state.
   After Escape in its terminal Claude drops the Mod's prompts until someone
   types there; Vendetta refuses with that reason and never works around it.
   A live session's cost and its account's limits come from its Mod's reading
