@@ -220,6 +220,11 @@ vendetta secret audit         # what was read, asked, and decided
 - **Transcript status:** a harness whose agents' status is their transcript, as Codex's,
   reads it from there when no hook reports it.
 - **Quiet agents:** an agent never becomes idle just because it has gone quiet.
+- **Usage limits:** an agent whose turn ended on its provider's usage limit reads
+  *limited*, with when the limit resets where its harness knows (Claude's and Codex's
+  plan windows; omp's errors name none), and idle again once that time has passed. You
+  get one alert when it happens. `[harnesses] resume_after_limit = true` has the worker
+  prompt it to continue a minute after the reset, once, if it is still waiting there.
 
 `vendetta snapshot` prints the tmux panes and their agents as JSON. Its `source` field
 shows where each state came from: `hook`, `extension`, `plugin`, `transcript`, or

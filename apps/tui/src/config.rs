@@ -242,6 +242,7 @@ impl Default for History {
                 Input,
                 Approval,
                 Completed,
+                Limited,
                 Interrupted,
                 Stopped,
                 Error,

@@ -57,7 +57,7 @@ pub(crate) fn build(
     };
     let mut attention = section(&["question", "approval"]);
     let mut running = section(&["running", "starting", "team_working"]);
-    let mut ready = section(&["idle", "unknown"]);
+    let mut ready = section(&["limited", "idle", "unknown"]);
     // The longest wait first; the newest activity first otherwise.
     attention.sort_by_key(|agent| agent["updated_ms"].as_i64().unwrap_or_default());
     for list in [&mut running, &mut ready] {
@@ -152,6 +152,7 @@ pub(super) fn agent(entry: &Value) -> Value {
         "idle" => "idle",
         "input" => "question",
         "approval" => "approval",
+        "limited" => "limited",
         _ if entry["question_pending"] == true => "question",
         _ if entry["starting"] == true => "starting",
         _ => "unknown",
@@ -349,6 +350,7 @@ mod tests {
         master["master"] = json!(true);
         let agents = json!({"agents":[
             live("ready-old","idle","beta",1), live("ready-new","idle","beta",5),
+            live("ready-limited","limited","beta",6),
             working, live("asked-late","input","alpha",9),
             master, loading, lead,
         ]});
@@ -380,7 +382,8 @@ mod tests {
         assert_eq!(overview["running"][0]["detail"], "");
         assert_eq!(overview["running"][1]["state"], "team_working");
         assert_eq!(overview["running"][2]["state"], "starting");
-        assert_eq!(ids("ready"), ["ready-old", "ready-new"]);
+        assert_eq!(ids("ready"), ["ready-old", "ready-limited", "ready-new"]);
+        assert_eq!(overview["ready"][1]["state"], "limited");
         assert_eq!(overview["ready"][0]["updated_ms"], 7);
         assert_eq!(ids("ended"), ["recent", "claude"]);
         assert_eq!(overview["ended"][1]["title"], "Old task");
