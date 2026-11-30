@@ -563,8 +563,9 @@ impl Router {
                 let key = (agent.conversation_key.clone(), message.id.clone());
                 if !self.outbound_finals.contains_key(&key) {
                     let text = self
-                        .outbound_references(strip_reminder_marker(&message.text, reminder))
+                        .change_links(strip_reminder_marker(&message.text, reminder))
                         .into_owned();
+                    let text = self.outbound_references(&text).into_owned();
                     let text = self.machine_pages(agent, &text);
                     self.outbound_finals.insert(key.clone(), text);
                 }

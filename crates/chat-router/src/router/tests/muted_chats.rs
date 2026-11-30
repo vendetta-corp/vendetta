@@ -165,6 +165,32 @@ fn references_link_to_the_reply_where_the_transport_knows_it() {
 }
 
 #[test]
+fn a_pull_request_in_a_reply_gets_its_agents_change_link() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().agents[0]["annotations"] = json!({"diff": {
+        "change": "vendetta://page/diff/change-ab12cd34",
+        "change_pr": "https://github.com/me/app/pull/7",
+    }});
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "first",
+            &[("reply-1", "Opened https://github.com/me/app/pull/7.")],
+            false,
+        ),
+    );
+    router.tick().unwrap();
+    let sent = sent_texts(&harness);
+    assert!(
+        sent.contains(
+            &"Opened https://github.com/me/app/pull/7 ([change](vendetta://page/diff/change-ab12cd34)).".to_owned()
+        ),
+        "{sent:?}"
+    );
+}
+
+#[test]
 fn references_use_the_web_client_where_the_transport_has_no_message_links() {
     let (_directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();

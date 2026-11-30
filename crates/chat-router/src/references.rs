@@ -74,6 +74,84 @@ pub(crate) fn rewrite(
     Cow::Owned(out)
 }
 
+/// The text with `[change](LINK)` after each link to one of `changes`' pull
+/// requests, `(pull request URL, change link)`: a Markdown link's target or a
+/// bare URL, outside code, compared without a trailing `/`, `/files`,
+/// `/commits`, `/checks`, query, or fragment. A change the text links already
+/// is left alone.
+pub(crate) fn with_changes<'t>(text: &'t str, changes: &[(String, String)]) -> Cow<'t, str> {
+    let wanted: Vec<(String, &str)> = changes
+        .iter()
+        .filter(|(_, change)| !text.contains(change.as_str()))
+        .filter_map(|(pull, change)| Some((pull_key(pull)?, change.as_str())))
+        .collect();
+    if wanted.is_empty() || !text.contains("://") {
+        return Cow::Borrowed(text);
+    }
+    let mut inserts: Vec<(usize, &str)> = Vec::new();
+    let mut matched = |url: &str, end: usize| {
+        if let Some(key) = pull_key(url)
+            && let Some((_, change)) = wanted.iter().find(|(pull, _)| *pull == key)
+            && !inserts.iter().any(|(_, seen)| seen == change)
+        {
+            inserts.push((end, change));
+        }
+    };
+    let mut code = 0usize;
+    let mut links = 0usize;
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => code += 1,
+            Event::End(TagEnd::CodeBlock) => code = code.saturating_sub(1),
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                links += 1;
+                if code == 0 {
+                    matched(&dest_url, range.end);
+                }
+            }
+            Event::End(TagEnd::Link) => links = links.saturating_sub(1),
+            Event::Text(_) if code == 0 && links == 0 => {
+                let source = &text[range.clone()];
+                let mut from = 0;
+                while let Some(at) = source[from..].find("https://").map(|at| from + at) {
+                    let tail = &source[at..];
+                    let end = tail
+                        .find(|c: char| c.is_whitespace() || "<>()[]\"'`".contains(c))
+                        .unwrap_or(tail.len());
+                    let url = tail[..end].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+                    matched(url, range.start + at + url.len());
+                    from = at + end.max(1);
+                }
+            }
+            _ => {}
+        }
+    }
+    if inserts.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    inserts.sort_by_key(|(at, _)| *at);
+    let mut out = String::with_capacity(text.len() + inserts.len() * 64);
+    let mut at = 0;
+    for (end, change) in inserts {
+        out.push_str(&text[at..end]);
+        out.push_str(&format!(" ([change]({change}))"));
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    Cow::Owned(out)
+}
+
+/// A pull request URL as compared: lowercase, without what only picks a tab.
+fn pull_key(url: &str) -> Option<String> {
+    let url = url.split(['#', '?']).next()?.trim_end_matches('/');
+    let url = ["/files", "/commits", "/checks"]
+        .iter()
+        .find_map(|tab| url.strip_suffix(tab))
+        .unwrap_or(url);
+    url.starts_with("https://")
+        .then(|| url.trim_end_matches('/').to_ascii_lowercase())
+}
+
 enum Spot<'a> {
     /// A Markdown link: its whole source, its target, where the target is
     /// written in the source, and its label's source, when they can be told.
@@ -161,6 +239,36 @@ mod tests {
 
     fn reply() -> String {
         reference::link(HASH, Some(ANCHOR))
+    }
+
+    #[test]
+    fn a_pull_request_link_gets_its_change_link_after_it() {
+        let changes = [(
+            "https://github.com/me/app/pull/7".to_owned(),
+            "vendetta://page/diff/change-ab".to_owned(),
+        )];
+        let text = "Opened [PR 7](https://github.com/me/app/pull/7/files) and \
+                    https://github.com/me/app/pull/7. `https://github.com/me/app/pull/7` \
+                    https://github.com/me/app/pull/8";
+        assert_eq!(
+            with_changes(text, &changes),
+            "Opened [PR 7](https://github.com/me/app/pull/7/files) ([change](vendetta://page/diff/change-ab)) and \
+             https://github.com/me/app/pull/7. `https://github.com/me/app/pull/7` \
+             https://github.com/me/app/pull/8"
+        );
+        let bare = "See https://GitHub.com/me/app/pull/7/, done.";
+        assert_eq!(
+            with_changes(bare, &changes),
+            "See https://GitHub.com/me/app/pull/7/ ([change](vendetta://page/diff/change-ab)), done."
+        );
+        // A text that links the change already, or no pull request, is unchanged.
+        let linked =
+            "PR https://github.com/me/app/pull/7, [change](vendetta://page/diff/change-ab)";
+        assert!(matches!(with_changes(linked, &changes), Cow::Borrowed(_)));
+        assert!(matches!(
+            with_changes("no links", &changes),
+            Cow::Borrowed(_)
+        ));
     }
 
     #[test]

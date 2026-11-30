@@ -342,6 +342,25 @@ impl Router {
         replies.drain(..excess);
     }
 
+    /// Text with each pull request a listed agent's current change has
+    /// followed by that change's link ([`crate::references::with_changes`]).
+    pub(super) fn change_links<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        use vendetta_protocol::agent::{CHANGE, CHANGE_PR};
+        let changes: Vec<(String, String)> = self
+            .handles
+            .values()
+            .flat_map(|agent| agent.annotations.values())
+            .filter_map(|keys| {
+                let pull = keys.get(CHANGE_PR)?.as_str()?;
+                let change = keys.get(CHANGE)?.as_str()?;
+                change
+                    .starts_with("vendetta://page/")
+                    .then(|| (pull.to_owned(), change.to_owned()))
+            })
+            .collect();
+        crate::references::with_changes(text, &changes)
+    }
+
     /// Text with its references pointed where this transport can open them;
     /// unchanged for one whose clients open them themselves.
     pub(super) fn outbound_references<'a>(&self, text: &'a str) -> Cow<'a, str> {
