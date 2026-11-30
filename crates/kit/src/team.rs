@@ -76,6 +76,9 @@ pub fn member_spoken(names: &[String], also: bool) -> String {
 
 const LEAD: &str = "Vendetta team update: ";
 const CHAT: &str = ") [chat](";
+/// The line before the members still waiting on the manager
+/// (src/agents/relay.rs `WAITING_LINE`).
+const WAITING: &str = "Still waiting on you, idle since you were told:";
 
 /// The update as Markdown for the apps; none when the text is not one.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "team_shown"))]
@@ -98,6 +101,8 @@ pub fn shown(text: &str) -> Option<String> {
             let event = shown.last_mut()?;
             event.push_str("\n>");
             event.push_str(quote);
+        } else if line == WAITING {
+            shown.push(line.to_owned());
         } else if let Some(more) = line.strip_prefix("- And ") {
             let (count, _) = more.split_once(" more events")?;
             shown.push(format!("And {count} more events."));

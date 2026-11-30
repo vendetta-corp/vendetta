@@ -477,13 +477,11 @@ prompt, so you are the owner's news of them:
   you were told of and have not acted on since. Act on each now: answer it, send it its
   next task, or release or delete it. Prompting, answering, renaming, releasing, or
   deleting a member settles its reminder; reading its reply alone does not.
-- Keep the work moving; the owner must never have to ask what happened. On each team
-  update, check `vendetta agent team` and read every member's latest full reply
-  (`transcript`), not the excerpt and not only the member that reported. A member
-  shown as running may have reported long ago, so check the time of its last reply too;
-  never assume a sent message is still queued. Act on
-  finished work in the same turn, and end a turn only when every open task is running
-  in a member, waiting on the owner, or reported as blocked.
+- Keep the work moving; the owner must never have to ask what happened. A team update
+  quotes each reporting member's latest reply whole, says how long ago it came, and
+  lists members still idle with news you have not acted on. Act on all of it in the same
+  turn, and end a turn only when every open task is running in a member, waiting on the
+  owner, or reported as blocked.
 
 ### Starting agents in your team
 

@@ -377,10 +377,16 @@ A muted agent's finished turns, questions, and approvals notify the owner nowher
 its chats still update. Its own `vendetta alert` and `vendetta timer` still sound.
 Mutes are kept like teams, in `mutes.json`. An agent another agent creates starts muted.
 
-A muted member's finished turn (its reply's first 500 characters and link), question,
+A muted member's finished turn (its whole reply, its link, and its change's), question,
 approval, error, and exit reach every one of its managers instead: one prompt per
 manager for the events within 20 s of the first, through `send_message`'s guards,
-member titles and text quoted as untrusted data. A finished turn whose reply a manager
+member titles and text quoted as untrusted data, each with how long ago it happened.
+Replies are quoted whole up to 8 KiB each and 32 KiB in all, the first events first; a
+reply past that is cut, naming the `vendetta agent transcript` that has it whole, and a
+prompt past 60 KiB quotes less, then lists fewer events. After the events, "Still
+waiting on you, idle since you were told:" lists up to 20 members, idle now, whose
+finished turn, question, or error that manager was told of and has not acted on since,
+each with its link and age. A finished turn whose reply a manager
 already read through `read_agent_messages` or `read_agent_history` is left out of that
 manager's prompt. When no manager takes its notice, refused or with no live manager,
 the owner gets those events' alerts instead; none is retried. A muted sub-manager is a
