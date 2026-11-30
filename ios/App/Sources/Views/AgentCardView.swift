@@ -33,6 +33,8 @@ struct DashboardCardView: View {
     var now: Date
     var actions: CardActions
     var perform: (CardAction) -> Void = { _ in }
+    /// Now, ticking while its agent is stopping, so its menu's Stop counts.
+    @State private var stopNow = Date()
 
     private var ended: Bool { agent.state == .exited }
 
@@ -55,6 +57,7 @@ struct DashboardCardView: View {
         .contentShape(Rectangle())
         .onTapGesture { open(chat: chat) }
         .contextMenu { menu(chat: chat) }
+        .modifier(StopTicker(stoppingMs: chat?.stoppingMs, now: $stopNow))
         .accessibilityIdentifier("card-\(agent.cardKey)")
     }
 
@@ -78,7 +81,12 @@ struct DashboardCardView: View {
         if ended, let entry = model.endedEntry(agent) {
             Button { actions.resume(entry) } label: { Label("Resume", systemImage: "arrow.clockwise") }
         } else if let chat, chat.state != .exited {
-            Button(role: .destructive) { actions.stop(chat) } label: { Label(StopWording(chat).verb, systemImage: "stop.circle") }
+            let control = stopControl(chat, now: stopNow)
+            Button(role: control.destructive || control.phase == "stop" ? .destructive : nil) { actions.stop(chat) } label: {
+                control.phase == "stop"
+                    ? Label(StopWording(chat).verb, systemImage: "stop.circle") : Label(control.label, systemImage: StopControlSymbol.of(control))
+            }
+            .disabled(control.action == nil)
         }
         if !agent.project.isEmpty {
             ProjectColorMenu(project: agent.project)

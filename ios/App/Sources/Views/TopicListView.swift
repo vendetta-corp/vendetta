@@ -190,16 +190,7 @@ struct TopicListView: View {
             Text(AgentDeletion.message(deletingChosen ?? []))
         }
         .sheet(isPresented: $editingPins) { PinsSheet() }
-        .confirmationDialog(
-            "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
-            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
-        ) {
-            if let topic = stopping {
-                Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
-            }
-        } message: {
-            Text(StopWording(stopping).message)
-        }
+        .modifier(StopConfirmation(topic: $stopping))
         .confirmationDialog(
             "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
             titleVisibility: .visible
@@ -1273,6 +1264,8 @@ struct ChatActions: ViewModifier {
     @State private var dissolving = false
     /// A manager's team model and effort, open.
     @State private var choosingTeam = false
+    /// Now, ticking while its agent is stopping, so Stop's label counts.
+    @State private var now = Date()
 
     func body(content: Content) -> some View {
         Group {
@@ -1282,6 +1275,7 @@ struct ChatActions: ViewModifier {
             case .requests: content
             }
         }
+        .modifier(StopTicker(stoppingMs: topic.stoppingMs, now: $now))
         .onChange(of: request?.wrappedValue?.id, initial: true) {
             guard let chosen = request?.wrappedValue else { return }
             request?.wrappedValue = nil
@@ -1337,10 +1331,13 @@ struct ChatActions: ViewModifier {
                 if (model.simple ? topic.state == .running || topic.state == .starting : topic.state != .exited)
                     && topic.access.manages && !topic.starting && model.unreachableWorker(topic) == nil
                 {
+                    let control = stopControl(topic, now: now)
                     Button { stop(topic) } label: {
-                        topic.declared != nil ? Label("Pause", systemImage: "pause.circle") : Label("Stop", systemImage: "stop.circle")
+                        control.phase != "stop" ? Label(control.label, systemImage: StopControlSymbol.of(control))
+                            : topic.declared != nil ? Label("Pause", systemImage: "pause.circle") : Label("Stop", systemImage: "stop.circle")
                     }
-                    .tint(.gray)
+                    .tint(control.destructive ? .red : .gray)
+                    .disabled(control.action == nil)
                 }
                 // Pins are Advanced's: Simple keeps their order, without the action.
                 if !model.simple {
@@ -1379,10 +1376,18 @@ struct ChatActions: ViewModifier {
             // The plugins' items, a group of their own before the last (stopping and deleting).
             if index == sections.count - 1 { PluginMenuItems(topic: topic.id, live: topic.state != .exited, trailing: true) }
             ForEach(section, id: \.self) { action in
-                Button(role: action.destructive ? .destructive : nil) { perform(action) } label: {
-                    Label(action.title(for: topic, under: under, in: model.listing.topics), systemImage: action.symbol)
+                if action == .stop || action == .pause, case let control = stopControl(topic, now: now), control.phase != "stop" {
+                    // Stopping counts, then Force stop, which asks first as Stop does.
+                    Button(role: control.destructive ? .destructive : nil) { perform(action) } label: {
+                        Label(control.label, systemImage: StopControlSymbol.of(control))
+                    }
+                    .disabled(control.action == nil)
+                } else {
+                    Button(role: action.destructive ? .destructive : nil) { perform(action) } label: {
+                        Label(action.title(for: topic, under: under, in: model.listing.topics), systemImage: action.symbol)
+                    }
+                    .disabled(!ChatAction.enabled(action, topic: topic, interrupting: model.interrupting.contains(topic.id)))
                 }
-                .disabled(!ChatAction.enabled(action, topic: topic, interrupting: model.interrupting.contains(topic.id)))
             }
             if index == 0 && placement == .row { ManagerMenuItems(topic: topic, under: under) }
         }
@@ -1416,6 +1421,57 @@ struct ChatActions: ViewModifier {
             if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
         case .stop, .pause: stop(topic)
         case .delete: deleting = true
+        }
+    }
+}
+
+/// Ticks `now` while a chat's agent is stopping, each time its Stop control's
+/// label changes ("Stopping 0:07", then Force stop); idle otherwise.
+struct StopTicker: ViewModifier {
+    var stoppingMs: Int64?
+    @Binding var now: Date
+
+    func body(content: Content) -> some View {
+        content.task(id: stoppingMs) {
+            while !Task.isCancelled {
+                now = Date()
+                guard let wait = stopControl(stoppingMs: stoppingMs, nowMs: Int64(now.timeIntervalSince1970 * 1000)).redrawInMs
+                else { return }
+                try? await Task.sleep(for: .milliseconds(max(wait, 20)))
+            }
+        }
+    }
+}
+
+enum StopControlSymbol {
+    /// The symbol beside Stop's label once stopped: a clock while stopping, then Force stop's.
+    static func of(_ control: KitStopControl) -> String {
+        control.phase == "stopping" ? "hourglass" : "xmark.octagon"
+    }
+}
+
+/// Asks before stopping the chat `topic` holds, cleared as it closes: Stop
+/// (Pause for a declared agent), or once its agent ran on after a Stop past the
+/// kit's wait, Force stop, which ends that process.
+struct StopConfirmation: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var topic: Topic?
+
+    func body(content: Content) -> some View {
+        let force = topic.map { stopControl($0).phase == "force_stop" } ?? false
+        content.confirmationDialog(
+            force ? StopWording.forceTitle : "\(StopWording(topic).verb) \(topic.map { model.listing.displayName($0.id) } ?? "")?",
+            isPresented: Binding(get: { topic != nil }, set: { if !$0 { topic = nil } }), titleVisibility: .visible
+        ) {
+            if let topic {
+                if force {
+                    Button(StopWording.forceButton, role: .destructive) { Task { await model.forceStop(topic: topic.id) } }
+                } else {
+                    Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
+                }
+            }
+        } message: {
+            Text(force ? StopWording.forceMessage : StopWording(topic).message)
         }
     }
 }

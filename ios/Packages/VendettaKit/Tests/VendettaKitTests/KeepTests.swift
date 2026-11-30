@@ -101,6 +101,34 @@ final class KeepTests: XCTestCase {
         XCTAssertNil(saved.staleMs)
     }
 
+    /// A Stop the agent ran on after: its chat carries when, the control counts, then offers Force stop.
+    func testAStopThatRunsOnCountsThenOffersForceStop() throws {
+        let since = nowMs - 7_000
+        let stopping = chat(["state": "running", "stopping_ms": .number(Double(since))])
+        XCTAssertEqual(stopping.stoppingMs, since)
+        XCTAssertNil(chat(["state": "running"]).stoppingMs)
+        // Through the engine's topic event too, and gone with the next one.
+        var state = ChatState()
+        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["state": "running", "stopping_ms": .number(Double(since))])])
+        XCTAssertEqual(state.topics["t1"]?.stoppingMs, since)
+        let saved = try JSONDecoder().decode(Topic.self, from: JSONEncoder().encode(stopping))
+        XCTAssertNil(saved.stoppingMs, "live state, never saved")
+        let counting = stopControl(stopping, now: now)
+        XCTAssertEqual(counting.phase, "stopping")
+        XCTAssertEqual(counting.label, "Stopping 0:07")
+        XCTAssertNil(counting.action)
+        XCTAssertNotNil(counting.redrawInMs)
+        let force = stopControl(stopping, now: now.addingTimeInterval(3))
+        XCTAssertEqual(force.phase, "force_stop")
+        XCTAssertEqual(force.label, "Force stop")
+        XCTAssertEqual(force.action, "force_stop")
+        XCTAssertTrue(force.destructive)
+        _ = state.apply(["type": "topic", "seq": 2, "topic": topic(["state": "exited"])])
+        XCTAssertNil(state.topics["t1"]?.stoppingMs)
+        XCTAssertEqual(stopControl(state.topics["t1"], now: now).phase, "stop")
+        XCTAssertEqual(stopControl(nil, now: now).action, "stop")
+    }
+
     func testTheCountdownRoundsDownToDaysHoursOrMinutes() {
         XCTAssertNil(deletesIn(nil, now: now))
         XCTAssertEqual(deletesIn(nowMs + 72 * hour, now: now), "Deletes in 3d")

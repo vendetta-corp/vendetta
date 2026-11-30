@@ -1634,6 +1634,50 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.count, count)
     }
 
+    func testStopThatRunsOnShowsStoppingThenForceStopEndsIt() async throws {
+        defer {
+            MockSocket.stopped = []
+            MockSocket.stoppingSince = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let id = MockSocket.stubborn
+        XCTAssertNil(model.state.topics[id]?.stoppingMs)
+        // Force stop before any Stop reached it is refused, and says so.
+        await model.forceStop(topic: id)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.state.topics[id]?.state, .running)
+        model.toast = nil
+        // Its agent runs on after Stop: no error, and its chat carries when the Stop reached it.
+        await model.stop(topic: id)
+        XCTAssertNil(model.toast)
+        XCTAssertTrue(model.stopping.isEmpty)
+        let stopping = await wait { model.state.topics[id]?.stoppingMs != nil }
+        XCTAssertTrue(stopping)
+        let topic = try XCTUnwrap(model.state.topics[id])
+        XCTAssertEqual(topic.state, .running)
+        let since = try XCTUnwrap(topic.stoppingMs)
+        let at = { (ms: Int64) in Date(timeIntervalSince1970: Double(since + ms) / 1000) }
+        XCTAssertEqual(stopControl(topic, now: at(7_000)).label, "Stopping 0:07")
+        XCTAssertNil(stopControl(topic, now: at(7_000)).action)
+        XCTAssertEqual(stopControl(topic, now: at(10_000)).phase, "force_stop")
+        XCTAssertEqual(stopControl(topic, now: at(10_000)).action, "force_stop")
+        // Force stop ends that process: the chat shows it exited, no longer stopping.
+        await model.forceStop(topic: id)
+        XCTAssertNil(model.toast)
+        XCTAssertTrue(model.forceStopping.isEmpty)
+        let exited = await wait { model.state.topics[id]?.state == .exited }
+        XCTAssertTrue(exited)
+        XCTAssertNil(model.state.topics[id]?.stoppingMs)
+        XCTAssertEqual(stopControl(model.state.topics[id]).phase, "stop")
+        // Another chat's Stop ends it at once, as before.
+        await model.stop(topic: "t-running")
+        let ended = await wait { model.state.topics["t-running"]?.state == .exited }
+        XCTAssertTrue(ended)
+        XCTAssertNil(model.state.topics["t-running"]?.stoppingMs)
+    }
+
     func testTeamsNestAndChangeThroughTheWorker() async throws {
         let seeded = (MockSocket.teams, MockSocket.joined)
         defer {

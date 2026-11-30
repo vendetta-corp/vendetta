@@ -261,4 +261,17 @@ public struct StopWording: Equatable, Sendable {
             message = "The agent process exits; its conversation is kept and can be resumed from History."
         }
     }
+
+    /// Asked before Force stop, a declared agent's too.
+    public static let forceTitle = "Force stop this agent?"
+    public static let forceButton = "Force stop"
+    public static let forceMessage =
+        "It didn't exit when stopped. Force stop ends its process now; what it was doing is lost. Its conversation is kept and resumes with your next prompt."
+}
+
+/// A chat's Stop control at `now`, as the kit words it: Stop, then
+/// "Stopping 0:07" with no action while its agent runs on after the Stop,
+/// then Force stop. Phase `stop` is worded by `StopWording`.
+public func stopControl(_ topic: Topic?, now: Date = Date()) -> KitStopControl {
+    stopControl(stoppingMs: topic?.stoppingMs, nowMs: Int64(now.timeIntervalSince1970 * 1000))
 }

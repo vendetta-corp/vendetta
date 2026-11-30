@@ -189,6 +189,8 @@ extension MockSocket {
             topic["state"] = "unknown"
             topic["stale_ms"] = .number(base - 3 * 3_600_000)
         }
+        // Its agent ran on after the owner's Stop.
+        if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
         topic["checkout"] = checkout(id, group: group)

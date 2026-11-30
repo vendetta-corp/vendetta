@@ -20,6 +20,10 @@ struct ChatView: View {
     /// Laying out the rest of the first page; meanwhile the chat stays at its end.
     @State private var growing = true
     @State private var confirmStop = false
+    /// Force stop, asked once its agent ran on after a Stop.
+    @State private var confirmForceStop = false
+    /// Now, ticking while its agent is stopping, so Stop's label counts.
+    @State private var stopNow = Date()
     @State private var confirmDelete = false
     @State private var renaming = false
     @State private var picturing = false
@@ -90,7 +94,8 @@ struct ChatView: View {
                     // Beside the name only at accessibility sizes, which have no line below.
                     if typeSize.isAccessibilitySize { SharedMark(shared: info.shared) }
                 }
-                if let topic, let busy = model.stopping.contains(topic) ? "Stopping"
+                if let topic, let busy = model.stopping.contains(topic) || info?.stoppingMs != nil ? "Stopping"
+                    : model.forceStopping.contains(topic) ? "Force stopping"
                     : model.interrupting.contains(topic) ? "Interrupting"
                     : model.renaming.contains(topic) ? "Renaming"
                     : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting")
@@ -660,9 +665,19 @@ struct ChatView: View {
                             ? info.map { $0.state == .running || $0.state == .starting } ?? false
                             : info?.state != .exited || info?.declared == nil
                         {
-                            Button(role: .destructive) { confirmStop = true } label: {
-                                info?.declared != nil
-                                    ? Label("Pause agent", systemImage: "pause.circle") : Label("Stop agent", systemImage: "stop.circle")
+                            let control = stopControl(info, now: stopNow)
+                            if control.phase == "stop" {
+                                Button(role: .destructive) { confirmStop = true } label: {
+                                    info?.declared != nil
+                                        ? Label("Pause agent", systemImage: "pause.circle") : Label("Stop agent", systemImage: "stop.circle")
+                                }
+                            } else {
+                                // Stopping counts, then Force stop, which asks first.
+                                Button(role: control.destructive ? .destructive : nil) { confirmForceStop = true } label: {
+                                    Label(control.label, systemImage: StopControlSymbol.of(control))
+                                }
+                                .disabled(control.action == nil)
+                                .accessibilityIdentifier("chat-force-stop")
                             }
                         }
                         Button(role: .destructive) { confirmDelete = true } label: {
@@ -676,6 +691,7 @@ struct ChatView: View {
             }
         }
         .modifier(RenameAlert(topic: topic ?? "", title: title, isPresented: $renaming))
+        .modifier(StopTicker(stoppingMs: info?.stoppingMs, now: $stopNow))
         .sheet(isPresented: $picturing) {
             if let topic { ChatPictureSheet(topic: topic).environment(model) }
         }
@@ -698,6 +714,13 @@ struct ChatView: View {
             Text(
                 info?.declared != nil
                     ? StopWording(info).message : "The agent process exits; its conversation is kept and resumes with your next prompt.")
+        }
+        .confirmationDialog(StopWording.forceTitle, isPresented: $confirmForceStop, titleVisibility: .visible) {
+            Button(StopWording.forceButton, role: .destructive) {
+                if let topic { Task { await model.forceStop(topic: topic) } }
+            }
+        } message: {
+            Text(StopWording.forceMessage)
         }
         .confirmationDialog(
             AgentDeletion.question([.chat(topic ?? "", title: title)]), isPresented: $confirmDelete, titleVisibility: .visible

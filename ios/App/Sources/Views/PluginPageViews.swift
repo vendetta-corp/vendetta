@@ -172,16 +172,7 @@ struct PluginPageScreen: View {
                         .presentationDragIndicator(.visible)
                 }
             }
-            .confirmationDialog(
-                "\(StopWording(stopping).verb) \(stopping.map { model.listing.displayName($0.id) } ?? "")?",
-                isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible
-            ) {
-                if let topic = stopping {
-                    Button(StopWording(topic).button, role: .destructive) { Task { await model.stop(topic: topic.id) } }
-                }
-            } message: {
-                Text(StopWording(stopping).message)
-            }
+            .modifier(StopConfirmation(topic: $stopping))
             .confirmationDialog(
                 "Resume \(resuming?.title ?? "")?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
                 titleVisibility: .visible
