@@ -81,6 +81,31 @@ describe("stopping an agent", () => {
     expect(store.stopping.size).toBe(0);
   });
 
+  it("takes a Stop the agent outlived as done: its topic shows it stopping, with no toast", async () => {
+    const { store, sent, receive } = connected();
+    const done = store.stopAgent("t1");
+    receive({ type: "agents_result", request: sent[0].request, action: "stop", ok: true, value: { stopping: true } });
+    expect(await done).toEqual({ kind: "done", value: { stopping: true } });
+    expect(store.stopping.has("t1")).toBe(false);
+    expect(store.toast).toBeUndefined();
+  });
+
+  it("force stops the run a Stop reached, reading as busy until the reply, and shows a refusal", async () => {
+    const { store, sent, receive } = connected();
+    const done = store.forceStopAgent("t1");
+    expect(store.forceStopping.has("t1")).toBe(true);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "force_stop", args: { topic: "t1" } });
+    receive({ type: "agents_result", request: sent[0].request, action: "force_stop", ok: true, value: {} });
+    expect(await done).toEqual({ kind: "done", value: {} });
+    expect(store.forceStopping.size).toBe(0);
+    expect(store.toast).toBeUndefined();
+    const refused = store.forceStopAgent("t1");
+    receive({ type: "agents_result", request: sent[1].request, action: "force_stop", ok: false, uncertain: false, message: "This chat's agent is a new run. Nothing was stopped." });
+    expect(await refused).toMatchObject({ kind: "failed" });
+    expect(store.toast).toMatchObject({ text: "This chat's agent is a new run. Nothing was stopped.", error: true });
+    expect(sent).toHaveLength(2);
+  });
+
   it("fails offline without sending anything", async () => {
     const store = new AppStore();
     expect(await store.stopAgent("t1")).toMatchObject({ kind: "failed" });

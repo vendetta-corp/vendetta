@@ -500,11 +500,27 @@ export class AgentsSlice {
   async stopAgent(this: AppStore, topic: string): Promise<RequestOutcome> {
     this.stopping = new Set(this.stopping).add(topic);
     this.changed();
-    // Vendetta answers once the agent has exited.
+    // Vendetta answers once the agent has exited, or `{stopping: true}` when it runs on: its
+    // topic's `stoppingMs` then shows it stopping, and Force stop after a while.
     const outcome = await this.call("agents", "stop", { topic }, 60);
     const stopping = new Set(this.stopping);
     stopping.delete(topic);
     this.stopping = stopping;
+    if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The agent may have stopped; check its chat before trying again.`, true);
+    this.changed();
+    return outcome;
+  }
+
+  /** Ends the process a Stop reached that did not exit, with SIGKILL; refused when the
+   *  chat's agent is another run. Its topic event then shows it exited. Never resent. */
+  async forceStopAgent(this: AppStore, topic: string): Promise<RequestOutcome> {
+    this.forceStopping = new Set(this.forceStopping).add(topic);
+    this.changed();
+    const outcome = await this.call("agents", "force_stop", { topic }, 30);
+    const busy = new Set(this.forceStopping);
+    busy.delete(topic);
+    this.forceStopping = busy;
     if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The agent may have stopped; check its chat before trying again.`, true);
     this.changed();

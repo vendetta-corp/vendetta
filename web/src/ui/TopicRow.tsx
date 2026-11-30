@@ -179,7 +179,7 @@ export const TopicRow = memo(function TopicRow({
   const letter = useJumpHint(jumpKey);
   // A draft of only attachments says what they are.
   const draft = useApp((s) => s.drafts[topic.id] ?? s.draftMedia[topic.id]);
-  const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
+  const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) || s.forceStopping.has(topic.id) || topic.stoppingMs !== undefined ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
   const checked = useApp((s) => !!s.selection?.includes(topic.id));
   const under = depth > 0 ? above.split("\n").filter(Boolean).at(-1) : undefined;

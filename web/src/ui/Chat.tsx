@@ -20,7 +20,7 @@ import { chatMedia } from "../model/viewer";
 import { MessageRow } from "./MessageRow";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
-import { chatTarget, deleteConfirmation, renameConfirmation, stopConfirmation } from "./chatActions";
+import { chatTarget, deleteConfirmation, renameConfirmation, stopConfirmation, stopItem, useStopControl } from "./chatActions";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { StartCard, StartStatus, useStartView } from "./Start";
@@ -141,9 +141,13 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     const declared = topic ? s.state.topics[topic]?.declared : undefined;
     return !!declared && s.fileBusy.has(`${declared.folder} agent:${declared.id}`);
   });
-  const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) ? "Stopping" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : s.keeping.has(topic) ? (s.state.topics[topic]?.kept ? "No longer keeping" : "Keeping") : undefined));
+  // A Stop the agent outlived reads as stopping too, until it exits.
+  const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) || s.forceStopping.has(topic) || s.state.topics[topic]?.stoppingMs !== undefined ? "Stopping" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : s.keeping.has(topic) ? (s.state.topics[topic]?.kept ? "No longer keeping" : "Keeping") : undefined));
   const ephemeraling = useApp((s) => !!topic && s.ephemeraling.has(topic));
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
+  const stopRequested = useApp((s) => !!topic && s.stopping.has(topic));
+  const forcing = useApp((s) => !!topic && s.forceStopping.has(topic));
+  const stopControl = useStopControl(info?.stoppingMs);
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   // Another person's chat: only what the role allows; one's own in a container project can be shared.
@@ -524,11 +528,11 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           separator,
           ...(info?.declared && startable(info.declared) ? [{ label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => void store.startDeclared(info.declared!.folder, info.declared!.id, name) }] : []),
           // A starting agent cannot be stopped: Delete ends its start.
-          ...((simple && info?.state !== "running" && info?.state !== "starting") || info?.start || away ? [] : [{
+          ...((simple && info?.state !== "running" && info?.state !== "starting") || info?.start || away ? [] : [stopItem(topic, stopControl, {
             label: info?.declared ? "Pause agent" : "Stop agent",
             icon: <StopCircle size={15} />,
             danger: true,
-            disabled: info?.state === "exited" || busy === "Stopping",
+            disabled: info?.state === "exited" || stopRequested,
             onSelect: () =>
               info?.declared ? setConfirm(stopConfirmation(info)) : setConfirm({
                 title: "Stop this agent?",
@@ -537,7 +541,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                 danger: true,
                 onConfirm: () => void store.stopAgent(topic),
               }),
-          }]),
+          }, forcing, setConfirm)]),
           {
             label: "Delete agent and chat",
             icon: <Trash2 size={15} />,
