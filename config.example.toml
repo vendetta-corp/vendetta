@@ -24,6 +24,16 @@ keep_finished = 20
 # agent command is appended and {cwd} becomes its directory.
 # terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 
+# [launch.scope]
+# Linux: each agent Vendetta starts runs in its own systemd user scope with these limits,
+# stopped with whatever the agent left running once it exits. See docs/configuration.md.
+# enabled = true
+# cpu_weight = 50       # the desktop's apps have 100
+# io_weight = 50
+# tasks_max = 4096      # processes and threads
+# memory_high = "20%"   # of the machine's memory, or bytes such as "8G"
+# memory_max = "30%"    # the kernel kills inside the scope past this
+
 [plugins.host-tmux]
 # tmux as a terminal host, run by the `vendetta notify start` worker. Remove this table
 # or set enabled = false to run without tmux. See docs/terminals.md.
