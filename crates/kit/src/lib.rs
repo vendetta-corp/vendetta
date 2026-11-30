@@ -34,6 +34,7 @@ pub mod schedules;
 pub mod sharing;
 pub mod speakable;
 pub mod start;
+pub mod stop;
 pub mod subtitles;
 pub mod switcher;
 pub mod tasks;

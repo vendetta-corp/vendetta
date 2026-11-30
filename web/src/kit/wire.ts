@@ -1308,6 +1308,12 @@ export interface Topic {
 	 */
 	stale_ms?: number;
 	/**
+	 * When the owner's Stop reached its agent, while it has not exited: clients
+	 * show it stopping, and Force stop (`agents force_stop`) once
+	 * `FORCE_STOP_AFTER_MS` passed; live state, never history.
+	 */
+	stopping_ms?: number;
+	/**
 	 * When auto-delete will remove this stopped conversation; absent while
 	 * it is live, kept, otherwise exempt, or auto-delete is off.
 	 */

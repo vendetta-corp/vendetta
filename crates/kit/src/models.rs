@@ -159,6 +159,10 @@ pub struct Topic {
     /// state, never saved.
     #[serde(default)]
     pub stale_ms: Option<i64>,
+    /// When the owner's Stop reached its agent, while it runs on. Live
+    /// state, never saved.
+    #[serde(default)]
+    pub stopping_ms: Option<i64>,
     /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
@@ -211,6 +215,7 @@ impl Topic {
             ephemeral: topic.ephemeral,
             reload_pending: topic.reload_pending,
             stale_ms: topic.stale_ms,
+            stopping_ms: topic.stopping_ms,
             deletes_ms: topic
                 .deletes_ms
                 .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),

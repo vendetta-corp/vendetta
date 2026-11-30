@@ -963,3 +963,11 @@ fn projects_offer_records_with_their_places_and_name_their_groups() {
                "default_place": "host", "color": 3})
     );
 }
+
+#[test]
+fn apps_offer_force_stop_when_the_worker_does() {
+    assert_eq!(
+        wire::FORCE_STOP_AFTER_MS,
+        vendetta_protocol::FORCE_STOP_AFTER_MS
+    );
+}
