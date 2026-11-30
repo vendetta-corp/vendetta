@@ -18,7 +18,7 @@ import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { fleetChats, projectSet, recordNamed, resetProjects, setWorktreeChats } from "./projects";
-import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -99,6 +99,7 @@ function reset() {
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
   setMasterInHistory(false);
+  setUnanswerable(null);
   kept.clear();
   ephemeral.clear();
   for (const key of INITIAL_KEPT) kept.add(key);
@@ -225,6 +226,10 @@ Bun.serve({
       // Some of vendetta's chats work in its worktree: the next snapshot says so.
       setWorktreeChats(true);
       return new Response("checkouts");
+    }
+    if (url.pathname === "/unanswerable") {
+      setUnanswerable(url.searchParams.get("reason") ?? "closed");
+      return new Response("unanswerable");
     }
     if (url.pathname === "/master-history") {
       setMasterInHistory(true);

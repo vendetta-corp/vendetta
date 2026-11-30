@@ -4,7 +4,7 @@ import { commandAnswer, commanding } from "./command";
 import { type J, newId } from "./base";
 import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
-import { add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
+import { unanswerable, unanswerableNotice, add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
 import { holdBehind, pressQuestion, replyKind, typedAnswer } from "./questions";
 import { historyEntries, keep, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
@@ -296,6 +296,15 @@ export function handlePress(ws: any, frame: J) {
       }, 800);
     } else reply(message.topic, "Kept the agent.", 300, { format: "plain" });
     return;
+  }
+  if (unanswerable && (frame.data.startsWith("q:") || frame.data.startsWith("a:"))) {
+    // It can no longer be answered: its card loses its buttons saying why, and a toast says so.
+    const answerable = { by: unanswerable === "exited" ? "message" : "no_longer", reason: unanswerable };
+    message.buttons = [];
+    if (message.question) message.question = { ...message.question, resolved: true, answerable } as typeof message.question;
+    if (message.approval) message.approval = { ...message.approval, decision: message.approval.decision ?? "closed", answerable } as typeof message.approval;
+    emit({ type: "buttons_cleared", topic: message.topic, id: message.id, answerable });
+    return out(ws, JSON.stringify({ type: "toast", text: unanswerableNotice(unanswerable) }));
   }
   if (frame.data.startsWith("q:")) return pressQuestion(ws, message, frame.data);
   if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data, frame.vault);

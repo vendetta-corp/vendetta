@@ -191,7 +191,7 @@ Events (`type`):
   edited}`: a running turn's change at its end (see below).
 - `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
-- `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
+- `buttons_cleared` `{topic,id,answerable?}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
   a refused message's `reason` follows in a second `outcome`),
   `delivered` `{id}` (the router consumed owner input), `read` `{topic,upto}`.
 
@@ -307,6 +307,18 @@ The server prepares what clients show:
   comes again as a new menu. A menu that takes no more answers (answered, cancelled,
   or resolved in the terminal) loses its buttons and keeps its card with
   `resolved: true`; a `buttons_cleared` event says so for a menu a client holds.
+- A question card and an approval carry `answerable`: how they can be answered.
+  `{by: "now"}` while the agent's live session takes an answer from the card.
+  `{by: "message", reason: "exited"}` once the agent exited: a message resumes its
+  conversation. `{by: "no_longer", reason}` when nothing here answers it any more:
+  `restarted` (another process took the conversation over), `vendetta_restarted`
+  (shown before Vendetta restarted, which forgot it; one still open comes again),
+  `closed` (it closed or changed in the agent's terminal), `answered`, or
+  `unreachable` (Vendetta cannot reach the session; the terminal can). A card that
+  becomes so loses its buttons through an `edit`, or a `buttons_cleared` event that
+  carries `answerable`, which the client sets on the card. A `press` on such a card
+  fails with that reason: a toast, or for a card from before a restart an `error`
+  answering the press, after its `buttons_cleared`.
 - The receipt for an answer the agent took carries `answered`: `cancelled` and
   `items` `[{header?, question, choices?, custom?, note?}]`, each question as asked
   with what was picked or typed, beside its plain text.

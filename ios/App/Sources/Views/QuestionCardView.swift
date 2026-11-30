@@ -210,8 +210,9 @@ extension QuestionThread.Ending {
 }
 
 /// A question that takes no more answers, all its pages as one quiet line:
-/// how it ended and what it asked. Tapping it opens the questions as they
-/// were asked; nothing in it answers anything.
+/// how it ended and what it asked, and when it ended unanswered from here,
+/// how it still can be answered or why not. Tapping it opens the questions as
+/// they were asked; nothing in it answers anything.
 struct ResolvedQuestionView: View {
     let thread: QuestionThread
     @State private var open = false
@@ -238,6 +239,11 @@ struct ResolvedQuestionView: View {
                     "Question, \(thread.ending.label.lowercased())\(titles.isEmpty ? "" : ": " + titles.joined(separator: ", "))")
                 .accessibilityHint(open ? "Hides the questions" : "Shows the questions as they were asked")
                 .accessibilityIdentifier("resolved-question")
+            }
+            if let note = thread.note {
+                ApprovalNote(text: note)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 9)
             }
             if open {
                 VStack(alignment: .leading, spacing: 12) {

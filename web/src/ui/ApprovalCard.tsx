@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, CircleCheck, CircleMinus, CircleX, File } from "lucide-react";
+import { ChevronDown, ChevronUp, CircleCheck, CircleMinus, CircleX, File, Info } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ApprovalCard as Card, DiffLine, GroupPlace } from "../kit/approval";
 import type { Message } from "../kit/models";
@@ -10,7 +10,8 @@ import { ToolIcon } from "./Markdown";
  * A provider's permission dialog as a card: the tool and what the call is for,
  * its command or edit folded to a few lines, why the provider asks, and the
  * dialog's own buttons. Once answered it folds to one quiet line saying how it
- * ended, which opens on a click. Approvals in a row share one panel.
+ * ended, which opens on a click; one that can no longer be answered from here
+ * says how it still can be, or why not. Approvals in a row share one panel.
  */
 export function ApprovalCard({ card, message, place }: { card: Card; message: Message; place: GroupPlace }) {
   const [opened, setOpened] = useState(false);
@@ -69,7 +70,18 @@ export function ApprovalCard({ card, message, place }: { card: Card; message: Me
           )}
         </div>
       )}
+      {card.note && <AnswerableNote note={card.note} />}
     </section>
+  );
+}
+
+/** How a card that lost its buttons can still be answered, or why not. */
+export function AnswerableNote({ note }: { note: string }) {
+  return (
+    <p className="answerable-note" data-testid="answerable-note">
+      <Info size={13} aria-hidden />
+      <span>{note}</span>
+    </p>
   );
 }
 

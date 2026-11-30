@@ -4,7 +4,8 @@ import SwiftUI
 /// A provider's permission dialog as a card: the tool and what the call is
 /// for, its command or edit folded to a few lines, why the provider asks, and
 /// the dialog's own buttons. Once answered it folds to one quiet line saying
-/// how it ended, which opens on a tap. Approvals in a row share one panel.
+/// how it ended, which opens on a tap; one that can no longer be answered from
+/// here says how it still can be, or why not. Approvals in a row share one panel.
 struct ApprovalCardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.chatScroll) private var scroll
@@ -76,6 +77,9 @@ struct ApprovalCardView: View {
             if card.open && !message.buttons.isEmpty {
                 actions
             }
+            if let note = card.note {
+                ApprovalNote(text: note)
+            }
         }
         .padding(14)
     }
@@ -122,10 +126,15 @@ struct ApprovalCardView: View {
     }
 
     private var settled: some View {
-        Button(action: toggle) { settledLine(open: false) }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: toggle) { settledLine(open: false) }
+                .buttonStyle(.plain)
+            if let note = card.note {
+                ApprovalNote(text: note)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     private func settledLine(open: Bool) -> some View {
@@ -185,6 +194,27 @@ struct ApprovalCardView: View {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             if pressed == button.data { pressed = nil }
         }
+    }
+}
+
+/// How a card that lost its buttons can still be answered, or why not.
+struct ApprovalNote: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Quiet.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(Quiet.muted)
+        }
+        .labelStyle(.titleAndIcon)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("answerable-note")
     }
 }
 

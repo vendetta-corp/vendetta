@@ -4,7 +4,10 @@
 # a message sent while the question waits shows Waiting beside the one card;
 # one sent while the agent runs a turn shows Waiting with Send now; Claude's own
 # dialog (MUX_DIALOG) is a card of three options and no Cancel, which one tap on
-# Not now answers once, its card then answered.
+# Not now answers once, its card then answered. A press on a card that can no
+# longer be answered (MUX_UNANSWERABLE) is refused: the question's card loses its
+# buttons saying a message answers it now (its agent exited), and the approval's
+# says its agent restarted.
 # One isim process per case, all at once, each capped at 8 GB, driven from here
 # and waiting on the screen. SHOTS=DIR keeps the screenshots there too.
 #
@@ -57,10 +60,28 @@ dialog() {
   wait_for answered
   look dialog-answered; to "shot $out/dialog-answered.png"
 }
+# A pick on the question its exited agent asked: the card says a message answers it.
+exited() { grep -q 'text=The agent exited. Send a message to continue its conversation.$' "$1"; }
+unanswered() {
+  open
+  look unanswered-open; to "shot $out/unanswered-open.png; tapid option-2"
+  wait_for exited
+  look unanswered; to "shot $out/unanswered.png"
+}
+# Allow once on an approval whose agent restarted: refused, its card says so.
+restarted() { grep -q 'text=No longer answerable: the agent restarted.$' "$1"; }
+approval() {
+  until_says Master; to "openurl vendetta://topic/t-approval"; until_has "approval-Allow once"
+  to "taptext Allow once"
+  wait_for restarted
+  look approval; to "shot $out/approval.png"
+}
 drive custom custom
 drive dialog dialog MUX_DIALOG=1
 drive hold hold MUX_DRAFT="Also check evictions" MUX_DRAFT_CHAT=t-question
 drive now now MUX_MIDTURN="Actually, shorter please" MUX_TURN_SECONDS=600
+drive unanswered unanswered MUX_UNANSWERABLE=exited
+drive approval approval MUX_UNANSWERABLE=restarted
 cases_done
 
 check replying "$out/custom.txt"
@@ -72,6 +93,11 @@ check not has held receipt-read
 check waiting_now "$out/now.txt"
 check has now receipt-waiting
 check sent_now "$out/sent.txt"
+check exited "$out/unanswered.txt"
+check has unanswered answerable-note
+check not has unanswered action-Cancel
+check restarted "$out/approval.txt"
+check not has approval "approval-Allow once"
 check says dialog "How does this work?"
 check has dialog option-2
 check has dialog option-3

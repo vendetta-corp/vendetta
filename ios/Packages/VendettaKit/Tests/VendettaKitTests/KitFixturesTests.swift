@@ -42,6 +42,7 @@ final class KitFixturesTests: XCTestCase {
             XCTAssertEqual(card.reason, expected["reason"].string, name)
             XCTAssertEqual(card.open, expected["open"].bool, name)
             XCTAssertEqual(card.outcome, expected["outcome"].string, name)
+            XCTAssertEqual(card.note, expected["note"].string, name)
         }
         for item in cases["groups"].array ?? [] {
             let flags = (item["approvals"].array ?? []).map { $0.bool ?? false }

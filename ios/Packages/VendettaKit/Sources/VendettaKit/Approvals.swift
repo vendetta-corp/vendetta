@@ -13,6 +13,13 @@ public enum Approvals {
         return approvalCard(approval: String(decoding: data, as: UTF8.self))
     }
 
+    /// How a question or approval can still be answered, or why not, once its
+    /// buttons went without an answer from here; nil while it can be answered.
+    public static func note(_ answerable: WireAnswerable?) -> String? {
+        guard let answerable, let data = try? JSONEncoder().encode(answerable) else { return nil }
+        return answerableNote(answerable: String(decoding: data, as: UTF8.self))
+    }
+
     /// Where each message sits among the approvals next to it.
     public static func places(_ messages: [Message]) -> [GroupPlace] {
         places(messages.map { $0.approval != nil })
