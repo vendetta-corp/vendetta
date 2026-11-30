@@ -63,13 +63,8 @@ declared.
 `manager = true` makes an agent a :term[manager]. `manager = "chief"` puts an agent in
 the chief's team, :term[muted], so its news goes to the chief.
 
-:::caution
-A lead is a manager only if `manager = true`, or if another declared agent names it,
-as `backend` names `eng` above. In this file `growth` and `support` have no declared
-members, so they are plain members of the chief's team: agents they start land
-outside every team until they :term[adopt] them. Declare a member under each lead that
-should run a team, or say in its brief that it must adopt the agents it starts.
-:::
+Agents a lead starts join its team, muted, so `growth` and `support` become managers
+of whatever they start, beneath the chief.
 
 Teams nest to any depth and may not form a cycle. A file holds up to 32 agents and
 64 schedules.

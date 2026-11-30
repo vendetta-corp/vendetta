@@ -1109,11 +1109,12 @@ impl Control {
         }
     }
 
-    /// The manager this call creates an agent for: the calling agent, or the
-    /// worker's own creation for it, when it leads a team.
+    /// The manager this call creates an agent for: the worker's own creation
+    /// for it, else the calling agent, which becomes a manager if it was not
+    /// one; never the Master, which neither manages nor joins a team.
     pub(crate) fn team_creator(&mut self) -> Option<String> {
-        self.creator()
-            .filter(|key| crate::agents::teams::current().is_manager(key))
+        let creator = self.creator()?;
+        (!self.master_conversation(&creator).unwrap_or(true)).then_some(creator)
     }
 
     /// The worker's own `create_agent` for an agent of `manager`'s team: it
@@ -2142,7 +2143,7 @@ impl Control {
             .filter(|agent| agent["conversation_key"] == conversation.as_str())
             .cloned()
             .collect();
-        let topics = match self.stop_and_delete(&conversation, &running)? {
+        let topics = match self.stop_and_delete(&conversation, &running, true)? {
             Ok(topics) => topics,
             Err(reason) => return Ok(rejected(reason)),
         };
@@ -2152,23 +2153,30 @@ impl Control {
     /// Stops a conversation's `running` agents, each with one SIGTERM once
     /// confirmed idle with no question open, waits for its confirmed exit,
     /// then deletes the exited conversation, its chats and topics, as the
-    /// owner's deletion does. Its files stay. The number of chats and topics;
-    /// why, when it left the conversation alone.
+    /// owner's deletion does. Its files stay. `settled`: an agent listed
+    /// idle or Unknown with no question open, which the guarded stop
+    /// refuses, is closed regardless. The number of chats and topics; why,
+    /// when it left the conversation alone.
     pub(crate) fn stop_and_delete(
         &mut self,
         conversation: &str,
         running: &[Value],
+        settled: bool,
     ) -> Result<std::result::Result<usize, &'static str>> {
         for agent in running {
-            if !matches!(agent["state"].as_str(), Some("idle" | "input"))
-                || agent["question_pending"] == true
-            {
+            let state = agent["state"].as_str();
+            let idle = matches!(state, Some("idle" | "input"));
+            let stuck = settled && (idle || state == Some("unknown"));
+            if !(idle || stuck) || agent["question_pending"] == true {
                 return Ok(Err(
                     "It is working, asking, or waiting on an approval; wait for it, or interrupt it first",
                 ));
             }
             let id = agent["id"].as_str().context("Invalid agent listing")?;
-            let closed = self.close_agent(id, true)?;
+            let mut closed = self.close_agent(id, true)?;
+            if closed["terminated"] != true && stuck {
+                closed = self.close_agent(id, false)?;
+            }
             if closed["terminated"] != true {
                 return Ok(Err(
                     "It changed while being stopped and was left running; inspect it before trying again",

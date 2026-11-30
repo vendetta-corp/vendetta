@@ -72,16 +72,8 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
         tree: Tree, history: [HistoryEntry], query: String = "", topics: ((String) -> [Topic])? = nil,
         files: ProjectFiles = ProjectFiles()
     ) -> [ProjectSummary] {
-        var summaries = tree.sections.map {
+        let summaries = tree.withKnown(history: history, files: files).sections.map {
             ProjectSummary(name: $0.title, topics: topics?($0.title) ?? $0.topics, history: history)
-        }
-        var known = Set(summaries.map(\.name))
-        for entry in history.sorted(by: { $0.updated > $1.updated }) where entry.exited && !entry.project.isEmpty {
-            guard known.insert(entry.project).inserted else { continue }
-            summaries.append(ProjectSummary(name: entry.project, topics: [], history: history))
-        }
-        for file in files.files where known.insert(file.project).inserted {
-            summaries.append(ProjectSummary(name: file.project, topics: [], history: history))
         }
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return summaries }

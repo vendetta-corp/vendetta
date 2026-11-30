@@ -69,13 +69,6 @@ struct Settings {
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
     _command: Option<Vec<String>>,
-    /// Prompt an agent ending its turn with commits on its branch in no change.
-    #[serde(default = "yes")]
-    nudge: bool,
-}
-
-fn yes() -> bool {
-    true
 }
 
 fn main() {
@@ -136,7 +129,6 @@ impl Caller {
 
 struct Plugin {
     client: Client,
-    nudge: bool,
     root: PathBuf,
     store: Store,
     mirrors: HashMap<PathBuf, git::Mirror>,
@@ -168,6 +160,12 @@ struct Plugin {
     /// them as it is written, and at its turn's end, until [`MARKS_FOR`]
     /// passes. A transcript written with no such message holds none.
     prompted: HashMap<String, Instant>,
+    /// When each agent's current turn began, as the plugin saw it start.
+    turn_began: HashMap<String, i64>,
+    /// When the plugin started: a turn it did not see begin began no later.
+    started_ms: i64,
+    /// Each live agent's current change as last annotated: (link, title).
+    annotated: HashMap<String, (String, String)>,
 }
 
 /// How long after a prompt an owner's transcript is read for marks: a
@@ -339,6 +337,18 @@ impl Plugin {
         }
         let managers: BTreeMap<String, Vec<String>> =
             serde_json::from_value(teams["managers"].clone()).unwrap_or_default();
+        let now = now_ms();
+        for (key, agent) in &live {
+            let working = matches!(agent.state.as_str(), "running" | "starting");
+            let was = self
+                .live
+                .get(key)
+                .is_some_and(|before| matches!(before.state.as_str(), "running" | "starting"));
+            if working && !was {
+                self.turn_began.insert(key.clone(), now);
+            }
+        }
+        self.turn_began.retain(|key, _| live.contains_key(key));
         let ended: Vec<String> = self
             .live
             .iter()
@@ -406,8 +416,10 @@ impl Plugin {
         git::place(&cwd).ok()
     }
 
-    /// An agent ended its turn: commits on its branch in none of its open
-    /// changes are noted on its pages, and it is told once per tip.
+    /// An agent ended its turn: its changes follow its branch; commits it
+    /// made this turn on a branch none of its changes follows open one,
+    /// titled as the agent is, else by the branch's first commit. Commits
+    /// in none of its changes are noted on its pages.
     fn turn_ended(&mut self, key: &str) -> Result<()> {
         let Some(live) = self.live.get(key).cloned() else {
             return Ok(());
@@ -421,7 +433,7 @@ impl Plugin {
         };
         let stamp = git::refs_stamp(&place.common);
         if self.stamps.get(&place.common) != Some(&stamp) {
-            self.mirror(&place.common)?.fetch(&place.common)?;
+            self.refresh_repo(&place.common)?;
             self.stamps.insert(place.common.clone(), stamp);
         }
         let base = self.default_base(&place.common)?;
@@ -442,52 +454,119 @@ impl Plugin {
         .context("No base")?;
         let fork = mirror.merge_base(&base_ref, &tip)?;
         let commits = mirror.commits(&fork, &tip)?;
+        let mine = |c: &&Change| {
+            c.repo.common == place.common && c.owner == key && c.state != State::Closed
+        };
         let covered: HashSet<&str> = self
             .store
             .changes
             .values()
-            .filter(|c| c.repo.common == place.common && c.owner == key && c.state != State::Closed)
+            .filter(mine)
             .flat_map(|c| c.revisions.iter().flat_map(|r| r.commits.iter()))
             .map(|commit| commit.sha.as_str())
             .collect();
-        let uncovered = commits
+        let uncovered: Vec<&git::Commit> = commits
             .iter()
             .filter(|c| !covered.contains(c.sha.as_str()))
-            .count();
-        if uncovered == 0 {
+            .collect();
+        if uncovered.is_empty() {
             self.context.uncovered.remove(key);
+            return Ok(());
+        }
+        // Committed this turn (commit times are whole seconds), on
+        // a branch none of its changes follows: a change of its own.
+        let began = self.turn_began.get(key).copied().unwrap_or(self.started_ms);
+        let followed = self
+            .store
+            .changes
+            .values()
+            .filter(mine)
+            .any(|c| c.branch.as_deref() == Some(branch.as_str()));
+        if !followed && uncovered.iter().any(|c| c.time_ms >= began - 2_000) {
+            // An untitled agent is listed by its project or folder: no title.
+            let folder = place.top.file_name().map(|n| n.to_string_lossy());
+            let title = self
+                .context
+                .people
+                .get(key)
+                .map(|who| (who.title.trim(), who.project.as_str()))
+                .filter(|(title, project)| {
+                    !title.is_empty() && title != project && Some(*title) != folder.as_deref()
+                })
+                .map(|(title, _)| title.to_owned())
+                .unwrap_or_else(|| commits[0].subject.trim().to_owned());
+            let title: String = title.chars().take(200).collect();
+            let machine =
+                vendetta_protocol::machine_identity(key).map(|(machine, _)| machine.to_owned());
+            let id = self.start(
+                key.to_owned(),
+                &place,
+                machine,
+                base,
+                Some(branch),
+                None,
+                title,
+            )?;
+            eprintln!("vendetta-diff: opened {id} for {key}");
             return Ok(());
         }
         self.context
             .uncovered
-            .insert(key.to_owned(), (branch.clone(), uncovered));
-        let nudged = format!("{key}\n{branch}");
-        if !self.nudge || self.store.nudged.get(&nudged) == Some(&tip) {
-            return Ok(());
+            .insert(key.to_owned(), (branch, uncovered.len()));
+        Ok(())
+    }
+
+    /// Each live agent's current change, its newest active one not closed,
+    /// as annotations the team updates carry: `change`, its link, and
+    /// `change_title`. Only what changed is sent.
+    fn annotate(&mut self) {
+        let mut want: HashMap<String, (String, String)> = HashMap::new();
+        let mut newest: HashMap<&str, i64> = HashMap::new();
+        for change in self.store.changes.values() {
+            if change.state == State::Closed || !self.live.contains_key(&change.owner) {
+                continue;
+            }
+            let active = change.active_ms.max(change.created_ms);
+            if newest
+                .get(change.owner.as_str())
+                .is_some_and(|n| *n > active)
+            {
+                continue;
+            }
+            newest.insert(&change.owner, active);
+            let title = change
+                .title
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            want.insert(
+                change.owner.clone(),
+                (change_link(&change.id), title.chars().take(120).collect()),
+            );
         }
-        let text = format!(
-            "Vendetta: {} on branch {branch} {} in no change the owner can review. \
-             Open one with `vendetta diff open \"TITLE\"`, or `vendetta diff update` if they \
-             belong to your open change.",
-            if uncovered == 1 {
-                "1 commit".to_owned()
-            } else {
-                format!("{uncovered} commits")
-            },
-            if uncovered == 1 { "is" } else { "are" }
-        );
-        let sent = self.client.call_timeout(
-            "plugin_prompt",
-            json!({"id": live.id, "text": text, "require_idle": true, "label": "Changes"}),
-            CALL_TIME,
-        )?;
-        // A refused prompt is tried again at its next turn's end.
-        if sent["submitted"] == false || sent["rejected"] == true {
-            eprintln!("vendetta-diff: {key} was not told of its commits: {sent}");
-            return Ok(());
+        let mut set = Vec::new();
+        for (key, (link, title)) in &want {
+            if self.annotated.get(key) != Some(&(link.clone(), title.clone())) {
+                set.push(json!({"conversation_key": key, "key": "change", "value": link}));
+                set.push(json!({"conversation_key": key, "key": "change_title", "value": title}));
+            }
         }
-        self.store.nudged.insert(nudged, tip);
-        self.save()
+        for key in self.annotated.keys().filter(|key| !want.contains_key(*key)) {
+            set.push(json!({"conversation_key": key, "key": "change", "value": null}));
+            set.push(json!({"conversation_key": key, "key": "change_title", "value": null}));
+        }
+        if set.is_empty() {
+            return;
+        }
+        let sent = set.chunks(512).try_for_each(|chunk| {
+            self.client
+                .call_timeout("annotate_agents", json!({"set": chunk}), CALL_TIME)
+                .map(drop)
+        });
+        self.say("annotations", sent.as_ref().err());
+        if sent.is_ok() {
+            self.annotated = want;
+        }
     }
 
     /// Reads a conversation's recent transcript for the owner's marks on
@@ -707,6 +786,7 @@ impl Plugin {
     /// Everything published again: the Changes page, each page held, and
     /// the nav's badge.
     fn publish(&mut self) -> Result<()> {
+        self.annotate();
         match self.build(pages::CHANGES) {
             Ok(changes) => self.set_page(pages::CHANGES, changes),
             Err(error) => self.say("page changes", Some(&error)),
@@ -842,7 +922,7 @@ impl Plugin {
             "revision": latest.map(|r| r.n), "commits": latest.map_or(0, |r| r.commits.len()),
             "add": latest.map_or(0, |r| r.add), "del": latest.map_or(0, |r| r.del),
             "open_comments": change.open_comments(), "owner": change.owner,
-            "link": format!("vendetta://page/{PLUGIN}/{}", pages::change_page(&change.id, None)),
+            "link": change_link(&change.id),
         })
     }
 
@@ -1053,6 +1133,30 @@ impl Plugin {
                 );
             }
         }
+        let id = self.start(
+            owner,
+            &place,
+            caller.machine.clone(),
+            base,
+            branch,
+            range,
+            title,
+        )?;
+        Ok(self.summary(&self.store.changes[&id]))
+    }
+
+    /// Opens a change and follows it. Its id.
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        &mut self,
+        owner: String,
+        place: &git::Place,
+        machine: Option<String>,
+        base: String,
+        branch: Option<String>,
+        range: Option<(String, String)>,
+        title: String,
+    ) -> Result<String> {
         let who = self.context.people.get(&owner).cloned().unwrap_or_default();
         let now = now_ms();
         let id = self.store.new_id(&format!(
@@ -1066,7 +1170,7 @@ impl Plugin {
                 common: place.common.clone(),
                 top: place.top.clone(),
                 remote: git::origin_url(&place.common),
-                machine: caller.machine.clone(),
+                machine,
             },
             branch,
             base,
@@ -1105,15 +1209,20 @@ impl Plugin {
             .remove(&self.store.changes[&id].owner);
         self.save()?;
         self.watch.watch(&self.watched());
-        Ok(self.summary(&self.store.changes[&id]))
+        Ok(id)
     }
+}
+
+/// A change's link, which the apps open.
+fn change_link(id: &str) -> String {
+    format!("vendetta://page/{PLUGIN}/{}", pages::change_page(id, None))
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
     let config = plugin_table::<Settings>(cli.config.as_deref(), "diff")?;
-    let settings = config.settings.context("Configure [plugins.diff]")?;
+    config.settings.context("Configure [plugins.diff]")?;
     let client = Client::from_env(PLUGIN)?;
     client.subscribe(&[
         Topic::Agents,
@@ -1128,7 +1237,6 @@ fn run() -> Result<()> {
     let store = Store::load(&root.join("changes.json"))?;
     let mut plugin = Plugin {
         client,
-        nudge: settings.nudge,
         root,
         store,
         mirrors: HashMap::new(),
@@ -1148,6 +1256,9 @@ fn run() -> Result<()> {
         badge: None,
         said: HashMap::new(),
         prompted: HashMap::new(),
+        turn_began: HashMap::new(),
+        started_ms: now_ms(),
+        annotated: HashMap::new(),
     };
     plugin.read_context()?;
     let owners: Vec<String> = plugin

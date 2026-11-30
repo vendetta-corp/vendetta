@@ -1,11 +1,12 @@
 // The projects view: one row per project, its agents counted by state, as the
 // terminal chooser's projects view counts them.
-import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, unread } from "./chatState";
+import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, tree as chatTree, unread, withProjects } from "./chatState";
 import type { AgentState } from "./models";
 import * as kit from "./rust";
 import { CHATS } from "./constants";
 import { type ProjectFile, fileView } from "./projectFiles";
-import { type HistoryEntry, entryProject } from "./support";
+import { type HistoryEntry, type Pins, arrange, entryProject } from "./support";
+import type * as Wire from "./wire";
 
 /** The states a project row counts, in the order it shows them: what needs the owner first. */
 export const COUNTED_STATES = ["approval", "question", "running", "starting", "team_working", "idle", "unknown"] as const satisfies readonly AgentState[];
@@ -65,14 +66,13 @@ export function summarize(state: ChatState, name: string, section: TreeSection |
 }
 
 /**
- * Every project, in the tree's order (Chats, then pinned, then most recent activity),
- * then projects only history knows, with exited conversations, most recently
- * active first. `tree` should list exited chats, so their projects count them.
+ * The projects a tree leaves out that are known elsewhere, in the order they
+ * follow it: those only history knows, with exited conversations, most
+ * recently active first, then those only a vendetta.toml names.
  */
-export function projectSummaries(state: ChatState, tree: Tree, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): ProjectSummary[] {
+function knownElsewhere(state: ChatState, tree: Tree, history: readonly HistoryEntry[], files: readonly ProjectFile[]): string[] {
   // Chats is always one, listed first: the Master's past conversations and every chat's are there.
   const known = new Set([CHATS, ...tree.sections.map((section) => section.title)]);
-  const listed = tree.sections.map((section) => summarize(state, section.title, section, history));
   const latest = new Map<string, number>();
   for (const entry of history) {
     // A shared project's conversations go with its section, titled with its sharer.
@@ -81,14 +81,57 @@ export function projectSummaries(state: ChatState, tree: Tree, history: readonly
     if (entry.topic && state.topics[entry.topic]) continue;
     latest.set(project, Math.max(latest.get(project) ?? 0, entry.updatedMs));
   }
-  const elsewhere = [...latest.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => summarize(state, name, undefined, history));
+  const elsewhere = [...latest.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
   // A project only its vendetta.toml names, such as one waiting for trust, comes last.
   const shown = new Set([...known, ...latest.keys()]);
-  const declaredOnly = [...new Set(files.map((f) => f.project))].filter((name) => !shown.has(name)).map((name) => summarize(state, name, undefined, history));
-  return [...listed, ...elsewhere, ...declaredOnly].map((p) => {
+  const declaredOnly = [...new Set(files.map((f) => f.project))].filter((name) => !shown.has(name));
+  return [...elsewhere, ...declaredOnly];
+}
+
+/**
+ * Every project, in the tree's order (Chats, then pinned, then most recent activity),
+ * then projects only history knows, with exited conversations, most recently
+ * active first. `tree` should list exited chats, so their projects count them.
+ */
+export function projectSummaries(state: ChatState, tree: Tree, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): ProjectSummary[] {
+  const listed = tree.sections.map((section) => summarize(state, section.title, section, history));
+  const elsewhere = knownElsewhere(state, tree, history, files).map((name) => summarize(state, name, undefined, history));
+  return [...listed, ...elsewhere].map((p) => {
     const need = fileNeed(files, p.name);
     return need ? { ...p, fileNeed: need } : p;
   });
+}
+
+/**
+ * Every project home lists, in the one order both its layouts list them:
+ * Chats, pinned ones, those with chats by latest activity, exited chats
+ * counted, then those with none (`withProjects`), then those only history
+ * knows, then those only a vendetta.toml names. Each section holds every chat
+ * it has, exited ones included; those history or a file alone knows hold none.
+ */
+export function homeTree(state: ChatState, containers: readonly Wire.ContainerProject[], pins: Pins, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): Tree {
+  const tree = arrange(withProjects(chatTree(state, "", true), state, containers), pins);
+  const known = knownElsewhere(state, tree, history, files).map((name): TreeSection => ({ id: `project:${name}`, title: name, rows: [], topics: [] }));
+  return known.length ? { ...tree, sections: [...tree.sections, ...known] } : tree;
+}
+
+/**
+ * A tree's sections in `home`'s order, with every project of home's among
+ * them: one the tree leaves out, as when its chats have all exited and exited
+ * ones are hidden, is there with no rows. With a `query`, only those the tree
+ * found, and those whose name holds it.
+ */
+export function inHomeOrder(tree: Tree, home: Tree, query = ""): Tree {
+  const shown = new Map(tree.sections.map((section) => [section.id, section]));
+  const sections: TreeSection[] = [];
+  for (const section of home.sections) {
+    const found = shown.get(section.id);
+    if (found) {
+      shown.delete(section.id);
+      sections.push(found);
+    } else if (nameMatches(section.title, query)) sections.push({ ...section, rows: [], topics: [] });
+  }
+  return { ...tree, sections: [...sections, ...tree.sections.filter((section) => shown.has(section.id))] };
 }
 
 /** Projects whose name has the query in it, any case. */

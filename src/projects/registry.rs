@@ -176,9 +176,10 @@ fn observe_in(dir: &Path, cwd: &str, now: i64) -> Result<(Located, bool)> {
         .and_then(|name| name.to_str())
         .unwrap_or("project")
         .to_owned();
+    let worktree = root.top != root.main_top();
     let mut changed = false;
     update_in(dir, |saved| {
-        let (write, new) = file(saved, &id, &base, &top, now);
+        let (write, new) = file(saved, &id, &base, &top, worktree, now);
         changed = new;
         write
     })?;
@@ -212,10 +213,17 @@ fn known_checkout(saved: &Saved, path: &Path) -> Option<Located> {
         })
 }
 
-/// Files checkout `top` of project `id`: the record made, named from `base`,
-/// or the checkout added or seen again. Whether to save, and whether anything
-/// but a time changed.
-fn file(saved: &mut Saved, id: &str, base: &str, top: &str, now: i64) -> (bool, bool) {
+/// Files checkout `top` of project `id`, a linked worktree or not: the record
+/// made, named from `base`, or the checkout added or seen again. Whether to
+/// save, and whether anything but a time changed.
+fn file(
+    saved: &mut Saved,
+    id: &str,
+    base: &str,
+    top: &str,
+    worktree: bool,
+    now: i64,
+) -> (bool, bool) {
     let mut changed = false;
     let index = match saved.projects.iter().position(|record| record.id == id) {
         Some(index) => index,
@@ -244,8 +252,9 @@ fn file(saved: &mut Saved, id: &str, base: &str, top: &str, now: i64) -> (bool, 
         .find(|checkout| checkout.own_host() && checkout.path == top)
     {
         Some(checkout) => {
-            if checkout.state != CheckoutState::Present {
+            if checkout.state != CheckoutState::Present || checkout.worktree != worktree {
                 checkout.state = CheckoutState::Present;
+                checkout.worktree = worktree;
                 changed = true;
             }
             // Saved again now and then, so a gone one's week counts from about when it went.
@@ -259,6 +268,7 @@ fn file(saved: &mut Saved, id: &str, base: &str, top: &str, now: i64) -> (bool, 
                 path: top.into(),
                 seen_ms: now,
                 state: CheckoutState::Present,
+                worktree,
             });
             if record.checkouts.len() > MAX_CHECKOUTS {
                 record
@@ -1089,6 +1099,10 @@ mod tests {
         assert!(changed && side.id == here.id);
         // Seen again: nothing but a time changes.
         assert!(!observe_in(&state, repo.to_str().unwrap(), 3).unwrap().1);
+        // The worktree is marked one, so starts take the main checkout.
+        let checkouts = &read(&state).unwrap().projects[0].checkouts;
+        let worktrees: Vec<bool> = checkouts.iter().map(|c| c.worktree).collect();
+        assert_eq!(worktrees, [false, true]);
         // Another repository of the same folder name is another project, named apart.
         let other = base.join("b/api");
         std::fs::create_dir_all(&other).unwrap();
@@ -1162,6 +1176,7 @@ mod tests {
             path: path.into(),
             seen_ms: 5,
             state: CheckoutState::Present,
+            worktree: false,
         };
         let reported = |id: &str, name: &str, checkouts: Vec<Checkout>| ProjectRecord {
             id: id.into(),
@@ -1255,6 +1270,7 @@ mod tests {
             path: "/b/api".into(),
             seen_ms: 2,
             state: CheckoutState::Present,
+            worktree: false,
         };
         let reply = ProjectsSyncReply {
             me: "alpha".into(),
@@ -1311,6 +1327,7 @@ mod tests {
             seen_ms: 5,
             state: CheckoutState::Present,
             worker: String::new(),
+            worktree: false,
         };
         let reported = |id: &str, checkouts: Vec<Checkout>| ProjectRecord {
             id: id.into(),

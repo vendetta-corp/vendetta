@@ -2,7 +2,7 @@
 title: "Changes"
 description: "A change is an agent's committed work on one branch, shown in the apps so you can read it and comment on it without a push or a forge."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/changes.md"
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-30
 lead: false
 ---
 
@@ -68,8 +68,11 @@ marks with a message, as the apps send them.
 Agents open and keep changes with `vendetta diff` (`open`, `update`, `list`, `show`,
 `addressed`, `close`; `vendetta diff --help`), and send their link,
 `vendetta://page/diff/change-ID`, instead of a forge link. The `vendetta` skill says
-how. An agent ending its turn with commits on its branch in no change is told once
-per tip (`nudge = false` turns it off), and its Changes page notes them.
+how. An agent ending a turn with commits made during it, on a branch other than the
+base that none of its changes follows, gets a change opened for that branch, titled
+as its chat is, else by the branch's first commit. Commits in no change otherwise,
+such as those after a split, are noted on its Changes page. A team member's team
+update links its current change.
 
 ## Where it is kept
 

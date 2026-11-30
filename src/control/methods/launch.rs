@@ -173,9 +173,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         control.check_team_call(&args.members)?;
         control.listed(&args.members)?;
         // Refuses the members a team cannot take before anything
-        // starts: a manager's new manager joins its team.
+        // starts: an agent's new manager joins its team.
         let mut trial = crate::agents::teams::current().as_ref().clone();
-        if let Some(launcher) = control.creator().filter(|key| trial.is_manager(key)) {
+        if let Some(launcher) = control.team_creator() {
             trial.assign(&launcher, &["\0new manager".to_owned()])?;
         }
         trial.assign("\0new manager", &args.members)?;
@@ -265,14 +265,17 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "cwd must be an existing absolute directory"
     );
     let launcher = control.creator();
+    // An agent another starts joins its team, muted: the caller becomes a
+    // manager if it was not one.
+    let manager = control.team_creator();
     let chosen = crate::agents::harnesses::Choice {
         model: args.model.take(),
         effort: args.effort.take(),
     };
     // An agent its manager starts runs as the owner configured for
     // teams, but for what its profile names.
-    let choice = match &launcher {
-        Some(launcher) if crate::agents::teams::current().is_manager(launcher) => {
+    let choice = match &manager {
+        Some(launcher) => {
             let teams = crate::agents::teams::current();
             let mut choice = crate::agents::harnesses::team_choice(
                 provider,
@@ -363,10 +366,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     receipt.target
                 )
             })?;
-        // A manager's new manager joins its team, muted, as members do.
-        let above = launcher
-            .as_ref()
-            .filter(|launcher| crate::agents::teams::current().is_manager(launcher));
+        // An agent's new manager joins its team, muted, as members do.
+        let above = manager.as_ref();
         crate::agents::teams::update(|teams| {
                 teams.assign(key, &args.members)?;
                 for (name, choice) in &args.team {
@@ -401,8 +402,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     }
     let mut prompted = None;
     if !args.manager
-        && let (Some(launcher), Ok(key)) = (&launcher, &started)
-        && crate::agents::teams::current().is_manager(launcher)
+        && let (Some(launcher), Ok(key)) = (&manager, &started)
     {
         // An agent its manager starts joins the team, muted: the
         // manager relays what matters. Not worth failing the launch.

@@ -164,28 +164,21 @@ When the owner asks you to check something later, or to do a job on a
 schedule, schedule a prompt to this conversation:
 
 ```sh
-vendetta schedule add --id deploy-check-nov-1 \
-  --at "$(date -d 'tomorrow 09:00' --iso-8601=seconds)" \
-  --provider claude --session-id "$CLAUDE_CODE_SESSION_ID" \
-  --cwd "$PWD" --tmux-session "$(tmux display -p -t "$TMUX_PANE" '#S')" \
+vendetta schedule add --id deploy-check-nov-1 --at "tomorrow 09:00" \
   --prompt "Check whether last night's deploy finished and report to the owner."
 ```
 
-- This conversation:
-  - Claude Code: `--provider claude --session-id "$CLAUDE_CODE_SESSION_ID"`
-  - OMP: `--provider omp --session-id "$PI_SESSION_ID" --session-file "$PI_SESSION_FILE"`
-  - Codex: `--provider codex --session-id "$CODEX_THREAD_ID"`
-- `--tmux-session` is your project's tmux session. Outside tmux, give a name
-  for the project, such as its folder's name.
-- `--at` takes RFC 3339 with an offset and whole seconds. For a repeating
-  prompt, use `--cron 'MIN HOUR DAY MONTH WEEKDAY'` instead; it reads UTC
-  unless you add `--timezone`, such as `Europe/Athens`.
+- Naming no conversation schedules your own, in your folder and project.
+- `--at` takes a local time: `in 20 minutes`, `17:30`, `tomorrow 9am`, `friday 18:00`,
+  or `2026-12-03 14:30`. A past or ambiguous one is refused. For a repeating prompt,
+  use `--cron 'MIN HOUR DAY MONTH WEEKDAY'` instead; it reads UTC unless you add
+  `--timezone`, such as `Europe/Athens`.
 - If this conversation is still running then, the prompt arrives like one of
   the owner's messages. If it has ended, Vendetta resumes it in the project's
   Agents tab.
-- For a repeating job in an agent of its own, pass `--reuse` instead of
-  `--session-id`: the first run starts that agent and later runs prompt it
-  again. `--new` starts another agent every run.
+- For a repeating job in an agent of its own, pass `--reuse`: the first run
+  starts that agent and later runs prompt it again. `--new` starts another agent
+  every run.
 - `--id` is a unique name. `vendetta schedule list` shows the schedules, and
   `vendetta schedule remove --id ID` removes one.
 - Schedule only what the owner asked for or agreed to. To ping the owner rather
@@ -234,29 +227,26 @@ prompt = "Review last week's work."
   it within 5 minutes.
 - `on` picks where an agent runs: `os`, a place's `tag`, or a `machine` name
   (`host` is this computer). An agent no place matches waits for one.
-- A declared agent leads a team only if `manager = true` or another declared
-  agent names it in `manager = "ID"`. One in a team with no declared members of
-  its own, such as `manager = "lead"`, is not a manager: the agents it starts
-  land outside every team until it adopts them (see *Starting agents in your
-  team*). Say so in the brief of any such agent that will start agents.
+- A declared agent leads a team when `manager = true`, another declared agent
+  names it in `manager = "ID"`, or it starts agents of its own, which join its team.
 
 ## Changes
 
 The owner reads your committed work in the apps as changes, without a push or a forge.
 Commit as you go: only committed code is shown.
 
-- Work on a branch of your own, and open a change for each feature or fix:
-  `vendetta diff open "TITLE"` in its work tree (`--base B` when it is not
-  `origin/HEAD`, `main`, or `master`). It follows the branch: every new commit,
+- Work on a branch of your own for each feature or fix. A turn that ends with new
+  commits on a branch none of your changes follows opens a change for it, titled as
+  your chat is (else by its first commit). It follows the branch: every new commit,
   rebase, or squash is a new revision, and earlier ones stay.
-- `vendetta diff update` reads it now; `vendetta diff show` lists its commits, merged
-  state, and the owner's comments, numbered; `vendetta diff list` your changes
-  (`--team` your members'). `vendetta diff addressed ID N…` marks comments you
-  dealt with; `vendetta diff close ID` closes a change you abandon.
+- To name it yourself, split a branch, or use another base, open it first:
+  `vendetta diff open "TITLE"` (`--base B`, `--range FROM..TO`); `vendetta diff update
+  --title T` renames it.
+- `vendetta diff show` lists its commits, merged state, and the owner's comments,
+  numbered; `vendetta diff list` your changes. `vendetta diff addressed ID N…` marks
+  comments you dealt with; `vendetta diff close ID` closes a change you abandon.
 - Send the change's link instead of a forge link, as a Markdown link with words that
   say what it is: `[Retry fix, 3 commits](vendetta://page/diff/change-ID)`.
-- Ending a turn with commits on your branch in no change gets you one reminder per
-  tip: open a change or update yours.
 
 ## Plugins' services
 
@@ -327,8 +317,9 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
   folders yourself.
 - Name an agent by the `process_key` or `conversation_key` from `list`. If a
   team command refuses a process key, use the conversation key.
-- An agent you `create` joins your team only if you already manage one. Read
-  *Starting agents in your team* before your first `create`.
+- An agent you `create` joins your team, muted, making you a manager if you were
+  not one: its finished turns, questions, and errors reach you, not the owner. See
+  *Managing a team*.
 - `--place` starts it elsewhere: a project machine, or, when your owner's computers
   share a coordinator, another computer (`--place desk`, `--place desk/MACHINE`).
   `vendetta agent options` lists the places (`places`). There, `--cwd` is that
@@ -448,9 +439,8 @@ question (see In a team).
 Keep one Progress item per owner request and per delegated task, marked in progress or
 done as members report, with `vendetta agent plan` so each links to the member doing it
 and, once done, to its reply and change.
-Make members keep changes (see Changes): each feature on its own branch with an open
-change, kept current, and its link in the report. Before you report, check
-`vendetta diff list --team` and send the owner change links, not forge links.
+Make members work each feature on its own branch (see Changes); team updates carry
+each member's change link. Send the owner change links, not forge links.
 Giving an existing member new work, rename it to match (`vendetta agent rename KEY "NAME"`),
 so the owner reads what each agent does now.
 
@@ -480,35 +470,19 @@ prompt, so you are the owner's news of them:
   you were told of and have not acted on since. Act on each now: answer it, send it its
   next task, or release or delete it. Prompting, answering, renaming, releasing, or
   deleting a member settles its reminder; reading its reply alone does not.
-- Keep the work moving; the owner must never have to ask what happened. On each team
-  update, check `vendetta agent team` and read every member's latest full reply
-  (`transcript`), not the excerpt and not only the member that reported. A member
-  shown as running may have reported long ago, so check the time of its last reply too;
-  never assume a sent message is still queued. Act on
-  finished work in the same turn, and end a turn only when every open task is running
-  in a member, waiting on the owner, or reported as blocked.
+- Keep the work moving; the owner must never have to ask what happened. A team update
+  quotes each reporting member's latest reply whole, says how long ago it came, and
+  lists members still idle with news you have not acted on. Act on all of it in the same
+  turn, and end a turn only when every open task is running in a member, waiting on the
+  owner, or reported as blocked.
 
 ### Starting agents in your team
 
-Every agent you start for a task is your team member, so the owner sees it under you.
-`create` puts it there only if you already manage a team; otherwise it lands at the top
-level, as nobody's.
-
-1. Before your first `create`, run `vendetta agent team`. If it says you manage no team,
-   run `vendetta agent adopt KEY` with the new agent's key right after that `create`.
-   This makes you a manager, and your later `create`s join your team on their own.
-   Adopting an agent you started yourself needs no request from the owner.
-2. After every `create`, check that `vendetta agent team` lists the new agent. If it
-   doesn't, adopt it.
-3. `create` mutes the members it adds, but `adopt` doesn't: `vendetta agent mute KEY`
-   each adopted one, so its news reaches you, not the owner.
-4. An agent that will start agents of its own, such as a lead over helpers, is a
-   sub-manager: start it with `create --manager --task …`, so its agents nest under it.
-5. Delete each member with `vendetta agent delete KEY` once its task is done, and check
-   the reply says `deleted: true`. If it is refused as working while the member is idle
-   or Unknown, `vendetta agent close KEY`, then delete again. Remove a member's worktree
-   or folder only after the delete succeeded: a live agent whose folder is gone loses its
-   integration, shows Unknown, and can't be deleted until closed.
+- An agent that will start agents of its own, such as a lead over helpers, is a
+  sub-manager: start it with `create --manager --task …`, so its agents nest under it.
+- Delete each member with `vendetta agent delete KEY` once its task is done, and check
+  the reply says `deleted: true`. Remove a member's worktree or folder only after the
+  delete succeeded: a live agent whose folder is gone loses its integration.
 
 Never adopt agents you didn't start unless the owner asks.
 

@@ -2,6 +2,10 @@
 //! their timing: five-field cron in a named zone, one-time instants, when each
 //! next runs, and common patterns in words. The worker's scheduler and the TUI
 //! share them.
+mod plain;
+
+pub use plain::parse_plain_at;
+
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Datelike, SecondsFormat, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};

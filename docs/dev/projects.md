@@ -77,6 +77,11 @@ These rules are the owner's (2026-11-28): change them only when asked.
   (`crates/chat-router` `project_key`), never its name, and rename it with its record;
   Chats is one group by id or name, and another person's shared project stays keyed by
   its name and person. A chat carries its checkout, by which the apps group a project's chats.
+- A live agent's chat sits in its record's group: one elsewhere moves there (router
+  `regroup.rs`, `Transport::move_chats`). A group keyed by a name, as a terminal session
+  named them before records, whose live agents all belong to one record merges into its
+  group whole, ended chats too, and goes (the app's `group_removed`); a mixed one moves only
+  its live chats. Chats, shared projects, and machines' agents stay. Discord moves none.
 - A launch with no place runs on the project's `default_place`, `host` unless set. When a
   machine's clone of a project is first filed (here, or by its worker at the coordinator), a
   default still on that worker's `host` moves to the machine: it is a container project now.

@@ -373,6 +373,7 @@ mod tests {
             text: text.into(),
             anchor: "r1".into(),
             at_ms: 0,
+            change: None,
             fallback: None,
         }
     }
