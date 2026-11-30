@@ -14,6 +14,7 @@ pub enum Activity {
     Input,
     Approval,
     Completed,
+    Limited,
     Interrupted,
     Stopped,
     Error,
@@ -25,6 +26,7 @@ impl Activity {
         match state {
             State::Running => Self::Working,
             State::Approval => Self::Approval,
+            State::Limited => Self::Limited,
             State::Input if detail.starts_with("Turn complete") => Self::Completed,
             State::Input if detail.starts_with("Agent error") => Self::Error,
             State::Input => Self::Input,
@@ -41,6 +43,7 @@ impl Activity {
             Self::Input => "asked for input",
             Self::Approval => "asked for permission",
             Self::Completed => "completed · ready for you",
+            Self::Limited => "hit its usage limit",
             Self::Interrupted => "interrupted",
             Self::Stopped => "stopped",
             Self::Error => "reported an error",
@@ -50,7 +53,7 @@ impl Activity {
     pub fn attention(self) -> bool {
         matches!(
             self,
-            Self::Input | Self::Approval | Self::Completed | Self::Error
+            Self::Input | Self::Approval | Self::Completed | Self::Limited | Self::Error
         )
     }
 }

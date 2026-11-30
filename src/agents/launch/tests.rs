@@ -307,6 +307,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         source: "hook".into(),
         cwd: pane.cwd.clone(),
         bridge_stale_ms: None,
+        limit_resets_ms: None,
     });
     let processes = [
         (100, (1, "fish".into())),

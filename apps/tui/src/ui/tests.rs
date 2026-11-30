@@ -33,6 +33,7 @@ fn team_fixture() -> App {
         source: String::new(),
         cwd: "/tmp/project".into(),
         bridge_stale_ms: None,
+        limit_resets_ms: None,
     };
     let mut fixture = panes();
     let mut other = fixture[2].clone();
@@ -1179,6 +1180,7 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
         source: String::new(),
         cwd: "/tmp/project".into(),
         bridge_stale_ms: None,
+        limit_resets_ms: None,
     };
     let mut fixture = panes();
     fixture[0].agents.push(agent(200, "s-0", "Fix it"));
@@ -1576,6 +1578,7 @@ fn agents_are_found_by_the_state_the_legend_names() {
                 source: "hook".into(),
                 cwd: String::new(),
                 bridge_stale_ms: None,
+                limit_resets_ms: None,
             });
     }
     for (query, found, hidden) in [
@@ -1616,6 +1619,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
                 source: "hook".into(),
                 cwd: String::new(),
                 bridge_stale_ms: None,
+                limit_resets_ms: None,
             });
         make_master(&mut app, agent);
         app.focus_master();
@@ -1726,6 +1730,7 @@ fn tracked_panes() -> Vec<Pane> {
                 source: "hook".into(),
                 cwd: String::new(),
                 bridge_stale_ms: None,
+                limit_resets_ms: None,
             });
             pane
         })
@@ -2103,9 +2108,9 @@ fn projects_count_their_agents_by_state_beside_their_names() {
     app.rebuild();
     let alpha = app.project_rows()[0];
     let beta = app.project_rows()[1];
-    // Approval, input, running, team working, idle, unknown, exited.
-    assert_eq!(app.project_counts(alpha), [0, 2, 1, 0, 0, 0, 1]);
-    assert_eq!(app.project_counts(beta), [0, 1, 0, 0, 0, 0, 0]);
+    // Approval, input, running, team working, limited, idle, unknown, exited.
+    assert_eq!(app.project_counts(alpha), [0, 2, 1, 0, 0, 0, 0, 1]);
+    assert_eq!(app.project_counts(beta), [0, 1, 0, 0, 0, 0, 0, 0]);
     app.selected = alpha;
     let text = rendered(&mut app, 200, 50);
     let line = |name: &str| {
@@ -3131,6 +3136,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
             source: "hook".into(),
             cwd: String::new(),
             bridge_stale_ms: None,
+            limit_resets_ms: None,
         });
         app.panes.push(pane);
     }
@@ -3633,6 +3639,7 @@ fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
         source: "hook".into(),
         cwd: String::new(),
         bridge_stale_ms: None,
+        limit_resets_ms: None,
     });
     app.rebuild();
     assert_eq!(app.rows.len(), 2);
@@ -3671,6 +3678,7 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
                 source: "hook".into(),
                 cwd: String::new(),
                 bridge_stale_ms: None,
+                limit_resets_ms: None,
             });
     }
     app.panes.reverse();
@@ -3979,6 +3987,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
         source: "hook".into(),
         cwd: cwd.to_string_lossy().into_owned(),
         bridge_stale_ms: None,
+        limit_resets_ms: None,
     };
     app.unplaced = vec![
         agent(901, &cwd, State::Input),

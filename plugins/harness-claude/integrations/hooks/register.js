@@ -1,4 +1,4 @@
-import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation, brokenLinks, linksNotice, writtenProjectFile, projectFileError, projectFileNotice } from './bridge.js';
+import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation, brokenLinks, linksNotice, writtenProjectFile, projectFileError, projectFileNotice, limitHit } from './bridge.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -101,6 +101,7 @@ export const register = on => {
     if (e.reason === 'clear') bridge.cleared(e.sessionId);
     readiness.clear();
     continuation.reset();
+    bridge.limit = null;
     bridge.suspended = true;
     bridge.unbound = false;
     bridge.invalidate();
@@ -157,6 +158,7 @@ export const register = on => {
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;
+    bridge.limit = null;
     bridge.state = 'running';
     await bind(api);
     turn = e.turnId;
@@ -275,7 +277,12 @@ export const register = on => {
   });
 
   on('classic.StopFailure', async ($, e, next) => {
-    if (e.agent_id === undefined) continuation.failed(e.error);
+    if (e.agent_id === undefined) {
+      continuation.failed(e.error);
+      // The account's usage limit ended the turn: the session waits for its reset.
+      bridge.limit = limitHit(e);
+      if (bridge.limit) void bridge.publish(nativeApi($));
+    }
     return next(e);
   });
 

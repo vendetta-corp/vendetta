@@ -35,6 +35,8 @@ const BLUE: Color = Color::Rgb(137, 180, 250);
 const GREEN: Color = Color::Rgb(166, 227, 161);
 const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
+/// An agent at its provider's usage limit.
+const PEACH: Color = Color::Rgb(250, 179, 135);
 /// A manager's mark: its agents are listed beneath it.
 /// A provider's glyph in its colour, as the chooser draws it: the harness's
 /// declared icon, or the generic agent icon for an id the worker did not list.
@@ -967,6 +969,7 @@ pub(crate) enum Shown {
     Input,
     Running,
     TeamWorking,
+    Limited,
     Idle,
     Unknown,
 }
@@ -978,6 +981,7 @@ impl Shown {
             State::Approval => Self::Approval,
             State::Input => Self::Input,
             State::Running => Self::Running,
+            State::Limited => Self::Limited,
             State::Idle => Self::Idle,
             State::Unknown => Self::Unknown,
         }
@@ -990,6 +994,7 @@ impl Shown {
             Self::Input => icons.state(State::Input),
             Self::Running => icons.state(State::Running),
             Self::TeamWorking => icons.get(Icon::Manager),
+            Self::Limited => icons.state(State::Limited),
             Self::Idle => icons.state(State::Idle),
             Self::Unknown => icons.state(State::Unknown),
         }
@@ -1001,6 +1006,7 @@ impl Shown {
             Self::Running | Self::TeamWorking => GREEN,
             Self::Input => YELLOW,
             Self::Approval => RED,
+            Self::Limited => PEACH,
             Self::Idle => BLUE,
             Self::Unknown => MUTED,
         }
@@ -1012,6 +1018,7 @@ impl Shown {
             Self::Input => State::Input.label(),
             Self::Running => State::Running.label(),
             Self::TeamWorking => "TEAM WORKING",
+            Self::Limited => State::Limited.label(),
             Self::Idle => State::Idle.label(),
             Self::Unknown => State::Unknown.label(),
         }
@@ -1019,11 +1026,12 @@ impl Shown {
 }
 
 /// The states a project's counts list, most urgent first.
-const STATES: [Shown; 6] = [
+const STATES: [Shown; 7] = [
     Shown::Approval,
     Shown::Input,
     Shown::Running,
     Shown::TeamWorking,
+    Shown::Limited,
     Shown::Idle,
     Shown::Unknown,
 ];

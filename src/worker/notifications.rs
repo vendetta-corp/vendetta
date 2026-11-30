@@ -1196,6 +1196,7 @@ impl Transitions {
                 let detail = agent["detail"].as_str().unwrap_or("");
                 let activity = match state.as_str() {
                     "approval" if was != "approval" => Some(Activity::Approval),
+                    "limited" if was != "limited" => Some(Activity::Limited),
                     "input" if question && !(was == "input" && *asked) => Some(Activity::Input),
                     "idle" | "input" if was == "running" && detail != "Interrupted" => {
                         Some(if detail.starts_with("Agent error") {
@@ -1370,7 +1371,7 @@ impl Message {
             (None, _) => format!("Vendetta · {provider} {event}"),
         };
         let mut body = reply
-            .filter(|_| activity == Activity::Completed)
+            .filter(|_| matches!(activity, Activity::Completed | Activity::Limited))
             .unwrap_or_default()
             .to_owned();
         if body.trim().is_empty() {
@@ -1419,6 +1420,7 @@ fn event_label(activity: Activity) -> Option<&'static str> {
         Activity::Approval => "needs approval",
         Activity::Completed => "finished",
         Activity::Error => "reported an error",
+        Activity::Limited => "hit its usage limit",
         _ => return None,
     })
 }
@@ -1613,6 +1615,7 @@ impl Router<'_> {
             Activity::Input => relay::Kind::Question,
             Activity::Approval => relay::Kind::Approval,
             Activity::Error => relay::Kind::Error,
+            Activity::Limited => relay::Kind::Limited,
             Activity::Stopped => relay::Kind::Exited,
             _ => return false,
         };
@@ -1696,11 +1699,16 @@ impl Router<'_> {
         }
         let alert = (!exited)
             .then(|| {
-                let excerpt = reply
-                    .as_deref()
-                    .filter(|_| self.settings.include_reply)
-                    .map(excerpt)
-                    .filter(|excerpt| !excerpt.is_empty());
+                // A limit's reset time is no private text: it always goes.
+                let excerpt = if happened.activity == Activity::Limited {
+                    Some(text.clone())
+                } else {
+                    reply
+                        .as_deref()
+                        .filter(|_| self.settings.include_reply)
+                        .map(excerpt)
+                }
+                .filter(|excerpt| !excerpt.is_empty());
                 let message = Message::from_parts(
                     happened.provider,
                     happened.activity,
@@ -1835,6 +1843,7 @@ fn activity_entry(
             relay::Kind::Question => ActivityKind::Question,
             relay::Kind::Approval => ActivityKind::Approval,
             relay::Kind::Error => ActivityKind::Error,
+            relay::Kind::Limited => ActivityKind::Limited,
             relay::Kind::Exited => ActivityKind::Exited,
         },
         conversation_key: happened.key.clone(),

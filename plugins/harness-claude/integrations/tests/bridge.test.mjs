@@ -391,6 +391,29 @@ test('root API-error completion restores idle and permits the next remote prompt
   } finally { await harness.close(); }
 });
 
+test('a turn ended on the usage limit is published with Claude\'s words until another starts, and never continued', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const message = "You've hit your 5-hour limit · resets 5:50pm (Europe/Athens)";
+    await harness.invoke('turn.start', { turnId: 't1', text: '' }, async () => ({ turnId: 't1' }));
+    await harness.invoke('classic.StopFailure', { hook_event_name: 'StopFailure', error: 'rate_limit',
+      last_assistant_message: `${message}\nmore` }, async () => ({}));
+    await harness.invoke('turn.complete', { turnId: 't1', reason: 'error', isAborted: false }, async () => ({ text: '' }));
+    const limited = await harness.stateWhere(state => state.state === 'idle' && state.limit);
+    assert.deepEqual(limited.limit, { message });
+    assert.equal(harness.pauses.filter(pause => pause.live).length, 0);
+    // A subagent's failure is not the session's.
+    await harness.invoke('turn.start', { turnId: 't2', text: '' }, async () => ({ turnId: 't2' }));
+    const running = await harness.stateWhere(state => state.state === 'running');
+    assert.equal(running.limit, undefined);
+    await harness.invoke('classic.StopFailure', { hook_event_name: 'StopFailure', error: 'rate_limit', agent_id: 'a1',
+      last_assistant_message: message }, async () => ({}));
+    await harness.invoke('turn.complete', { turnId: 't2', reason: 'answer', isAborted: false }, async () => ({ text: 'ok' }));
+    const idle = await harness.stateWhere(state => state.state === 'idle');
+    assert.equal(idle.limit, undefined);
+  } finally { await harness.close(); }
+});
+
 test('turns cut by transient API errors continue a few times, then stop', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {

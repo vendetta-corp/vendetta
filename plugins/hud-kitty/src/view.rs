@@ -134,6 +134,7 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
             State::Running => Color::Rgb(166, 227, 161),
             State::Input => Color::Rgb(249, 226, 175),
             State::Approval => Color::Rgb(243, 139, 168),
+            State::Limited => Color::Rgb(250, 179, 135),
             State::Idle => Color::Rgb(137, 180, 250),
             State::Unknown => Color::Rgb(127, 132, 156),
         };
@@ -268,6 +269,7 @@ mod tests {
             question_pending: false,
             starting: false,
             bridge_stale_ms: None,
+            limit_resets_ms: None,
             launch_token: None,
             server_key: None,
             kept: false,

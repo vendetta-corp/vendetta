@@ -3020,6 +3020,7 @@ fn status_symbol(agent: &Agent) -> &'static str {
         AgentState::Approval => "⚠",
         _ if agent.question_pending => "?",
         AgentState::Running => "▶",
+        AgentState::Limited => "◑",
         AgentState::Idle | AgentState::Input if agent.team_working => "▷",
         AgentState::Idle | AgentState::Input => "✓",
         AgentState::Unknown if agent.starting => "◌",
@@ -3120,6 +3121,7 @@ fn state_label(state: AgentState) -> &'static str {
         AgentState::Running => "running",
         AgentState::Input => "waiting for input",
         AgentState::Approval => "approval required",
+        AgentState::Limited => "at its usage limit",
         AgentState::Idle => "idle",
         AgentState::Unknown => "unknown",
     }
@@ -3135,6 +3137,9 @@ pub fn status(state: AgentState) -> &'static str {
         }
         AgentState::Running => "Agent is running.",
         AgentState::Input => "Agent is waiting for input. Reply in its topic to send a message.",
+        AgentState::Limited => {
+            "Agent hit its provider's usage limit and waits for it to reset. A message sent now reaches it, but its provider may refuse it until then."
+        }
         AgentState::Idle => "Agent is idle. Reply in its topic to send a message.",
     }
 }

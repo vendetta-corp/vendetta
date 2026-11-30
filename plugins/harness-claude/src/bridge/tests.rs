@@ -64,6 +64,7 @@ fn host() -> Host {
             terminal_prompt: None,
             dialog: None,
             background: Vec::new(),
+            limit: None,
         }),
         healthy: Some(Instant::now()),
         pending: None,
@@ -267,6 +268,44 @@ fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
     assert!(served.background[0].serving, "{served:?}");
     assert_eq!(working.state, State::Running, "{working:?}");
     assert!(!working.background[1].serving, "{working:?}");
+}
+#[test]
+fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let read = |host: &Host| -> HookRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    let resets = chrono::Utc::now() + chrono::Duration::hours(2);
+    let snapshot = |host: &mut Host, state: &str, rest: &str| {
+        let seq = host.seq + 1;
+        let body = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"{state}","can_submit":true{rest}}}"#
+        );
+        host.control("/state", body.as_bytes()).unwrap();
+    };
+    let limit = format!(
+        r#","limit":{{"message":"You've hit your 5-hour limit · resets 5:50pm (Europe/Athens)"}},"usage":{{"limits":[{{"kind":"five_hour","used_percent":100.0,"resets_at":"{}","at_ms":null}}],"cost_usd":null}}"#,
+        resets.to_rfc3339()
+    );
+    // Still running when the error was heard: running.
+    snapshot(&mut host, "running", &limit);
+    assert_eq!(read(&host).state, State::Running);
+    // Its turn ended: limited, until the window's reset.
+    snapshot(&mut host, "idle", &limit);
+    let record = read(&host);
+    assert_eq!(record.state, State::Limited);
+    assert_eq!(record.detail, "claude-native-limited");
+    assert_eq!(record.limit_resets_ms, Some(resets.timestamp_millis()));
+    assert!(host.ready());
+    // Another turn started: the Mod drops the limit.
+    snapshot(&mut host, "idle", "");
+    let record = read(&host);
+    assert_eq!((record.state, record.limit_resets_ms), (State::Idle, None));
+    // A limit read wrongly is left out.
+    snapshot(&mut host, "idle", r#","limit":{"message":7}"#);
+    assert_eq!(read(&host).state, State::Idle);
 }
 #[test]
 fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
