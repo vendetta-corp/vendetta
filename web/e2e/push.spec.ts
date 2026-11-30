@@ -1,7 +1,7 @@
 // Web Push: the Settings toggle, the subscription the server is told of on
 // each connection, and the service worker showing pushes and opening chats.
 // The browser's push service is a stand-in: no push leaves the machine.
-import { type BrowserContext, type Page, expect } from "@playwright/test";
+import { type BrowserContext, type Page, type Worker, expect } from "@playwright/test";
 import { online, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -75,11 +75,40 @@ test("push notifications subscribe with the server's key and again on each conne
   expect(await page.evaluate(() => sessionStorage.getItem("standInSubscription"))).toBeNull();
 });
 
+/** The worker sees every tab as out of front, as when the browser is behind another app. */
+async function inBackground(worker: Worker) {
+  await worker.evaluate(() => {
+    const clients = (self as unknown as ServiceWorkerGlobalScope).clients;
+    const matchAll = clients.matchAll.bind(clients);
+    clients.matchAll = (async (options?: ClientQueryOptions) =>
+      (await matchAll(options)).map(
+        (client) =>
+          new Proxy(client, {
+            get: (target, key) => {
+              if (key === "focused") return false;
+              const value = Reflect.get(target, key, target);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          }),
+      )) as typeof clients.matchAll;
+  });
+}
+
 test("the service worker shows a push and its click opens the chat", async ({ page, context }) => {
   await open(page, context, "#/settings");
   await page.getByRole("switch", { name: "Push notifications" }).click();
   await expect.poll(async () => (await frames()).length).toBe(1);
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  // A tab in front shows it in the page: the browser shows nothing.
+  const inFront = await worker.evaluate(async () => {
+    const sw = self as unknown as ServiceWorkerGlobalScope;
+    const data = JSON.stringify({ title: "Build", body: "Done.", topic: "t1", message: "100", question: false, alert: null, badge: 2 });
+    sw.dispatchEvent(new PushEvent("push", { data }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return (await sw.registration.getNotifications()).length;
+  });
+  expect(inFront).toBe(0);
+  await inBackground(worker);
   const shown = await worker.evaluate(async () => {
     const sw = self as unknown as ServiceWorkerGlobalScope;
     const data = JSON.stringify({ title: "Build", body: "Done.", topic: "t1", message: "101", question: false, alert: null, badge: 2 });
@@ -107,6 +136,7 @@ test("an alert push's click opens the agent's chat, and a root-chat alert's the 
   await page.getByRole("switch", { name: "Push notifications" }).click();
   await expect.poll(async () => (await frames()).length).toBe(1);
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  await inBackground(worker);
   // The server's pushes: an agent's alert titled as its chat, a root-chat alert as its source.
   const click = (notice: Record<string, unknown>) =>
     worker.evaluate(async (notice) => {

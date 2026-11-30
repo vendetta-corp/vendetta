@@ -18,14 +18,17 @@ test("mutes and unmutes a chat from its row and its chat: a muted glyph, no noti
   await expect(muted(row(page, "Checkout copy"))).toBeVisible();
   await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("2");
   await expect.poll(() => titleCount(page)).toBe(before - 2);
-  // A reply in a muted chat notifies nothing; an unmuted chat's does, and the muted chat's alert still sounds.
+  // Over another chat, a reply in a muted chat notifies nothing; an unmuted chat's shows in the
+  // page, never as the browser's notification, and the muted chat's alert still sounds.
+  await row(page, "Training coach").click();
   await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("Shorter copy is in.")}`);
   await expect(row(page, "Checkout copy").locator(".badge")).toHaveText("3");
+  await expect(page.locator(".alert-banner")).toHaveCount(0);
   await fetch(`${MOCK}/say?topic=t5&text=${encodeURIComponent("The photos are cropped.")}`);
-  await expect.poll(async () => (await alerts.seen()).notes.map((n) => n.title)).toEqual(["Product photos"]);
+  await expect(page.locator(".alert-banner")).toHaveAccessibleName("Message from Product photos: The photos are cropped.");
   await fireAlert("t4", "Check the checkout now", { sound: "chime" });
   await expect.poll(async () => (await alerts.seen()).tones.length).toBeGreaterThan(0);
-  expect((await alerts.seen()).notes.map((n) => n.title)).toEqual(["Product photos"]);
+  expect((await alerts.seen()).notes).toEqual([]);
   // The chat's header shows it, and its menu unmutes it.
   await row(page, "Checkout copy").click();
   const chat = page.getByRole("main", { name: "Checkout copy" });
