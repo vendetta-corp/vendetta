@@ -236,6 +236,8 @@ test("a vm chat open across a switch to the worker and back keeps its messages, 
   await expect.poll(() => page.evaluate(() => location.hash)).toBe(open);
   await expect(head).toContainText("Checkout copy");
   await expect.poll(() => messages.count()).toBeGreaterThanOrEqual(shown);
+  // desk's own older message, which the coordinator never sends, waited for the late key.
+  await expect(page.getByText("From desk's own transcript.")).toBeVisible();
   await expect(composer).toHaveText("half a thought");
   expect(errors).toEqual([]);
 });
