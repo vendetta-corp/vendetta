@@ -141,7 +141,8 @@ fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
                 && checkout.place == place
                 && checkout.state == CheckoutState::Present
         })
-        .max_by_key(|checkout| checkout.seen_ms)
+        // The main checkout over a linked worktree an agent worked in later.
+        .max_by_key(|checkout| (!checkout.worktree, checkout.seen_ms))
         .map(|checkout| checkout.path.as_str())
 }
 
@@ -458,7 +459,7 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
                         .iter()
                         .filter(|c| c.own_host() && c.state == CheckoutState::Present)
                         .collect();
-                    here.sort_by_key(|c| std::cmp::Reverse(c.seen_ms));
+                    here.sort_by_key(|c| std::cmp::Reverse((!c.worktree, c.seen_ms)));
                     here.into_iter()
                         .map(|c| c.path.clone())
                         .find(|path| Path::new(path).join(sub).is_dir())
@@ -562,6 +563,7 @@ mod tests {
                     path: (*path).into(),
                     seen_ms: 1,
                     state: CheckoutState::Present,
+                    worktree: false,
                 })
                 .collect(),
             ..ProjectRecord::default()
@@ -591,6 +593,22 @@ mod tests {
                 path: "/s/lab/lab".into()
             }
         );
+    }
+
+    #[test]
+    fn the_main_checkout_runs_though_a_worktree_was_seen_later() {
+        for place in [HOST, "lab"] {
+            let mut api = record(
+                "git:h.dev/o/api",
+                &[(place, "/h/api"), (place, "/h/api-wt")],
+            );
+            api.checkouts[1].worktree = true;
+            api.checkouts[1].seen_ms = 2;
+            assert_eq!(present(&api, place), Some("/h/api"));
+            // With no main checkout there, the worktree seen last.
+            api.checkouts[0].state = CheckoutState::Gone;
+            assert_eq!(present(&api, place), Some("/h/api-wt"));
+        }
     }
 
     #[test]
