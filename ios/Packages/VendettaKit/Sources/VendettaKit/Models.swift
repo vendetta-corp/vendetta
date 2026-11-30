@@ -113,6 +113,66 @@ public struct ToolCall: Equatable, Hashable, Sendable {
     }
 }
 
+/// A subagent working for a chat's agent, as its harness lists it: live
+/// state, never saved.
+public struct Subagent: Equatable, Hashable, Sendable, Identifiable {
+    public enum Status: String, Sendable {
+        case pending, running, waiting
+    }
+    public var id: String
+    /// Its task, as the call that started it described it.
+    public var description: String
+    public var status: Status
+    /// Its agent type, such as `Explore`.
+    public var kind: String?
+    public var name: String?
+    public var model: String?
+    /// When it started, for its running time.
+    public var startedMs: Int64?
+    /// What its harness says it is doing, when that differs from its task.
+    public var activity: String?
+    /// Its calls in flight, oldest first, or with none open its newest, done.
+    public var tools: [ToolCall]
+
+    public init(
+        id: String, description: String, status: Status = .running, kind: String? = nil, name: String? = nil,
+        model: String? = nil, startedMs: Int64? = nil, activity: String? = nil, tools: [ToolCall] = []
+    ) {
+        self.id = id
+        self.description = description
+        self.status = status
+        self.kind = kind
+        self.name = name
+        self.model = model
+        self.startedMs = startedMs
+        self.activity = activity
+        self.tools = tools
+    }
+
+    public init(wire: WireSubagent) {
+        let status: Status =
+            switch wire.status {
+            case .pending: .pending
+            case .running: .running
+            case .waiting: .waiting
+            }
+        self.init(
+            id: wire.id, description: wire.description, status: status, kind: wire.kind, name: wire.name,
+            model: wire.model, startedMs: wire.started_ms, activity: wire.activity,
+            tools: (wire.tools ?? []).map(ToolCall.init(wire:)))
+    }
+
+    /// Its newest call in flight, else its newest, done.
+    public var currentTool: ToolCall? {
+        tools.last { !$0.done } ?? tools.last
+    }
+
+    /// When it started, if its harness said.
+    public var started: Date? {
+        startedMs.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+    }
+}
+
 /// A page pinned to a chat, as its file now is.
 public struct PagePin: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The page's file name without `.html`; it stays as the agent rewrites the page.
@@ -154,6 +214,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// oldest first, or with none open the turn's newest, done: live state,
     /// never saved.
     public var tools: [ToolCall] = []
+    /// The agent's subagents its harness lists as working, oldest started
+    /// first, whatever the chat's state: live state, never saved.
+    public var subagents: [Subagent] = []
     /// The pages pinned to the chat, in the order they were pinned; the last is the newest.
     public var pins: [PagePin] = []
     /// The agent is muted: its chat still updates and counts unread, but
@@ -209,7 +272,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
-        picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
+        picture: ChatPicture? = nil, tools: [ToolCall] = [], subagents: [Subagent] = [], pins: [PagePin] = [], muted: Bool = false,
         kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
         declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil,
         fleetKey: String? = nil
@@ -225,6 +288,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.createdMs = createdMs
         self.picture = picture
         self.tools = tools
+        self.subagents = subagents
         self.pins = pins
         self.muted = muted
         self.kept = kept
@@ -250,6 +314,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             master: wire.master, manager: wire.manager, managers: wire.managers ?? [], read: UInt64(wire.read) ?? 0,
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
+            subagents: (wire.subagents ?? []).map(Subagent.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
             reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, deletesMs: wire.deletes_ms, machine: wire.machine, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key)

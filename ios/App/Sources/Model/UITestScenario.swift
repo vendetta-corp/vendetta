@@ -599,6 +599,29 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         "t-thinking": [["name": "Read", "detail": "src/cart/totals.ts", "done": true]],
     ]
 
+    /// Subagents working for a chat's agent, whatever its state: one in a
+    /// call, one waiting on a dialog, one that started minutes ago.
+    nonisolated(unsafe) static var subagents: [String: JSON] = [
+        "t-thinking": [
+            [
+                "id": "a-totals", "description": "Find where cart totals round", "status": "running", "kind": "Explore",
+                "model": "claude-sonnet-5-5", "started_ms": .number(MockSocket.base + 540_000),
+                "activity": "Reading the totals module",
+                "tools": [["name": "Grep", "detail": "roundTotal"], ["name": "Read", "detail": "src/cart/totals.ts"]],
+            ],
+            [
+                "id": "a-tax", "description": "Check tax rules for the EU", "status": "waiting", "kind": "general-purpose",
+                "model": "claude-opus-5-5", "started_ms": .number(MockSocket.base + 420_000),
+                "tools": [["name": "Bash", "detail": "bun test tax"]],
+            ],
+            [
+                "id": "a-review", "description": "Review the checkout diff", "status": "running", "kind": "Plan",
+                "started_ms": .number(MockSocket.base + 120_000),
+                "tools": [["name": "Read", "detail": "src/checkout/pay.ts", "done": true]],
+            ],
+        ]
+    ]
+
     func send(_ text: String) async throws {
         guard let frame = try? JSON.parse(text) else { return }
         // One server's state, shared by every connection: frames are handled

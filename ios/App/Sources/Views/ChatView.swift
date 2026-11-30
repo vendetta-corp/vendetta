@@ -484,6 +484,8 @@ struct ChatView: View {
                         StartBar(topic: info)
                             .transition(.opacity)
                     }
+                    // Its subagents, whatever its state: background ones outlive a turn.
+                    SubagentsBar(feed: feed)
                     // Working, and the agent's Progress while it has one, all done included.
                     if running || resuming || feed.progress != nil {
                         WorkingBar(

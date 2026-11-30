@@ -22,6 +22,7 @@ public struct Listing: Equatable, Sendable {
         topics = state.topics.mapValues { topic in
             var listed = topic
             listed.tools = []
+            listed.subagents = []
             return listed
         }
         groups = state.groups

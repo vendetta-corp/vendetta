@@ -2223,6 +2223,33 @@ extension AppModelTests {
         XCTAssertTrue(Self.identifiers(in: host.view).contains("worker-mark-vm"), "\(Self.identifiers(in: host.view))")
     }
 
+    /// A chat's working subagents are its feed's own, apart from the chat and
+    /// the lists, and the strip above its composer shows them, idle or not.
+    func testAChatsSubagentsShowAboveItsComposer() async throws {
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline && model.synced }
+        XCTAssertTrue(online)
+        let feed = model.feed("t-thinking")
+        XCTAssertEqual(feed.subagents.map(\.id), ["a-totals", "a-tax", "a-review"])
+        XCTAssertEqual(feed.subagents.first?.currentTool, ToolCall(name: "Read", detail: "src/cart/totals.ts"))
+        XCTAssertEqual(feed.subagents.first?.model, "claude-sonnet-5-5")
+        XCTAssertEqual(feed.subagents[1].status, .waiting)
+        XCTAssertEqual(feed.subagents.last?.currentTool?.done, true)
+        XCTAssertNotNil(feed.subagents.first?.started)
+        // Kept apart, so their changes redraw only the strip.
+        XCTAssertEqual(feed.topic?.subagents, [])
+        XCTAssertEqual(model.listing.topics["t-thinking"]?.subagents, [])
+        XCTAssertEqual(model.feed("t-running").subagents, [])
+        let host = UIHostingController(rootView: SubagentsBar(feed: feed).environment(model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        let shown = Self.identifiers(in: host.view)
+        XCTAssertTrue(shown.contains("subagents-header"), "\(shown)")
+    }
+
     static func identifiers(in view: UIView) -> [String] {
         var found = [view.accessibilityIdentifier].compactMap { $0 }.filter { !$0.isEmpty }
         for element in view.accessibilityElements ?? [] {
