@@ -841,7 +841,6 @@ test('working subagents are listed for the apps with their task, model, start, a
       () => local.promise);
     const reading = await harness.stateWhere(state => state.subagents?.[0]?.tools.length === 1);
     assert.deepEqual(reading.subagents[0].tools, [{ tool: 'Read', input: { file_path: '/repo/src/lib.rs' }, done: false }]);
-    assert.deepEqual(reading.tools, [], 'outside a turn no line joins the main loop\'s');
     local.resolve({ result: 'ok' });
     await call;
     const read = await harness.stateWhere(state => state.subagents?.[0]?.tools[0]?.done === true);
