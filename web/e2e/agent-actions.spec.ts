@@ -159,6 +159,52 @@ test("stops an agent after confirming, without a message in its chat", async ({ 
   await expect(page.locator(".chat__title")).toContainText("Running");
 });
 
+test("a Stop the agent outlives reads Stopping with its time, then Force stop ends it after confirming", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "agents") sent.push(frame);
+      } catch {}
+    }),
+  );
+  await page.clock.install();
+  await open(page, "#/topic/t5");
+  const more = () => page.getByRole("main", { name: "Product photos" }).getByRole("button", { name: "More", exact: true }).click();
+  await more();
+  await page.getByRole("menuitem", { name: "Stop agent" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
+  // Its process runs on: the header reads Stopping, and the control counts from the Stop.
+  await expect(page.locator(".chat__head").getByRole("status", { name: "Stopping" })).toBeVisible();
+  await expect(row(page, "Product photos").getByRole("status", { name: "Stopping" })).toBeVisible();
+  const control = page.locator(".inspector__actions").getByRole("button", { name: /^Stopping 0:0\d$/ });
+  await expect(control).toBeDisabled();
+  const first = await control.textContent();
+  await page.clock.runFor(2000);
+  await expect(control).not.toHaveText(first!);
+  await more();
+  await expect(page.getByRole("menuitem", { name: /^Stopping 0:0\d$/ })).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: "Stop agent" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Past ten seconds, Force stop, which asks first.
+  await page.clock.runFor(10_000);
+  await expect(page.locator(".inspector__actions").getByRole("button", { name: "Force stop" })).toBeEnabled();
+  await more();
+  await page.getByRole("menuitem", { name: "Force stop" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading")).toHaveText("Force stop this agent?");
+  await expect(dialog).toContainText("It didn't exit when stopped. Force stop ends its process now; what it was doing is lost. Its conversation is kept and resumes with your next prompt.");
+  await dialog.getByRole("button", { name: "Force stop" }).click();
+  await expect(page.locator(".chat__title")).toContainText("Exited");
+  await expect(page.getByRole("status", { name: "Stopping" })).toHaveCount(0);
+  expect(sent.filter((f) => f.action === "stop" || f.action === "force_stop").map((f) => [f.action, f.args])).toEqual([
+    ["stop", { topic: "t5" }],
+    ["force_stop", { topic: "t5" }],
+  ]);
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
 test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async ({ page }) => {
   const menu = page.getByRole("menu");
   for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 5120, height: 2160 }, { width: 390, height: 844 }]) {

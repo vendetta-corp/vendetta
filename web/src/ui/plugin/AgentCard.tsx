@@ -3,7 +3,7 @@
 // running tool, the team badge, the open question's or approval's answers) and
 // the app's own Open chat, Terminal, Stop, and Resume. The plugin's `actions`
 // are extra buttons, such as Show team.
-import { MessageSquareText, MoreHorizontal, RotateCcw, SquareTerminal, StopCircle } from "lucide-react";
+import { MessageSquareText, MoreHorizontal, OctagonX, RotateCcw, SquareTerminal, StopCircle } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 import * as chat from "../../kit/chatState";
 import { type AgentState, type Choice, type Message, type Topic, toolText } from "../../kit/models";
@@ -12,7 +12,7 @@ import { isResolvedMenu, questionCard } from "../../kit/question";
 import { isManager, managersOf, teamSize } from "../../kit/teams";
 import { type UiOn, lastReply, teamBadge, todoShare } from "../../kit/ui";
 import { store, useApp } from "../../model/store";
-import { resumeConfirmation, stopConfirmation } from "../chatActions";
+import { forceStopConfirmation, resumeConfirmation, stopConfirmation, stopItem, useStopControl } from "../chatActions";
 import { Button, type Confirmation, Menu, type MenuItem, ProviderIcon, StateGlyph, colorStyle, colored, cx, useMenu, useProjectColor } from "../common";
 import { Age } from "./motion";
 import { UiIcon } from "./icons";
@@ -166,6 +166,8 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
   const state: AgentState = resuming ? "starting" : agent.state;
   const ended = agent.state === "exited";
   const live: Topic | undefined = topic && topic.state !== "exited" ? topic : undefined;
+  const forcing = useApp((s) => !!live && s.forceStopping.has(live.id));
+  const stopControl = useStopControl(live?.stoppingMs);
   const tool = state === "running" && !!live?.tools?.some((t) => !t.done);
   useEffect(() => {
     if (focused && ref.current && !ref.current.contains(document.activeElement)) {
@@ -191,7 +193,7 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
     ...(live ? [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(live.id) }] : []),
     ...actions.map((a) => ({ label: a.label, icon: <UiIcon icon={a.icon} size={15} />, onSelect: () => onAction(a) })),
     ...(ended && agent.id && !resuming ? [{ label: "Resume", icon: <RotateCcw size={15} />, onSelect: resume }] : []),
-    ...(live && !live.shared && !live.master ? [{ label: live.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(live)) }] : []),
+    ...(live && !live.shared && !live.master ? [stopItem(live.id, stopControl, { label: live.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(live)) }, forcing, onConfirm)] : []),
   ];
 
   let line: React.ReactNode = null;
@@ -290,9 +292,15 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
               </button>
             ))}
             {live && !live.shared && !live.master && (
-              <button type="button" className="icon-button" onClick={() => onConfirm(stopConfirmation(live))} aria-label={`Stop ${agent.title}`} title="Stop">
-                <StopCircle size={14} />
-              </button>
+              stopControl.phase === "force_stop" ? (
+                <button type="button" className="icon-button" onClick={() => onConfirm(forceStopConfirmation(live.id))} disabled={forcing} aria-label={`Force stop ${agent.title}`} title={stopControl.label}>
+                  <OctagonX size={14} />
+                </button>
+              ) : (
+                <button type="button" className="icon-button" onClick={() => onConfirm(stopConfirmation(live))} disabled={stopControl.phase === "stopping"} aria-label={stopControl.phase === "stopping" ? `${stopControl.label}: ${agent.title}` : `Stop ${agent.title}`} title={stopControl.label}>
+                  <StopCircle size={14} />
+                </button>
+              )
             )}
           </span>
         </div>

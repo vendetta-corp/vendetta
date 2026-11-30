@@ -45,7 +45,7 @@ export function later(fn: () => void, ms: number) {
 
 /** A chat as the server sends it: `manager`, `muted`, `kept`, and `reload_pending` always, `managers` with those that have a chat, while any does, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
-  const { managers, peerMachine: _peerMachine, ...rest } = t;
+  const { managers, peerMachine: _peerMachine, ignoresStop: _ignoresStop, stopping_ms, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const group = groups.find((g) => g.id === t.group);
   const project = group?.name ?? "";
@@ -59,6 +59,8 @@ function wireTopic(t: J): J {
     kept: kept.has(key),
     ephemeral: ephemeral.has(key),
     reload_pending: t.reload_pending === true,
+    // A Stop it outlived, while its process runs on.
+    ...(stopping_ms !== undefined && t.state !== "exited" ? { stopping_ms } : {}),
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...((managers ?? []).some((m: string) => topics[m]) ? { managers: (managers as string[]).filter((m) => topics[m]) } : {}),
     ...machineOf(t.id),
@@ -165,8 +167,10 @@ export function setState(topic: string, state: string) {
   else delete stoppedMs[topic];
   activeMs[topic] = Date.now();
   // Tool calls are in flight only while the agent runs.
-  const { tools, ...rest } = topics[topic];
-  topics[topic] = state === "running" && tools?.length ? { ...rest, state, tools } : { ...rest, state };
+  const { tools, stopping_ms, ...rest } = topics[topic];
+  // An exit ends a Stop it outlived.
+  const kept = { ...rest, ...(state !== "exited" && stopping_ms !== undefined ? { stopping_ms } : {}) };
+  topics[topic] = state === "running" && tools?.length ? { ...kept, state, tools } : { ...kept, state };
   emit({ type: "topic", topic: topics[topic] });
 }
 

@@ -140,6 +140,8 @@ export interface Topic {
   reloadPending: boolean;
   /** When its status was last reported, while it reports no more (its native bridge stopped): live state, never saved. */
   staleMs?: number;
+  /** When the owner's Stop reached its agent, while that process runs on: Stopping, then Force stop. Live state, never saved. */
+  stoppingMs?: number;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
   conversation?: string;
   /** Its conversation as every endpoint of the fleet names it, by which a switch of endpoints finds it again. */

@@ -1,10 +1,11 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
 import { resumeNote } from "../kit/launch";
+import { type StopControl, stopControl } from "../kit/stop";
 import { type Topic, startable, unreachableWorker } from "../kit/models";
 import { type HistoryEntry } from "../kit/support";
 import { type DeleteTarget } from "../model/slices/agents";
@@ -66,6 +67,37 @@ export const stopConfirmation = (topic: Topic): Confirmation =>
         danger: true,
         onConfirm: () => void store.stopAgent(topic.id),
       };
+
+/** Asks before Force stop, which ends the process a Stop did not. */
+export const forceStopConfirmation = (topic: string): Confirmation => ({
+  title: "Force stop this agent?",
+  message: "It didn't exit when stopped. Force stop ends its process now; what it was doing is lost. Its conversation is kept and resumes with your next prompt.",
+  confirm: "Force stop",
+  danger: true,
+  onConfirm: () => void store.forceStopAgent(topic),
+});
+
+/** A chat's Stop control now, as the kit words it from `stoppingMs`; drawn again each time its label changes. */
+export function useStopControl(stoppingMs: number | undefined): StopControl {
+  const [, redraw] = useState(0);
+  const control = stopControl(stoppingMs);
+  useEffect(() => {
+    if (control.redrawInMs === undefined) return;
+    const timer = setTimeout(() => redraw((n) => n + 1), control.redrawInMs);
+    return () => clearTimeout(timer);
+  });
+  return control;
+}
+
+/**
+ * The Stop item as its control is now: `stop` itself; while stopping, a disabled item
+ * with its time; past that, Force stop, which asks first.
+ */
+export function stopItem(topic: string, control: StopControl, stop: MenuItem, forcing: boolean, onConfirm: (c: Confirmation) => void): MenuItem {
+  if (control.phase === "stop") return stop;
+  if (control.phase === "stopping") return { label: control.label, icon: <StopCircle size={15} />, disabled: true };
+  return { label: control.label, icon: <OctagonX size={15} />, danger: true, disabled: forcing, onSelect: () => onConfirm(forceStopConfirmation(topic)) };
+}
 
 /** What a deletion takes, as iOS says it; for several chats, in the plural. */
 export const DELETE_MESSAGE = "This deletes the chat and its history in Vendetta, with its Telegram topics and Discord channels. Files on disk stay.";
@@ -150,6 +182,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const pinned = useApp((s) => s.pins.chats.includes(topic.id));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const stopping = useApp((s) => s.stopping.has(topic.id));
+  const forcing = useApp((s) => s.forceStopping.has(topic.id));
+  const control = useStopControl(topic.stoppingMs);
   const interrupting = useApp((s) => s.interrupting.has(topic.id));
   const muting = useApp((s) => s.muting.has(topic.id));
   const deleting = useApp((s) => s.deleting.has(topic.id));
@@ -224,7 +258,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "start":
         return { label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => topic.declared && void store.startDeclared(topic.declared.folder, topic.declared.id, title) };
       case "stop":
-        return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
+        return stopItem(topic.id, control, { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) }, forcing, onConfirm);
       case "delete":
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, disabled: deleting, onSelect: () => onConfirm(deleteConfirmation([chatTarget(topic.id)])) };
     }
@@ -237,7 +271,13 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
       ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => !deleting && onConfirm(deleteConfirmation([chatTarget(topic.id)])) }] : []),
-      ...(topic.state !== "exited" && !topic.shared && !topic.start && !away && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" && !topic.shared && !topic.start && !away && (!simple || working) ? [
+            control.phase === "stop"
+              ? { label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }
+              : control.phase === "stopping"
+                ? { label: control.label, icon: <StopCircle size={18} />, onSelect: () => {} }
+                : { label: control.label, icon: <OctagonX size={18} />, tone: "danger" as const, onSelect: () => !forcing && onConfirm(forceStopConfirmation(topic.id)) },
+          ] : []),
       ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
       ...(voiceOn && allows(topic.shared, "send") && !topic.start ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
