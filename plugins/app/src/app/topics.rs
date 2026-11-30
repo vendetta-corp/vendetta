@@ -60,6 +60,11 @@ impl State {
             } else {
                 Vec::new()
             },
+            subagents: if state == TopicState::Exited {
+                Vec::new()
+            } else {
+                self.subagents.get(&topic.id).cloned().unwrap_or_default()
+            },
             pins: self.pins(topic),
             muted: self.muted.contains(&topic.id),
             kept: self.kept.contains(&topic.id),

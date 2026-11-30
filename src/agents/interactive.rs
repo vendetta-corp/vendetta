@@ -96,6 +96,8 @@ struct Response {
     #[serde(default)]
     tools: Option<Vec<ToolCall>>,
     #[serde(default)]
+    subagents: Option<Vec<vendetta_harness::native::Subagent>>,
+    #[serde(default)]
     usage: Option<vendetta_harness::native::Usage>,
     #[serde(default)]
     stopped: bool,
@@ -287,13 +289,18 @@ pub(crate) fn read_usage(
     Ok(Some((usage, response.config)))
 }
 
-pub(crate) fn read_tools(agent: &Agent, start: &str) -> Result<Vec<ToolCall>> {
+/// A Mod bridge's subagents' calls in flight, and the subagents it lists as
+/// working, whatever its main loop's state.
+pub(crate) fn read_tools(
+    agent: &Agent,
+    start: &str,
+) -> Result<(Vec<ToolCall>, Vec<vendetta_harness::native::Subagent>)> {
     if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
     let client = Client::new(agent, start, directory()?)?;
     let Some(response) = client.exchange(Operation::Tools)? else {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     };
     ensure!(
         response.submitted.is_none() && response.question.is_none(),
@@ -312,7 +319,16 @@ pub(crate) fn read_tools(agent: &Agent, start: &str) -> Result<Vec<ToolCall>> {
             }),
         "Invalid native tools"
     );
-    Ok(tools)
+    // A helper from before subagents were listed sends none.
+    let subagents = response.subagents.unwrap_or_default();
+    ensure!(
+        subagents.len() <= vendetta_harness::native::MAX_SUBAGENTS
+            && subagents
+                .iter()
+                .all(vendetta_harness::native::Subagent::valid),
+        "Invalid native subagents"
+    );
+    Ok((tools, subagents))
 }
 
 /// The slash commands the running agent reports, `None` when its bridge

@@ -134,6 +134,71 @@ impl Usage {
                 .is_none_or(|cost| cost.is_finite() && cost >= 0.0)
     }
 }
+/// The most subagents a session's state lists.
+pub const MAX_SUBAGENTS: usize = 16;
+/// A subagent its session lists as working, as the apps show it: what it was
+/// asked, its type and model, when it started, and what it is doing. Display
+/// only: no state reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Subagent {
+    pub id: String,
+    /// Its task, as the call that started it described it.
+    pub description: String,
+    pub status: SubagentStatus,
+    /// Its agent type, such as `Explore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<i64>,
+    /// What its harness says it is doing now, when that differs from its task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    /// Its calls in flight, oldest first, or with none open its newest, done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::wire::ToolCall>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+    Pending,
+    Running,
+    /// Waiting on a permission dialog or its parent.
+    Waiting,
+}
+impl Subagent {
+    pub fn valid(&self) -> bool {
+        let short = |text: &Option<String>| {
+            text.as_ref()
+                .is_none_or(|text| !text.is_empty() && text.len() <= 256)
+        };
+        !self.id.is_empty()
+            && self.id.len() <= 128
+            && !self.description.is_empty()
+            && self.description.len() <= 1024
+            && short(&self.kind)
+            && short(&self.name)
+            && short(&self.model)
+            && self
+                .activity
+                .as_ref()
+                .is_none_or(|text| !text.is_empty() && text.len() <= 1024)
+            && self.started_ms.is_none_or(|at| at > 0)
+            && self.tools.len() <= 4
+            && self.tools.iter().all(|tool| {
+                !tool.name.is_empty()
+                    && tool.name.len() <= 256
+                    && tool
+                        .detail
+                        .as_ref()
+                        .is_none_or(|detail| detail.len() <= 1024)
+            })
+    }
+}
 /// How a prompt names its session: not at all (a manager's brief or team
 /// update), or from this text, the owner's request, rather than the prompt.
 /// Left out, the Mod names a fresh session from its first prompt.

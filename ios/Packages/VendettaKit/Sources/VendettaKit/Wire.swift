@@ -2098,6 +2098,44 @@ public struct WireToolCall: Codable, Equatable, Sendable {
 	}
 }
 
+public enum WireSubagentStatus: String, Codable, Equatable, Sendable {
+	case pending
+	case running
+	/// Waiting on a permission dialog or its parent.
+	case waiting
+}
+
+/// A subagent working for a chat's agent, as its harness lists it.
+public struct WireSubagent: Codable, Equatable, Sendable {
+	/// Its harness's id, stable while it runs.
+	public let id: String
+	/// Its task, as the call that started it described it.
+	public let description: String
+	public let status: WireSubagentStatus
+	/// Its agent type, such as `Explore`.
+	public let kind: String?
+	public let name: String?
+	public let model: String?
+	/// When it started, for its running time.
+	public let started_ms: Int64?
+	/// What its harness says it is doing, when that differs from its task.
+	public let activity: String?
+	/// Its calls in flight, oldest first, or with none open its newest, done.
+	public let tools: [WireToolCall]?
+
+	public init(id: String, description: String, status: WireSubagentStatus, kind: String?, name: String?, model: String?, started_ms: Int64?, activity: String?, tools: [WireToolCall]?) {
+		self.id = id
+		self.description = description
+		self.status = status
+		self.kind = kind
+		self.name = name
+		self.model = model
+		self.started_ms = started_ms
+		self.activity = activity
+		self.tools = tools
+	}
+}
+
 /// A page pinned to a chat, as its file now is.
 public struct WirePin: Codable, Equatable, Sendable {
 	/// The page's file name without `.html`; it stays the same as the agent
@@ -2194,6 +2232,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// oldest first, or with none open the turn's newest, done: live state,
 	/// never history.
 	public let tools: [WireToolCall]?
+	/// The agent's subagents its harness lists as working, oldest started
+	/// first, whatever the chat's state (background ones outlive a turn):
+	/// live state, never history.
+	public let subagents: [WireSubagent]?
 	/// The pages pinned to this chat, in the order they were pinned.
 	public let pins: [WirePin]?
 	/// The agent is muted: its chat notifies no one, but for its alerts.
@@ -2244,7 +2286,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, stopping_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, stopping_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2256,6 +2298,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.created_ms = created_ms
 		self.avatar = avatar
 		self.tools = tools
+		self.subagents = subagents
 		self.pins = pins
 		self.muted = muted
 		self.kept = kept

@@ -27,6 +27,8 @@ const MAX_BACKGROUND = 64;
 // Heartbeats a finished subagent keeps the session working while its report
 // is on its way to wake it: 10 s.
 const ENDING_BEATS = 20;
+// Working subagents the snapshot lists for the apps, newest started last.
+const MAX_SUBAGENTS = 16;
 const RESERVED = new Set(['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta']);
 const INTERRUPTED = 'The owner interrupted this turn from Vendetta.';
 // The owner's answer to a permission dialog from Vendetta. An approved call
@@ -127,6 +129,23 @@ const clip = (text, limit) => {
   const chars = [...line];
   return chars.length <= limit ? line : chars.slice(0, limit - 1).join('').trimEnd() + '\u2026';
 };
+
+/** A subagent as `$.agent.list()` lists it, as the apps show it: its task,
+ * type, model, and when it started; null for a row that names none. */
+export function listedAgent(agent) {
+  if (typeof agent?.id !== 'string' || !agent.id || agent.id.length > 128) return null;
+  const text = (value, limit) => clip(value, limit) || null;
+  const description = text(agent.description, 300) ?? text(agent.name, 300) ?? 'Subagent';
+  const label = text(agent.label, 300);
+  return {
+    id: agent.id, description, status: agent.status,
+    ...(text(agent.type, 64) ? { kind: text(agent.type, 64) } : {}),
+    ...(text(agent.name, 64) ? { name: text(agent.name, 64) } : {}),
+    ...(text(agent.model, 64) ? { model: text(agent.model, 64) } : {}),
+    ...(Number.isSafeInteger(agent.startTime) && agent.startTime > 0 ? { started_ms: agent.startTime } : {}),
+    ...(label && label !== description ? { activity: label } : {}),
+  };
+}
 
 /** What a permission dialog shows of its call in full, for the owner
  * deciding from Vendetta: the command, or an edit's text and its
@@ -364,6 +383,9 @@ export class NativeBridge {
     this.quietSince = { activity: 0, beats: 0 };
     // Subagents Claude lists as working, and their calls in flight.
     this.working = new Set();
+    // The same subagents' rows as the apps show them, by id, and each one's
+    // last call that ended.
+    this.agents = new Map();
     this.calls = new Map();
     this.lastCall = null;
     // The background tasks the main loop's last turn left running, as its
@@ -375,6 +397,7 @@ export class NativeBridge {
     // the gap between reads no turn end.
     this.seenWorking = new Set();
     this.ending = new Map();
+    this.lastCalls = new Map();
     this.tasks = new TaskSnapshots();
     this.socket = null;
     this.child = null;
@@ -452,12 +475,14 @@ export class NativeBridge {
     this.asks.clear();
     this.approved = null;
     this.working.clear();
+    this.agents.clear();
     this.calls.clear();
     this.lastCall = null;
     this.left = [];
     this.waited.clear();
     this.seenWorking.clear();
     this.ending.clear();
+    this.lastCalls.clear();
     this.tasks.reset();
     this.pending = null;
   }
@@ -546,7 +571,12 @@ export class NativeBridge {
     const shown = this.asks.get(id)?.shown === true;
     this.asks.delete(id);
     const call = this.calls.get(id);
-    if (call) this.lastCall = call;
+    if (call) {
+      this.lastCall = call;
+      this.lastCalls.delete(call.agent);
+      if (this.lastCalls.size >= MAX_CALLS) this.lastCalls.delete(this.lastCalls.keys().next().value);
+      this.lastCalls.set(call.agent, call);
+    }
     return this.calls.delete(id) || shown;
   }
   callStarted(e) {
@@ -562,10 +592,14 @@ export class NativeBridge {
     let list;
     try { list = await api.agent.list(); } catch { return false; }
     if (epoch !== this.epoch || !Array.isArray(list)) return false;
-    const working = new Set(list.filter(agent => typeof agent?.id === 'string' && WORKING.has(agent.status))
-      .slice(0, 256).map(agent => agent.id));
-    const changed = working.size !== this.working.size || [...working].some(id => !this.working.has(id));
+    const listed = list.filter(agent => typeof agent?.id === 'string' && WORKING.has(agent.status)).slice(0, 256);
+    const working = new Set(listed.map(agent => agent.id));
+    const agents = new Map(listed.map(listedAgent).filter(Boolean).map(agent => [agent.id, agent]));
+    const changed = working.size !== this.working.size || [...working].some(id => !this.working.has(id))
+      || JSON.stringify([...agents.values()]) !== JSON.stringify([...this.agents.values()]);
     this.working = working;
+    this.agents = agents;
+    for (const id of this.lastCalls.keys()) if (!working.has(id)) this.lastCalls.delete(id);
     return changed;
   }
   async agentsChanged(api) {
@@ -629,6 +663,20 @@ export class NativeBridge {
     if (open.length) return open.slice(-MAX_SHOWN).map(({ tool, input }) => ({ tool, input, done: false }));
     const last = this.lastCall;
     return last && this.working.has(last.agent) ? [{ tool: last.tool, input: last.input, done: true }] : [];
+  }
+  // The working subagents as the apps list them, whatever the main loop's
+  // state: each with its calls in flight, oldest first, or with none open its
+  // newest, done. Display only: the session's state never reads them.
+  subagents() {
+    return [...this.agents.values()]
+      .sort((a, b) => (a.started_ms ?? 0) - (b.started_ms ?? 0))
+      .slice(-MAX_SUBAGENTS)
+      .map(agent => {
+        const open = [...this.calls.values()].filter(call => call.agent === agent.id).slice(-MAX_SHOWN)
+          .map(({ tool, input }) => ({ tool, input, done: false }));
+        const last = this.lastCalls.get(agent.id);
+        return { ...agent, tools: open.length ? open : last ? [{ tool: last.tool, input: last.input, done: true }] : [] };
+      });
   }
   // Claude reads the limits from each response, and keeps a window a response
   // leaves out. Each window is as of when its value last changed; one the Mod
@@ -741,7 +789,8 @@ export class NativeBridge {
     const approval = this.suspended ? null : this.approval();
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
-      tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped,
+      tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
+      subagents: this.suspended ? [] : this.subagents(), usage: this.usage, stopped: this.stopped,
       ...(approval ? { approval } : {}), ...(this.terminalPrompt ? { terminal_prompt: this.terminalPrompt } : {}),
       ...(this.dialog ? { dialog: { id: this.dialog.id, ...this.dialog.shown } } : {}),
       background: this.suspended ? [] : this.background() };

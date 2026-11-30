@@ -271,6 +271,31 @@ impl App {
         }
     }
 
+    pub(super) fn show_subagents(
+        &mut self,
+        destination: &Destination,
+        subagents: &[wire::Subagent],
+    ) {
+        let mut state = self.hub.lock();
+        let Ok(Some(topic)) = Self::check(&state, destination) else {
+            return;
+        };
+        if state.subagents.get(&topic).map_or(&[][..], Vec::as_slice) == subagents {
+            return;
+        }
+        if subagents.is_empty() {
+            state.subagents.remove(&topic);
+        } else {
+            state.subagents.insert(topic.clone(), subagents.to_vec());
+        }
+        let meta = state.persisted.topics.get(&topic).expect("checked").clone();
+        if parse_name(&meta.name).0 != TopicState::Exited {
+            state.emit_topic(&meta);
+            drop(state);
+            self.hub.changed.notify_all();
+        }
+    }
+
     /// Holds the chat's Progress for the snapshot and announces it.
     pub(super) fn show_progress(
         &mut self,

@@ -206,6 +206,8 @@ pub(crate) struct State {
     idle_since: HashMap<String, Instant>,
     /// Each running chat's tool calls in flight; never persisted.
     tools: HashMap<String, Vec<wire::ToolCall>>,
+    /// Each chat's working subagents, whatever its state; never persisted.
+    subagents: HashMap<String, Vec<wire::Subagent>>,
     /// Each chat's Progress, as the router last showed it; never persisted.
     progress: HashMap<String, wire::Progress>,
     /// Where agents write pages.
@@ -397,6 +399,7 @@ impl Hub {
                 paused: Default::default(),
                 idle_since: HashMap::new(),
                 tools: HashMap::new(),
+                subagents: HashMap::new(),
                 progress: HashMap::new(),
                 callbacks: HashMap::new(),
                 foreground: HashMap::new(),

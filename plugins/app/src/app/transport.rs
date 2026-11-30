@@ -984,6 +984,10 @@ impl Transport for App {
         self.show_tools(destination, tools)
     }
 
+    fn show_subagents(&mut self, destination: &Destination, subagents: &[wire::Subagent]) {
+        self.show_subagents(destination, subagents)
+    }
+
     fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {
         ensure!(!text.is_empty(), "Empty reply prompt");
         let mut state = self.hub.lock();

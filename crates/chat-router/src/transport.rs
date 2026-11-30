@@ -1233,6 +1233,9 @@ pub trait Transport: Send {
     }
     /// Live display of a running agent's tool calls in flight, oldest first.
     fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}
+    /// Live display of an agent's subagents its harness lists as working,
+    /// whatever its state.
+    fn show_subagents(&mut self, _destination: &Destination, _subagents: &[app_wire::Subagent]) {}
     /// An agent's timer started: a countdown to alert `id`, in `destination`
     /// or, without one, the root chat, where `origin` names the plugin or
     /// process that set it. Best effort and never retried, as are `alert` and

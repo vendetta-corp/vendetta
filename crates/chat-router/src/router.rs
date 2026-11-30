@@ -378,6 +378,8 @@ struct Commentary {
     schedule_run: Option<String>,
     #[serde(default)]
     tools: Vec<crate::app_wire::ToolCall>,
+    #[serde(default)]
+    subagents: Vec<crate::app_wire::Subagent>,
 }
 
 #[derive(Deserialize)]

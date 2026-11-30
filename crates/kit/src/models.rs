@@ -148,6 +148,9 @@ pub struct Topic {
     pub picture: Option<Picture>,
     /// Live state, never saved.
     pub tools: Vec<ToolCall>,
+    /// Its working subagents, whatever its state. Live state, never saved.
+    #[serde(default)]
+    pub subagents: Vec<wire::Subagent>,
     pub pins: Vec<wire::Pin>,
     pub muted: bool,
     pub kept: bool,
@@ -209,6 +212,7 @@ impl Topic {
             created_ms: topic.created_ms,
             picture,
             tools: topic.tools.into_iter().map(tool_call).collect(),
+            subagents: topic.subagents,
             pins: topic.pins,
             muted: topic.muted,
             kept: topic.kept,

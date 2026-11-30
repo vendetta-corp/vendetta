@@ -300,6 +300,9 @@ fn topic(t: &Topic) -> Value {
             .collect();
         set("tools", tools.into());
     }
+    if !t.subagents.is_empty() {
+        set("subagents", json!(t.subagents));
+    }
     if !t.pins.is_empty() {
         set("pins", json!(t.pins));
     }
