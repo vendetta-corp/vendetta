@@ -192,6 +192,8 @@ pub struct Harness {
     pub group_creates: Vec<String>,
     /// `arrange_group` calls: group, project, rename, first.
     pub arranged_groups: Vec<(String, String, bool, bool)>,
+    /// `move_chats` calls: from, into, threads.
+    pub moved_chats: Vec<(String, String, Option<Vec<String>>)>,
     /// `place_first` calls.
     pub placed_first: Vec<Destination>,
     pub fail_group: Option<String>,
@@ -635,6 +637,13 @@ impl Transport for FakeTransport {
             .arranged_groups
             .push((group.into(), project.into(), rename, first));
         Ok(())
+    }
+    fn move_chats(&mut self, from: &str, into: &str, threads: Option<&[String]>) -> Result<bool> {
+        self.0
+            .lock()
+            .moved_chats
+            .push((from.into(), into.into(), threads.map(<[String]>::to_vec)));
+        Ok(true)
     }
     fn place_first(&mut self, destination: &Destination) -> Result<()> {
         self.0.lock().placed_first.push(destination.clone());
