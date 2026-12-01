@@ -126,6 +126,30 @@ final class ChatFeed {
     /// The agent's Progress, while it has one, as the strip shows it.
     private(set) var progress: WireProgress?
 
+    /// What the chat last drew of its messages, kept until they change: its view
+    /// redraws for much else (its state, its bars), and working the rows out again
+    /// copies every message it shows out of the kit.
+    @ObservationIgnored private var drawn: (options: RowsOptions, rows: ChatRows)?
+    @ObservationIgnored private var mediaItems: [MediaItem]?
+    /// The shown messages already rendered ahead (`Prerender`), until they change.
+    @ObservationIgnored var prerendered: Set<String> = []
+
+    /// The chat's rows as `make` works them out, again only once its messages or `options` change.
+    func rows(_ options: RowsOptions, make: (RowsOptions) -> ChatRows) -> ChatRows {
+        if let drawn, drawn.options == options { return drawn.rows }
+        let rows = make(options)
+        drawn = (options, rows)
+        return rows
+    }
+
+    /// The chat's photos and videos, again only once its messages change.
+    var media: [MediaItem] {
+        if let mediaItems { return mediaItems }
+        let items = MediaItem.list(messages)
+        mediaItems = items
+        return items
+    }
+
     /// Messages wait in the chat's queue, or a server restart dropped some.
     var queued: Bool { queue != nil || dropped != nil }
     /// The chat's name, as its header shows it.
@@ -157,7 +181,12 @@ final class ChatFeed {
     /// `messages` says the engine changed this chat's messages.
     func update(_ state: ChatState, messages changed: Bool) {
         // The engine says it changed: no list compare, which costs as much as the chat is long.
-        if changed { messages = state.messages[ChatState.key(id)] ?? [] }
+        if changed {
+            messages = state.messages[ChatState.key(id)] ?? []
+            drawn = nil
+            mediaItems = nil
+            prerendered = []
+        }
         let summary = ChatSummary(state, topic: id)
         let (chat, calls, working) = Self.split(summary.topic)
         if topic != chat { topic = chat }

@@ -67,133 +67,6 @@ struct ChatView: View {
     private var feed: ChatFeed { model.feed(topic) }
     private var info: Topic? { feed.topic }
 
-    /// The chat's name and, below it, its state; a manager's tag beside the
-    /// name, or with `managerInline` false, leading the line below.
-    @ViewBuilder
-    private func chatTitle(_ title: String, managerInline: Bool) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if managerInline && info?.manager == true && !typeSize.isAccessibilitySize {
-                    // Beside the tag, the name is whole or this layout is not used.
-                    Text(title).font(.headline).lineLimit(1).fixedSize()
-                } else {
-                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                }
-                if let info {
-                    // A member's manager goes on the line below, where it has room.
-                    if info.manager && (managerInline || typeSize.isAccessibilitySize) { ManagerLink(topic: info, part: .manager) }
-                    if typeSize.isAccessibilitySize { ManagerLink(topic: info, part: .member) }
-                    MutedMark(topic: info)
-                    KeptMark(kept: info.kept, ephemeral: info.ephemeral)
-                    ReloadMark(topic: info)
-                    DeclaredMark(declared: info.declared, state: false)
-                    // Its state, if not running, shows beside the chat's below.
-                    MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
-                    // Its state, Unreachable, shows on the line below.
-                    if let away = model.unreachableWorker(info) { WorkerMark(name: away.name, unreachable: true, state: typeSize.isAccessibilitySize) }
-                    // Beside the name only at accessibility sizes, which have no line below.
-                    if typeSize.isAccessibilitySize { SharedMark(shared: info.shared) }
-                }
-                if let topic, let busy = model.stopping.contains(topic) || info?.stoppingMs != nil ? "Stopping"
-                    : model.forceStopping.contains(topic) ? "Force stopping"
-                    : model.interrupting.contains(topic) ? "Interrupting"
-                    : model.renaming.contains(topic) ? "Renaming"
-                    : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting")
-                    : model.keeping.contains(topic) ? (info?.kept == true ? "No longer keeping" : "Keeping") : nil
-                {
-                    Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
-                        .accessibilityLabel(busy)
-                }
-            }
-            if let info, !typeSize.isAccessibilitySize {
-                // A sub-manager's two tags may leave no room for the state's
-                // name; its dot stays, and VoiceOver reads it.
-                ViewThatFits(in: .horizontal) {
-                    stateLine(info, managerInline: managerInline, label: true, meta: true)
-                    stateLine(info, managerInline: managerInline, label: true, meta: false)
-                    stateLine(info, managerInline: managerInline, label: false, meta: false)
-                }
-            }
-        }
-    }
-
-    /// Where a chat's agent runs: its project and provider, those the app knows.
-    /// `provider: false` where the provider shows as its icon instead.
-    private func runsIn(_ info: Topic, provider named: Bool = true) -> [String?] {
-        let provider = named ? model.history.first { $0.topic == info.id }?.provider : nil
-        return [info.group == nil ? nil : model.state.projectName(info), provider.map(model.harnessName)]
-    }
-
-    /// Below the chat's name: its state, where it runs, team tags, machine,
-    /// and when auto-delete removes it; the state's name only with `label`.
-    private func stateLine(_ info: Topic, managerInline: Bool, label: Bool, meta: Bool) -> some View {
-        let raw = model.shownState(info)
-        // Simple: working, or needing the person, or nothing; idle and exited alike.
-        let state = model.simple ? SimpleState.shown(raw) : raw
-        let quiet = model.simple && state == .idle
-        let word = model.simple ? (raw == .starting ? AgentState.starting.label : state == .running ? "Working" : state.label)
-            : info.declared?.stateLabel ?? state.label
-        let line = meta ? MetaLine(runsIn(info, provider: false)).text : ""
-        let provider = meta ? model.history.first { $0.topic == info.id }?.provider ?? "" : ""
-        return HStack(spacing: 4) {
-            // A manager whose name needs the whole line: its tag leads this one.
-            if info.manager && !managerInline {
-                ManagerLink(topic: info, part: .manager)
-                Text("·")
-            }
-            // A new agent's start stands in for its state, worded and toned as the start bar.
-            if model.unreachableWorker(info) != nil {
-                // Out of reach: its last state is no longer known.
-                if label { Text("Unreachable").accessibilityIdentifier("chat-unreachable") }
-            } else if let start = info.startView() {
-                StartMark(view: start, size: 8)
-                if label { Text(start.title).foregroundStyle(start.tone == .quiet ? Quiet.muted : start.tone.ink) }
-            } else if !quiet {
-                StateGlyph(state: state, size: 8)
-                    .accessibilityHidden(label)
-                if label { Text(word) }
-            }
-            if !line.isEmpty {
-                if !quiet || info.starting { Text("·") }
-                Text(line)
-            }
-            // The provider as its icon, its name for VoiceOver.
-            if !provider.isEmpty {
-                if !line.isEmpty || (label && !quiet) { Text("·") }
-                ProviderIcon(provider: provider)
-            }
-            // A sub-manager names its own manager here too.
-            if !info.managers.isEmpty { ManagerLink(topic: info, separated: true, part: .member) }
-            if let machine = info.machine, machine.dimmed, !model.simple {
-                Text("·")
-                MachineMark(machine: machine, name: false)
-            }
-            if let shared = info.shared {
-                Text("·")
-                Text(shared.stateNote == nil ? shared.label : "\(shared.by) · not reachable")
-                    .accessibilityLabel(shared.accessibilityLabel)
-                    .accessibilityIdentifier("chat-shared-by")
-            } else if let line = sharedWith(info.shares) {
-                Text("·")
-                Text(line).accessibilityIdentifier("chat-shared-with")
-            }
-            // An agent whose status went unreported says for how long.
-            if info.staleMs != nil {
-                Text("·")
-                StaleFor(staleMs: info.staleMs)
-            }
-            // A stopped chat auto-delete will remove says when, as does an idle ephemeral one.
-            if state == .exited || info.ephemeral, info.deletesMs != nil, !model.simple || info.ephemeral, !info.starting {
-                Text("·")
-                DeletesIn(deletesMs: info.deletesMs)
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(Quiet.muted)
-        .lineLimit(1)
-        .contentTransition(.opacity)
-    }
-
     private var messages: [Message] { feed.messages }
 
     /// How this chat shows its newest `rows` rows. Searching shows every
@@ -204,7 +77,7 @@ struct ChatView: View {
             foldResponses: foldResponses && finding == nil, running: info?.state == .running)
     }
 
-    private var chatMedia: [MediaItem] { MediaItem.list(messages) }
+    private var chatMedia: [MediaItem] { feed.media }
 
     /// At the newest message, as the chat's UIKit scroll view has it; a chat
     /// opens there. Reading earlier messages never follows new ones.
@@ -233,7 +106,7 @@ struct ChatView: View {
         // The window, each response on its own, albums, a question's resolved
         // pages as one card, folded runs, and the running turn's status, which
         // shows in a bar above the composer, not in the list.
-        let drawn = model.rows(topic, options(rows: shown))
+        let drawn = feed.rows(options(rows: shown)) { model.rows(topic, $0) }
         let messages = drawn.shown
         let threads = drawn.threads
         let found = matches(in: messages)
@@ -243,10 +116,7 @@ struct ChatView: View {
         // Where an app interrupted a turn: under the last shown message at or before it.
         let interruptMarks = drawn.interrupted
         let lastMarked = messages.last.map { interruptMarks.contains($0.id) } ?? false
-        // Rows render their text one at a time on this thread; whatever they
-        // draw that is not ready yet renders here first on every core. A
-        // folded run draws its messages only once opened.
-        let _ = Prerender.now(rows.flatMap { $0.isFolded && !unfolded.contains($0.id) ? [] : $0.messages })
+        let _ = prerender(rows)
         ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
@@ -450,8 +320,8 @@ struct ChatView: View {
                     }
                     ConnectionBanner()
                     if let info, info.state == .approval {
-                        ApprovalBanner(
-                            kicker: runsIn(info),
+                        ChatApprovalBanner(
+                            info: info,
                             answerable: messages.contains { $0.approval != nil && $0.approval?.decision == nil && !$0.buttons.isEmpty })
                     }
                     if let topic, let pins = info?.pins, !pins.isEmpty {
@@ -555,151 +425,17 @@ struct ChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Group {
-                    if info?.manager == true && !typeSize.isAccessibilitySize {
-                        // The Manager tag stays beside a name that fits whole, else leads the line below.
-                        ViewThatFits(in: .horizontal) {
-                            // With room to spare beside the bar's buttons, which may be wide.
-                            chatTitle(title, managerInline: true).padding(.horizontal, 50)
-                            chatTitle(title, managerInline: false)
-                        }
-                    } else {
-                        chatTitle(title, managerInline: true)
-                    }
-                }
-                // Like system bars, the title stops growing before accessibility sizes.
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("chat-title")
-                // The system bar keeps a title item it already shows; a new
-                // name, as after a rename, builds a new one.
-                .id(title)
+                // The system bar keeps a title item it already shows, at the size it
+                // first had: a new name, as after a rename, or a new width builds a new one.
+                ChatTitle(topic: topic, title: title, width: ChatTitle.width(in: chatWidth))
+                    .id("\(title) \(Int(chatWidth))")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    let access = info?.access ?? ChatAccess(nil)
-                    // Always first in an agent's chat, so it never moves; only a running turn can end.
-                    if let topic, access.drives, !model.simple {
-                        Button { Task { await model.interrupt(topic: topic) } } label: {
-                            Label("Interrupt", systemImage: "hand.raised")
-                        }
-                        .disabled(!running || model.interrupting.contains(topic))
-                    }
-                    if model.listing.transcription && access.drives && !model.simple {
-                        Button { model.startVoiceMode(topic: topic) } label: {
-                            Label("Voice Mode", systemImage: "waveform")
-                        }
-                    }
-                    if !model.simple {
-                        QuickActions(topic: model.unreachableWorker(info) == nil ? topic : nil, state: info?.state ?? .unknown)
-                    }
-                    Button { photos = true } label: { Label("Photos and Videos", systemImage: "photo.on.rectangle") }
-                    if !model.simple {
-                        Button { refreshes += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    }
-                    Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
-                    if topic != nil && !model.simple {
-                        Button { inspecting = true } label: { Label("Usage & Context", systemImage: "gauge.with.dots.needle.50percent") }
-                    }
-                    if !model.simple {
-                        // Stored as folding, which Off here turns on.
-                        Toggle(isOn: Binding(get: { !foldSetting }, set: { foldSetting = !$0 })) {
-                            Label("Show In-Between Responses", systemImage: "rectangle.expand.vertical")
-                        }
-                    }
-                    if topic == nil {
-                        Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
-                    }
-                    if let topic {
-                        Divider()
-                        let muted = info?.muted == true
-                        Button { Task { await model.setMuted(topic: topic, !muted) } } label: {
-                            Label(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash")
-                        }
-                        .disabled(model.muting.contains(topic))
-                        .accessibilityIdentifier(muted ? "chat-unmute" : "chat-mute")
-                        PluginMenuItems(topic: topic, live: (info?.state ?? .unknown) != .exited)
-                    }
-                    if let topic, access.manages {
-                        // Auto-delete never removes the Master, so it is never kept.
-                        if let info, !info.master, !model.simple {
-                            Button { Task { await model.setKept(topic: topic, !info.kept) } } label: {
-                                Label(info.kept ? "Don’t Keep" : "Keep", systemImage: info.kept ? "bookmark.slash" : "bookmark")
-                            }
-                            .disabled(model.keeping.contains(topic))
-                            .accessibilityIdentifier(info.kept ? "chat-unkeep" : "chat-keep")
-                        }
-                        // An ephemeral chat goes once idle; keeping it ends that, and back.
-                        if let info, !info.master, info.declared == nil {
-                            let action: ChatAction = info.ephemeral ? .notEphemeral : .ephemeral
-                            Button { Task { await model.setEphemeral(topic: topic, !info.ephemeral) } } label: {
-                                Label(action.title, systemImage: action.symbol)
-                            }
-                            .disabled(model.keeping.contains(topic))
-                            .accessibilityIdentifier(info.ephemeral ? "chat-not-ephemeral" : "chat-ephemeral")
-                        }
-                        // A declared agent is named in its file.
-                        if info?.master != true && info?.declared == nil {
-                            Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
-                        }
-                        if let info, !info.master, info.declared == nil, !model.simple {
-                            Button { choosingManagers = true } label: {
-                                Label(ChatAction.managers.title, systemImage: ChatAction.managers.symbol)
-                            }
-                            .accessibilityIdentifier("chat-managers")
-                        }
-                        // A manager's team may still hold unread chats while its own is open.
-                        if model.hasUnread(chats: [topic]) {
-                            Button { model.markRead(chats: [topic]) } label: {
-                                Label(ChatAction.read.title, systemImage: ChatAction.read.symbol)
-                            }
-                            .accessibilityIdentifier("chat-read")
-                        }
-                        if let info, info.manager, !info.master, !model.simple {
-                            Button { choosingTeam = true } label: {
-                                Label(ChatAction.teamChoices.title, systemImage: ChatAction.teamChoices.symbol)
-                            }
-                            .accessibilityIdentifier("chat-team-choices")
-                        }
-                        if !model.simple {
-                            Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
-                        }
-                        if let declared = info?.declared, declared.startable, !model.simple {
-                            Button {
-                                Task { await model.startDeclared(folder: declared.folder, id: declared.id) }
-                            } label: {
-                                Label(ChatAction.start.title, systemImage: ChatAction.start.symbol)
-                            }
-                            .accessibilityIdentifier("chat-start-declared")
-                        }
-                        // Simple stops an agent only while it works, as the composer's Stop.
-                        if model.unreachableWorker(info) == nil, model.simple
-                            ? info.map { $0.state == .running || $0.state == .starting } ?? false
-                            : info?.state != .exited || info?.declared == nil
-                        {
-                            let control = stopControl(info, now: stopNow)
-                            if control.phase == "stop" {
-                                Button(role: .destructive) { confirmStop = true } label: {
-                                    info?.declared != nil
-                                        ? Label("Pause agent", systemImage: "pause.circle") : Label("Stop agent", systemImage: "stop.circle")
-                                }
-                            } else {
-                                // Stopping counts, then Force stop, which asks first.
-                                Button(role: control.destructive ? .destructive : nil) { confirmForceStop = true } label: {
-                                    Label(control.label, systemImage: StopControlSymbol.of(control))
-                                }
-                                .disabled(control.action == nil)
-                                .accessibilityIdentifier("chat-force-stop")
-                            }
-                        }
-                        Button(role: .destructive) { confirmDelete = true } label: {
-                            Label("Delete agent and chat…", systemImage: "trash")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityIdentifier("chat-actions")
+                ChatMenu(
+                    topic: topic, running: running, stopNow: stopNow, photos: $photos, refreshes: $refreshes,
+                    finding: $finding, inspecting: $inspecting, renaming: $renaming, choosingManagers: $choosingManagers,
+                    choosingTeam: $choosingTeam, picturing: $picturing, confirmStop: $confirmStop,
+                    confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete)
             }
         }
         .modifier(RenameAlert(topic: topic ?? "", title: title, isPresented: $renaming))
@@ -762,7 +498,8 @@ struct ChatView: View {
             message: message, target: message.replyTo.flatMap { byId[$0] },
             latest: latest, running: info?.state == .running,
             lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
-            toggle: { toggleCollapsed(message.id, proxy) }, thread: thread, place: place
+            toggle: { toggleCollapsed(message.id, proxy) }, thread: thread, place: place,
+            collapsed: model.isCollapsed(message.id)
         )
         .equatable()
         .padding(.top, first ? 8 : 0)
@@ -791,7 +528,349 @@ struct ChatView: View {
     }
 }
 
+/// The chat's actions, in its bar: apart from the chat, as they read what changes
+/// with any chat (the listing, unread chats), so those never redraw its messages.
+struct ChatMenu: View {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+    let running: Bool
+    let stopNow: Date
+    @Binding var photos: Bool
+    @Binding var refreshes: Int
+    @Binding var finding: String?
+    @Binding var inspecting: Bool
+    @Binding var renaming: Bool
+    @Binding var choosingManagers: Bool
+    @Binding var choosingTeam: Bool
+    @Binding var picturing: Bool
+    @Binding var confirmStop: Bool
+    @Binding var confirmForceStop: Bool
+    @Binding var confirmDelete: Bool
+    @AppStorage(ChatView.foldKey) private var foldSetting = false
+    private var info: Topic? { model.feed(topic).topic }
+
+    var body: some View {
+        Menu {
+            let access = info?.access ?? ChatAccess(nil)
+            // Always first in an agent's chat, so it never moves; only a running turn can end.
+            if let topic, access.drives, !model.simple {
+                Button { Task { await model.interrupt(topic: topic) } } label: {
+                    Label("Interrupt", systemImage: "hand.raised")
+                }
+                .disabled(!running || model.interrupting.contains(topic))
+            }
+            if model.listing.transcription && access.drives && !model.simple {
+                Button { model.startVoiceMode(topic: topic) } label: {
+                    Label("Voice Mode", systemImage: "waveform")
+                }
+            }
+            if !model.simple {
+                QuickActions(topic: model.unreachableWorker(info) == nil ? topic : nil, state: info?.state ?? .unknown)
+            }
+            Button { photos = true } label: { Label("Photos and Videos", systemImage: "photo.on.rectangle") }
+            if !model.simple {
+                Button { refreshes += 1 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            }
+            Button { finding = "" } label: { Label("Search in Chat", systemImage: "magnifyingglass") }
+            if topic != nil && !model.simple {
+                Button { inspecting = true } label: { Label("Usage & Context", systemImage: "gauge.with.dots.needle.50percent") }
+            }
+            if !model.simple {
+                // Stored as folding, which Off here turns on.
+                Toggle(isOn: Binding(get: { !foldSetting }, set: { foldSetting = !$0 })) {
+                    Label("Show In-Between Responses", systemImage: "rectangle.expand.vertical")
+                }
+            }
+            if topic == nil {
+                Button { model.send(text: "/agents", topic: nil) } label: { Label("Agents", systemImage: "person.3") }
+            }
+            if let topic {
+                Divider()
+                let muted = info?.muted == true
+                Button { Task { await model.setMuted(topic: topic, !muted) } } label: {
+                    Label(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash")
+                }
+                .disabled(model.muting.contains(topic))
+                .accessibilityIdentifier(muted ? "chat-unmute" : "chat-mute")
+                PluginMenuItems(topic: topic, live: (info?.state ?? .unknown) != .exited)
+            }
+            if let topic, access.manages {
+                // Auto-delete never removes the Master, so it is never kept.
+                if let info, !info.master, !model.simple {
+                    Button { Task { await model.setKept(topic: topic, !info.kept) } } label: {
+                        Label(info.kept ? "Don’t Keep" : "Keep", systemImage: info.kept ? "bookmark.slash" : "bookmark")
+                    }
+                    .disabled(model.keeping.contains(topic))
+                    .accessibilityIdentifier(info.kept ? "chat-unkeep" : "chat-keep")
+                }
+                // An ephemeral chat goes once idle; keeping it ends that, and back.
+                if let info, !info.master, info.declared == nil {
+                    let action: ChatAction = info.ephemeral ? .notEphemeral : .ephemeral
+                    Button { Task { await model.setEphemeral(topic: topic, !info.ephemeral) } } label: {
+                        Label(action.title, systemImage: action.symbol)
+                    }
+                    .disabled(model.keeping.contains(topic))
+                    .accessibilityIdentifier(info.ephemeral ? "chat-not-ephemeral" : "chat-ephemeral")
+                }
+                // A declared agent is named in its file.
+                if info?.master != true && info?.declared == nil {
+                    Button { renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+                }
+                if let info, !info.master, info.declared == nil, !model.simple {
+                    Button { choosingManagers = true } label: {
+                        Label(ChatAction.managers.title, systemImage: ChatAction.managers.symbol)
+                    }
+                    .accessibilityIdentifier("chat-managers")
+                }
+                // A manager's team may still hold unread chats while its own is open.
+                if model.hasUnread(chats: [topic]) {
+                    Button { model.markRead(chats: [topic]) } label: {
+                        Label(ChatAction.read.title, systemImage: ChatAction.read.symbol)
+                    }
+                    .accessibilityIdentifier("chat-read")
+                }
+                if let info, info.manager, !info.master, !model.simple {
+                    Button { choosingTeam = true } label: {
+                        Label(ChatAction.teamChoices.title, systemImage: ChatAction.teamChoices.symbol)
+                    }
+                    .accessibilityIdentifier("chat-team-choices")
+                }
+                if !model.simple {
+                    Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }
+                }
+                if let declared = info?.declared, declared.startable, !model.simple {
+                    Button {
+                        Task { await model.startDeclared(folder: declared.folder, id: declared.id) }
+                    } label: {
+                        Label(ChatAction.start.title, systemImage: ChatAction.start.symbol)
+                    }
+                    .accessibilityIdentifier("chat-start-declared")
+                }
+                // Simple stops an agent only while it works, as the composer's Stop.
+                if model.unreachableWorker(info) == nil, model.simple
+                    ? info.map { $0.state == .running || $0.state == .starting } ?? false
+                    : info?.state != .exited || info?.declared == nil
+                {
+                    let control = stopControl(info, now: stopNow)
+                    if control.phase == "stop" {
+                        Button(role: .destructive) { confirmStop = true } label: {
+                            info?.declared != nil
+                                ? Label("Pause agent", systemImage: "pause.circle") : Label("Stop agent", systemImage: "stop.circle")
+                        }
+                    } else {
+                        // Stopping counts, then Force stop, which asks first.
+                        Button(role: control.destructive ? .destructive : nil) { confirmForceStop = true } label: {
+                            Label(control.label, systemImage: StopControlSymbol.of(control))
+                        }
+                        .disabled(control.action == nil)
+                        .accessibilityIdentifier("chat-force-stop")
+                    }
+                }
+                Button(role: .destructive) { confirmDelete = true } label: {
+                    Label("Delete agent and chat…", systemImage: "trash")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityIdentifier("chat-actions")
+    }
+}
+
+/// The chat's name and, below it, its state, in its bar: apart from the chat,
+/// as they read what changes with any chat (project names, history), so those
+/// never redraw its messages. As wide as the room between the bar's buttons, so
+/// it stays centred and a long name truncates in every state.
+struct ChatTitle: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let topic: String?
+    let title: String
+    /// The room between the bar's buttons; nil until the chat's width is known.
+    let width: CGFloat?
+    private var info: Topic? { model.feed(topic).topic }
+
+    /// What the bar's buttons take on each side of the title: the margin, a button, and a gap.
+    static let buttons: CGFloat = 72
+
+    /// The title's width in a chat `chat` points wide; nil before that is known.
+    static func width(in chat: CGFloat) -> CGFloat? {
+        chat > 0 ? max(120, chat - 2 * buttons) : nil
+    }
+
+    var body: some View {
+        Group {
+            if info?.manager == true && !typeSize.isAccessibilitySize {
+                // The Manager tag stays beside a name that fits whole, else leads the line below.
+                ViewThatFits(in: .horizontal) {
+                    chatTitle(title, managerInline: true)
+                    chatTitle(title, managerInline: false)
+                }
+            } else {
+                chatTitle(title, managerInline: true)
+            }
+        }
+        // Like system bars, the title stops growing before accessibility sizes.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .frame(width: width)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat-title")
+    }
+
+    /// The chat's name and, below it, its state; a manager's tag beside the
+    /// name, or with `managerInline` false, leading the line below.
+    @ViewBuilder
+    private func chatTitle(_ title: String, managerInline: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if managerInline && info?.manager == true && !typeSize.isAccessibilitySize {
+                    // Beside the tag, the name is whole or this layout is not used.
+                    Text(title).font(.headline).lineLimit(1).fixedSize()
+                } else {
+                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                if let info {
+                    // A member's manager goes on the line below, where it has room.
+                    if info.manager && (managerInline || typeSize.isAccessibilitySize) { ManagerLink(topic: info, part: .manager) }
+                    if typeSize.isAccessibilitySize { ManagerLink(topic: info, part: .member) }
+                    MutedMark(topic: info)
+                    KeptMark(kept: info.kept, ephemeral: info.ephemeral)
+                    ReloadMark(topic: info)
+                    DeclaredMark(declared: info.declared, state: false)
+                    // Its state, if not running, shows beside the chat's below.
+                    MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
+                    // Its state, Unreachable, shows on the line below.
+                    if let away = model.unreachableWorker(info) { WorkerMark(name: away.name, unreachable: true, state: typeSize.isAccessibilitySize) }
+                    // Beside the name only at accessibility sizes, which have no line below.
+                    if typeSize.isAccessibilitySize { SharedMark(shared: info.shared) }
+                }
+                if let topic, let busy = model.stopping.contains(topic) || info?.stoppingMs != nil ? "Stopping"
+                    : model.forceStopping.contains(topic) ? "Force stopping"
+                    : model.interrupting.contains(topic) ? "Interrupting"
+                    : model.renaming.contains(topic) ? "Renaming"
+                    : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting")
+                    : model.keeping.contains(topic) ? (info?.kept == true ? "No longer keeping" : "Keeping") : nil
+                {
+                    Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
+                        .accessibilityLabel(busy)
+                }
+            }
+            if let info, !typeSize.isAccessibilitySize {
+                // A sub-manager's two tags may leave no room for the state's
+                // name; its dot stays, and VoiceOver reads it.
+                ViewThatFits(in: .horizontal) {
+                    stateLine(info, managerInline: managerInline, label: true, meta: true)
+                    stateLine(info, managerInline: managerInline, label: true, meta: false)
+                    stateLine(info, managerInline: managerInline, label: false, meta: false)
+                }
+            }
+        }
+    }
+
+    /// Below the chat's name: its state, where it runs, team tags, machine,
+    /// and when auto-delete removes it; the state's name only with `label`.
+    private func stateLine(_ info: Topic, managerInline: Bool, label: Bool, meta: Bool) -> some View {
+        let raw = model.shownState(info)
+        // Simple: working, or needing the person, or nothing; idle and exited alike.
+        let state = model.simple ? SimpleState.shown(raw) : raw
+        let quiet = model.simple && state == .idle
+        let word = model.simple ? (raw == .starting ? AgentState.starting.label : state == .running ? "Working" : state.label)
+            : info.declared?.stateLabel ?? state.label
+        let line = meta ? MetaLine(model.runsIn(info, provider: false)).text : ""
+        let provider = meta ? model.history.first { $0.topic == info.id }?.provider ?? "" : ""
+        return HStack(spacing: 4) {
+            // A manager whose name needs the whole line: its tag leads this one.
+            if info.manager && !managerInline {
+                ManagerLink(topic: info, part: .manager)
+                Text("·")
+            }
+            // A new agent's start stands in for its state, worded and toned as the start bar.
+            if model.unreachableWorker(info) != nil {
+                // Out of reach: its last state is no longer known.
+                if label { Text("Unreachable").accessibilityIdentifier("chat-unreachable") }
+            } else if let start = info.startView() {
+                StartMark(view: start, size: 8)
+                if label { Text(start.title).foregroundStyle(start.tone == .quiet ? Quiet.muted : start.tone.ink) }
+            } else if !quiet {
+                StateGlyph(state: state, size: 8)
+                    .accessibilityHidden(label)
+                if label { Text(word) }
+            }
+            if !line.isEmpty {
+                if !quiet || info.starting { Text("·") }
+                Text(line)
+            }
+            // The provider as its icon, its name for VoiceOver.
+            if !provider.isEmpty {
+                if !line.isEmpty || (label && !quiet) { Text("·") }
+                ProviderIcon(provider: provider)
+            }
+            // A sub-manager names its own manager here too.
+            if !info.managers.isEmpty { ManagerLink(topic: info, separated: true, part: .member) }
+            if let machine = info.machine, machine.dimmed, !model.simple {
+                Text("·")
+                MachineMark(machine: machine, name: false)
+            }
+            if let shared = info.shared {
+                Text("·")
+                Text(shared.stateNote == nil ? shared.label : "\(shared.by) · not reachable")
+                    .accessibilityLabel(shared.accessibilityLabel)
+                    .accessibilityIdentifier("chat-shared-by")
+            } else if let line = sharedWith(info.shares) {
+                Text("·")
+                Text(line).accessibilityIdentifier("chat-shared-with")
+            }
+            // An agent whose status went unreported says for how long.
+            if info.staleMs != nil {
+                Text("·")
+                StaleFor(staleMs: info.staleMs)
+            }
+            // A stopped chat auto-delete will remove says when, as does an idle ephemeral one.
+            if state == .exited || info.ephemeral, info.deletesMs != nil, !model.simple || info.ephemeral, !info.starting {
+                Text("·")
+                DeletesIn(deletesMs: info.deletesMs)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(Quiet.muted)
+        .lineLimit(1)
+        .contentTransition(.opacity)
+    }
+}
+
+/// The approval banner, saying where the agent runs: apart from the chat, as
+/// project names change with any chat.
+struct ChatApprovalBanner: View {
+    @Environment(AppModel.self) private var model
+    let info: Topic
+    var answerable = false
+
+    var body: some View {
+        ApprovalBanner(kicker: model.runsIn(info), answerable: answerable)
+    }
+}
+
+extension AppModel {
+    /// Where a chat's agent runs: its project and provider, those the app knows.
+    /// `provider: false` where the provider shows as its icon instead.
+    func runsIn(_ info: Topic, provider named: Bool = true) -> [String?] {
+        let provider = named ? history.first { $0.topic == info.id }?.provider : nil
+        return [info.group == nil ? nil : state.projectName(info), provider.map(harnessName)]
+    }
+}
+
 extension ChatView {
+    /// Rows render their text one at a time on this thread; whatever they draw
+    /// that is not ready yet renders here first on every core, once per message
+    /// until the chat's messages change. A folded run draws its messages only once opened.
+    func prerender(_ rows: [ChatRow]) {
+        let pending = rows.flatMap { $0.isFolded && !unfolded.contains($0.id) ? [] : $0.messages }
+            .filter { !feed.prerendered.contains($0.id) }
+        guard !pending.isEmpty else { return }
+        Prerender.now(pending)
+        feed.prerendered.formUnion(pending.map(\.id))
+    }
+
     /// Messages matching the in-chat search, oldest first.
     func matches(in messages: [Message]) -> [String] {
         guard let finding, finding.trimmingCharacters(in: .whitespaces).count >= 2 else { return [] }
