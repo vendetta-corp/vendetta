@@ -179,10 +179,14 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     let landing = state.message(&topic, &message.id).is_none();
     let badge = state.unread()
         + usize::from(landing && !muted && topic.is_some() && counts_unread(message));
+    let fleet_key = topic
+        .as_deref()
+        .and_then(|topic| state.topic_fleet_key(topic));
     let notice = crate::apns::Notice {
         title,
         body,
         topic,
+        fleet_key,
         question,
         badge,
         sound: message.alert,
@@ -237,10 +241,14 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
         state.command_devices().into_iter().collect()
     };
     let (title, subtitle) = titled(state, topic.as_deref());
+    let fleet_key = topic
+        .as_deref()
+        .and_then(|topic| state.topic_fleet_key(topic));
     let notice = crate::apns::Notice {
         title,
         body: format!("{author}: {}", message.text),
         topic,
+        fleet_key,
         question: false,
         badge: state.unread(),
         sound: None,

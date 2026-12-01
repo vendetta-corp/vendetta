@@ -94,6 +94,9 @@ pub(crate) struct Notice {
     pub title: String,
     pub body: String,
     pub topic: Option<String>,
+    /// The chat's conversation as every endpoint of the fleet names it: a device
+    /// on another endpoint, whose `topic` ids differ, opens the chat by it.
+    pub fleet_key: Option<String>,
     pub question: bool,
     pub badge: usize,
     /// An agent's alert plays its own sound, time-sensitive.
@@ -132,6 +135,7 @@ impl Notice {
             title: String::new(),
             body: String::new(),
             topic: None,
+            fleet_key: None,
             question: false,
             badge,
             sound: None,
@@ -435,7 +439,11 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
         aps["sound"] = json!(format!("alert-{}.wav", name.as_str().unwrap_or("ping")));
         aps["interruption-level"] = json!("time-sensitive");
     }
-    json!({"aps": aps, "topic": notice.topic, "message": notice.message}).to_string()
+    let mut payload = json!({"aps": aps, "topic": notice.topic, "message": notice.message});
+    if let Some(key) = &notice.fleet_key {
+        payload["fleet_key"] = json!(key);
+    }
+    payload.to_string()
 }
 
 pub(crate) enum Delivery {
@@ -713,6 +721,7 @@ mod tests {
             title: "vendetta / tests".into(),
             body: "x".repeat(400),
             topic: Some("t1".into()),
+            fleet_key: None,
             question: true,
             badge: 3,
             sound: None,
@@ -727,6 +736,19 @@ mod tests {
         assert_eq!(value["aps"]["category"], "QUESTION");
         assert_eq!(value["aps"]["badge"], 3);
         assert_eq!(value["aps"]["thread-id"], "t1");
+        assert_eq!(value["topic"], "t1");
+        assert!(
+            value.get("fleet_key").is_none(),
+            "a chat with no fleet key names none"
+        );
+        // A device on another endpoint of the fleet, whose ids differ, opens the chat by its key.
+        let keyed = Notice {
+            fleet_key: Some("0123456789abcdef0123456789abcdef".into()),
+            ..notice.clone()
+        };
+        let value: serde_json::Value = serde_json::from_str(&payload(&settings, &keyed)).unwrap();
+        assert_eq!(value["fleet_key"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(value["topic"], "t1");
         assert!(
             value["aps"]["alert"]["body"]
                 .as_str()
@@ -762,6 +784,7 @@ mod tests {
                 title: "Coach".into(),
                 body: "Start set 3".into(),
                 topic: Some("t1".into()),
+                fleet_key: None,
                 question: false,
                 badge: 1,
                 sound: Some(sound),
@@ -784,6 +807,7 @@ mod tests {
             title: "Coach".into(),
             body: "Start set 3".into(),
             topic: None,
+            fleet_key: None,
             question: false,
             badge: 1,
             sound: Some(crate::app_wire::AlertSound::Bell),

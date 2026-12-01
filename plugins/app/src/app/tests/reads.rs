@@ -147,3 +147,38 @@ fn the_badge_counts_unread_as_the_apps_do_and_reads_and_answers_clear_notices() 
     .unwrap();
     assert!(receiver.try_recv().is_err());
 }
+
+/// Each endpoint of a fleet numbers its chats itself, so a notice also names its chat's
+/// `fleet_key`, as its `topic` event does: a device on another endpoint opens it by that.
+#[test]
+fn a_notice_names_its_chats_fleet_key() {
+    let (_directory, hub, mut app) = hub();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+    hub.lock().push = vec![sender];
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone().unwrap();
+    app.send_tracked(&destination, &rendered(json!({"text":"one"})))
+        .unwrap();
+    assert_eq!(
+        receiver.try_recv().unwrap().fleet_key,
+        None,
+        "not bound yet"
+    );
+    {
+        let mut state = hub.lock();
+        state.set_worker_id(Some("55e5406ca6170074".into()));
+        state.set_chats(vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "conversation-a".to_owned(),
+            ..Default::default()
+        }]);
+    }
+    app.send_tracked(&destination, &rendered(json!({"text":"two"})))
+        .unwrap();
+    let notice = receiver.try_recv().unwrap();
+    let state = hub.lock();
+    let wire = state.wire_topic(state.topic(&chat).unwrap());
+    assert!(wire.fleet_key.is_some());
+    assert_eq!(notice.fleet_key, wire.fleet_key);
+    assert_eq!(notice.topic.as_deref(), Some(chat.as_str()));
+}
