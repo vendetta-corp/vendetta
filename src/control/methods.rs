@@ -2469,6 +2469,12 @@ impl Control {
         let located = crate::projects::registry::locate(&agent.cwd);
         described["project_id"] = json!(located.id);
         if let Some(name) = crate::projects::registry::name_of(&located.id) {
+            // Its folder removed, it stays in the project it was in.
+            if located.id != vendetta_protocol::rpc::projects::CHATS_ID
+                && crate::projects::registry::gone(&agent.cwd)
+            {
+                described["project"] = json!(name);
+            }
             described["project_name"] = json!(name);
         }
         if let Some(checkout) = located.checkout {

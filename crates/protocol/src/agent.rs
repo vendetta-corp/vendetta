@@ -381,6 +381,17 @@ pub fn project(cwd: &str) -> String {
         return crate::CHATS.to_owned();
     }
     let path = std::path::Path::new(cwd);
+    if !path.exists() {
+        // A removed folder is named for itself: walking up would reach
+        // whatever repository holds its parents. Linux names a process's
+        // removed working folder with " (deleted)" after.
+        let path = std::path::Path::new(cwd.strip_suffix(" (deleted)").unwrap_or(cwd));
+        return path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+    }
     path.ancestors()
         .find(|dir| dir.join(".git").exists())
         .unwrap_or(path)
@@ -394,6 +405,18 @@ pub fn project(cwd: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_removed_folder_is_named_for_itself_not_a_repository_above() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("holder/.git")).unwrap();
+        std::fs::create_dir_all(temp.path().join("holder/tree/src")).unwrap();
+        let src = temp.path().join("holder/tree/src");
+        assert_eq!(project(src.to_str().unwrap()), "holder");
+        let removed = temp.path().join("holder/trees/gone");
+        assert_eq!(project(&format!("{} (deleted)", removed.display())), "gone");
+        assert_eq!(project(removed.to_str().unwrap()), "gone");
+    }
 
     #[test]
     fn a_machine_agent_entry_parses_with_pid_zero_and_no_host_pane() {

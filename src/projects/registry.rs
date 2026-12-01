@@ -113,8 +113,15 @@ pub(crate) fn locate(cwd: &str) -> Located {
         let cache = CACHE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((located, at)) = cache.as_ref().and_then(|cache| cache.folders.get(cwd))
+        let folders = cache.as_ref().map(|cache| &cache.folders);
+        if let Some((located, at)) = folders.and_then(|folders| folders.get(cwd))
             && at.elapsed() < FRESH
+        {
+            return located.clone();
+        }
+        // A process whose folder was removed keeps where it last was.
+        if let Some(live) = removed(cwd)
+            && let Some((located, _)) = folders.and_then(|folders| folders.get(live))
         {
             return located.clone();
         }
@@ -152,20 +159,36 @@ fn forget_cached() {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
+/// The path a process's removed working folder had: Linux names it with
+/// " (deleted)" after. None for a folder that is there.
+pub(crate) fn removed(cwd: &str) -> Option<&str> {
+    if Path::new(cwd).exists() {
+        return None;
+    }
+    cwd.strip_suffix(" (deleted)")
+}
+
+/// Whether `cwd` is gone: a removed process folder, or a path no longer there.
+pub(crate) fn gone(cwd: &str) -> bool {
+    !cwd.is_empty() && !Path::new(cwd).exists()
+}
+
 /// Reads `cwd`'s repository and files it: whether the records changed.
 fn observe_in(dir: &Path, cwd: &str, now: i64) -> Result<(Located, bool)> {
     if vendetta_protocol::in_chats(cwd) {
         return Ok((Located::chats(), false));
     }
-    let path = Path::new(cwd);
+    let path = Path::new(removed(cwd).unwrap_or(cwd));
+    // A folder that is gone is only in a checkout it was known in: walking
+    // up from it would reach whatever repository holds its parents.
+    if !path.exists() {
+        let saved = read(dir)?;
+        return Ok((
+            known_checkout(&saved, path).unwrap_or_else(Located::chats),
+            false,
+        ));
+    }
     let Some(root) = identity::root(path) else {
-        // A folder that is gone may still be in a known checkout.
-        if !path.exists() {
-            let saved = read(dir)?;
-            if let Some(located) = known_checkout(&saved, path) {
-                return Ok((located, false));
-            }
-        }
         return Ok((Located::chats(), false));
     };
     let id = identity::id(&root, HOST);
@@ -1140,6 +1163,23 @@ mod tests {
         let (gone, _) =
             observe_in(&state, base.join("a/api-side/src").to_str().unwrap(), 8).unwrap();
         assert_eq!(gone.id, here.id);
+        // A process's removed folder, as Linux names it, keeps its project
+        // and never reaches a repository holding its parents.
+        git(&base, &["init", "-q"]);
+        let removed = format!("{} (deleted)", base.join("a/api-side").display());
+        let (gone, changed) = observe_in(&state, &removed, 8).unwrap();
+        assert_eq!(gone.id, here.id);
+        assert!(!changed);
+        let unknown = format!("{} (deleted)", base.join("a/elsewhere").display());
+        assert_eq!(observe_in(&state, &unknown, 8).unwrap().0, Located::chats());
+        let parent = base.to_string_lossy().into_owned();
+        assert!(
+            read(&state)
+                .unwrap()
+                .projects
+                .iter()
+                .all(|record| record.checkouts.iter().all(|c| c.path != parent))
+        );
         // A week later it is forgotten.
         let records = records_in(&state, 8 + GONE_FOR_MS, None, false, None).unwrap();
         assert_eq!(
