@@ -900,7 +900,9 @@ fn command_request(
 
 /// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
 /// chat's pins, and every device gets its `topic` event; `open {page}`
-/// answers with the page's current blob, title, and chat; `load {blob}` and
+/// answers with the page's current blob, title, and chat; `home_pin {page}`
+/// and `home_unpin {page}` change the owner's Home Screen pins, and every
+/// device gets the `home` event; `load {blob}` and
 /// `save {blob, data}` read and replace the page's saved JSON, `load`
 /// answering with the saved value or `null`; `watch {blob}` and `unwatch
 /// {page}` follow its changes (`page_state`).
@@ -922,6 +924,16 @@ pub(super) fn page_request(
                 .hub
                 .lock()
                 .unpin_page(text("topic")?, text("page")?)?;
+            shared.hub.changed.notify_all();
+            Ok(None)
+        }
+        Some("home_pin") => {
+            shared.hub.lock().pin_home(text("page")?)?;
+            shared.hub.changed.notify_all();
+            Ok(None)
+        }
+        Some("home_unpin") => {
+            shared.hub.lock().unpin_home(text("page")?)?;
             shared.hub.changed.notify_all();
             Ok(None)
         }

@@ -202,6 +202,15 @@ pub(crate) fn serve(
             false,
         );
     }
+    if let Some((kind, body)) = pin_file(target) {
+        return respond(
+            &mut stream,
+            "200 OK",
+            &[("Content-Type", kind), ("Cache-Control", "no-cache")],
+            &body,
+            method == "HEAD",
+        );
+    }
     let Some(file) = resolve(root, target) else {
         return respond(
             &mut stream,
@@ -247,6 +256,100 @@ pub(crate) fn serve(
         headers.push(("Content-Encoding", "gzip"));
     }
     respond(&mut stream, "200 OK", &headers, &body, method == "HEAD")
+}
+
+/// The longest title a pin's manifest names.
+const MAX_PIN_TITLE: usize = 120;
+
+/// A Home Screen pin's web app, made from its link alone, so nothing of the
+/// owner's is read for a request that needs no pairing: `/pin.webmanifest?page=
+/// PAGE&title=TITLE` names the app and opens `/?pin=PAGE` standalone, and
+/// `/pin-icon.svg?title=TITLE` draws its icon, the title's first letter on
+/// Vendetta's tile.
+pub(crate) fn pin_file(target: &str) -> Option<(&'static str, Vec<u8>)> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let query = query.split('#').next().unwrap_or_default();
+    let param = |key: &str| {
+        query.split('&').find_map(|pair| {
+            let (name, value) = pair.split_once('=')?;
+            (name == key)
+                .then(|| vendetta_protocol::percent_decode(&value.replace('+', " ")))
+                .flatten()
+        })
+    };
+    let title: String = param("title")
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(MAX_PIN_TITLE)
+        .collect();
+    let title = if title.is_empty() {
+        "Vendetta".to_owned()
+    } else {
+        title
+    };
+    let encode = |text: &str| {
+        text.bytes()
+            .map(|byte| match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (byte as char).to_string()
+                }
+                _ => format!("%{byte:02X}"),
+            })
+            .collect::<String>()
+    };
+    match path {
+        "/pin.webmanifest" => {
+            let page = param("page").filter(|page| {
+                !page.is_empty()
+                    && page.len() <= 200
+                    && !page.starts_with('.')
+                    && !page.chars().any(|ch| ch == '/' || ch.is_control())
+            })?;
+            let start = format!("/?pin={}", encode(&page));
+            let icon = format!("/pin-icon.svg?title={}", encode(&title));
+            let short: String = title.chars().take(12).collect();
+            let manifest = serde_json::json!({
+                "id": start,
+                "name": title,
+                "short_name": short,
+                "start_url": start,
+                "scope": "/",
+                "display": "standalone",
+                "background_color": "#141518",
+                "theme_color": "#141518",
+                "icons": [{"src": icon, "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
+            });
+            Some((
+                "application/manifest+json",
+                manifest.to_string().into_bytes(),
+            ))
+        }
+        "/pin-icon.svg" => {
+            let letter: String = title
+                .chars()
+                .find(|ch| ch.is_alphanumeric())
+                .map_or("V".into(), |ch| ch.to_uppercase().collect());
+            let letter = match letter.as_str() {
+                "&" => "&amp;".to_owned(),
+                "<" => "&lt;".to_owned(),
+                _ => letter,
+            };
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">\
+                 <rect width=\"512\" height=\"512\" fill=\"#141518\"/>\
+                 <rect x=\"176\" y=\"392\" width=\"160\" height=\"16\" fill=\"#ff4d5e\"/>\
+                 <text x=\"256\" y=\"330\" text-anchor=\"middle\" fill=\"#edeef0\" \
+                 font-family=\"-apple-system, system-ui, sans-serif\" font-size=\"260\" \
+                 font-weight=\"600\">{letter}</text></svg>"
+            );
+            Some(("image/svg+xml", svg.into_bytes()))
+        }
+        _ => None,
+    }
 }
 
 fn compressible(extension: &str) -> bool {
@@ -614,6 +717,45 @@ mod tests {
         assert!(
             exchange(&root, "GET /../secret.json HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404")
         );
+    }
+
+    #[test]
+    fn a_pin_s_manifest_and_icon_come_from_its_link_alone() {
+        let (_dir, root) = site();
+        let response = exchange(
+            &root,
+            "GET /pin.webmanifest?page=gym-log-1a2b3c&title=Gym%20log%20%22A%22 HTTP/1.1\r\n\r\n",
+        );
+        assert!(
+            response.contains("Content-Type: application/manifest+json\r\n"),
+            "{response}"
+        );
+        let body = response.split("\r\n\r\n").nth(1).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(manifest["name"], "Gym log \"A\"");
+        assert_eq!(manifest["start_url"], "/?pin=gym-log-1a2b3c");
+        assert_eq!(manifest["id"], "/?pin=gym-log-1a2b3c");
+        assert_eq!(manifest["display"], "standalone");
+        assert_eq!(
+            manifest["icons"][0]["src"],
+            "/pin-icon.svg?title=Gym%20log%20%22A%22"
+        );
+        assert!(
+            exchange(
+                &root,
+                "GET /pin.webmanifest?page=..%2Fx&title=x HTTP/1.1\r\n\r\n"
+            )
+            .starts_with("HTTP/1.1 404")
+        );
+        assert!(
+            exchange(&root, "GET /pin.webmanifest?title=x HTTP/1.1\r\n\r\n")
+                .starts_with("HTTP/1.1 404")
+        );
+        let icon = exchange(&root, "GET /pin-icon.svg?title=%3C%3E%26 HTTP/1.1\r\n\r\n");
+        assert!(icon.contains("Content-Type: image/svg+xml\r\n"), "{icon}");
+        assert!(icon.contains(">V</text>"), "{icon}");
+        let icon = exchange(&root, "GET /pin-icon.svg?title=gym HTTP/1.1\r\n\r\n");
+        assert!(icon.contains(">G</text>"), "{icon}");
     }
 
     #[test]

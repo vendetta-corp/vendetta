@@ -1,14 +1,16 @@
 // Gym log: draws whatever session its state holds. The trainer agent writes
-// everything but `log`; this page writes only `log` (AGENT.md has the shape).
+// everything but `log` and `glance`; this page writes only those (AGENT.md has the shape).
 // Loading, saving, and following the state file are core.js's (Page).
 const { $, esc } = Page;
 const app = Page.app; // undefined outside the Vendetta app
 const toast = Page.toast;
-const save = () => Page.save();
-const exercises = () => Page.doc.exercises;
-const keyOf = (ex, e) => String(ex.id ?? e);
 const total = () => exercises().reduce((sum, ex) => sum + (ex.sets || 0), 0);
 const doneSets = () => Object.values(Page.doc.log.sets).filter((s) => s.done).length;
+// The line a Home Screen pin shows under the app's name.
+const glance = () => [Page.doc.title, `${doneSets()}/${total()} sets`].filter(Boolean).join(' · ');
+const save = () => { Page.doc.glance = glance(); Page.save(); };
+const exercises = () => Page.doc.exercises;
+const keyOf = (ex, e) => String(ex.id ?? e);
 const trainer = () => Page.doc.trainer || 'trainer';
 
 // A loaded value, made safe to draw.
@@ -193,7 +195,7 @@ function tick() {
 }
 
 Page.start({
-  own: ['log'],
+  own: ['log', 'glance'],
   valid: (v) => Array.isArray(v.exercises),
   prepare,
   render: () => { render(); tick(); },

@@ -1399,6 +1399,47 @@ export interface Topic {
 	fleet_key?: string;
 }
 
+/**
+ * A page or app the owner put on their phone's or browser's Home Screen, as
+ * its file now is. Every device of the owner sees the same list.
+ */
+export interface HomePin {
+	/** The page's file name without `.html`, as [`Pin::page`]. */
+	page: string;
+	/** Its `<title>`, or its file name made readable. */
+	title: string;
+	/** The blob ID `fetch` returns its current content for. */
+	blob: string;
+	/**
+	 * `SOURCE/ID` of the app the page is an instance of; absent for a page an
+	 * agent wrote.
+	 */
+	app?: string;
+	/**
+	 * A plugin-UI icon name, as an app's manifest names it; absent when the
+	 * page names none.
+	 */
+	icon?: string;
+	/**
+	 * A line the page keeps in its saved state as `glance`, such as today's
+	 * sets; at most [`MAX_GLANCE_CHARS`] characters.
+	 */
+	glance?: string;
+	/**
+	 * The chat its sends go to: where it was last delivered or pinned;
+	 * absent for the root chat.
+	 */
+	topic?: string;
+}
+
+/**
+ * The `home` event: every Home Screen pin, in the order they were pinned,
+ * replacing the last list.
+ */
+export interface Home {
+	pins: HomePin[];
+}
+
 export interface QueueItem {
 	id: string;
 	text: string;
@@ -1525,6 +1566,8 @@ export interface Snapshot {
 	 * Empty from a worker with no coordinator.
 	 */
 	workers?: WorkerAddress[];
+	/** The owner's Home Screen pins, as the `home` event carries them. */
+	home?: HomePin[];
 }
 
 /**

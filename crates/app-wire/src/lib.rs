@@ -2247,6 +2247,49 @@ pub struct Pin {
     pub blob: String,
 }
 
+/// A page or app the owner put on their phone's or browser's Home Screen, as
+/// its file now is. Every device of the owner sees the same list.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomePin {
+    /// The page's file name without `.html`, as [`Pin::page`].
+    pub page: String,
+    /// Its `<title>`, or its file name made readable.
+    pub title: String,
+    /// The blob ID `fetch` returns its current content for.
+    pub blob: String,
+    /// `SOURCE/ID` of the app the page is an instance of; absent for a page an
+    /// agent wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    /// A plugin-UI icon name, as an app's manifest names it; absent when the
+    /// page names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// A line the page keeps in its saved state as `glance`, such as today's
+    /// sets; at most [`MAX_GLANCE_CHARS`] characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glance: Option<String>,
+    /// The chat its sends go to: where it was last delivered or pinned;
+    /// absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+}
+
+/// The most Home Screen pins the owner keeps.
+pub const MAX_HOME_PINS: usize = 24;
+/// The longest glance a Home Screen pin carries, in characters.
+pub const MAX_GLANCE_CHARS: usize = 120;
+
+/// The `home` event: every Home Screen pin, in the order they were pinned,
+/// replacing the last list.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Home {
+    pub pins: Vec<HomePin>,
+}
+
 /// One tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2431,6 +2474,9 @@ pub struct Snapshot {
     /// Empty from a worker with no coordinator.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<WorkerAddress>,
+    /// The owner's Home Screen pins, as the `home` event carries them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub home: Vec<HomePin>,
 }
 
 /// A worker of the coordinator, and where its app endpoint answers.

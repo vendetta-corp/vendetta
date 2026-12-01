@@ -111,6 +111,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             progress: Vec::new(),
             older: Vec::new(),
             workers: Vec::new(),
+            home: Vec::new(),
         },
     )
 }

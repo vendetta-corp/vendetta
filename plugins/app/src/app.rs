@@ -126,6 +126,9 @@ struct Persisted {
     /// The commands devices sent, by their own IDs, and what became of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     commands: Vec<ledger::Command>,
+    /// The owner's Home Screen pins by page name, in the order pinned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    home: Vec<String>,
 }
 
 /// Where a page was last delivered or pinned: an agent chat, or the root chat.
@@ -225,6 +228,10 @@ pub(crate) struct State {
     /// The pins each chat's last `topic` event showed.
     shown_pins: HashMap<String, Vec<wire::Pin>>,
     pins_checked: Option<Instant>,
+    /// The Home Screen pins the last `home` event showed.
+    shown_home: Vec<wire::HomePin>,
+    /// Each Home Screen pin's glance, by page, as its state file last read.
+    glance_cache: RefCell<HashMap<String, home::Glance>>,
     /// Each chat's place in a team, as the core's teams last read: whether
     /// it manages one, and its manager's chat. Never persisted.
     teams: HashMap<String, Placement>,
@@ -354,6 +361,9 @@ struct PageInfo {
     stamp: (u64, i64, i64, u64),
     blob: String,
     title: String,
+    /// Its `vendetta-app` and `vendetta-icon` meta tags.
+    app: Option<String>,
+    icon: Option<String>,
 }
 
 pub(crate) struct Hub {
@@ -417,6 +427,8 @@ impl Hub {
                 lost_sends: 0,
                 shown_pins: HashMap::new(),
                 pins_checked: None,
+                shown_home: Vec::new(),
+                glance_cache: RefCell::default(),
                 teams: HashMap::new(),
                 chats: HashMap::new(),
                 conversations: HashMap::new(),
@@ -601,6 +613,7 @@ mod command;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
+mod home;
 pub(crate) mod ledger;
 pub(crate) mod live;
 mod media;
