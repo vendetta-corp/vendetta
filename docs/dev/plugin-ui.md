@@ -21,7 +21,7 @@ app doesn't know is skipped.
 | `connections`, `new_project`, `people` | Connections, New project, People: [Plugin UI: providers](plugin-ui-providers.md) | as there |
 | `settings` | [Settings](plugin-ui-settings.md) | none |
 
-A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`.
+A contribution: `{id, slot, label, icon?, badge?, status?, key?, home?, modes?, order?, when?, on}`.
 
 - `icon` `{symbol}` from the providers' list plus `grid`, `plus`, `team`, `list`, `bell`,
   `check`, `image`, `table`, `form`, `chart`, `cards`, `calendar`, `columns`,
@@ -31,6 +31,11 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
   The first such wins; without one (the dashboard plugin off), home is the chat list.
 - `modes`: `simple`, `advanced`; default both. `order` sorts within a slot (then id).
 - `when` (`chat_menu`): `{live?: bool}` narrows which chats show it.
+- `status` (`nav`): `{text, tone?}`, at most 12 characters, drawn where a count goes, as
+  a figure (mono, tabular), in its tone; `ask` or `alarm` adds a dot of that tone before it.
+  With both, `status` is drawn and `badge` left out of the count total.
+- `key` (`nav`): one lowercase letter the web's keyboard binds the entry to when no other
+  binding has it, ahead of the letters it picks from the label.
 - `on`, what a click does: a page, an app page (`navigate`), an action, a filter, a web
   link, or the clipboard: [Plugin UI: what a click does](plugin-ui-on.md).
 
@@ -51,7 +56,7 @@ and `required: true`.
 | `lane` | `id`, `title`, `tab_title?`, `tab_count?` (false: its narrow tab shows no count), `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
 | `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty and no `empty`. In a lane, compact; elsewhere, whole rows under its title |
 | `grid` | `min_width` (in characters) | cells; fewer columns when narrow; `row` cells are tiles (one column: a ruled list); nothing when no cell passes the filter |
-| `sections` / `section` | `title`, `collapsed?` | titled groups; a section in a section is a quieter label; nothing when no child draws; `collapsed: true` draws only its title until the owner opens it (on that device) |
+| `sections` / `section` | `title`, `collapsed?`, `subtitle?`, `tone?`, `trailing?` (keys) | titled groups; a section in a section is a quieter label; nothing when no child draws; `collapsed: true` draws only its title line until the owner opens it (on that device). `subtitle` is a quieter line beside the title (under it when narrow), `tone` a state dot before the title, `trailing` nodes (compact `meter`s) drawn on the title line whether open or not, below the title when narrow |
 | `tabs` / `tab` | `title` | one shown |
 
 ### Elements
@@ -69,7 +74,26 @@ and `required: true`.
 | `empty` | `title`, `text?` |
 | `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on, aria?}]` (`aria`: its accessible name, `{title}` the agent's), `team?: [keys]` (below) |
 | `usage` | none: the app's usage summary |
+| `meter` | `title`, `value` (0 to 1), `text?`, `caption?`, `tone?`, `style?` (`compact`) |
+| `sparkline` | `title?`, `points` (at most 240 numbers or `null`), `max?`, `style?` (`line`, `bars`), `text?`, `caption?`, `tone?` |
+| `table` | `title?`, `columns: [{label, align?: start\|end, narrow?: false}]` (at most 8), `rows: [{cells, tone?}]` (at most 64), `empty?` |
 | `provider`, `toggle_row` | [Plugin UI: providers](plugin-ui-providers.md) |
+
+- **Figures.** `meter`, `sparkline`, and `table` are for measurements
+  ([Plugin UI: resources](plugin-ui-resources.md) is their first user). Labels are sans;
+  figures (`text`, end-aligned cells, mono cells) are mono with tabular digits, so a value
+  that updates never shifts what is beside it. Colour only means something: no tone is the
+  neutral ink, `ask` a warning, `alarm` past it, `muted` off or stopped.
+- A `meter` is a title, its figure (`text`) at the end of the line, a thin bar filled to
+  `value`, and `caption` a quieter line under it. `compact` (a `section`'s `trailing`) is
+  the title and figure over a short bar, a fixed width each so a row of them lines up.
+- A `sparkline` is a calm line, no axes, oldest point first, scaled to `max` (else the
+  largest point), with a faint fill under it; `null` leaves a gap. `bars` draws one bar
+  per point side by side, such as a machine's cores. Its title and figure sit above it,
+  `caption` (such as "15 min") beside the title.
+- A `table` is a ruled grid: a cell is a string or a span (`{text, tone?, mono?, faint?}`),
+  `align: end` columns are figures; `narrow: false` hides a column when narrow. A row's
+  `tone` `muted` dims it. `empty` shows with no rows.
 
 Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.md).
 

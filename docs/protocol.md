@@ -1256,7 +1256,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 
 | Method | Caller | Result |
 |---|---|---|
-| `ui_set_contributions {contributions, on_demand?}` | supervised plugins (any but one named `vendetta`, the worker's own) | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`, known fields only, ids unique. `on_demand`: up to 8 page id prefixes it builds on request; `fresh`: those of them built again each time a page is read whole. |
+| `ui_set_contributions {contributions, on_demand?}` | supervised plugins (any but one named `vendetta`, the worker's own) | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, status?, key?, home?, modes?, order?, when?, on}`, known fields only, ids unique. `on_demand`: up to 8 page id prefixes it builds on request; `fresh`: those of them built again each time a page is read whole. |
 | `ui_set_page {page, title, root, nodes}` | supervised plugins | Replaces one page (at most 8 per plugin): at most 4,000 nodes of 16 KiB, 2 MiB in all, keys of 1 to 200 bytes, each node with a `kind`, every `children`, `footer`, and `trailing` key a node, every `on` well formed. When it changed, its `rev` rises and the patch is kept. |
 | `ui_remove_page {page}` | supervised plugins | Removes it. |
 | `ui_contributions {}` | any | `{version: 1, contributions}`, each with its `plugin`, by slot, order, plugin, and id. |
