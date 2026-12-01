@@ -30,7 +30,7 @@ struct Waiting(HashMap<String, i64>);
 
 impl Waiting {
     /// Takes in a `list_agents` listing at `now_ms`: the ids of the agents to
-    /// prompt now. One stays waiting while limited, or idle since its reset
+    /// prompt now, sorted. One stays waiting while limited, or idle since its reset
     /// within `grace_ms`; any other state, a question, or leaving the listing
     /// means someone moved it on, and it is not prompted.
     fn due(&mut self, agents: &[Value], now_ms: i64, grace_ms: i64) -> Vec<String> {
@@ -71,6 +71,7 @@ impl Waiting {
             }
             false
         });
+        due.sort();
         due
     }
 }
