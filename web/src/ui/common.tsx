@@ -187,7 +187,7 @@ export function ManagerTag({ className, title = "Manager: it has a team", color 
   return (
     <span className={cx("team-tag", "team-tag--manager", className, ...colored(color))} style={colorStyle(color)} title={title}>
       <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
-      Manager
+      <span className="team-tag__word">Manager</span>
     </span>
   );
 }

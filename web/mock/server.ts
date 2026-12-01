@@ -30,6 +30,7 @@ import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscri
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
+import { crowdedRoute } from "./rows";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
   reset();
@@ -598,6 +599,8 @@ Bun.serve({
       }
       return new Response(changed.length ? "changed" : "no such machine");
     }
+    const crowded = crowdedRoute(url);
+    if (crowded) return crowded;
     const uploaded = uploadsRoute(url);
     if (uploaded) return uploaded;
     const media = serveMedia(request, url);

@@ -462,6 +462,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                       depth={depth}
                       managedBy={managedBy}
                       elsewhere={elsewhere}
+                      // Its project's header marks the machine: a member from another project keeps its own.
+                      inProject={!elsewhere}
                       onPick={pick}
                       {...teamProps(shownRows.get(section.id)?.teams.get(topic.id), !filtering)}
                     />,
@@ -581,6 +583,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
         depth={depth}
         managedBy={managedBy}
         elsewhere={elsewhere}
+        inProject={!elsewhere}
         onPick={pick}
         {...teamProps(teams.get(topic.id), !filtering)}
       />
@@ -596,6 +599,8 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
           <ProjectBar project={summary.name} />
           <span className="project__name">{summary.name}</span>
           {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
+          {/* Its rows leave the machine to this header, as the tree's project header does. */}
+          {summary.section?.group?.machine && <MachineMark machine={summary.section.group.machine} named={false} className="project__machine" />}
           <StateCounts summary={summary} className="project__counts" fit />
         </a>
         <ProjectLinks project={summary.name} />
