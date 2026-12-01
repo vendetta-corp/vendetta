@@ -88,6 +88,7 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
             page_marks: None,
             preamble: None,
             postscript: None,
+            device: None,
             client_id: "c".into(),
             topic: topic.clone(),
             text: Some("also check the logs".into()),
