@@ -27,4 +27,4 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 `bun test tests/omp.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`) for the
 extension; `cargo test -p vendetta-harness-omp` for conformance and its records (`src/tests/`: transcripts, usage, titles, and headers, each in process and over a socket); live:
-`python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/tmux_native_capacity.py`.
+`python3 tests/omp_subagents.py` (its task sub-agent listed while it works), `python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/tmux_native_capacity.py`.

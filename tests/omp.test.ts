@@ -701,7 +701,7 @@ test("omp lists its task sub-agents and async task jobs for the apps, live and d
   let running: Array<Record<string, unknown>> = [];
   (f.ctx as Record<string, unknown>).getAsyncJobSnapshot = () => ({ running, recent: [], delivery: {} });
   const progress = (items: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({ details: { progress: items, ...extra } });
-  const explore = { id: "Explore-1", agent: "explore", status: "running", task: "PRIVATE full assignment\nmore", description: "Find the rounding",
+  const explore = { id: "Explore-1", agent: "explore", status: "running", task: "Complete assignment thoroughly:\n\nPRIVATE full assignment", description: "Find the rounding",
     resolvedModel: "anthropic/claude-sonnet-5-5", lastIntent: "Reading totals", durationMs: 60_000,
     currentTool: "read", currentToolArgs: "src/totals.ts", recentTools: [{ tool: "grep", args: "roundTotal", endMs: 1 }] };
   try {
@@ -709,7 +709,7 @@ test("omp lists its task sub-agents and async task jobs for the apps, live and d
     const before = Date.now();
     await f.emit("tool_execution_start", { toolName: "task", toolCallId: "call-1", args: {} });
     await f.emit("tool_execution_update", { toolName: "task", toolCallId: "call-1", args: {}, partialResult: progress([explore,
-      { id: "Plan-2", agent: "plan", status: "pending", task: "Plan it", durationMs: 0, recentTools: [] },
+      { id: "Plan-2", agent: "plan", status: "pending", task: "Complete assignment thoroughly:\n\nPlan it", assignment: "Plan it\nin full", durationMs: 0, recentTools: [] },
       { id: "Done-3", agent: "explore", status: "completed", task: "Old", durationMs: 0, recentTools: [] }]) });
     const listed = (await f.request({ op: "tools" })).subagents;
     expect(listed).toHaveLength(2);

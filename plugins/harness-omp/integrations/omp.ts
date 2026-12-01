@@ -361,7 +361,7 @@ export default function vendetta(pi: ExtensionAPI) {
       const open = tools.filter(tool => !tool.done);
       taskAgents.set(progress.id, { call, background: async || !!known?.background, row: {
         id: progress.id,
-        description: firstLine(progress.description) || firstLine(progress.task) || "Task",
+        description: firstLine(progress.description) || firstLine(progress.assignment) || firstLine(progress.task) || "Task",
         status: progress.status,
         ...(typeof progress.agent === "string" && progress.agent ? { kind: progress.agent } : {}),
         ...(typeof progress.resolvedModel === "string" && progress.resolvedModel ? { model: progress.resolvedModel } : {}),
