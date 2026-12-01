@@ -614,12 +614,18 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   expect(await launched()).toEqual([]);
 });
 
-test("a machine agent carries its machine's badge on its row, chat, and history, dimmed with its state while the machine takes no input", async ({ page }) => {
+test("a machine agent carries its machine's badge in its project's header, chat, and history, on its row while down, dimmed with its state while the machine takes no input", async ({ page }) => {
   await open(page, "#/");
   const badge = (scope: ReturnType<Page["locator"]>, name: string) => scope.getByRole("img", { name, exact: true });
   // Local agents have none.
   await expect(row(page, "Checkout copy").locator(".machine-mark")).toHaveCount(0);
-  await expect(badge(row(page, "Pantry sync"), "Machine groceries")).toBeVisible();
+  // Its project's header marks the machine; the row under it leaves the badge out while the machine runs, and shows it, dimmed, while it is down.
+  await expect(projectGroup(page, "groceries").locator(".project").getByRole("img", { name: "Machine groceries", exact: true })).toBeVisible();
+  await expect(row(page, "Pantry sync").locator(".machine-mark")).toHaveCount(0);
+  await fetch(`${MOCK}/machine?name=groceries&state=unreachable`);
+  await expect(badge(row(page, "Pantry sync"), "Machine groceries, unreachable")).toHaveClass(/is-down/);
+  await fetch(`${MOCK}/machine?name=groceries&state=running`);
+  await expect(row(page, "Pantry sync").locator(".machine-mark")).toHaveCount(0);
   // A stopped machine's conversation is exited, its badge dimmed with the state.
   await page.getByRole("radio", { name: "History" }).click();
   const watering = page.locator(".sidebar .row--history", { hasText: "Watering plan" });
