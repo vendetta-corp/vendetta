@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     fs,
     io::{Read, Write},
     os::{
@@ -22,7 +22,7 @@ use vendetta_harness::Reported;
 use vendetta_harness::native::{
     self, Approval, Delivery, Known, Naming, NativeRecord, Usage, earlier_records,
 };
-use vendetta_harness::status::{Background, HookRecord, MAX_BACKGROUND};
+use vendetta_harness::status::{Background, BackgroundKind, HookRecord, MAX_BACKGROUND};
 use vendetta_harness::wire::ToolCall;
 use vendetta_protocol::State;
 use vendetta_protocol::plan::TodoSnapshot;
@@ -372,6 +372,22 @@ struct Host {
     commands: Option<Vec<Reported>>,
     /// The newest fates the Mod reported of accepted prompts, by command id.
     deliveries: VecDeque<(String, Delivery)>,
+    /// The background shells that serve, by task id ([`Host::judge_servers`]).
+    serving: HashSet<String>,
+}
+
+/// The background shells Claude runs for the session `root`, by task id: its
+/// child processes whose output goes to `tasks/<id>.output`, as Claude names it.
+fn background_shells(root: u32) -> Vec<(String, u32)> {
+    vendetta_harness::serving::children(root)
+        .into_iter()
+        .filter_map(|pid| {
+            let output = fs::read_link(format!("/proc/{pid}/fd/1")).ok()?;
+            let parent = output.parent()?.file_name()?;
+            let id = output.file_name()?.to_str()?.strip_suffix(".output")?;
+            (parent == "tasks" && !id.is_empty()).then(|| (id.to_owned(), pid))
+        })
+        .collect()
 }
 
 /// The harness this helper serves.
@@ -939,14 +955,43 @@ impl Host {
         self.snapshot = None;
         self.healthy = None;
     }
+    /// Judges again which of the session's background shells serve: those
+    /// whose process tree holds a listening socket. Whether that changed.
+    fn judge_servers(&mut self) -> bool {
+        let shells: Vec<&str> = self
+            .snapshot
+            .iter()
+            .flat_map(|s| &s.background)
+            .filter(|work| work.kind == BackgroundKind::Shell)
+            .map(|work| work.id.as_str())
+            .collect();
+        let serving: HashSet<String> = if shells.is_empty() {
+            HashSet::new()
+        } else {
+            background_shells(self.identity.pid)
+                .into_iter()
+                .filter(|(id, pid)| {
+                    shells.contains(&id.as_str()) && vendetta_harness::serving::serves(*pid)
+                })
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let changed = serving != self.serving;
+        self.serving = serving;
+        changed
+    }
     fn persist(&mut self) -> Result<()> {
-        let (state, background) = match self.snapshot.as_ref().filter(|_| self.fresh()) {
+        let (state, mut background) = match self.snapshot.as_ref().filter(|_| self.fresh()) {
             Some(s) => (s.state, s.background.clone()),
             None => (State::Unknown, Vec::new()),
         };
+        // A server is judged here, never by the Mod.
+        for work in &mut background {
+            work.serving = work.kind == BackgroundKind::Shell && self.serving.contains(&work.id);
+        }
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
-        // The main loop's own state, unless background work it waits on keeps
-        // its ended turn working.
+        // The main loop's own state, unless background work it left running,
+        // a server aside, keeps its ended turn working.
         let state = vendetta_harness::status::shown_state(state, question, "", &background);
         let detail = native::detail(
             ID,
@@ -1090,6 +1135,7 @@ impl Host {
                 self.seq = snapshot.seq;
                 self.snapshot = Some(snapshot);
                 self.healthy = Some(Instant::now());
+                self.judge_servers();
                 self.persist()?;
                 Ok(json!({"v":1,"ok":true}))
             }
@@ -1583,6 +1629,7 @@ pub(crate) fn run() -> Result<()> {
         observed: None,
         commands: None,
         deliveries: VecDeque::new(),
+        serving: HashSet::new(),
     };
     let earlier = earlier_records(&hooks, ID, root, &start, &host.hook);
     host.observed = carried(&earlier, root, &start);
@@ -1606,6 +1653,10 @@ pub(crate) fn run() -> Result<()> {
                 return Ok(());
             }
             health_deadline = Instant::now() + Duration::from_secs(1);
+            // A shell starts or stops listening between the Mod's reports.
+            if host.judge_servers() {
+                host.persist()?;
+            }
             // A helper this one replaced may still have been exiting at start.
             if Instant::now() >= prune_deadline {
                 prune(&earlier_records(&hooks, ID, root, &start, &host.hook));

@@ -1006,9 +1006,9 @@ test("omp names its running async jobs as background work while they run", async
     running = [{ id: "task-1", type: "task", status: "running", label: "review", startTime: 1 },
       { id: "bash-1", type: "bash", status: "running", label: "dev server", startTime: 1 }];
     await emit("agent_end", { messages: [] });
-    // The turn ended; the worker reads the subagent as keeping it working.
+    // The turn ended; the worker reads both jobs as keeping it working.
     expect(state().state).toBe("input");
-    expect(state().background).toEqual([{ id: "task-1", kind: "subagent" }, { id: "bash-1", kind: "shell", waited: false }]);
+    expect(state().background).toEqual([{ id: "task-1", kind: "subagent" }, { id: "bash-1", kind: "shell" }]);
     // A job that ends without waking the session is published all the same.
     running = [];
     const deadline = Date.now() + 5000;

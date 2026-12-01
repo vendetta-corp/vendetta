@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""A Claude Code turn that ends while its background subagent works reads running.
+"""A Claude Code turn that ends while its background work runs reads running.
 
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and a synthetic loopback model. The session's turn starts a
-background subagent and a background command of its own (as a dev server is),
-and ends with its reply while the subagent runs a slow shell command. Vendetta
-lists the session as running, the subagent's command as its working line, so
-its managers do not hear it finished; a prompt sent meanwhile runs as one typed
-then would. The subagent's report wakes the session into an ordinary new turn,
-idle once it ends though the command it started in the background still runs.
+background subagent and a web server of its own in the background
+(`python3 -m http.server`), and ends with its reply while the subagent runs a
+slow shell command. Vendetta lists the session as running, the subagent's
+command as its working line, so its managers do not hear it finished; a prompt
+sent meanwhile runs as one typed then would. The subagent's report wakes the
+session into an ordinary new turn, which starts `sleep 30` in the background:
+running once it ends while that sleep runs, the server marked as serving. The
+sleep's end, which Claude reports by waking it, leaves it idle while the server
+still runs.
 The native record names both as Claude's Stop and agent list report them: this
 fails when Claude changes that shape. Nothing touches the terminal.
 """
@@ -38,10 +41,14 @@ TASK = 'SYNTHETIC BACKGROUND TASK for the owned fixture'
 GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-background-{os.getpid()}.gate'
 SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
          f'for _ in range(600))"')
+# The main loop's own background work: a server, and a plain long command.
+SERVE = 'python3 -m http.server 0 --bind 127.0.0.1'
+REST = 'sleep 30'
 REPORT = 'SYNTHETIC BACKGROUND REPORT'
 NOTIFIED = 'SYNTHETIC REPORT READ'
 SECOND = 'SYNTHETIC SECOND PROMPT while the subagent works'
 SECOND_REPLY = 'SYNTHETIC SECOND REPLY'
+REST_READ = 'SYNTHETIC SLEEP END READ'
 
 
 def reply(text, request):
@@ -51,16 +58,27 @@ def reply(text, request):
     if 'Write a title' in text or 'Write the title' in text:
         answer = 'Synthetic background fixture'
     elif PROMPT in text:
-        # The main loop: its history holds every earlier turn.
-        if REPORT in text:
+        # The main loop: its history holds every earlier turn, what follows its
+        # last reply what woke it.
+        messages = request.get('messages', [])
+        answered = max((i for i, m in enumerate(messages) if m.get('role') == 'assistant'), default=-1)
+        last = json.dumps(messages[answered + 1:])
+        if 'task-notification' in last and 'toolu_owned_rest' in text:
+            # Claude telling it the sleep it started in the background ended.
+            answer = REST_READ
+        elif 'task-notification' in last:
+            # The subagent's report: it starts a plain long command in the background.
+            tool = ('toolu_owned_rest', 'Bash', {'command': REST, 'description': 'Owned fixture rest',
+                                                 'run_in_background': True})
+        elif 'toolu_owned_rest' in last:
             answer = NOTIFIED
-        elif SECOND in text:
+        elif SECOND in last:
             answer = SECOND_REPLY
-        elif 'toolu_owned_serve' in text:
+        elif 'toolu_owned_serve' in last:
             answer = LAUNCHED
-        elif 'toolu_owned_spawn' in text:
-            # Its own background command, which it does not wait on.
-            tool = ('toolu_owned_serve', 'Bash', {'command': SLEEP, 'description': 'Owned fixture server',
+        elif 'toolu_owned_spawn' in last:
+            # Its own web server, in the background.
+            tool = ('toolu_owned_serve', 'Bash', {'command': SERVE, 'description': 'Owned fixture server',
                                                   'run_in_background': True})
         else:
             tools = {tool.get('name') for tool in request.get('tools', [])}
@@ -76,6 +94,23 @@ def reply(text, request):
     else:
         answer = 'ok'
     return anthropic_model.tool(*tool) if tool else answer
+
+
+def stop_strays(root):
+    """Ends background commands the owned Claude left behind: only processes whose
+    output goes to a file under this test's own folder."""
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            output = os.readlink(entry / 'fd' / '1')
+        except OSError:
+            continue
+        if output.startswith(str(root)) or f'{root.name}' in output:
+            try:
+                os.kill(int(entry.name), 9)
+            except OSError:
+                pass
 
 
 class Control:
@@ -119,7 +154,7 @@ def main():
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         (config / 'settings.json').write_text(json.dumps({
-            'permissions': {'allow': ['Agent', 'Task', 'Bash(python3:*)']}}))
+            'permissions': {'allow': ['Agent', 'Task', 'Bash(python3:*)', 'Bash(sleep:*)']}}))
         project = root / 'project'
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text(f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
@@ -179,6 +214,10 @@ def main():
             # the subagent's command its working line, and the record names what runs.
             wait(lambda: '❯' in screen() and calls(), lambda: f'The subagent\'s command never showed: {claude()}\n{screen()}')
 
+            def shells():
+                """Whether each background shell serves, in order."""
+                return sorted(item.get('serving', False) for item in background() if item['kind'] == 'shell')
+
             def subagents():
                 return control.call('read_agent_progress', {'id': agent['id']}).get('subagents', [])
 
@@ -194,9 +233,10 @@ def main():
                 assert state('running'), f'With the subagent working, the session read {claude()}:\n{screen()}'
                 time.sleep(.2)
             assert any('import os, time' in json.dumps(call) for call in calls()), calls()
-            work = wait(lambda: (lambda w: w if {item['kind'] for item in w} >= {'subagent', 'shell'} else None)(background()),
+            # The server it started in the background is judged one from its listening socket.
+            work = wait(lambda: (lambda w: w if [(i['kind'], i.get('serving', False)) for i in w]
+                                 == [('subagent', False), ('shell', True)] else None)(background()),
                         lambda: f'Claude no longer names its background work as the Mod reads it: {background()}')
-            assert [item.get('waited') for item in work if item['kind'] == 'shell'] == [False], work
 
             # A prompt sent meanwhile runs at once.
             receipt = control.call('send_message', {'id': agent['id'], 'text': SECOND})
@@ -206,17 +246,32 @@ def main():
             wait(lambda: state('running'), lambda: f'After the prompt sent meanwhile ran, the session read {claude()}')
             GATE.touch()
 
-            # The subagent's report wakes it into an ordinary new turn, idle once it ends: the
-            # command it started in the background ended too, and would not have kept it working.
+            # The subagent's report wakes it into an ordinary new turn, which starts a sleep in the
+            # background; once that turn ends, the sleep keeps it working, the server does not.
             wait(lambda: NOTIFIED in screen(), lambda: f'The subagent\'s report did not run:\n{screen()}', timeout=60)
-            agent = wait(lambda: state('idle'), lambda: f'Its report read, the session stayed busy: {claude()}\n{screen()}', timeout=30)
+            wait(lambda: subagents() == [], lambda: f'A finished subagent stayed listed: {subagents()}', timeout=30)
+            wait(lambda: shells() == [False, True] or None,
+                 lambda: f'The report\'s turn did not leave its sleep and server: {background()}', timeout=30)
+            for _ in range(10):
+                assert state('running'), f'With its sleep running, the session read {claude()}:\n{screen()}'
+                time.sleep(.2)
+            assert REST_READ not in screen(), f'The sleep ended too soon:\n{screen()}'
+
+            # The sleep ends: Claude wakes the session to say so, and it reads idle with its
+            # server still running.
+            wait(lambda: REST_READ in screen(), lambda: f'Claude did not report the sleep\'s end:\n{screen()}', timeout=90)
+            agent = wait(lambda: state('idle'), lambda: f'Only its server left, the session stayed busy: {claude()}\n{screen()}', timeout=30)
+            assert shells() == [True], background()
+            for _ in range(10):
+                assert state('idle'), f'With only its server running, the session read {claude()}:\n{screen()}'
+                time.sleep(.2)
             assert calls() == [], calls()
-            wait(lambda: subagents() == [], lambda: f'A finished subagent stayed listed: {subagents()}')
-        print('PASS a Claude turn that ends while its background subagent works reads running until its report has run')
+        print('PASS a Claude turn that ends while background work runs reads running until it ends, a background server aside')
     finally:
         if control is not None:
             control.close()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
+        stop_strays(root)
         server.shutdown()
         GATE.unlink(missing_ok=True)
         shutil.rmtree(root, ignore_errors=True)
