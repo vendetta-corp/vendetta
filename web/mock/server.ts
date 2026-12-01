@@ -500,7 +500,12 @@ Bun.serve({
       if (topic && !topics[topic]) topics[topic] = { id: topic, title: "Long chat", state: "idle", group: "g-shop", master: false, read: "0", created_ms: Date.now() - 3_600_000 };
       for (const ws of sockets) ws.close();
       restartLog();
-      for (let i = 0; i < count; i++) add({ topic, from: i % 2 ? "agent" : "owner", ts: Date.now() - (count - i) * 1000, text: `While away ${i}.`, format: "plain" });
+      // `long=1`: the agent's replies are long Markdown, as a manager's reports are.
+      const long = url.searchParams.get("long") === "1";
+      for (let i = 0; i < count; i++) {
+        const agent = i % 2 === 1;
+        add({ topic, from: agent ? "agent" : "owner", ts: Date.now() - (count - i) * 1000, text: agent && long ? longReply(i) : `While away ${i}.`, format: agent && long ? "markdown" : "plain" });
+      }
       return new Response("restarted");
     }
     if (url.pathname === "/many") {
@@ -730,3 +735,26 @@ if (!process.env.MOCK_QUIET) setTimeout(() => {
 }, 45_000);
 
 console.log(`mock app endpoint on ws://127.0.0.1:${port}/v1 (pair code ${CODE})`);
+
+/** A long Markdown reply, as a manager's report: headings, a list, inline code, a code block, and a quote. */
+function longReply(n: number) {
+  const items = Array.from({ length: 8 }, (_, i) => `- **#${n * 8 + i} item ${i}:** built on branch \`issue-${n}-${i}\`, but its full checks haven't run, so it's not merged. The design is decided (a Cancel button in the bot, "N waiting" plus cancel all in the chooser) but not built.`);
+  return [
+    `## Status ${n}`,
+    "",
+    `While away ${n}. Everything merged to local \`main\` since the last report, checked with \`python3 tests/run.py --changed main --run\`.`,
+    "",
+    ...items,
+    "",
+    "### Next",
+    "",
+    "1. Run `sudo xcodebuild -runFirstLaunch` once so the app tests run in CI.",
+    "2. Auto-resend on reconnect, attachments and other commands.",
+    "",
+    "```swift",
+    "let rows = model.rows(topic, options(rows: shown))",
+    "```",
+    "",
+    "> My team is empty; the next batch starts from branch `scope-wip`.",
+  ].join("\n");
+}
