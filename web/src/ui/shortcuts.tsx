@@ -217,8 +217,12 @@ function numberRows() {
   const pages = listPages();
   listRows().forEach((el, i) => {
     const key = rowKey(i, pages);
-    if (!key) delete el.dataset.keyBadge;
-    else if (el.dataset.keyBadge !== key) el.dataset.keyBadge = key;
+    // The badge shows at the end of the row's second line, so the title keeps its line's width.
+    const line = el.querySelector<HTMLElement>(".row__bottom") ?? el;
+    for (const [node, name] of [[el, "keyBadge"], [line, "keyLine"]] as const) {
+      if (!key) delete node.dataset[name];
+      else if (node.dataset[name] !== key) node.dataset[name] = key;
+    }
   });
   if (page) markPage(page.letter);
 }
