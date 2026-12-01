@@ -18,6 +18,10 @@ public enum PageAction: Equatable, Sendable {
     case watch(blob: String)
     /// Stops following it.
     case unwatch(page: String)
+    /// Puts a page on the owner's Home Screen, after the others; a `home` event follows.
+    case homePin(page: String)
+    /// Takes it off; a `home` event follows.
+    case homeUnpin(page: String)
 
     /// The most a page may save, serialized.
     public static let maxState = 256 * 1024
@@ -31,6 +35,8 @@ public enum PageAction: Equatable, Sendable {
         case .open: "open"
         case .watch: "watch"
         case .unwatch: "unwatch"
+        case .homePin: "home_pin"
+        case .homeUnpin: "home_unpin"
         }
     }
 
@@ -40,7 +46,7 @@ public enum PageAction: Equatable, Sendable {
         case .unpin(let topic, let page): ["topic": .string(topic), "page": .string(page)]
         case .load(let blob): ["blob": .string(blob)]
         case .save(let blob, let data): ["blob": .string(blob), "data": data]
-        case .open(let page), .unwatch(let page): ["page": .string(page)]
+        case .open(let page), .unwatch(let page), .homePin(let page), .homeUnpin(let page): ["page": .string(page)]
         case .watch(let blob): ["blob": .string(blob)]
         }
     }
