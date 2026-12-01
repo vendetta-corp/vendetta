@@ -635,7 +635,8 @@ pub(super) fn handle(
                 }
                 // The same request again, after a dropped link: its first
                 // result, or that once it ends; it runs once.
-                match shared.hub.lock().command(device, &request) {
+                let before = shared.hub.lock().command(device, &request);
+                match before {
                     Some(crate::app::ledger::Outcome::Done { reply }) => {
                         let mut reply = reply;
                         reply["request"] = json!(request);
@@ -990,6 +991,7 @@ pub(super) fn chat_commands(value: &Value, harnesses: &[wire::Harness]) -> Value
 /// Runs one scheduler or hub call off the connection thread and answers that
 /// connection alone. A call is sent once: a reply lost after the request went
 /// out is reported as uncertain, and the owner decides what happens next.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_call(
     shared: &Arc<Shared>,
     connection: u64,

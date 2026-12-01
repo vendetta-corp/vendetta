@@ -1010,7 +1010,6 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
     drop(socket);
     let mut socket = connect(&fixture);
     write(&mut socket, json!({"type":"hello","token":token}));
-    next_of(&mut socket, "welcome");
     for (frame, first) in frames.iter().zip(&first) {
         assert_eq!(&answer(&mut socket, frame), first, "{frame}");
     }
