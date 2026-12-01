@@ -127,6 +127,18 @@ struct AppPageScreen: View {
                 }
             }
         }
+        // An app in use, or any page, goes on the Home Screen; a preview is no page of the owner's.
+        if !view.preview, case .success? = opened {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    HomeScreenButton(page: view.page)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Page actions")
+                .accessibilityIdentifier("page-view-menu")
+            }
+        }
         ToolbarItem(placement: .confirmationAction) {
             Button("Done") { model.pageViewAsk = nil }.accessibilityIdentifier("page-view-done")
         }

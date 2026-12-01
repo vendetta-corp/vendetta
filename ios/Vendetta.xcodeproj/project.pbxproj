@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1675296CF8FCC3DF32B8FA90 /* HomePinViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 071F32476F547D569E20FECD /* HomePinViews.swift */; };
+		DDF6915FB9846BFD3F600E62 /* HomePinsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCCABE62F39D41F12C5EB2E5 /* HomePinsModel.swift */; };
+		CC43D9EBBD9DE2062441A7EA /* HomePinsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F5ACFC01C4891EA70796BF6 /* HomePinsWidget.swift */; };
+		97968EB4C740792B9865E13F /* HomePins in Frameworks */ = {isa = PBXBuildFile; productRef = AE8A72E9683528DEF1787A7C /* HomePins */; };
+		5C674E71BCAE0C2633EFA90D /* HomePins in Frameworks */ = {isa = PBXBuildFile; productRef = 617ECDE8616BBECB6E9A3C9C /* HomePins */; };
 		0117E4957035ABA7C473CBAE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 804387DE2E6BC41C101A4BE8 /* Assets.xcassets */; };
 		030FDE7CB84575DCF284663B /* PluginPageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7F72D25AFCB859D5F7DB43 /* PluginPageViews.swift */; };
 		03D6CB2E5D4532FA8B46CF83 /* count.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 77DFBD4447C464AE7B8B7C46 /* count.mp4 */; };
@@ -219,6 +224,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		071F32476F547D569E20FECD /* HomePinViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePinViews.swift; sourceTree = "<group>"; };
+		BCCABE62F39D41F12C5EB2E5 /* HomePinsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePinsModel.swift; sourceTree = "<group>"; };
+		8F5ACFC01C4891EA70796BF6 /* HomePinsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePinsWidget.swift; sourceTree = "<group>"; };
+		20C923CBE1D27CADAEC79573 /* VendettaWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VendettaWidgets.entitlements; sourceTree = "<group>"; };
 		003B44510433B9A676D766C5 /* ProviderViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderViews.swift; sourceTree = "<group>"; };
 		024F248E067230795150345E /* DeliveredNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveredNotices.swift; sourceTree = "<group>"; };
 		028AD6FE1BB6A0F0150F528C /* NotesModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesModel.swift; sourceTree = "<group>"; };
@@ -393,6 +402,7 @@
 				E14E7494BF96AA253CE713AC /* VendettaKit in Frameworks */,
 				59E70052CC03EC3BAB6E053D /* ShareQueue in Frameworks */,
 				D3409F1FC8FD5B694C232572 /* LiveActivity in Frameworks */,
+				97968EB4C740792B9865E13F /* HomePins in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -409,6 +419,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9C61E656317F124B6F62B40C /* LiveActivity in Frameworks */,
+				5C674E71BCAE0C2633EFA90D /* HomePins in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -432,6 +443,8 @@
 				A440FCF946AEC5945C0CE00E /* Info.plist */,
 				561E97307CB002EECCB197CC /* VendettaWidgets.swift */,
 				39ECF872512161DACE9DD0DE /* CommandIntent.swift */,
+				8F5ACFC01C4891EA70796BF6 /* HomePinsWidget.swift */,
+				20C923CBE1D27CADAEC79573 /* VendettaWidgets.entitlements */,
 			);
 			path = Widgets;
 			sourceTree = "<group>";
@@ -489,6 +502,7 @@
 				B5E51705F9DE86B6C1FFCC0E /* Composer.swift */,
 				F3511D130FD94FEAC9411E59 /* DiffViews.swift */,
 				A6979715744A0B53F872F918 /* FullComposer.swift */,
+				071F32476F547D569E20FECD /* HomePinViews.swift */,
 				F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */,
 				DE12EAEF2AE27DD2C2204438 /* LinkText.swift */,
 				7619BBC13DF275CD7A67DF02 /* LiveActivityGallery.swift */,
@@ -640,6 +654,7 @@
 				501EA88741B3CE4CC419D329 /* AppModel.swift */,
 				024F248E067230795150345E /* DeliveredNotices.swift */,
 				51261EEAA3B2CD42DE8CCE23 /* DraftAttachments.swift */,
+				BCCABE62F39D41F12C5EB2E5 /* HomePinsModel.swift */,
 				4924AFE6486A626A482D6A3F /* InspectionModel.swift */,
 				711F5313FAAAE9AB776AF261 /* LiveActivities.swift */,
 				46AFF7C462168BABA2843C9E /* Media.swift */,
@@ -736,6 +751,7 @@
 				1BA88E75BCB4E782B67F0C76 /* VendettaKit */,
 				3BA6B720AEB2D0F52CB50EC0 /* ShareQueue */,
 				B8FC3024EF4D6574A5FD9FFD /* LiveActivity */,
+				AE8A72E9683528DEF1787A7C /* HomePins */,
 			);
 			productName = Vendetta;
 			productReference = 02CFA339E40E1728C4414280 /* Vendetta.app */;
@@ -774,6 +790,7 @@
 			name = VendettaWidgets;
 			packageProductDependencies = (
 				BEA479699124019F25C7CA90 /* LiveActivity */,
+				617ECDE8616BBECB6E9A3C9C /* HomePins */,
 			);
 			productName = VendettaWidgets;
 			productReference = 2E9CED464B0861762DB1C07F /* VendettaWidgets.appex */;
@@ -914,6 +931,8 @@
 				7F4E8609822E3B8B987C68E1 /* DiffViews.swift in Sources */,
 				AB16CCEA180D514B9D78EBC5 /* DraftAttachments.swift in Sources */,
 				C0A7023F4CF8DCF341885B0C /* FullComposer.swift in Sources */,
+				1675296CF8FCC3DF32B8FA90 /* HomePinViews.swift in Sources */,
+				DDF6915FB9846BFD3F600E62 /* HomePinsModel.swift in Sources */,
 				444EDC4610AA1D2D2900127F /* HomeViews.swift in Sources */,
 				B827A6587C290FD606528899 /* InspectionModel.swift in Sources */,
 				554F2AEF051209AFCC9B6DD7 /* LinkText.swift in Sources */,
@@ -1062,6 +1081,7 @@
 			files = (
 				29C03CD73545021D4507E1FF /* VendettaWidgets.swift in Sources */,
 				38289828DD3ADBBC0C96C7C5 /* CommandIntent.swift in Sources */,
+				CC43D9EBBD9DE2062441A7EA /* HomePinsWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1104,6 +1124,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/VendettaWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = Widgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1390,6 +1411,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widgets/VendettaWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = Widgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1470,6 +1492,14 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		617ECDE8616BBECB6E9A3C9C /* HomePins */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HomePins;
+		};
+		AE8A72E9683528DEF1787A7C /* HomePins */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HomePins;
+		};
 		1BA88E75BCB4E782B67F0C76 /* VendettaKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VendettaKit;
