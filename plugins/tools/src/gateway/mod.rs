@@ -1,0 +1,511 @@
+//! The MCP gateway: each target reaches the admin's MCP servers (its
+//! upstreams) as one server, `vendetta`, which lists only the tools allowed
+//! for it and calls each on its upstream, run as the admin on this side.
+//!
+//! An upstream's tools are listed by one session the gateway keeps while any
+//! target allows it, again when it says its list changed and every
+//! [`RELIST`]; the last listing is kept (`tools/catalog/`), so a server that
+//! cannot be reached now keeps its tools listed, its calls refused. Names
+//! are each target's (`names`), kept in `tools/names/`. A change in what a
+//! target sees is told to its sessions as `notifications/tools/list_changed`.
+pub mod names;
+pub mod session;
+pub mod upstream;
+
+use crate::share::{
+    bridge::Outcome,
+    inventory::{Inventory, Server, State, hex},
+    oauth::Store,
+};
+use names::{Names, Wanted};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, RwLock, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use upstream::Upstream;
+
+/// The one server a target's Claude sees.
+pub const SERVER: &str = "vendetta";
+/// How often an allowed upstream's tools are listed again.
+pub const RELIST: Duration = Duration::from_secs(60);
+/// How long a listing that failed waits before the next.
+const RETRY: Duration = Duration::from_secs(30);
+
+/// Servers that would not start, each with the definition's hash then and
+/// why: a changed definition, or a start, clears it.
+pub type Failed = Arc<Mutex<BTreeMap<String, (String, Outcome)>>>;
+
+/// One upstream's tools as last listed.
+#[derive(Default)]
+struct Catalog {
+    /// The definition's hash they were listed with.
+    hash: String,
+    tools: Vec<Value>,
+    listed_at: Option<Instant>,
+    /// A failed listing waits until then, unless the definition changed
+    /// from the one that failed.
+    retry_at: Option<(Instant, String)>,
+    error: Option<String>,
+    /// The session kept for listing, while a target allows it.
+    live: Option<Arc<Upstream>>,
+    busy: bool,
+    /// It said its tools changed.
+    dirty: Arc<AtomicBool>,
+}
+
+/// What a target's sessions list: each tool as the target names it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct View {
+    pub tools: Vec<Exposed>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exposed {
+    pub name: String,
+    pub upstream: String,
+    pub tool: String,
+    /// The upstream's definition of it, under the target's name.
+    pub definition: Value,
+}
+
+impl View {
+    pub fn find(&self, name: &str) -> Option<&Exposed> {
+        self.tools.iter().find(|tool| tool.name == name)
+    }
+
+    pub fn listed(&self) -> Vec<Value> {
+        self.tools
+            .iter()
+            .map(|tool| tool.definition.clone())
+            .collect()
+    }
+}
+
+/// One target's gateway: what it sees now and its live sessions.
+pub struct Gate {
+    pub id: String,
+    view: RwLock<Arc<View>>,
+    sessions: Mutex<Vec<Weak<session::Session>>>,
+}
+
+impl Gate {
+    pub fn new(id: &str) -> Arc<Self> {
+        Arc::new(Self {
+            id: id.to_owned(),
+            view: RwLock::default(),
+            sessions: Mutex::default(),
+        })
+    }
+
+    pub fn view(&self) -> Arc<View> {
+        self.view.read().unwrap().clone()
+    }
+
+    /// Sets what it sees; a change is told to every session.
+    pub fn set_view(&self, view: View) -> bool {
+        {
+            let mut current = self.view.write().unwrap();
+            if **current == view {
+                return false;
+            }
+            *current = Arc::new(view);
+        }
+        for session in self.live_sessions() {
+            session.list_changed();
+        }
+        true
+    }
+
+    fn register(&self, session: &Arc<session::Session>) {
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.retain(|kept| kept.strong_count() > 0);
+        sessions.push(Arc::downgrade(session));
+    }
+
+    fn live_sessions(&self) -> Vec<Arc<session::Session>> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect()
+    }
+
+    /// Each upstream's sessions using it now; counts only.
+    pub fn in_use(&self) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for session in self.live_sessions() {
+            for upstream in session.upstreams() {
+                *counts.entry(upstream).or_default() += 1;
+            }
+        }
+        counts
+    }
+
+    /// The target is gone: its sessions end.
+    pub fn stop(&self) {
+        for session in self.live_sessions() {
+            session.end();
+        }
+    }
+}
+
+pub struct Gateway {
+    pub inventory: Arc<RwLock<Inventory>>,
+    pub store: Arc<Store>,
+    pub failed: Failed,
+    /// Where stdio upstreams run.
+    pub cwd: PathBuf,
+    cache: PathBuf,
+    names_dir: PathBuf,
+    catalogs: Mutex<BTreeMap<String, Catalog>>,
+    names: Mutex<BTreeMap<String, Names>>,
+    /// Raised whenever a listing changed.
+    version: AtomicU64,
+    /// The admin as people know them: what a target is told of a server
+    /// that would not start.
+    pub admin: RwLock<String>,
+}
+
+impl Gateway {
+    pub fn new(
+        inventory: Arc<RwLock<Inventory>>,
+        store: Arc<Store>,
+        failed: Failed,
+        state: &Path,
+    ) -> Arc<Self> {
+        let root = state.join("tools");
+        let gateway = Self {
+            inventory,
+            store,
+            failed,
+            cwd: root.join("mcp"),
+            cache: root.join("catalog"),
+            names_dir: root.join("names"),
+            catalogs: Mutex::default(),
+            names: Mutex::default(),
+            version: AtomicU64::new(0),
+            admin: RwLock::new("the admin".into()),
+        };
+        gateway.load_cache();
+        Arc::new(gateway)
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    fn file_name(key: &str) -> String {
+        hex(&Sha256::digest(key.as_bytes()))[..16].to_owned()
+    }
+
+    fn load_cache(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.cache) else {
+            return;
+        };
+        let mut catalogs = self.catalogs.lock().unwrap();
+        for entry in entries.flatten() {
+            let Some(kept) = std::fs::read(entry.path())
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+            else {
+                continue;
+            };
+            let Some(name) = kept["name"].as_str() else {
+                continue;
+            };
+            catalogs.insert(
+                name.to_owned(),
+                Catalog {
+                    hash: kept["hash"].as_str().unwrap_or_default().to_owned(),
+                    tools: kept["tools"].as_array().cloned().unwrap_or_default(),
+                    ..Catalog::default()
+                },
+            );
+        }
+    }
+
+    fn keep(&self, name: &str, hash: &str, tools: &[Value]) {
+        let path = self.cache.join(format!("{}.json", Self::file_name(name)));
+        let body = json!({"name": name, "hash": hash, "tools": tools}).to_string();
+        if let Err(error) = write_private(&path, body.as_bytes()) {
+            eprintln!("vendetta-tools: keep {name}'s tools: {error:#}");
+        }
+    }
+
+    /// The `started` a session to `server` reports through, for the picker.
+    pub fn started_for(&self, server: &Server) -> upstream::Started {
+        let failed = self.failed.clone();
+        let (name, hash) = (server.name.clone(), server.hash.clone());
+        Arc::new(move |outcome| {
+            let mut failed = failed.lock().unwrap();
+            if outcome == Outcome::Started {
+                failed.remove(&name);
+            } else {
+                failed.insert(name.clone(), (hash.clone(), outcome));
+            }
+        })
+    }
+
+    /// The server as it is now, if it can be shared.
+    pub fn server(&self, name: &str) -> Option<Server> {
+        self.inventory
+            .read()
+            .unwrap()
+            .servers
+            .get(name)
+            .filter(|server| server.state == State::Ok)
+            .cloned()
+    }
+
+    /// Keeps each upstream in `wanted` listed, and lets the rest go.
+    pub fn upkeep(self: &Arc<Self>, wanted: &BTreeSet<String>) {
+        let mut catalogs = self.catalogs.lock().unwrap();
+        for (name, catalog) in catalogs.iter_mut() {
+            if !wanted.contains(name)
+                && let Some(live) = catalog.live.take()
+            {
+                live.close();
+            }
+        }
+        let now = Instant::now();
+        for name in wanted {
+            let Some(server) = self.server(name) else {
+                continue;
+            };
+            let catalog = catalogs.entry(name.clone()).or_default();
+            let waiting = catalog
+                .retry_at
+                .as_ref()
+                .is_some_and(|(at, hash)| *at > now && *hash == server.hash);
+            if catalog.busy || waiting {
+                continue;
+            }
+            let due = catalog.hash != server.hash
+                || catalog.listed_at.is_none_or(|at| at.elapsed() >= RELIST)
+                || catalog.dirty.swap(false, Ordering::AcqRel)
+                || catalog.live.as_ref().is_none_or(|live| live.closed());
+            if !due {
+                continue;
+            }
+            catalog.busy = true;
+            let live = catalog
+                .live
+                .take()
+                .filter(|live| !live.closed() && live.hash == server.hash);
+            let dirty = catalog.dirty.clone();
+            let gateway = self.clone();
+            let spawned = thread::Builder::new()
+                .name("gateway list".into())
+                .spawn(move || gateway.list(server, live, dirty));
+            if spawned.is_err() {
+                catalog.busy = false;
+            }
+        }
+    }
+
+    fn list(&self, server: Server, live: Option<Arc<Upstream>>, dirty: Arc<AtomicBool>) {
+        let connected = match live {
+            Some(live) => Ok(live),
+            None => {
+                let notify: upstream::Notify = {
+                    let dirty = dirty.clone();
+                    Arc::new(move |method: &str| {
+                        if method == "notifications/tools/list_changed" {
+                            dirty.store(true, Ordering::Release);
+                        }
+                    })
+                };
+                Upstream::connect(
+                    &server,
+                    &self.cwd,
+                    &self.store,
+                    self.started_for(&server),
+                    notify,
+                )
+            }
+        };
+        let listed = connected.and_then(|live| live.tools().map(|tools| (live, tools)));
+        let mut catalogs = self.catalogs.lock().unwrap();
+        let catalog = catalogs.entry(server.name.clone()).or_default();
+        catalog.busy = false;
+        match listed {
+            Ok((live, tools)) => {
+                let changed = catalog.tools != tools || catalog.hash != server.hash;
+                catalog.tools = tools;
+                catalog.hash = server.hash.clone();
+                catalog.listed_at = Some(Instant::now());
+                catalog.retry_at = None;
+                catalog.error = None;
+                catalog.live = Some(live);
+                if changed {
+                    self.keep(&server.name, &server.hash, &catalog.tools);
+                    self.version.fetch_add(1, Ordering::AcqRel);
+                }
+            }
+            Err(error) => {
+                eprintln!("vendetta-tools: list {}'s tools: {error:#}", server.name);
+                catalog.error = Some(format!("{error:#}"));
+                catalog.retry_at = Some((Instant::now() + RETRY, server.hash.clone()));
+                self.version.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+
+    /// Each listed upstream's tools: `(name, description)`.
+    pub fn listed(&self) -> BTreeMap<String, Vec<(String, String)>> {
+        self.catalogs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, catalog)| {
+                (
+                    name.clone(),
+                    catalog
+                        .tools
+                        .iter()
+                        .filter_map(|tool| {
+                            Some((
+                                tool["name"].as_str()?.to_owned(),
+                                tool["description"].as_str().unwrap_or_default().to_owned(),
+                            ))
+                        })
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// What target `id` sees for its picks: every tool of each server picked
+    /// whole, and each tool picked on its own, as listed.
+    pub fn view(&self, id: &str, servers: &[String], tools: &[String]) -> View {
+        let catalogs = self.catalogs.lock().unwrap();
+        let mut wanted = Vec::new();
+        let mut definitions = BTreeMap::new();
+        let mut add = |upstream: &str, tool: &Value| {
+            let Some(name) = tool["name"].as_str() else {
+                return;
+            };
+            wanted.push(Wanted {
+                upstream: upstream.to_owned(),
+                tool: name.to_owned(),
+                prefix: upstream.to_owned(),
+            });
+            definitions.insert((upstream.to_owned(), name.to_owned()), tool.clone());
+        };
+        for server in servers {
+            if self.server(server).is_none() {
+                continue;
+            }
+            for tool in catalogs
+                .get(server)
+                .map(|catalog| catalog.tools.as_slice())
+                .unwrap_or_default()
+            {
+                add(server, tool);
+            }
+        }
+        for pick in tools {
+            let Some((server, name)) = pick.split_once('/') else {
+                continue;
+            };
+            if self.server(server).is_none() {
+                continue;
+            }
+            if let Some(tool) = catalogs
+                .get(server)
+                .and_then(|catalog| catalog.tools.iter().find(|tool| tool["name"] == name))
+            {
+                add(server, tool);
+            }
+        }
+        drop(catalogs);
+        let names = self.names_for(id, &wanted);
+        View {
+            tools: names
+                .into_iter()
+                .filter_map(|(name, key)| {
+                    let mut definition = definitions.get(&key)?.clone();
+                    definition["name"] = json!(name);
+                    Some(Exposed {
+                        name,
+                        upstream: key.0,
+                        tool: key.1,
+                        definition,
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    fn names_for(&self, id: &str, wanted: &[Wanted]) -> Names {
+        let mut all = self.names.lock().unwrap();
+        let path = self.names_dir.join(format!("{}.json", Self::file_name(id)));
+        let before = all.entry(id.to_owned()).or_insert_with(|| {
+            std::fs::read(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_slice(&raw).ok())
+                .unwrap_or_default()
+        });
+        let names = names::assign(before, wanted);
+        if names != *before {
+            *before = names.clone();
+            let body = serde_json::to_vec(&names).unwrap_or_default();
+            if let Err(error) = write_private(&path, &body) {
+                eprintln!("vendetta-tools: keep {id}'s tool names: {error:#}");
+            }
+        }
+        names
+    }
+
+    /// The state an upstream's listing is in: `None` while fine.
+    pub fn error(&self, name: &str) -> Option<String> {
+        self.catalogs
+            .lock()
+            .unwrap()
+            .get(name)
+            .and_then(|catalog| catalog.error.clone())
+    }
+
+    /// The plugin ends: the listing sessions go.
+    pub fn stop(&self) {
+        for catalog in self.catalogs.lock().unwrap().values_mut() {
+            if let Some(live) = catalog.live.take() {
+                live.close();
+            }
+        }
+    }
+}
+
+/// Writes `path` whole, 0600 in a 0700 folder.
+fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+    }
+    let temporary = path.with_extension("tmp");
+    let _ = std::fs::remove_file(&temporary);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    file.write_all(body)?;
+    drop(file);
+    std::fs::rename(&temporary, path)
+}
+
+#[cfg(test)]
+mod tests;

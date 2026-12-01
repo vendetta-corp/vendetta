@@ -289,11 +289,11 @@ Each start writes the `vendetta`, `vendetta-pages`, and `vendetta-alerts` skills
 machine's Vendetta version into its `~/.claude/skills`, so a recreate onto a new image brings
 them up to date. A skill of one of those names that an agent wrote itself stays.
 
-A machine's Claude loads the plugin of the skills and servers on its project's
+A machine's Claude loads the plugin of the skills and MCP tools on its project's
 [Sharing list](people.md#sharing), from `/run/vendetta-claude/shared`
-([plugins](plugins.md#skills-and-mcp-servers-you-share)): shared servers run on the
-host, never inside. A machine's own skill or server of the same name wins: the shared one
-is left out of that machine. A machine made before this gets it at `recreate`.
+([plugins](plugins.md#skills-and-mcp-tools-you-share)): one MCP server, `vendetta`, lists
+the tools picked for it, and their servers run on the host, never inside. A machine's own
+skill or server of the same name wins: the shared one is left out of that machine. A machine made before this gets it at `recreate`.
 
 What agents add themselves stays when the machine is recreated: `claude mcp add`
 (user and local scope), `~/.claude/skills`, and installed plugins live in the Claude

@@ -58,7 +58,7 @@ pub(crate) fn available() -> Available {
         claude: crate::claude_proxy::status()["plugin"] == "running",
         git: crate::git_proxy::status()["plugin"] == "running",
         voice: crate::people::shared_services::gives(&vendetta_plugins::services::shared()),
-        skills: crate::claude_proxy::shared_tools::reported("skills").is_some(),
+        skills: crate::tools::shared::reported("skills").is_some(),
         passwords: !crate::secrets::providers::served().is_empty(),
     }
 }
@@ -69,10 +69,8 @@ fn own_key(to: &To) -> Option<String> {
     match to {
         To::Everyone => None,
         To::Person(name) => Some(name.clone()),
-        To::Project { owner, name } => Some(crate::claude_proxy::shared_tools::machine_key(
-            owner
-                .as_deref()
-                .unwrap_or(crate::claude_proxy::shared_tools::MACHINES),
+        To::Project { owner, name } => Some(crate::tools::shared::machine_key(
+            owner.as_deref().unwrap_or(crate::tools::shared::MACHINES),
             name,
         )),
     }
@@ -118,6 +116,7 @@ pub(crate) fn shown(what: &What, to: &To) -> Shown {
             },
         },
         What::Skill(name) | What::Mcp(name) => tool(what, name, to),
+        What::Tool { server, tool: name } => one_tool(server, name, to),
         What::Vault { scheme, vault } => {
             let Some(vaults) = vaults(scheme) else {
                 return Shown {
@@ -178,7 +177,7 @@ fn tool(what: &What, name: &str, to: &To) -> Shown {
         What::Skill(_) => ("skills", "skill"),
         _ => ("mcp", "mcp"),
     };
-    let Some(items) = crate::claude_proxy::shared_tools::reported(key) else {
+    let Some(items) = crate::tools::shared::reported(key) else {
         return Shown {
             title: name.to_owned(),
             detail: String::new(),
@@ -202,10 +201,7 @@ fn tool(what: &What, name: &str, to: &To) -> Shown {
         _ => State::Unavailable,
     };
     let state = match own_key(to) {
-        Some(key)
-            if state == State::Ok
-                && crate::claude_proxy::shared_tools::has_own(&key, kind, name) =>
-        {
+        Some(key) if state == State::Ok && crate::tools::shared::has_own(&key, kind, name) => {
             State::Own
         }
         _ => state,
@@ -223,6 +219,28 @@ fn tool(what: &What, name: &str, to: &To) -> Shown {
     Shown {
         title: name.to_owned(),
         detail,
+        state,
+    }
+}
+
+/// One tool of a server: the server's state, and gone once the server's
+/// listing no longer has it.
+fn one_tool(server: &str, name: &str, to: &To) -> Shown {
+    let of_server = tool(&What::Mcp(server.to_owned()), server, to);
+    let listed = crate::tools::shared::reported("mcp")
+        .and_then(|items| items.into_iter().find(|item| item["name"] == server))
+        .and_then(|item| item["tools"].as_array().cloned());
+    let state = match (&of_server.state, &listed) {
+        (State::Ok, Some(tools)) if !tools.iter().any(|tool| tool == name) => State::Gone,
+        (state, _) => *state,
+    };
+    Shown {
+        title: name.to_owned(),
+        detail: if state == State::Ok {
+            format!("From {server}")
+        } else {
+            of_server.detail
+        },
         state,
     }
 }

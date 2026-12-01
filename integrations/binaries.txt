@@ -34,6 +34,7 @@ bin vendetta-scopes
 bin vendetta-speech
 bin vendetta-personal-hub
 bin vendetta-claude-proxy
+bin vendetta-tools
 bin vendetta-git-proxy
 bin vendetta-tailscale
 bin vendetta-github

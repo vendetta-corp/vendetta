@@ -2,7 +2,7 @@
 """Real Claude Code takes what the admin shares, and reloads for it in place.
 
 The setup of tests/shared_tools.py: the admin (the test's login name) with the
-real `vendetta-claude-proxy` reading fixture skills and a stand-in stdio MCP
+real `vendetta-tools` reading fixture skills and a stand-in stdio MCP
 server, and ana, a person added by the real `vendetta people add`
 (tests/people.py). A person has no host Claude: her Claude runs in her
 machines, each of which mounts its target at /run/vendetta-claude. Her worker
@@ -14,7 +14,7 @@ holding the machine's own worker (`VENDETTA_MACHINE`, as a machine's runs) and
 its owned tmux. Its Claude sessions take an isolated CLAUDE_CONFIG_DIR with the
 Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/vendetta-claude/shared/plugin,
 as a machine's do, and a synthetic loopback model. A `sharing_set` of a server
-has the admin's Claude proxy, once it delivered the server, ask her worker's
+has the admin's tools plugin, once it delivered her gateway, ask her worker's
 `claude-shared` service to reload (no Reload); her worker hands it to each
 machine it links, the same service's `reload` there; with no container to
 link, the test calls the machine worker's `claude-shared` `reload` with what
@@ -25,10 +25,12 @@ stands for someone the share is not for.
 Checks: ana's session lists the shared skill and calls nothing it was not
 given; an edited skill reaches her idle session through a plain plugin reload,
 the same process; once a server is shared, the reload has her idle session load
-it in place (same process, same conversation, never a resent prompt) and her
+the gateway in place (same process, same conversation, never a resent prompt) and her
 chat a one-line note, while a session mid-turn reads the `reload_pending` annotation and
 reloads only once its turn ends; a running session learns a newly shared skill,
-and one unshared, once, before its next Vendetta prompt; a session of hers
+and one unshared, once, before its next Vendetta prompt; a tool the server
+adds later reaches her session through the gateway's `list_changed`, with no
+reload; a session of hers
 with no Mod is told once, in its chat, to restart for the new tools, and never
 again; and the admin's session is never reloaded.
 
@@ -49,7 +51,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
-from shared_tools import (BINARY, PROXY, STAND_IN, admin_env, machine_target, proxy_table,  # noqa: E402
+from shared_tools import (BINARY, TOOLS, STAND_IN, admin_env, machine_target, proxy_table, tools_table,  # noqa: E402
                           skill, wait)
 
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -179,7 +181,7 @@ def main():
     if not claude:
         print('SKIP claude is not installed')
         return
-    for binary in (BINARY, PROXY):
+    for binary in (BINARY, TOOLS):
         assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='mxcs-'))
     model = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
@@ -203,7 +205,8 @@ def main():
     env.update(claude_env)
     config = scratch / 'georgi.toml'
     tmux = {'georgi': runtimes[0] / 'tmux.sock', 'shop': runtimes[1] / 'tmux.sock'}
-    config.write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table(scratch, admin, claude_json))
+    config.write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table(scratch)
+                      + tools_table(scratch, admin, claude_json))
     people = People(scratch, BINARY, env, config)
     # The machine's worker: its own state, config, and runtime, as in a container.
     machine = scratch / 'm'
@@ -225,7 +228,7 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=envs[who], capture_output=True)
         (folder / 'settings.json').write_text(json.dumps({'permissions': {
-            'allow': ['mcp__plugin_shared_stand']}}))
+            'allow': ['mcp__plugin_shared_vendetta']}}))
         projects = json.loads((folder / '.claude.json').read_text()) \
             if (folder / '.claude.json').exists() else {}
         projects.update({'hasCompletedOnboarding': True, 'theme': 'dark',
@@ -408,7 +411,7 @@ def main():
         while json.loads(state_json.read_text())['mcp'] == mcp_before:
             assert time.monotonic() < deadline, 'the server never reached ana\'s plugin'
             time.sleep(.02)
-        assert 'stand' in (ana_plugin / '.mcp.json').read_text()
+        assert 'vendetta' in (ana_plugin / '.mcp.json').read_text()
         # What her worker sends each of her machines for the admin's reload, as
         # soon as the server is there: the machine's pass may not have seen it yet.
         reloaded = reload(inner)
@@ -424,7 +427,7 @@ def main():
         held = next(a for a in agents(inner) if a['pid'] == pid_two)
         assert held['state'] == 'running' and pending(held), held
         wait(lambda: ready(inner, pid_one), 'ana\'s first session did not come back', timeout=60)
-        request = prompt('one', 'THIRD PROMPT', 'mcp__plugin_shared_stand__ping')
+        request = prompt('one', 'THIRD PROMPT', 'mcp__plugin_shared_vendetta__ping')
         assert request, 'the shared server\'s tool did not reach her session'
         # The same conversation, carried on: each earlier prompt in it once.
         assert text_of(request).count('FIRST PROMPT') == 1, 'the conversation lost or repeated a prompt'
@@ -451,6 +454,21 @@ def main():
 
         assert own_helper() == own_before, 'georgi\'s session was reloaded'
         print('PASS a session of someone the share is not for is never reloaded')
+
+        # A tool the server adds later: its list_changed reaches her session
+        # through the gateway, with no reload.
+        loaded = helper_one()
+        tools.write_text(json.dumps(['ping', 'pong']))
+        added = None
+        for attempt in range(8):
+            added = prompt('one', f'PONG PROMPT {attempt}', 'mcp__plugin_shared_vendetta__pong')
+            if added:
+                break
+            time.sleep(2)
+        assert added, 'the new tool never reached her session'
+        assert helper_one() == loaded, 'her session reloaded for a new tool'
+        print('PASS a tool the server adds later reaches her running session through the gateway, '
+              'with no reload')
         for control in (georgi, ana, inner):
             control.close()
     finally:

@@ -479,7 +479,8 @@ def main():
         'command': sys.executable, 'args': [str(STAND_IN), 'stdio', str(shared_tools)],
         'env': {'STAND_MARK': SHARED_MARK}}}}))
     share_table = f'''
-[plugins.claude-proxy.share]
+[plugins.tools]
+credentials = "{scratch / 'claude-login' / '.credentials.json'}"
 claude_dir = "{shared_admin}"
 agents_dir = "{scratch / 'admin-agents'}"
 claude_json = "{scratch / 'admin-claude.json'}"
@@ -930,11 +931,14 @@ except OSError as error:
             wait(lambda: run([*inside, 'cat', '/run/vendetta-claude/shared/plugin/skills/machine-notes/SKILL.md'],
                              check=False).stdout.count('Notes for machines') == 1,
                  'the picked skill never reached the machine')
-            mcp = json.loads(run([*inside, 'cat', '/run/vendetta-claude/shared/plugin/.mcp.json']).stdout)
-            entry = mcp['mcpServers']['stand']
+            mcp = wait(lambda: json.loads(run([*inside, 'cat', '/run/vendetta-claude/shared/plugin/.mcp.json']).stdout)
+                       .get('mcpServers', {}).get('vendetta') and json.loads(
+                           run([*inside, 'cat', '/run/vendetta-claude/shared/plugin/.mcp.json']).stdout),
+                       'the gateway never reached the machine')
+            entry = mcp['mcpServers']['vendetta']
             assert entry['command'] == '/usr/local/bin/vendetta' and entry['args'][0] == 'mcp-bridge', entry
             wait(lambda: run([*inside, 'test', '-S', entry['args'][1]], check=False).returncode == 0,
-                 'the bridge socket never reached the machine')
+                 'the gateway socket never reached the machine')
             lines = '\n'.join(json.dumps(message) for message in (
                 {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
                  'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
@@ -942,15 +946,17 @@ except OSError as error:
                 {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
                 {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'ping', 'arguments': {}}},
             )) + '\n'
-            called = subprocess.run([runtime, 'exec', '-i', container, 'timeout', '15', '/usr/local/bin/vendetta',
-                                     'mcp-bridge', entry['args'][1]], input=lines + '', capture_output=True,
-                                    text=True, timeout=60)
-            assert f'STAND-RESULT-ping-{SHARED_MARK}' in called.stdout, (called.stdout, called.stderr)
+            # Through the gateway, once it lists the server's tools.
+            call = lambda: subprocess.run([runtime, 'exec', '-i', container, 'timeout', '15',
+                                           '/usr/local/bin/vendetta', 'mcp-bridge', entry['args'][1]],
+                                          input=lines + '', capture_output=True, text=True, timeout=60)
+            called = wait(lambda: (lambda done: done if f'STAND-RESULT-ping-{SHARED_MARK}' in done.stdout else None)(
+                call()), 'the shared server\'s tool never answered through the gateway', timeout=60, every=2)
             leaked = run([*inside, 'grep', '-rl', SHARED_MARK, '/run/vendetta-claude', '/home/agent'],
                          check=False).stdout
             assert not leaked.strip(), f'the admin\'s mark reached the machine: {leaked}'
             print('PASS a skill and a server picked for the admin\'s container projects reach the machine; '
-                  'the server runs on the host as the admin, its environment never inside')
+                  'the server runs on the host as the admin behind the gateway, its environment never inside')
 
             # The machine's own skill and server of the same names win.
             as_agent = [runtime, 'exec', '-u', 'agent', container]
@@ -966,7 +972,7 @@ path.write_text(json.dumps(config))
 '''])
             shared_plugin = lambda: run([*inside, 'sh', '-c', 'ls /run/vendetta-claude/shared/plugin/skills; '
                                          'cat /run/vendetta-claude/shared/plugin/.mcp.json'], check=False).stdout
-            wait(lambda: 'machine-notes' not in shared_plugin() and '"stand"' not in shared_plugin(),
+            wait(lambda: 'machine-notes' not in shared_plugin() and '"vendetta"' not in shared_plugin(),
                  'the admin\'s skill and server stayed beside the machine\'s own', timeout=60, every=2)
             given = client.call('sharing_sources', {'kind': 'skill', 'to': f'project:{name}'})
             notes = next(item for item in given['items'] if item['what'] == 'skill:machine-notes')
@@ -980,7 +986,7 @@ config = json.loads(path.read_text())
 config["mcpServers"].pop("stand")
 path.write_text(json.dumps(config))
 '''])
-            wait(lambda: 'machine-notes' in shared_plugin() and '"stand"' in shared_plugin(),
+            wait(lambda: 'machine-notes' in shared_plugin() and '"vendetta"' in shared_plugin(),
                  'the admin\'s skill and server never came back', timeout=60, every=2)
             print('PASS a machine\'s own skill and server of a name win over the admin\'s, and the admin\'s come '
                   'back once its own go')

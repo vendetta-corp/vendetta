@@ -1,10 +1,11 @@
-//! The admin's skills and MCP servers as the Claude proxy reports them, and
+//! The admin's skills and MCP servers as the tools plugin reports them, and
 //! what of them each target may take. What is shared with whom is the
-//! sharing store's (`crate::people::sharing`); each Claude proxy target
-//! carries what the resolver gives it (`proxy_targets`), less what cannot be
-//! shared now and what the target has its own of. The `claude-proxy` plugin
-//! reports names, descriptions, and states (`share_items_report`); a
-//! definition (command, env, URL, headers) never reaches here.
+//! sharing store's (`crate::people::sharing`); each target carries what the
+//! resolver gives it (`tools_targets`), less what cannot be shared now and
+//! what the target has its own of. The `tools` plugin reports names,
+//! descriptions, each server's tool names, and states
+//! (`share_items_report`); a definition (command, env, URL, headers) never
+//! reaches here.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,13 +20,13 @@ pub(crate) const MACHINES: &str = "_machines";
 const MAX_ITEMS: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Skill,
     Mcp,
 }
 
 impl Kind {
-    pub(super) fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         match text {
             "skill" | "skills" => Some(Self::Skill),
             "mcp" | "server" => Some(Self::Mcp),
@@ -41,6 +42,9 @@ pub(crate) struct Set {
     pub(crate) skills: BTreeSet<String>,
     #[serde(default)]
     pub(crate) mcp: BTreeSet<String>,
+    /// Tools picked one by one: `SERVER/TOOL`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) tools: BTreeSet<String>,
 }
 
 impl Set {
@@ -52,8 +56,8 @@ impl Set {
     }
 }
 
-/// The plugin's latest report: `{skills, mcp}`, each item `{id, name,
-/// description?, transport?, source, state, reason?}`.
+/// The tools plugin's latest report: `{skills, mcp}`, each item `{id, name,
+/// description?, transport?, tools?, source, state, reason?}`.
 fn reports() -> &'static Mutex<Option<Value>> {
     static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
     REPORT.get_or_init(Mutex::default)
@@ -69,7 +73,7 @@ fn valid_item(item: &Value, kind: Kind) -> bool {
             (kind, key.as_str()),
             (_, "id" | "name" | "source" | "state" | "reason")
                 | (Kind::Skill, "description")
-                | (Kind::Mcp, "transport")
+                | (Kind::Mcp, "transport" | "tools")
         )
     });
     known
@@ -84,7 +88,17 @@ fn valid_item(item: &Value, kind: Kind) -> bool {
         && (item["reason"].is_null() || text("reason", 400))
         && match kind {
             Kind::Skill => item["description"].is_null() || text("description", 1200),
-            Kind::Mcp => matches!(item["transport"].as_str(), Some("stdio" | "http" | "sse")),
+            Kind::Mcp => {
+                matches!(item["transport"].as_str(), Some("stdio" | "http" | "sse"))
+                    && (item["tools"].is_null()
+                        || item["tools"].as_array().is_some_and(|tools| {
+                            tools.len() <= MAX_ITEMS
+                                && tools.iter().all(|tool| {
+                                    tool.as_str()
+                                        .is_some_and(|name| !name.is_empty() && name.len() <= 256)
+                                })
+                        }))
+            }
         }
 }
 
@@ -141,6 +155,10 @@ pub(crate) fn shareable_now(mut set: Set) -> Set {
     let (skills, servers) = (shareable(Kind::Skill), shareable(Kind::Mcp));
     set.skills.retain(|name| skills.contains(name));
     set.mcp.retain(|name| servers.contains(name));
+    set.tools.retain(|pick| {
+        pick.split_once('/')
+            .is_some_and(|(server, _)| servers.contains(server))
+    });
     set
 }
 
@@ -177,11 +195,15 @@ pub(crate) fn machine_key(person: &str, machine: &str) -> String {
 
 /// `set` without the names a machine has of its own, as it last said: a
 /// machine's own skill or server wins.
-pub(super) fn without_machine_clashes(set: &Set, person: &str, machine: &str) -> Set {
+pub(crate) fn without_machine_clashes(set: &Set, person: &str, machine: &str) -> Set {
     let mut set = set.clone();
     if let Some(theirs) = clashes().lock().unwrap().get(&machine_key(person, machine)) {
         set.skills.retain(|name| !theirs.skills.contains(name));
         set.mcp.retain(|name| !theirs.mcp.contains(name));
+        set.tools.retain(|pick| {
+            pick.split_once('/')
+                .is_none_or(|(server, _)| !theirs.mcp.contains(server))
+        });
     }
     set
 }
@@ -219,7 +241,7 @@ fn requested_for(person: &str) -> Set {
                 What::Skill(name) => {
                     set.skills.insert(name);
                 }
-                What::Mcp(name) => {
+                What::Mcp(name) | What::Tool { server: name, .. } => {
                     set.mcp.insert(name);
                 }
                 _ => {}
@@ -288,6 +310,7 @@ pub(crate) fn clashes_report(params: &serde_json::Value) -> Result<bool> {
         let set = Set {
             skills: names(&entry["skills"])?,
             mcp: names(&entry["mcp"])?,
+            tools: BTreeSet::new(),
         };
         parsed.push((key, set));
     }

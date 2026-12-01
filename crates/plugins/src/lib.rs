@@ -143,9 +143,12 @@ pub struct Manifest {
     /// It exposes the app endpoint and instances beyond this computer
     /// (`expose_targets`, `expose_report`).
     pub exposes: bool,
-    /// It lends the admin's Claude login, skills, and MCP servers to machines
-    /// (`proxy_targets`, `proxy_report`, `share_items_report`).
+    /// It lends the admin's Claude login to machines (`proxy_targets`,
+    /// `proxy_report`).
     pub proxies: bool,
+    /// It shares the admin's skills and MCP gateway with machines and people
+    /// (`tools_targets`, `tools_report`, `share_items_report`).
+    pub shares_tools: bool,
     /// It lends the admin's git login to machines (`git_targets`, `git_report`).
     pub proxies_git: bool,
     /// It serves the apps: a person's Vendetta sets its table's `listen` and
@@ -185,6 +188,7 @@ const NONE: Manifest = Manifest {
     delivers_alerts: false,
     exposes: false,
     proxies: false,
+    shares_tools: false,
     proxies_git: false,
     serves_apps: false,
     approves_secrets: false,
@@ -210,7 +214,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 30] = [
+const SHIPPED: [(&str, Manifest); 31] = [
     (
         APP,
         Manifest {
@@ -266,6 +270,13 @@ const SHIPPED: [(&str, Manifest); 30] = [
                 "The Claude proxy: the admin's Claude login for machines and instances (status)",
                 &[],
             )],
+            ..HOST_ONLY
+        },
+    ),
+    (
+        "tools",
+        Manifest {
+            shares_tools: true,
             ..HOST_ONLY
         },
     ),
@@ -393,6 +404,8 @@ pub struct Plugin {
     #[serde(default)]
     proxies: bool,
     #[serde(default)]
+    shares_tools: bool,
+    #[serde(default)]
     proxies_git: bool,
     #[serde(default)]
     serves_apps: bool,
@@ -435,6 +448,7 @@ impl Plugin {
             delivers_alerts: self.delivers_alerts,
             exposes: self.exposes,
             proxies: self.proxies,
+            shares_tools: self.shares_tools,
             proxies_git: self.proxies_git,
             serves_apps: self.serves_apps,
             approves_secrets: false,
@@ -628,6 +642,7 @@ fn implicit() -> Plugin {
         delivers_alerts: false,
         exposes: false,
         proxies: false,
+        shares_tools: false,
         proxies_git: false,
         serves_apps: false,
         live_keys: false,
@@ -802,10 +817,11 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                     || plugin.delivers_alerts
                     || plugin.exposes
                     || plugin.proxies
+                    || plugin.shares_tools
                     || plugin.proxies_git
                     || plugin.serves_apps
                     || plugin.live_keys),
-            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, proxies_git, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
+            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, shares_tools, proxies_git, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
         );
         // A person's Vendetta serves their apps and machines only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
@@ -824,6 +840,7 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
     for (role, holders) in [
         ("exposes", holders(|manifest| manifest.exposes)),
         ("proxies", holders(|manifest| manifest.proxies)),
+        ("shares_tools", holders(|manifest| manifest.shares_tools)),
         ("proxies_git", holders(|manifest| manifest.proxies_git)),
         ("serves_apps", holders(|manifest| manifest.serves_apps)),
     ] {

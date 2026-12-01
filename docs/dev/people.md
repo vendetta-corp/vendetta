@@ -71,7 +71,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   all at least every 15 s. A prompts event is passed on only when their prompts
   changed, so two linked workers never bounce one.
 - What the admin gives is one store, `sharing.json`, and one resolver (owner, 2026-11-22):
-  Everyone, a person, or a container project gets Claude, Git, Voice, a skill, an MCP server,
+  Everyone, a person, or a container project gets Claude, Git, Voice, a skill, an MCP server (all its tools) or one of its tools,
   a vault, or an item; a container gets Everyone's, its owner person's, and its own. A new
   person gets Claude, Git, and Voice; nothing takes away. The proxies, Voice, secrets, and the
   overview read the resolver per target; nothing else decides. Claude and Git switch at once

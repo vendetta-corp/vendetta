@@ -173,9 +173,10 @@ pub fn admitted(stream: &UnixStream, uid: u32) -> Result<(), Option<(u32, i32)>>
 
 /// The target's folder and its socket, made afresh, private: 0700 and 0600.
 /// What tells targets apart is which folder is mounted where.
-pub fn bind(spot: &Spot, socket: &str) -> Result<UnixListener> {
+/// Makes a target's folder, and any folder missing above it, private.
+pub fn make_folder(dir: &Path) -> Result<()> {
     let mut missing = Vec::new();
-    let mut folder = spot.dir.as_path();
+    let mut folder = dir;
     while !folder.exists() {
         missing.push(folder.to_path_buf());
         folder = folder.parent().context("The target folder has no parent")?;
@@ -184,9 +185,15 @@ pub fn bind(spot: &Spot, socket: &str) -> Result<UnixListener> {
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(folder)
+            .or_else(|error| if folder.is_dir() { Ok(()) } else { Err(error) })
             .with_context(|| format!("Make {}", folder.display()))?;
     }
-    std::fs::set_permissions(&spot.dir, std::fs::Permissions::from_mode(0o700))?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+pub fn bind(spot: &Spot, socket: &str) -> Result<UnixListener> {
+    make_folder(&spot.dir)?;
     let path = spot.dir.join(socket);
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()) => {

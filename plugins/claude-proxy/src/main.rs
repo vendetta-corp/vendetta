@@ -11,7 +11,6 @@ use vendetta_claude_proxy::{
         Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, raise_open_files,
         remove_stale, stop_listener,
     },
-    share::{self, Picked, Sharing},
     token,
 };
 
@@ -102,8 +101,6 @@ struct Settings {
     claude: Option<PathBuf>,
     /// The API: `https://api.anthropic.com`, or `http://` to loopback for tests.
     upstream: Option<String>,
-    /// Where the admin's skills and MCP servers are read: `[plugins.claude-proxy.share]`.
-    share: share::Settings,
 }
 
 fn expand(path: &Path, home: &Path) -> PathBuf {
@@ -138,27 +135,13 @@ struct Target {
     dir: PathBuf,
     /// `dir` as the target's own processes see it: the mount in a machine.
     inside: PathBuf,
-    /// Whether it gets the Claude login; without it, only what is shared.
+    /// Whether it gets the Claude login.
     claude: bool,
-    /// The admin's skills and MCP servers picked for it.
-    #[serde(default)]
-    shared: Picked,
-    /// The `vendetta` executable as its processes see it, which runs the
-    /// MCP bridge there; none means nothing is shared with it.
-    #[serde(default)]
-    bridge: Option<PathBuf>,
 }
 
 impl Target {
-    /// The same sockets: picks change without restarting them.
     fn same_sockets(&self, other: &Target) -> bool {
-        Target {
-            shared: Picked::default(),
-            ..self.clone()
-        } == Target {
-            shared: Picked::default(),
-            ..other.clone()
-        }
+        self == other
     }
 
     fn spot(&self) -> Spot {
@@ -178,7 +161,6 @@ struct Live {
     claude: Option<Listener>,
     stats: Arc<forward::Stats>,
     error: Option<String>,
-    share: share::Served,
 }
 
 impl Live {
@@ -208,7 +190,6 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
         claude: None,
         stats,
         error: None,
-        share: share::Served::default(),
     };
     let mut errors = Vec::new();
     if target.claude {
@@ -238,6 +219,10 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
         }
     } else {
         remove_stale(&target.dir, SOCKET);
+        // Its folder all the same: a machine mounts it.
+        if let Err(error) = vendetta_claude_proxy::listen::make_folder(&target.dir) {
+            errors.push(format!("{error:#}"));
+        }
     }
     if !errors.is_empty() {
         let text = errors.join("; ");
@@ -247,9 +232,8 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
     live
 }
 
-/// Stops a target's socket and what it shares.
+/// Stops a target's socket.
 fn stop(live: Live) {
-    Sharing::stop(live.share);
     if let Some(listener) = live.claude {
         stop_listener(listener);
     }
@@ -257,7 +241,7 @@ fn stop(live: Live) {
 
 fn state_of(live: &Live, now: u64) -> &'static str {
     let refused = live.refused_ms();
-    if live.error.is_some() || live.share.error.is_some() {
+    if live.error.is_some() {
         "error"
     } else if live.claude.is_none() && live.target.claude {
         "waiting"
@@ -328,9 +312,7 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
                 "requests": live.stats.requests.load(Ordering::Relaxed),
                 "input_tokens": live.stats.input_tokens.load(Ordering::Relaxed),
                 "output_tokens": live.stats.output_tokens.load(Ordering::Relaxed),
-                "error": live.error.clone().or_else(|| live.share.error.clone()),
-                // Each shared server's sessions using it now; counts only.
-                "mcp_in_use": live.share.in_use(),
+                "error": live.error,
             })
         }).collect::<Vec<_>>(),
     })
@@ -456,12 +438,6 @@ fn run() -> Result<()> {
             CLAUDE_LIMITS
         }),
     });
-    let mut sharing = Sharing::new(
-        &settings.share,
-        &home,
-        &vendetta_protocol::state_directory(),
-        &credentials,
-    );
     client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     // Settings' Claude Login; what is shared with whom is the worker's.
@@ -469,7 +445,6 @@ fn run() -> Result<()> {
         "ui_set_contributions",
         json!({"contributions": [login::contribution()]}),
     )?;
-    let reloads = share::reload::Reloads::start(client.clone())?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
     let mut synced = Instant::now() - RESYNC;
@@ -529,28 +504,6 @@ fn run() -> Result<()> {
                 }
             }
         }
-        if let Some(items) = sharing.refresh() {
-            client.call("share_items_report", items)?;
-        }
-        let mut reload = std::collections::BTreeSet::new();
-        for live in targets.values_mut() {
-            let Some(bridge) = live.target.bridge.clone() else {
-                continue;
-            };
-            let before = live.share.error.clone();
-            if sharing.sync(
-                &mut live.share,
-                &live.target.spot(),
-                &live.target.shared,
-                &bridge,
-            ) {
-                reload.insert(live.target.instance.clone());
-            }
-            if live.share.error != before {
-                report_at = Instant::now() - report_every;
-            }
-        }
-        reloads.ask(reload);
         // The login synced through the coordinator, when the owner synced it (#39).
         if sync_at.elapsed() >= sync_every {
             sync_at = Instant::now();
@@ -670,8 +623,6 @@ mod tests {
             dir: directory.path().join("machines/m/claude"),
             inside: "/run/vendetta-claude".into(),
             claude: true,
-            shared: Picked::default(),
-            bridge: None,
         };
         let first = bind(&target.spot(), SOCKET).unwrap();
         drop(first);
@@ -717,8 +668,6 @@ mod tests {
             dir: directory.path().join("m"),
             inside: "/run/vendetta-claude".into(),
             claude: true,
-            shared: Picked::default(),
-            bridge: None,
         };
         let live = start(target.clone(), &shared, 0);
         assert!(live.error.is_none() && live.complete(), "{:?}", live.error);

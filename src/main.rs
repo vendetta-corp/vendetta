@@ -17,6 +17,7 @@ mod projects;
 mod proxies;
 mod scheduling;
 mod secrets;
+mod tools;
 mod update;
 mod worker;
 
@@ -446,7 +447,7 @@ fn main() -> Result<()> {
         return claude_proxy::forward(listen, socket);
     }
     if let Some(Action::McpBridge { socket }) = &cli.command {
-        return vendetta_claude_proxy::mcp_bridge::run(socket, claude_proxy::admin_name());
+        return vendetta_tools::mcp_bridge::run(socket, claude_proxy::admin_name());
     }
     if let Some(Action::Project { command }) = cli.command {
         return projects::file::command(command);

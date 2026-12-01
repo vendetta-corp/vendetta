@@ -97,7 +97,13 @@ pub(crate) enum What {
     Git,
     Voice,
     Skill(String),
+    /// Every tool an MCP server lists, those it adds later too.
     Mcp(String),
+    /// One tool of an MCP server.
+    Tool {
+        server: String,
+        tool: String,
+    },
     /// A whole vault: `SCHEME://VAULT_ID`.
     Vault {
         scheme: String,
@@ -156,6 +162,25 @@ impl What {
                             Self::Mcp(rest.to_owned())
                         }
                     }
+                    "tool" => {
+                        let (server, tool) = rest.split_once('/').with_context(|| {
+                            "sharing_unknown: a tool is tool:SERVER/TOOL".to_owned()
+                        })?;
+                        ensure!(
+                            valid_tool_name(server),
+                            "sharing_unknown: {server:?} is not a server's name"
+                        );
+                        ensure!(
+                            !tool.is_empty()
+                                && tool.len() <= 256
+                                && !tool.contains(|c: char| c.is_control()),
+                            "sharing_unknown: {tool:?} is not a tool's name"
+                        );
+                        Self::Tool {
+                            server: server.to_owned(),
+                            tool: tool.to_owned(),
+                        }
+                    }
                     "vault" | "item" => {
                         let (scheme, path) = rest.split_once("://").with_context(|| {
                             format!("sharing_unknown: {kind} takes SCHEME://VAULT")
@@ -199,12 +224,13 @@ impl What {
             Self::Voice => "voice",
             Self::Skill(_) => "skill",
             Self::Mcp(_) => "mcp",
+            Self::Tool { .. } => "tool",
             Self::Vault { .. } => "vault",
             Self::Item { .. } => "item",
         }
     }
 
-    /// Lists' order: Claude, Git, Voice, skills, servers, vaults, items.
+    /// Lists' order: Claude, Git, Voice, skills, servers, tools, vaults, items.
     pub(crate) fn rank(&self) -> u8 {
         match self {
             Self::Claude => 0,
@@ -212,8 +238,9 @@ impl What {
             Self::Voice => 2,
             Self::Skill(_) => 3,
             Self::Mcp(_) => 4,
-            Self::Vault { .. } => 5,
-            Self::Item { .. } => 6,
+            Self::Tool { .. } => 5,
+            Self::Vault { .. } => 6,
+            Self::Item { .. } => 7,
         }
     }
 }
@@ -226,6 +253,7 @@ impl fmt::Display for What {
             Self::Voice => f.write_str("voice"),
             Self::Skill(name) => write!(f, "skill:{name}"),
             Self::Mcp(name) => write!(f, "mcp:{name}"),
+            Self::Tool { server, tool } => write!(f, "tool:{server}/{tool}"),
             Self::Vault { scheme, vault } => write!(f, "vault:{scheme}://{vault}"),
             Self::Item {
                 scheme,

@@ -310,7 +310,7 @@ keys mean to whichever client reads them.
 
 `agent_note {conversation_key, text}`, text one line of at most 200 characters, adds a note
 for that conversation's chat to the newest 64 the worker keeps in memory, with the worker's
-own (such as the [shared tools'](#shared-skills-and-mcp-servers) reloads), and publishes
+own (such as the [shared tools'](#shared-skills-and-mcp-tools) reloads), and publishes
 `notes`. `agent_notes {}` lists them, oldest first, as `{id, conversation_key, text,
 plugin?}`, `plugin` absent for the worker's own. The messaging plugins post each note
 written after they started, once, as a notice in the conversation's chat; a note whose
@@ -1157,7 +1157,7 @@ these. None needs root.
 | Method | Notes |
 |---|---|
 | `people_overview {}` | `{me, everyone, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT]}`. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
-| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; after an `mcp:` change the affected sessions reload on their own, once idle ([shared skills](#shared-skills-and-mcp-servers)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
 | `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
 | `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
 | `people_add {name, display_name?}` | A job (`people_add`): `vendetta people add`'s steps, Claude, Git, and Voice written for them first. `exists` when they are one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, connect}`, `connect` as `people_connect` gives it, or `null` when their Vendetta did not link in time. |
@@ -1181,7 +1181,7 @@ their worker), or a project, `project:NAME` (the admin's) or `project:PERSON/NAM
 The resolver gives a container Everyone's entries, then its owner person's, then its own;
 a person, Everyone's and theirs. The [Claude proxy](#claude-proxy)'s and
 [git proxy](#git-proxy)'s targets, [services for people](#services-for-people) (`voice`),
-[shared skills and servers](#shared-skills-and-mcp-servers), and [secrets](#machines-and-people)
+[shared skills and tools](#shared-skills-and-mcp-tools), and [secrets](#machines-and-people)
 read it, each per target; nothing else decides what a person or project gets. An agent in a
 project shared with someone gets that project's list, whoever started it. Rules and
 shapes: [People and sharing](dev/plans/sharing.md).
@@ -1693,7 +1693,7 @@ These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, shared, bridge}]}`: each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a machine, whose link serves them there), whether it gets the Claude login (`claude`), and its skills and servers (`shared` `{skills, mcp}`), both from the [resolver](#sharing) for that target: the admin's machines (`claude` always), and each person's machines (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/machines/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that machine alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, shared, bridge}]}`: each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a machine, whose link serves them there), whether it gets the Claude login (`claude`), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's machines (`claude` always), and each person's machines (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/machines/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that machine alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta machine` calls it before a machine starts. `{}`. |
 | `proxy_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served}`, each folder, and whether the admin's git proxy serves (without it, no git folder comes). `proxy_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. The plugin's Settings page, Claude Login, shows it to the apps. |
@@ -1702,7 +1702,7 @@ These carry names, states, and counts, never a token.
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. While a report is kept, people may take the admin's Claude
 login. Each target: `{id, kind, instance, machine, state, last_used_ms,
-requests, input_tokens, output_tokens, error, mcp_in_use}`, `mcp_in_use` `{NAME: count}` the Claude sessions connected to each shared server now, `state` one of `waiting`, `ready`,
+requests, input_tokens, output_tokens, error}`, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another account in
 the last hour), or `error`. Connections are limited per target and per person. Counts are since the plugin started; `last_used_ms` persists.
 The plugin rereads its targets on `proxy`, `machines`, and `people` events, and
@@ -1728,43 +1728,49 @@ login. Each target: `{id, kind, instance, machine, state, last_used_ms, requests
 error}`, `state` as the Claude proxy's. The plugin rereads its targets on `proxy`,
 `machines`, and `people` events, and every 10 seconds.
 
-## Shared skills and MCP servers
+## Shared skills and MCP tools
 
-The admin shares their own Claude Code skills and MCP servers one by one, as `skill:NAME`
-and `mcp:NAME` entries in the [sharing store](#sharing): nothing is shared until picked
-for everyone (every person and every container project, the admin's included), a person,
-or a project. The `claude-proxy` plugin reads them as the admin and keeps, in each
-[target](#claude-proxy)'s folder, a Claude plugin the target's Claude loads
-(`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the target's resolved skills copied and
-one `vendetta mcp-bridge SOCKET` entry per resolved server, whose socket
-(`shared/mcp/*.sock`, in the target's folder) runs the server as the admin. A server's
-command, arguments, environment, URL, and headers never leave the plugin, nor does the
-admin's sign-in to an HTTP server (Claude's `mcpOAuth`), which the plugin sends, renews, and
-saves back for the admin's Claude.
+The admin shares their own Claude Code skills and MCP tools one by one, as `skill:NAME`,
+`mcp:NAME` (every tool a server lists, later ones too), and `tool:SERVER/TOOL` entries in the
+[sharing store](#sharing): nothing is shared until picked for everyone (every person and
+every container project, the admin's included), a person, or a project. The plugin that
+shares tools (its manifest's `shares_tools`; Vendetta ships `tools`) reads them as the admin
+and keeps, in each [target](#claude-proxy)'s folder, a Claude plugin the target's Claude loads
+(`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the target's resolved skills copied and,
+while any of its picks is a server's tool, one MCP entry, `vendetta`, running
+`vendetta mcp-bridge SOCKET` on the target's gateway socket (`shared/mcp/*.sock`, in the
+target's folder). The gateway lists the target's tools, each under its own name or, where
+two clash, the newer prefixed `SERVER__TOOL` (a name once given stays while the tool does),
+and calls each on its server, run as the admin. A server's command, arguments, environment,
+URL, and headers never leave the plugin, nor does the admin's sign-in to an HTTP server
+(Claude's `mcpOAuth`), which the plugin sends, renews, and saves back for the admin's Claude.
 
 | Method | Callers | Result |
 |---|---|---|
-| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
-| `share_clash_names {}` | the plugin that proxies | `{people: {NAME: {skills, mcp}}, machines: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's container projects, which they are asked whether they have of their own. |
-| `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` | the plugin that proxies | Which of those names each has of its own: a person (`machine` null), one of their machines, or one of the admin's machines (`person` null). Theirs win: those names are left out of that target. Entries not named keep what they last said; a malformed report changes nothing. Publishes `proxy` and `sharing` on a change. |
+| `tools_targets {}` | the plugin that shares tools | `{targets}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks. |
+| `tools_report {targets}` | the plugin that shares tools | Each target's `{id, kind, instance, machine, state: "ready"\|"error", error, mcp_in_use}`, `mcp_in_use` `{SERVER: count}` the Claude sessions using each server now; kept until the next report or its connection ends. |
+| `tools_status {}` | any | The latest `tools_report` with `plugin: "running"`, or `plugin: "unavailable"`. |
+| `share_items_report {skills, mcp}` | the plugin that shares tools | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", tools?, source, state: "ok"\|"refused"\|"failed", reason}]`, `tools` the names its last listing gave, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. Its tools stay listed on the target's gateway as last listed, and a call is answered "NAME couldn't start on ADMIN's side", never the cause. Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
+| `share_clash_names {}` | the plugin that shares tools | `{people: {NAME: {skills, mcp}}, machines: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's container projects, which they are asked whether they have of their own. |
+| `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` | the plugin that shares tools | Which of those names each has of its own: a person (`machine` null), one of their machines, or one of the admin's machines (`person` null). Theirs win: those names are left out of that target. Entries not named keep what they last said; a malformed report changes nothing. Publishes `proxy` and `sharing` on a change. |
 
 Each target's `shared/state.json` is `{skills, mcp}` digests. In each machine, the Claude
 harness plugin (`harness-claude`) watches it: when the skills change, each idle Claude session
-runs `/reload-plugins` (its conversation and cache stay). When the servers change, sessions that
-started before are stale until the admin's reload runs `/reload-plugins --force` in each, once
+runs `/reload-plugins` (its conversation and cache stay). When the gateway comes or goes, sessions
+that started before are stale until the admin's reload runs `/reload-plugins --force` in each, once
 idle, never in a session working, asking, or awaiting approval, and never again for the same
 change, across a restart of the plugin too. Done is the Mod registering again; then the chat
 gets the note "Reloaded to pick up new tools from NAME" ([`agent_note`](#annotations-and-notes)),
 or once, for a session the reload could not reach, "Restart this conversation to use the new
-tools from NAME". A session waiting for it carries the `reload_pending` annotation. A changed
-server definition needs no reload: the bridge connects again and tells Claude
+tools from NAME". A session waiting for it carries the `reload_pending` annotation. A tool
+that comes, changes, or goes needs no reload: the gateway tells Claude
 `notifications/tools/list_changed`.
 
-The admin's reload: once the proxy delivered a change to the servers a target offers, it calls
+The admin's reload: once the plugin delivered or took away a target's gateway, it calls
 `claude-shared` `reload {from}` on the worker of that target's machines, the admin's own or the
 person's (`at: {person}`), which hands it to every machine it links (`at: {machines: "all"}`)
 and follows their notes into its own chats for a day. A person it cannot reach is asked again at
-the next look; a call that may have run is never sent again. Every 15 s the proxy asks each
+the next look; a call that may have run is never sent again. Every 15 s the plugin asks each
 person and the admin's own worker `status {names}` with `share_clash_names`'s names, and reports
 the answers with `share_clashes_report`.
 
@@ -1962,12 +1968,10 @@ coordinator once a first worker links. Their targets, reports, own names, and se
 calls are each linked worker's: the coordinator asks it on a channel it opens with
 `proxy_call {method, params}`, which only the coordinator's link may call and which the
 worker answers as its own proxy plugin's (`proxy_targets`, `git_targets`, `proxy_report`,
-`git_report`, `share_items_report`, `share_clash_names`, `share_clashes_report`,
-`service_call`, `people`). A worker's targets are wrapped as its own: `id` `worker:ID` for
+`git_report`, `people`). Shared skills and tools are each worker's own tools plugin's. A worker's targets are wrapped as its own: `id` `worker:ID` for
 its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER` for the rest,
 `instance` `worker:ID` or `worker:ID/NAME`, `dir` the coordinator's `p/KEY`; a report's
-targets go back to their worker unwrapped, and a service call `at: {person: "worker:ID"}`
-goes to that worker's own, `worker:ID/NAME` to that person's. `claude_sync` is
+targets go back to their worker unwrapped. `claude_sync` is
 `{synced: false}`.
 
 The `welcome` carries `proxies: {claude, git}`, whether the Claude proxy runs and the git

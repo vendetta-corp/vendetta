@@ -2,17 +2,17 @@
 """A shared MCP server the admin signed in to with Claude's own sign-in, on
 owned workers and stand-ins only.
 
-The admin's owned worker supervises the real `vendetta-claude-proxy`, whose
+The admin's owned worker supervises the real `vendetta-tools`, whose
 fixture Claude credentials file holds an expired sign-in (`mcpOAuth`) to a
 loopback stand-in OAuth MCP server with its own token endpoint. ana, a person
 added by `vendetta people add`, is given the server (`sharing_set`).
 
-Checks: ana's bridge lists and calls the server's tools, the proxy having
+Checks: ana's gateway lists and calls the server's tools, the plugin having
 refreshed the expired token and sent it; the refreshed sign-in is written back
 in Claude's format, the rest of the file kept, so the admin's own Claude keeps
 working, and a second session reuses it without another grant; when the
-sign-in fails, ana's Claude is told the server couldn't start on the admin's
-side (never asked to sign in), and the picker (`sharing_sources`) and her
+sign-in fails, ana's Claude keeps the tools listed and a call is told the
+server couldn't start on the admin's side (never asked to sign in), and the picker (`sharing_sources`) and her
 list in the People overview say it needs a sign-in on the admin's side; and no token reaches ana's side or a log.
 
 Usage: tests/shared_mcp_oauth.py
@@ -31,7 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
-from shared_tools import (BINARY, PROXY, STAND_IN, Bridge, admin_env, inside, machine_target,  # noqa: E402
+from shared_tools import (BINARY, TOOLS, STAND_IN, Bridge, admin_env, inside, machine_target,  # noqa: E402
                           share, share_items, wait)
 
 CLIENT = 'stand-client-' + 'c' * 8
@@ -48,7 +48,7 @@ def key(name, definition):
 
 
 def main():
-    for binary in (BINARY, PROXY):
+    for binary in (BINARY, TOOLS):
         assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='mxoauth-'))
     runtime_dir = short_runtime('mxo-')
@@ -86,12 +86,8 @@ def main():
     tmux = runtime_dir / 'tmux.sock'
     config = scratch / 'georgi.toml'
     config.write_text(owned_worker.tmux_table(tmux) + f"""
-[plugins.claude-proxy]
+[plugins.tools]
 credentials = "{credentials}"
-claude = "/bin/false"
-upstream = "http://127.0.0.1:9"
-
-[plugins.claude-proxy.share]
 claude_dir = "{claude_dir}"
 agents_dir = "{admin / 'agents'}"
 claude_json = "{claude_json}"
@@ -122,9 +118,9 @@ display_name = "Georgi"
         ana_shop = machine_target(ana, people, 'ana', 'shop')
         plugin = ana_shop / 'shared/plugin'
         share(georgi, 'person:ana', 'mcp:shop')
-        wait(lambda: 'shop' in (mcp_of(plugin) or {}), lambda: f'ana never got the server:\n{log()}')
-        socket = inside(ana_shop, mcp_of(plugin)['shop']['args'][1])
-        wait(lambda: socket.is_socket(), 'the server\'s socket in ana\'s target')
+        wait(lambda: 'vendetta' in (mcp_of(plugin) or {}), lambda: f'ana never got the gateway:\n{log()}')
+        socket = inside(ana_shop, mcp_of(plugin)['vendetta']['args'][1])
+        wait(lambda: socket.is_socket(), 'the gateway\'s socket in ana\'s target')
 
         def connect():
             bridge = Bridge(socket, ana_env)
@@ -133,10 +129,13 @@ display_name = "Georgi"
             return bridge
 
         first = connect()
-        answer = first.call('tools/list')
-        said.append(json.dumps(answer))
-        listed = sorted(tool['name'] for tool in answer.get('result', {}).get('tools', []))
-        assert listed == ['shop_tool'], f'ana got no tools from the signed-in server: {listed}\n{said}\n{log()}'
+
+        def listed():
+            answer = first.call('tools/list')
+            said.append(json.dumps(answer))
+            return sorted(tool['name'] for tool in answer.get('result', {}).get('tools', []))
+        wait(lambda: listed() == ['shop_tool'],
+             lambda: f'ana got no tools from the signed-in server: {listed()}\n{said}\n{log()}')
         called = first.call('tools/call', {'name': 'shop_tool', 'arguments': {}})
         said.append(json.dumps(called))
         assert called['result']['content'][0]['text'] == 'STAND-RESULT-shop_tool-oauth', called
@@ -169,10 +168,13 @@ display_name = "Georgi"
         credentials.write_text(json.dumps(file))
         failing = connect()
         assert 'result' in json.loads(said[-1]), f'the handshake was not answered: {said[-1]}'
-        assert failing.tools() == []
+        # Its tools stay listed, as last listed; a call is refused.
+        assert failing.tools() == ['shop_tool']
         refused = failing.call('tools/call', {'name': 'shop_tool', 'arguments': {}})
         said.append(json.dumps(refused))
-        assert refused['error']['message'] == 'shop couldn\'t start on Georgi\'s side', refused
+        assert refused['result']['isError'] is True, refused
+        text = refused['result']['content'][0]['text']
+        assert text == 'shop couldn\'t start on Georgi\'s side', refused
         item = wait(lambda: next((s for s in share_items(georgi)['mcp']
                                   if s['name'] == 'shop' and s['state'] == 'failed'), None),
                     'the picker never said the server needs a sign-in', timeout=15)
@@ -184,12 +186,12 @@ display_name = "Georgi"
         hers = next(p for p in georgi.call('people_overview', timeout=90)['people'] if p['name'] == 'ana')
         listed = next(i for i in hers['sharing'] if i['what'] == 'mcp:shop')
         assert listed['state'] == 'unavailable' and listed['detail'].startswith('Needs sign-in on your side'), listed
-        assert 'sign in' not in refused['error']['message'].lower(), refused
+        assert 'sign in' not in text.lower(), refused
         wait(lambda: 'shop: refresh the sign-in' in log(), 'the cause is not in the admin\'s log', timeout=15)
         again = connect()
-        assert again.tools() == []
+        assert again.tools() == ['shop_tool']
         assert (scratch / 'georgi.log').read_text(errors='replace').count('shop: refresh the sign-in') == 1, 'a refused refresh was tried again'
-        print('PASS a sign-in that fails tells ana\'s Claude the server couldn\'t start on the admin\'s side, '
+        print('PASS a sign-in that fails tells ana\'s Claude\'s call the server couldn\'t start on the admin\'s side, '
               'and the picker says it needs a sign-in on the admin\'s side')
 
         georgi.close()
