@@ -12,7 +12,9 @@ what joins agents, checkouts, and the project file to a record.
 - `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),
   `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
   `list_history` call, and `list_projects` for each open terminal session's own folder,
-  never a pane's current one), the sweep of gone checkouts and, alone, of `local:` records
+  never a pane's current one; a folder that is gone, or a process's removed one that `/proc`
+  names with " (deleted)", keeps the project it was last located in or a known checkout
+  holds, never walking up to a repository holding its parents), the sweep of gone checkouts and, alone, of `local:` records
   nothing names, and the `Projects` store:
   `Local`, or `Coordinated` once joined (`docs/dev/coordinator-state.md`), where `projects.json`
   is the cache `sync` keeps from the coordinator's, the other workers' checkouts carrying

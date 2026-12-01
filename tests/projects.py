@@ -6,7 +6,8 @@ an agent in no repository is in Chats; list_projects lists them, Chats first;
 project_set renames and recolours, announced as `projects`; a launch by record
 starts in its checkout, clones the origin first as a job when it has none here,
 and is refused before anything starts when it cannot; so does a schedule by
-record as it runs. A repository open in a terminal session is a checkout too."""
+record as it runs. A repository open in a terminal session is a checkout too.
+An agent whose worktree is removed under it keeps its project."""
 import json
 import os
 from pathlib import Path
@@ -319,6 +320,32 @@ def main():
                 assert set(agents()) == before
                 print('PASS a schedule by record runs in its checkout\'s subdir on its default place, and one it '
                       'cannot place fails before anything starts')
+
+                # An agent whose worktree is removed under it keeps its project, and the repository
+                # holding the worktree's parents never becomes one.
+                holder = temp / 'holder'
+                holder.mkdir()
+                git(holder, 'init', '-q')
+                git(holder, 'remote', 'add', 'origin', 'https://git.example.dev/team/holder.git')
+                tree = holder / 'trees/removed'
+                git(api, 'worktree', 'add', '-q', '-b', 'removed', str(tree))
+                receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(tree), 'project': 'api'},
+                                   timeout=90)
+                placed = teams.wait_for(lambda: (lambda a: a if a and a.get('checkout') else None)(
+                    agents().get(receipt['pane'])), 'The worktree agent was not listed')
+                assert placed['project_id'] == api_id, placed
+                git(api, 'worktree', 'remove', '--force', str(tree))
+                removed = f'{tree} (deleted)'
+                after = teams.wait_for(lambda: (lambda a: a if a and a['cwd'] == removed else None)(
+                    agents().get(receipt['pane'])), 'The agent\'s removed folder was not listed')
+                # The cwd still reads as Linux names it, so surfaces show it removed.
+                assert after['project_id'] == api_id, after
+                assert after.get('project_name') == placed.get('project_name'), (placed, after)
+                assert after['project'] == placed['project'] != 'holder', (placed, after)
+                assert after['checkout'] == {'place': 'host', 'path': str(tree)}, after
+                listed_ids = {p['id'] for p in rpc.call('list_projects')['projects']}
+                assert 'git:git.example.dev/team/holder' not in listed_ids, listed_ids
+                print('PASS an agent whose worktree was removed keeps its project; no parent repository becomes one')
                 watcher.close()
                 rpc.close()
         finally:
