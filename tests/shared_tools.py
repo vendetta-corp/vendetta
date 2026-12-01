@@ -1,37 +1,39 @@
 #!/usr/bin/env python3
-"""The admin's skills and MCP servers, shared one by one, on owned workers and
+"""The admin's skills and MCP tools, shared one by one, on owned workers and
 stand-ins only.
 
 The admin is the test's login name, whose owned worker supervises the real
-`vendetta-claude-proxy` reading fixture skills and a fixture `.claude.json`
+`vendetta-tools` reading fixture skills and a fixture `.claude.json`
 (never the owner's). ana and bo are people added by the real `vendetta
 people add` (tests/people.py): workers under the test's account, with no
 host Claude. What is shared reaches a person's machines: each asks the
 admin's proxies for its targets (`proxy_target`, through her worker), and the
-proxy keeps the target's `shared/` folder, which the machine mounts at
-/run/vendetta-claude. The servers are stand-ins: a stdio one that says the mark
+tools plugin keeps the target's `shared/` folder, which the machine mounts at
+/run/vendetta-claude, and its MCP gateway, one server (`vendetta`) listing the
+tools picked for it. The servers are stand-ins: a stdio one that says the mark
 its environment gave it, and a loopback streamable-HTTP one that answers only
 the admin's bearer token.
 
 Checks: the inventory (`sharing_sources`) lists names and states only;
 nothing is shared until set in the sharing store (`sharing_set`); a shared
-skill is copied into ana's machine target and a shared server bridged, run as
-the admin with the admin's environment and headers, which never reach her
-side; a skill holding a secret cannot be shared; the admin's changes reach her
-without restarts (a new skill listed, an edited one copied again, a changed
-server listed again through `list_changed`, a removed one empty, refused, and
-shown gone in her list while the store keeps it, served again once back; one
-that cannot start told as such, its cause only in the admin's log; a config
-caught half-written takes nothing); the host's Claude folders are never taken
+skill is copied into ana's machine target and a shared server's tools reach
+her gateway, run as the admin with the admin's environment and headers,
+which never reach her side; one tool picked alone, prefixed only where its
+name clashes; a skill holding a secret cannot be shared; the admin's changes
+reach her without restarts (a new skill listed, an edited one copied again, a
+changed server called with its new definition, a new tool told through
+`list_changed`, a removed one gone from her list, refused, and shown gone
+while the store keeps it, served again once back; one that cannot start told
+as such, its cause only in the admin's log; a config caught half-written
+takes nothing); the host's Claude folders are never taken
 as hers, and her own People view lists what she is given; Everyone's entries
 reach her and bo but ana's own never reach bo; turning off takes it away;
 and no mark or token reaches a log.
 
-With --coordinator, the same through an owned coordinator's proxy (#54): the
-admin's worker joins a coordinator running the real proxy with those fixture
-skills and servers, its own proxy table kept but in standby, and every check
-reads the admin's worker and its people's folders as before, which the worker
-mirrors from the coordinator's.
+With --coordinator, the admin's worker first joins an owned coordinator
+running the real Claude proxy: its own Claude proxy waits in standby, and its
+tools plugin keeps serving its own skills and tools, so every check holds as
+alone.
 
 Usage: tests/shared_tools.py [--coordinator]
 """
@@ -57,6 +59,7 @@ from fixtures import build  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
 PROXY = build.BIN / 'vendetta-claude-proxy'
+TOOLS = build.BIN / 'vendetta-tools'
 STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
 MARK = 'ADMIN-ONLY-MARK-' + 'm' * 16
 BEARER = 'ADMIN-ONLY-BEARER-' + 'b' * 16
@@ -160,6 +163,7 @@ def admin_env(scratch, runtime_dir):
                # The proxy's read of the admin's skills and servers (3 s) and report (2 s), and
                # how long a bridge waits for a server's socket before it is gone (10 s).
                VENDETTA_TEST_SHARE_REREAD_MS='500', VENDETTA_TEST_PROXY_REPORT_MS='250',
+               VENDETTA_TEST_TOOLS_REPORT_MS='250',
                VENDETTA_TEST_BRIDGE_GONE_MS='2000', VENDETTA_TEST_COORDINATOR_POLL_MS='200',
                # People added are linked within a quarter second, not five.
                VENDETTA_TEST_PEER_RELOAD_MS='250')
@@ -169,14 +173,19 @@ def admin_env(scratch, runtime_dir):
     return env
 
 
-def proxy_table(scratch, admin, claude_json, instances=True):
+def proxy_table(scratch):
     return f"""
 [plugins.claude-proxy]
 credentials = "{scratch / 'no-credentials.json'}"
 claude = "/bin/false"
 upstream = "http://127.0.0.1:9"
+"""
 
-[plugins.claude-proxy.share]
+
+def tools_table(scratch, admin, claude_json, instances=True):
+    return f"""
+[plugins.tools]
+credentials = "{scratch / 'no-credentials.json'}"
 claude_dir = "{admin / 'claude'}"
 agents_dir = "{admin / 'agents'}"
 claude_json = "{claude_json}"
@@ -193,9 +202,9 @@ def children(pid):
     return names
 
 
-def join_coordinator(scratch, env, config, admin, claude_json, stack, worker):
-    """An owned coordinator running the proxy with the fixture skills and
-    servers, and the admin's worker joined to it."""
+def join_coordinator(scratch, env, config, stack, worker):
+    """An owned coordinator running the Claude proxy, and the admin's worker
+    joined to it: its own Claude proxy stands by, its tools plugin runs on."""
     # Alone, it runs its own.
     wait(lambda: 'vendetta-claude' in children(worker.pid),
          lambda: f'alone, the worker runs no Claude proxy: {children(worker.pid)}')
@@ -204,8 +213,7 @@ def join_coordinator(scratch, env, config, admin, claude_json, stack, worker):
     (home / 'config/vendetta').mkdir(parents=True)
     port = waiting.free_port()
     (home / 'config/vendetta/coordinator.toml').write_text(
-        f'[coordinator]\nlisten = "127.0.0.1:{port}"\n'
-        + proxy_table(scratch, admin, claude_json, instances=False))
+        f'[coordinator]\nlisten = "127.0.0.1:{port}"\n' + proxy_table(scratch))
     log_path = scratch / 'coordinator.log'
     with open(log_path, 'ab') as log:
         process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
@@ -229,8 +237,10 @@ def join_coordinator(scratch, env, config, admin, claude_json, stack, worker):
          lambda: f'the worker still runs its own Claude proxy: {children(worker.pid)}')
     time.sleep(1)
     assert 'vendetta-claude' not in children(worker.pid), children(worker.pid)
+    assert 'vendetta-tools' in children(worker.pid), children(worker.pid)
     control.close()
-    print('PASS joined to a coordinator running the proxy; the worker\'s own waits in standby')
+    print('PASS joined to a coordinator running the Claude proxy, the worker\'s own waits in standby '
+          'and its tools plugin runs on')
 
 
 def machine_target(control, people, name, machine):
@@ -255,7 +265,7 @@ def inside(target, path):
 
 def main():
     through_coordinator = '--coordinator' in sys.argv[1:]
-    for binary in (BINARY, PROXY):
+    for binary in (BINARY, PROXY, TOOLS):
         assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='mxshare-'))
     runtime_dir = short_runtime('mxs-')
@@ -295,7 +305,8 @@ def main():
     env = admin_env(scratch, runtime_dir)
     tmux = runtime_dir / 'tmux.sock'
     config = scratch / 'georgi.toml'
-    config.write_text(owned_worker.tmux_table(tmux) + proxy_table(scratch, admin, claude_json))
+    config.write_text(owned_worker.tmux_table(tmux) + proxy_table(scratch)
+                      + tools_table(scratch, admin, claude_json))
     people = People(scratch, BINARY, env, config)
     own_skills = scratch / 'host-claude/skills'
     mcp_of = lambda plugin: (json.loads((plugin / '.mcp.json').read_text())['mcpServers']
@@ -310,16 +321,15 @@ def main():
                         'georgi', '-x', '120', '-y', '40', '-c', str(scratch)], env=env, check=True)
         worker = stack.enter_context(owned_worker.worker(BINARY, tmux, config, env, scratch / 'georgi.log'))
         if through_coordinator:
-            join_coordinator(scratch, env, config, admin, claude_json, stack, worker)
+            join_coordinator(scratch, env, config, stack, worker)
         stack.callback(people.stop)
         ana_env = people.add('ana', 'Ana')
         bo_env = people.add('bo', 'Bo')
         georgi = owned_worker.Control(env, 'shared-test')
         ana = owned_worker.Control(ana_env, 'shared-test')
         bo = owned_worker.Control(bo_env, 'shared-test')
-        # The proxy's own lines are the coordinator's when it runs it.
-        proxy_log = scratch / ('coordinator.log' if through_coordinator else 'georgi.log')
-        log = lambda: proxy_log.read_text(errors='replace')[-3000:]
+        # The tools plugin's lines are its worker's, joined or not.
+        log = lambda: (scratch / 'georgi.log').read_text(errors='replace')[-3000:]
 
         items = wait(lambda: (lambda listed: listed if listed['plugin'] == 'running' and listed['mcp'] else None)(
             share_items(georgi)), lambda: f'No inventory from the plugin:\n{log()}')
@@ -350,47 +360,54 @@ def main():
             share(georgi, 'person:ana', item)
         refused = share(georgi, 'person:ana', 'skill:leaky', error=True)
         assert refused.startswith('sharing_unknown'), refused
-        wait(lambda: skills_of(ana_plugin) == ['notes'] and set(mcp_of(ana_plugin) or {}) == {'stand', 'web'},
+        wait(lambda: skills_of(ana_plugin) == ['notes'] and set(mcp_of(ana_plugin) or {}) == {'vendetta'},
              lambda: f'ana did not get her picks: {skills_of(ana_plugin)} {mcp_of(ana_plugin)}\n{log()}')
         assert 'Take notes well' in (ana_plugin / 'skills/notes/SKILL.md').read_text()
         plugin_text = ''.join(path.read_text() for path in ana_plugin.rglob('*') if path.is_file())
         for secret in (MARK, BEARER, str(STAND_IN), str(port)):
             assert secret not in plugin_text, f'{secret} reached ana\'s plugin'
         assert skills_of(bo_plugin) in (None, []), 'bo got ana\'s picks'
-        entries = mcp_of(ana_plugin)
-        assert all(entry['command'] == '/usr/local/bin/vendetta' and entry['args'][0] == 'mcp-bridge'
-                   for entry in entries.values()), entries
-        sockets = {name: inside(ana_shop, entry['args'][1]) for name, entry in entries.items()}
-        wait(lambda: all(path.is_socket() for path in sockets.values()), 'the bridge sockets in ana\'s target')
-        stand = Bridge(sockets['stand'], ana_env)
+        entry = mcp_of(ana_plugin)['vendetta']
+        assert entry['command'] == '/usr/local/bin/vendetta' and entry['args'][0] == 'mcp-bridge', entry
+        gateway_socket = inside(ana_shop, entry['args'][1])
+        wait(lambda: gateway_socket.is_socket(), 'the gateway socket in ana\'s target')
+        stand = Bridge(gateway_socket, ana_env)
         bridges.append(stand)
-        assert stand.start()['result']['serverInfo']['name'] == 'stand-in'
-        assert stand.tools() == ['ping']
+        assert stand.start()['result']['serverInfo']['name'] == 'vendetta'
+        wait(lambda: stand.tools() == ['ping', 'web_tool'], lambda: f'her tools: {stand.tools()}\n{log()}')
         called = stand.call('tools/call', {'name': 'ping', 'arguments': {}})
         assert called['result']['content'][0]['text'] == f'STAND-RESULT-ping-{MARK}', called
-        webby = Bridge(sockets['web'], ana_env)
-        bridges.append(webby)
-        webby.start()
-        assert webby.tools() == ['web_tool']
-        called = webby.call('tools/call', {'name': 'web_tool', 'arguments': {}})
+        called = stand.call('tools/call', {'name': 'web_tool', 'arguments': {}})
         assert called['result']['content'][0]['text'] == 'STAND-RESULT-web_tool-http', called
         target_text = b''.join(path.read_bytes() for path in ana_shop.rglob('*') if path.is_file())
         for secret in (MARK, BEARER):
             assert secret.encode() not in target_text, f'{secret} reached ana\'s target'
-        print('PASS a picked skill is copied into ana\'s machine target and picked servers run as the admin, '
-              'with the admin\'s environment and headers, which never reach her side')
+        print('PASS a picked skill is copied into ana\'s machine target and picked servers\' tools reach her '
+              'gateway, run as the admin with the admin\'s environment and headers, which never reach her side')
 
-        in_use = lambda: next((t.get('mcp_in_use') for t in georgi.call('claude_login')['targets']
+        in_use = lambda: next((t.get('mcp_in_use') for t in georgi.call('tools_status')['targets']
                                if t['id'] == 'instance:ana/machine:shop'), None)
         wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
-        second = Bridge(sockets['stand'], ana_env)
+        second = Bridge(gateway_socket, ana_env)
         bridges.append(second)
         second.start()
+        second.call('tools/call', {'name': 'ping', 'arguments': {}})
         wait(lambda: in_use() == {'stand': 2, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
         second.close()
         bridges.remove(second)
         wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
-        print('PASS the proxy counts each shared server\'s sessions in ana\'s machine, counts only')
+        print('PASS the tools plugin counts each server\'s sessions in ana\'s machine, counts only')
+
+        # One tool alone, for bo: a server's tool picked on its own.
+        share(georgi, 'person:bo', 'tool:stand/ping')
+        wait(lambda: set(mcp_of(bo_plugin) or {}) == {'vendetta'}, 'bo\'s gateway never came', timeout=15)
+        bo_socket = inside(bo_shop, mcp_of(bo_plugin)['vendetta']['args'][1])
+        wait(lambda: bo_socket.is_socket(), 'the gateway socket in bo\'s target')
+        single = Bridge(bo_socket, bo_env)
+        bridges.append(single)
+        single.start()
+        wait(lambda: single.tools() == ['ping'], lambda: f'bo\'s tools: {single.tools()}')
+        print('PASS a tool picked alone reaches bo\'s gateway, and nothing else of its server')
 
         skill(skills, 'fresh', 'Written just now')
         wait(lambda: any(s['name'] == 'fresh' for s in share_items(georgi)['skills']),
@@ -401,26 +418,26 @@ def main():
         print('PASS a new skill reaches the picker, and an edited one reaches ana, with no restart')
 
         servers(mark='SECOND-MARK')
+        wait(lambda: stand.call('tools/call', {'name': 'ping', 'arguments': {}})['result']['content'][0]['text']
+             == 'STAND-RESULT-ping-SECOND-MARK', 'a changed server was not called with its new definition')
+        # A new tool of a server shared whole reaches her, told through list_changed;
+        # a newcomer of a name already given takes its prefix, the first keeps its name.
+        tools.write_text(json.dumps(['ping', 'web_tool', 'extra']))
         stand.until(lambda m: m.get('method') == 'notifications/tools/list_changed',
-                    'list_changed after the definition changed', timeout=20)
-        called = stand.call('tools/call', {'name': 'ping', 'arguments': {}})
-        assert called['result']['content'][0]['text'] == 'STAND-RESULT-ping-SECOND-MARK', called
-        print('PASS a changed server reaches ana\'s connected bridge, which lists it again with no restart')
+                    'list_changed after the server listed new tools', timeout=20)
+        wait(lambda: stand.tools() == ['extra', 'ping', 'stand__web_tool', 'web_tool'],
+             lambda: f'her tools: {stand.tools()}')
+        called = stand.call('tools/call', {'name': 'stand__web_tool', 'arguments': {}})
+        assert called['result']['content'][0]['text'] == 'STAND-RESULT-web_tool-SECOND-MARK', called
+        tools.write_text(json.dumps(['ping']))
+        wait(lambda: stand.tools() == ['ping', 'web_tool'], lambda: f'her tools: {stand.tools()}')
+        print('PASS a changed server is called with its new definition, and its new tools reach ana\'s '
+              'connected gateway, the newcomer prefixed, with no restart')
 
         servers(mark='SECOND-MARK', broken='missing')
         wait(lambda: any(s['name'] == 'broken' for s in share_items(georgi)['mcp']),
              'the server that cannot start never reached the picker', timeout=15)
         share(georgi, 'person:ana', 'mcp:broken')
-        wait(lambda: 'broken' in (mcp_of(ana_plugin) or {}), 'the server never reached ana\'s plugin', timeout=15)
-        broken_socket = inside(ana_shop, mcp_of(ana_plugin)['broken']['args'][1])
-        wait(lambda: broken_socket.is_socket(), 'the broken server\'s socket in ana\'s target')
-        broken = Bridge(broken_socket, ana_env)
-        bridges.append(broken)
-        assert 'result' in broken.start(), 'the handshake was not answered'
-        assert broken.tools() == []
-        refused = broken.call('tools/call', {'name': 'ping', 'arguments': {}})
-        assert refused['error']['message'] == 'broken couldn\'t start on Georgi\'s side', refused
-        assert 'changed while' not in json.dumps(refused) and 'BROKEN-PATH' not in json.dumps(refused)
         wait(lambda: 'broken: start the server' in log(), 'the cause is not in the admin\'s log', timeout=15)
         item = wait(lambda: next((s for s in share_items(georgi)['mcp']
                                   if s['name'] == 'broken' and s['state'] == 'failed'), None),
@@ -429,24 +446,24 @@ def main():
         row = next(i for i in georgi.call('sharing_sources', {'kind': 'mcp', 'to': 'person:ana'})['items']
                    if i['what'] == 'mcp:broken')
         assert row['state'] == 'failed' and row['on'] is True and row['reason'].startswith('Couldn\'t start'), row
+        assert stand.tools() == ['ping', 'web_tool'], 'a server that cannot start listed tools'
         servers(mark='SECOND-MARK', broken='fixed')
         wait(lambda: any(s['name'] == 'broken' and s['state'] == 'ok' for s in share_items(georgi)['mcp']),
              'a fixed server still reads as failing', timeout=15)
-        broken.close()
-        bridges.remove(broken)
+        wait(lambda: stand.tools() == ['broken__ping', 'ping', 'web_tool'], lambda: f'her tools: {stand.tools()}')
         share(georgi, 'person:ana', 'mcp:broken', on=False)
-        print('PASS a server that cannot start is told as such on ana\'s side, its cause only in the admin\'s '
-              'log, and the picker shows it unavailable until it can start')
+        wait(lambda: stand.tools() == ['ping', 'web_tool'], lambda: f'her tools: {stand.tools()}')
+        print('PASS a server that cannot start lists nothing, its cause only in the admin\'s log, and the '
+              'picker shows it unavailable until it can start; fixed, its tools come')
 
         servers(mark='SECOND-MARK', with_web=False)
-        wait(lambda: set(mcp_of(ana_plugin)) == {'stand'}, 'a removed server stayed in ana\'s plugin', timeout=15)
-        webby.until(lambda m: m.get('method') == 'notifications/tools/list_changed',
+        stand.until(lambda m: m.get('method') == 'notifications/tools/list_changed',
                     'list_changed after the server went', timeout=20)
-        assert webby.tools() == []
-        refused = webby.call('tools/call', {'name': 'web_tool', 'arguments': {}})
-        assert 'not shared' in refused['error']['message'], refused
+        wait(lambda: stand.tools() == ['ping'], lambda: f'her tools: {stand.tools()}')
+        refused = stand.call('tools/call', {'name': 'web_tool', 'arguments': {}})
+        assert 'Unknown tool' in refused['error']['message'], refused
         assert not any(s['name'] == 'web' for s in share_items(georgi)['mcp'])
-        print('PASS a server the admin removes leaves ana: empty, refused, and gone from her plugin')
+        print('PASS a server the admin removes leaves ana: its tools gone from her gateway and refused')
 
         # The store keeps it: her list shows it gone, and back it is served again.
         listed = lambda: next(p for p in georgi.call('people_overview', timeout=90)['people']
@@ -457,7 +474,7 @@ def main():
         servers(mark='SECOND-MARK')
         wait(lambda: any(s['name'] == 'web' for s in share_items(georgi)['mcp']),
              'the server added back never reached the picker', timeout=15)
-        wait(lambda: 'web' in (mcp_of(ana_plugin) or {}), 'the server added back was not served again',
+        wait(lambda: stand.tools() == ['ping', 'web_tool'], 'the server added back was not served again',
              timeout=15)
 
         def sentinel_skill(name):
@@ -478,7 +495,7 @@ def main():
         sentinel_skill('sentinel-one')
         claude_json.write_text('{"mcpServers": {"sta')
         sentinel_gone('sentinel-one')
-        assert {'stand', 'web'} <= set(mcp_of(ana_plugin)), 'a config caught half-written unshared a server'
+        assert stand.tools() == ['ping', 'web_tool'], 'a config caught half-written unshared a server'
         servers(mark='SECOND-MARK')
         print('PASS a removed server shows gone in her list and is served again once back; a config caught '
               'half-written takes nothing')
@@ -503,7 +520,7 @@ def main():
         share(georgi, 'everyone', 'skill:linked')
         wait(lambda: skills_of(ana_plugin) == ['linked', 'notes'] and skills_of(bo_plugin) == ['linked'],
              lambda: f'everyone\'s pick: {skills_of(ana_plugin)} {skills_of(bo_plugin)}', timeout=15)
-        assert mcp_of(bo_plugin) == {}, 'bo got ana\'s servers'
+        assert single.tools() == ['ping'], 'bo got ana\'s servers'
         print('PASS Everyone\'s entries reach every person\'s machines; ana\'s own never reach bo')
 
         share(georgi, 'person:ana', 'mcp:web', on=False)
@@ -511,10 +528,8 @@ def main():
         share(georgi, 'person:ana', 'skill:notes', on=False)
         wait(lambda: mcp_of(ana_plugin) == {} and skills_of(ana_plugin) == ['linked'],
              'unsharing left something behind', timeout=15)
-        stand.until(lambda m: m.get('method') == 'notifications/tools/list_changed',
-                    'list_changed once unshared', timeout=20)
-        assert stand.tools() == []
-        print('PASS unsharing takes it away from ana, her connected bridge included')
+        wait(lambda: not gateway_socket.exists(), 'her gateway stayed after unsharing', timeout=15)
+        print('PASS unsharing takes it away from ana, her gateway included')
         for control in (georgi, ana, bo):
             control.close()
     finally:

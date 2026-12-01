@@ -262,7 +262,7 @@ fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, St
         let output = match output {
             Ok(output) => {
                 if paused.remove(helper).is_some() {
-                    eprintln!("vendetta-claude-proxy: a headers helper works again");
+                    eprintln!("vendetta-tools: a headers helper works again");
                 }
                 output
             }
@@ -283,7 +283,7 @@ fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, St
                 if pause.failures == 1 {
                     // Once per run of failures; the helper's text is never logged.
                     eprintln!(
-                        "vendetta-claude-proxy: a headers helper failed ({error:#}); \
+                        "vendetta-tools: a headers helper failed ({error:#}); \
                          its server is told it couldn't start, and the helper runs \
                          again in {} s, waiting longer after each failure",
                         wait.as_secs()

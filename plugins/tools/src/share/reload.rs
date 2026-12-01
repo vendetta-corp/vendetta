@@ -58,7 +58,7 @@ impl Reloads {
                 }
             });
         if let Err(error) = spawned {
-            eprintln!("vendetta-claude-proxy: start a reload: {error}");
+            eprintln!("vendetta-tools: start a reload: {error}");
         }
     }
 }
@@ -109,12 +109,12 @@ fn ask_one(client: &Client, owed: &Mutex<BTreeSet<String>>, whose: &Whose, from:
                 owed.lock().unwrap().remove(person);
             }
             for machine in said["unreachable"].as_array().into_iter().flatten() {
-                eprintln!("vendetta-claude-proxy: {machine} was not reached for the reload");
+                eprintln!("vendetta-tools: {machine} was not reached for the reload");
             }
         }
         Err(error) => {
             let who = whose.as_deref().unwrap_or("your projects");
-            eprintln!("vendetta-claude-proxy: reloading {who}'s sessions: {error:#}");
+            eprintln!("vendetta-tools: reloading {who}'s sessions: {error:#}");
             if let Some(person) = whose
                 && !uncertain(&error)
             {
@@ -142,7 +142,7 @@ fn look(client: &Client, owed: &Mutex<BTreeSet<String>>) {
         }
         heartbeat.beat();
         if let Err(error) = clashes(client) {
-            eprintln!("vendetta-claude-proxy: own names: {error:#}");
+            eprintln!("vendetta-tools: own names: {error:#}");
         }
     }
 }

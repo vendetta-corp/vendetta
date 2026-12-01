@@ -131,7 +131,7 @@ fn allowed(control: &Control, what: &What) -> Result<()> {
                         What::Claude => "Claude",
                         What::Git => "Git",
                         What::Voice => "Voice",
-                        What::Mcp(_) => "MCP servers",
+                        What::Mcp(_) | What::Tool { .. } => "MCP servers and tools",
                         _ => "passwords",
                     }
                 )
@@ -192,7 +192,7 @@ pub(super) fn sources(args: &Value) -> Result<Value> {
     match kind {
         "skill" | "mcp" => {
             let key = if kind == "skill" { "skills" } else { "mcp" };
-            let reported = crate::claude_proxy::shared_tools::reported(key);
+            let reported = crate::tools::shared::reported(key);
             plugin = if reported.is_some() {
                 "running"
             } else {

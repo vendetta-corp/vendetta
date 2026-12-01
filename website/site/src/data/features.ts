@@ -134,6 +134,7 @@ export const plugins: [string, string][] = [
   ["ntfy", "Alerts on your phone through an ntfy topic"],
   ["webhooks", "URLs that run a schedule when a service calls them"],
   ["claude-proxy", "Your Claude and git logins for containers and people, through sockets of their own, never a copy"],
+  ["tools", "Your skills and MCP tools for containers and people, picked one by one, through one MCP server each"],
   ["github", "Your GitHub account: your repositories for new projects, and git for you and your containers"],
   ["personal-hub", "Tasks from your vault for the chooser, the apps, and the HUD"],
   ["dashboard", "The apps' Overview: lanes of agents by what they need"],
