@@ -97,6 +97,16 @@ impl State {
         }
     }
 
+    /// The `fleet_key` a chat's `topic` carries, which its pushes carry too.
+    pub(crate) fn topic_fleet_key(&self, topic: &str) -> Option<String> {
+        self.fleet_key(topic).or_else(|| {
+            self.persisted
+                .topics
+                .get(topic)
+                .and_then(|meta| meta.fleet_key.clone())
+        })
+    }
+
     /// A chat's conversation as every endpoint of the fleet names it: a key
     /// another worker reported is that worker's already; this endpoint's own
     /// is wrapped with its worker's id (on the coordinator's app, the worker

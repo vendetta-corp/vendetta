@@ -241,6 +241,7 @@ pub(crate) fn payload(preview: bool, notice: &crate::apns::Notice) -> String {
         "subtitle": notice.subtitle,
         "body": body,
         "topic": notice.topic,
+        "fleet_key": notice.fleet_key,
         "message": notice.message,
         "question": notice.question,
         "alert": notice.sound,

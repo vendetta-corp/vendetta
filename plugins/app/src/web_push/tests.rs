@@ -61,6 +61,7 @@ fn notice(body: &str) -> Notice {
         title: "Build".into(),
         body: body.into(),
         topic: Some("42".into()),
+        fleet_key: None,
         question: false,
         badge: 3,
         sound: None,
@@ -93,11 +94,15 @@ fn payload_words_notices_as_apns_does() {
     let shown: serde_json::Value = serde_json::from_str(&payload(true, &notice("Done."))).unwrap();
     assert_eq!(
         shown,
-        json!({"title":"Build","subtitle":null,"body":"Done.","topic":"42","message":null,"question":false,"alert":null,"badge":3})
+        json!({"title":"Build","subtitle":null,"body":"Done.","topic":"42","fleet_key":null,"message":null,"question":false,"alert":null,"badge":3})
     );
     let hidden: serde_json::Value =
         serde_json::from_str(&payload(false, &notice("Done."))).unwrap();
     assert_eq!(hidden["body"], "New message");
+    let mut keyed = notice("Done.");
+    keyed.fleet_key = Some("0123456789abcdef0123456789abcdef".into());
+    let keyed: serde_json::Value = serde_json::from_str(&payload(true, &keyed)).unwrap();
+    assert_eq!(keyed["fleet_key"], "0123456789abcdef0123456789abcdef");
     let mut question = notice("Which one?");
     question.question = true;
     let hidden: serde_json::Value = serde_json::from_str(&payload(false, &question)).unwrap();
