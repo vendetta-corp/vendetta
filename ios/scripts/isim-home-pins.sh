@@ -43,7 +43,9 @@ app() {
   to "tapid page-view-menu"
   wait_for grep -qF "id=menu-Add to Home Screen"
   look app-menu$theme; to "shot $out/app-menu$theme.png; tapid menu-Add to Home Screen"
-  # The server's home event: the menu offers the other way now.
+  # Once the server answered (the toast), the home event has come: the menu offers the other way.
+  until_says "Added to your Home Screen pins"
+  wait_for not grep -qF "id=menu-Add to Home Screen"
   to "tapid page-view-menu"
   wait_for grep -qF "id=menu-Remove from Home Screen"
   look app-added$theme; to "shot $out/app-added$theme.png; tapid page-view-menu; tapid page-view-done"
