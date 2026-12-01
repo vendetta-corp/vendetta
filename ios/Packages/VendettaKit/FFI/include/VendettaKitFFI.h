@@ -299,7 +299,7 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_everything(void*_Nonnull ptr
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_UNCONFIRMED
-RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(void*_Nonnull ptr, RustBuffer keep, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FORGET_DROPPED

@@ -246,14 +246,18 @@ end and says so.
 
 A voice note that fails to send, is refused, or whose connection dropped before
 Vendetta confirmed it stays in the chat, marked, with Retry, until you send or discard
-it, across restarts too. One whose connection dropped may have arrived, so check the
-chat first; nothing is resent on its own. In the web client, leaving a chat while
-recording keeps the recording there unsent.
+it, across restarts too. In the web client, leaving a chat while recording keeps the
+recording there unsent.
 
 A message sent on a link quiet for 15 seconds checks it first: a ping, then a fresh
 connection if nothing answers. Within about 11 seconds it is sent or reads "Offline.
-Not sent."; Retry sends it again. One whose connection dropped after it went reads
-"Not confirmed", and Retry asks before sending it again or discarding it.
+Not sent."; Retry sends it again. A message, Stop, or Interrupt whose connection
+dropped before Vendetta answered goes once more when the app reconnects, under the
+same ID, so Vendetta runs it at most once. A message unanswered again reads "Not
+confirmed", and Retry asks before sending it again, as safely, or discarding it. A
+message Vendetta took but lost in a restart before the agent had it goes again by
+itself, with its attachments, which the device keeps until then; one it can no longer
+send reads "Not sent".
 
 **Marks** reply to an agent's photos, videos, and audio files: Mark, in the media
 viewer (on the web also in a message's menu and on an audio file), opens that reply's

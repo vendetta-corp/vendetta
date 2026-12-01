@@ -42,7 +42,7 @@ extension AppModel {
         Haptics.select()
         let frame: JSON = [
             "type": "press", "topic": message.topic.map(JSON.string) ?? .null,
-            "message": .string(message.id), "data": .string(button.data),
+            "message": .string(message.id), "data": .string(button.data), "request": .string(UUID().uuidString),
         ]
         guard await send(frame).value else {
             Haptics.error()

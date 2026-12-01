@@ -745,9 +745,11 @@ impl ChatEngine {
         })
     }
 
-    pub fn fail_unconfirmed(&self) -> KitFailed {
+    /// Sends still unconfirmed fail, but for those `keep` names: the ones
+    /// the app sends once more when it reconnects.
+    pub fn fail_unconfirmed(&self, keep: Vec<String>) -> KitFailed {
         self.with(|chat| {
-            let clients = chat.fail_unconfirmed();
+            let clients = chat.fail_unconfirmed_except(&keep);
             KitFailed {
                 clients,
                 report: report(chat, vec![], false),

@@ -271,9 +271,7 @@ struct DeliveryMark: View {
                 Button("Send Again") { model.resend(message) }
                 Button("Discard", role: .destructive) { model.discard(message) }
             } message: {
-                Text(message.blobs.isEmpty
-                    ? "The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once."
-                    : "The connection dropped before Vendetta confirmed it, so it may have it already. If it does, it shows here once the app reconnects.")
+                Text("The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once.")
             }
         case .none:
             EmptyView()
