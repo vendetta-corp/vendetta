@@ -29,20 +29,63 @@ fn check_project_file(control: &mut Control, _name: &str, arguments: Value) -> R
 
 fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: ListProjects = serde_json::from_value(arguments)?;
+    // A read: the worker's newest scan serves its sessions and agent counts,
+    // as it does the overview's, instead of a scan of its own.
+    control.one_scan(recent_read(), listing)
+}
+
+/// How long the terminal sessions' folders, once filed, stand while the scan
+/// shows no session they lacked.
+const SESSIONS_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Files each terminal session's folder: a repository open in one is a
+/// checkout of its project, agents in it or not. The session's own folder,
+/// never each pane's current one, which a shell moves through. The host is
+/// asked for them again only when the scan shows a session not filed yet, or
+/// after [`SESSIONS_FRESH`].
+fn file_sessions(control: &mut Control) {
+    /// When they were filed, the host's server, and its sessions then.
+    type Filed = Option<(
+        std::time::Instant,
+        String,
+        std::collections::BTreeSet<String>,
+    )>;
+    static FILED: std::sync::Mutex<Filed> = std::sync::Mutex::new(None);
+    let Ok((_, panes)) = control.snapshot() else {
+        return;
+    };
+    let mut filed = FILED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, server, sessions)) = filed.as_ref()
+        && at.elapsed() < SESSIONS_FRESH
+        && panes
+            .iter()
+            .filter(|pane| pane.server == *server)
+            .all(|pane| sessions.contains(&pane.session))
+    {
+        return;
+    }
+    let Ok((server, sessions)) = control.host.sessions() else {
+        return;
+    };
+    for session in &sessions {
+        crate::projects::registry::locate(&session.cwd);
+    }
+    let ids = sessions.into_iter().map(|session| session.id).collect();
+    *filed = Some((std::time::Instant::now(), server, ids));
+}
+
+fn listing(control: &mut Control) -> Result<Value> {
     // Inside a machine, its clone is always a checkout of its project, agents
     // in it or not: what the host files as the machine's place.
     let inside = std::env::var_os(crate::people::machines::INSIDE_ENV).is_some();
     if inside && let Some(clone) = std::env::var_os("VENDETTA_PROJECT_DIR") {
         crate::projects::registry::locate(&clone.to_string_lossy());
     }
-    // A repository open in a terminal session is a checkout of its project,
-    // agents in it or not: the session's own folder, never each pane's
-    // current one, which a shell moves through. A machine's is its clone,
-    // filed above, and its host's read of it stays quick.
-    if !inside && let Ok((_, sessions)) = control.host.sessions() {
-        for session in &sessions {
-            crate::projects::registry::locate(&session.cwd);
-        }
+    // A machine's is its clone, filed above, and its host's read of it stays quick.
+    if !inside {
+        file_sessions(control);
     }
     let records = crate::projects::registry::records()?;
     // Live agents by project, as `list_agents` files them.

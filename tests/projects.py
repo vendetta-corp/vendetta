@@ -159,7 +159,12 @@ def main():
                 assert found[outside['pane']] == found[receipt['pane']] == 'api', found
                 print('PASS a worktree agent opens in its project session; the overview names agents by record')
 
-                projects = rpc.call('list_projects')['projects']
+                # Its counts are the worker's newest scan's, as the overview's are: they catch up
+                # with the agents just started within a scan.
+                def counted():
+                    listed = rpc.call('list_projects')['projects']
+                    return listed if {p['id']: p for p in listed}[api_id]['agents'] == 4 else None
+                projects = teams.wait_for(counted, 'list_projects did not count the started agents')
                 assert projects[0]['id'] == 'chats' and projects[0]['chats'] is True, projects[0]
                 by_id = {project['id']: project for project in projects}
                 mine = by_id[api_id]

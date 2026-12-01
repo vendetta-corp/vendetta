@@ -349,6 +349,13 @@ paths = ["src/projects/registry.rs", "src/projects/identity.rs", "src/projects/p
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/projects_bench.py --max-ms 15"
+paths = ["src/control/methods/projects.rs", "src/projects/registry.rs", "src/projects/placing.rs", "src/projects/identity.rs", "tests/projects_bench.py"]
+before = ["itest"]
+exclusive = true  # timing
+note = "list_projects on 60 repositories, 30 open in terminal sessions: its median under 15 ms (was 33 ms when it scanned and asked the host for sessions on every call). --records FILE starts from a copy of a saved projects.json; --load N adds busy processes."
+
+[[test]]
 run = "python3 tests/chats.py"
 paths = ["src/agents/chats.rs", "src/agents/master_start.rs", "crates/protocol/src/chats.rs", "src/control/methods/launch.rs", "tests/chats.py"]
 before = ["itest"]
