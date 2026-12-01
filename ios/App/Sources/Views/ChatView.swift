@@ -119,8 +119,11 @@ struct ChatView: View {
         let _ = prerender(rows)
         ScrollViewReader { proxy in
             ScrollView {
-                // Eager, not lazy: exact heights keep the bottom anchor where it belongs.
-                VStack(spacing: 2) {
+                // Lazy: the keyboard, the message box growing, or a bar changing the
+                // chat's height lays out only the rows on screen, not every row loaded.
+                // The tracker keeps the end, or the row the reader reads, in place as
+                // rows above settle from their estimated heights.
+                LazyVStack(spacing: 2) {
                     if drawn.earlier {
                         Button {
                             shown += Self.page
@@ -215,8 +218,9 @@ struct ChatView: View {
                         InterruptedMark()
                     }
                     Color.clear.frame(height: 1).id("bottom")
-                        .background(ScrollViewProbe { puller.attach($0) })
                 }
+                // On the stack, which stays laid out wherever the reader scrolls.
+                .background(ScrollViewProbe { puller.attach($0) })
                 .scrollTargetLayout()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -1324,12 +1328,17 @@ final class PullTracker {
         rows[id] = frame
         layingOutUntil = .now.addingTimeInterval(0.3)
         guard let scroll = scrollView else { return }
-        if anchor?.id == id { hold(scroll) } else if anchor == nil { mark(scroll) }
+        // Rows above settling from their estimated heights move the anchor while the
+        // reader scrolls too: what they read stays under their finger.
+        if anchor?.id == id { hold(scroll, moving: true) } else if anchor == nil { mark(scroll) }
     }
 
     /// A row no longer laid out; if it was the anchor, the next top row is.
     func removed(_ id: String) {
         rows[id] = nil
+        // Older rows laid out above, at the offset they had, push it out of the
+        // lazy stack's reach: it is still what the reader reads.
+        if anchor?.id == id, growingAbove { return }
         if anchor?.id == id {
             anchor = nil
             if let scroll = scrollView { mark(scroll) }
@@ -1348,12 +1357,18 @@ final class PullTracker {
     }
 
     /// Puts the anchor row back where it was on screen, within what the
-    /// content allows.
-    private func hold(_ scroll: UIScrollView) {
-        guard !following, !anchoring, !scroll.isDragging, !scroll.isDecelerating, let anchor,
+    /// content allows; while the reader scrolls only with `moving`, as the
+    /// row itself moved, not the reader.
+    private func hold(_ scroll: UIScrollView, moving: Bool = false) {
+        guard !following, !anchoring, moving || (!scroll.isDragging && !scroll.isDecelerating), let anchor,
             let frame = rows[anchor.id]
         else { return }
         let top = -scroll.adjustedContentInset.top
+        let reading = scroll.isDragging || scroll.isDecelerating
+        // Pulled past the top or the end, the reader's own bounce is left alone.
+        if reading && (scroll.contentOffset.y < top || scroll.contentOffset.y > Self.end(of: scroll)) { return }
+        // Under the reader's finger, a row laid out past the end waits for the content to grow.
+        if reading && frame.minY - anchor.offset > Self.end(of: scroll) { return }
         let target = min(max(frame.minY - anchor.offset, top), max(Self.end(of: scroll), top))
         // UIKit rounds offsets to whole pixels: a third of a point on a phone.
         guard abs(scroll.contentOffset.y - target) >= 0.5 else { return }
@@ -1398,6 +1413,13 @@ final class PullTracker {
         return true
     }
 
+    /// The anchor row is not laid out, or still where it was on screen: what
+    /// grew above has not moved it yet.
+    private static func unmoved(_ anchor: (id: String, offset: CGFloat), _ frame: CGRect?, _ scroll: UIScrollView) -> Bool {
+        guard let frame else { return true }
+        return abs(frame.minY - scroll.contentOffset.y - anchor.offset) < 0.5
+    }
+
     private static func end(of scroll: UIScrollView) -> CGFloat {
         scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
     }
@@ -1425,6 +1447,17 @@ final class PullTracker {
         } else if following && !moving {
             settlingUntil = max(settlingUntil, .now.addingTimeInterval(0.5))
             keepEnd()
+        } else if growingAbove && added != 0, let anchor {
+            if Self.unmoved(anchor, rows[anchor.id], scroll) {
+                // Rows came above and the anchor is not laid out where they put it
+                // yet: everything below moved down by what they added.
+                for (id, frame) in rows { rows[id] = frame.offsetBy(dx: 0, dy: added) }
+                anchoring = true
+                scroll.contentOffset.y += added
+                anchoring = false
+            } else {
+                hold(scroll, moving: true)
+            }
         } else if anchor != nil && !moving {
             hold(scroll)
         } else if growingAbove && added != 0 {
