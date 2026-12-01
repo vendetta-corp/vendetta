@@ -281,14 +281,14 @@ function currentPath(): NetworkPath {
 
 /** A send whose connection dropped before Vendetta confirmed it: shown failed, to send again by hand. */
 export const UNCONFIRMED = "Not confirmed";
-/** A send Vendetta lost in a restart that this browser could not send again. */
-export const LOST = "Vendetta restarted before it took this. Not sent.";
-
 /** A send Vendetta lost in a restart, as `lost` names it. */
 type LostSend = { client_id: string; id: string; topic?: string | null };
 
 /** A send's uploads' IDs, from its client ID, so sending it again finds what Vendetta holds (1 to 64 characters). */
 export const uploadId = (clientId: string, index: number) => `${clientId}-${index}`;
+
+/** Why a failed send of a page's marks does not go again from its chat. */
+const PAGE_MARKS_AGAIN = "Send the marks again from their page.";
 
 /** What Vendetta did with a send once it passed it on: what kept it to send again goes. */
 const PASSED_ON = new Set(["delivered", "accepted", "rejected"]);
@@ -547,6 +547,8 @@ export class AppStore {
    * Vendetta runs at most once. `again` once it has.
    */
   private unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean }>();
+  /** Sends a restart lost that this browser could not send again, said once per page load. */
+  private lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. */
   private pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
@@ -1244,7 +1246,7 @@ export class AppStore {
         if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
-      if (event.type === "lost" && Array.isArray(event.sends)) this.sendLost(event.sends as LostSend[]);
+      if (event.type === "lost" && Array.isArray(event.sends)) void this.sendLost(event.sends as LostSend[]);
       if ((event.type === "delivered" || event.type === "outcome") && event.id != null) this.passedOn(String(event.id));
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;
@@ -1622,27 +1624,17 @@ export class AppStore {
     const retry = message.clientId ?? message.id;
     // Only what the kit offers Send again on: a machine refusal never reached the machine; only the owner sends it anew, once the machine is back.
     if (!message.offersSendAgain || this.retrying.has(retry)) return;
-    // A marked send goes again whole, with the pictures and recordings this browser kept.
-    if (message.marks?.length && message.clientId) {
-      await this.marks.resend(message);
-      return;
-    }
     this.retrying.add(retry);
     try {
       if (message.delivery === "failed" && message.clientId) {
-        // It goes again under its own ID, with its attachments and their uploads'
-        // IDs: if Vendetta got it before the link dropped, it answers with that
-        // message and runs nothing twice. After a reload its attachments are only
-        // in this browser's storage; it stays until they are found.
-        const attachments = message.blobs.length ? await this.heldAttachments(message) : [];
-        if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
-        const current = chat.findLocal(this.state, message.clientId);
-        if (current?.delivery !== "failed") return;
-        this.state = chat.discard(this.state, message.clientId);
-        // A voice note is kept again as it goes.
-        this.release(message.clientId);
-        // It names the same photos again, as it did the first time.
-        this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments), undefined, message.clientId);
+        // If Vendetta got it before the link dropped, it answers with that message and runs nothing twice.
+        const why = await this.sendAgain(message, message.clientId);
+        if (why) this.showToast(why, true);
+      } else if (message.pageMarks?.length) {
+        this.showToast(PAGE_MARKS_AGAIN, true);
+      } else if (message.marks?.length && message.clientId) {
+        // A marked send goes again whole, as a new send, with the pictures and recordings this browser kept.
+        await this.marks.resend(message);
       } else if (message.delivery === "rejected") {
         const attachments = await this.savedAttachments(message);
         if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
@@ -1651,6 +1643,42 @@ export class AppStore {
     } finally {
       this.retrying.delete(retry);
     }
+  }
+
+  /**
+   * Sends one of the owner's messages again under its own client ID, as it
+   * first went: its words, reply, marks, and attachments as this browser kept
+   * them, its uploads under the same IDs. Its old copy goes as the new one is
+   * staged. Undefined once it is on its way, else why not; "" when it changed meanwhile.
+   */
+  private async sendAgain(message: Message, clientId: string): Promise<string | undefined> {
+    if (message.pageMarks?.length) return PAGE_MARKS_AGAIN;
+    const held = { ...message, clientId };
+    if (message.marks?.length) return this.marks.again(held, true);
+    if (!message.blobs.length && !message.text.trim()) return "Nothing to send.";
+    // After a reload its attachments are only in this browser's storage.
+    const attachments = message.blobs.length ? await this.heldAttachments(held) : [];
+    if (!attachments) return "Its attachments are no longer in this browser.";
+    const current = chat.find(this.state, message.topic, message.id);
+    if (!current || current.delivery !== message.delivery) return "";
+    this.removeCopy(current);
+    // A voice note is kept again as it goes.
+    this.release(clientId);
+    // It names the same photos again, as it did the first time.
+    this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments), undefined, clientId);
+    return undefined;
+  }
+
+  /** Takes the owner's copy of a send out of the chat, as it goes again under its client ID. */
+  forget(clientId: string) {
+    const copy = chat.findLocal(this.state, clientId);
+    if (copy) this.removeCopy(copy);
+  }
+
+  private removeCopy(copy: Message) {
+    this.state = chat.removeWhere(this.state, copy.topic, (m) => m.id === copy.id);
+    this.scheduleSave();
+    this.changed();
   }
 
   /** A failed send's attachments: those it went with, else as this browser kept them. */
@@ -1720,18 +1748,29 @@ export class AppStore {
    * under its own ID and with its attachments, and runs; one it can no longer
    * send stays, not sent, for the owner.
    */
-  private sendLost(sends: LostSend[]) {
+  private async sendLost(sends: LostSend[]) {
     const seen = new Set<string>();
     for (const lost of sends) {
-      if (typeof lost?.client_id !== "string" || lost.id == null || seen.has(lost.client_id)) continue;
-      seen.add(lost.client_id);
+      const clientId = lost?.client_id;
+      if (typeof clientId !== "string" || lost.id == null || seen.has(clientId)) continue;
+      seen.add(clientId);
+      // Already on its way, or said it cannot go: Vendetta says `lost` on every connection until it arrives.
+      if (this.unanswered.has(clientId) || this.uploading.has(clientId) || this.retrying.has(clientId) || this.lostUnsendable.has(clientId)) continue;
       // Only the stale copy: one already going again is a local one.
       const id = String(lost.id);
-      const copy = chat.find(this.state, lost.topic ?? undefined, id) ?? chat.findLocal(this.state, lost.client_id);
-      if (!copy || copy.id !== id || copy.from !== "owner" || this.unanswered.has(lost.client_id)) continue;
-      this.failLocal(lost.client_id, LOST);
-      const failed = chat.findLocal(this.state, lost.client_id);
-      if (failed?.delivery === "failed") void this.resend(failed);
+      const copy = chat.find(this.state, lost.topic ?? undefined, id) ?? chat.findLocal(this.state, clientId);
+      if (!copy || copy.id !== id || copy.from !== "owner") continue;
+      this.retrying.add(clientId);
+      let why: string | undefined;
+      try {
+        why = await this.sendAgain(copy, clientId);
+      } finally {
+        this.retrying.delete(clientId);
+      }
+      if (!why) continue;
+      this.lostUnsendable.add(clientId);
+      this.failLocal(clientId, "Not sent");
+      this.showToast(`Vendetta restarted before your message reached its agent. ${why}`, true);
     }
   }
 

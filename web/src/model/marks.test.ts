@@ -35,8 +35,9 @@ function host() {
       if (h.online) frames.push(frame);
       else h.state = chat.apply(h.state, { type: "send_failed", client_id: clientId, message: "Offline. Not sent." })[0];
     },
-    discardFailed(clientId) {
-      h.state = chat.discard(h.state, clientId);
+    forget(clientId) {
+      const copy = chat.findLocal(h.state, clientId);
+      if (copy) h.state = chat.removeWhere(h.state, copy.topic, (m) => m.id === copy.id);
     },
     showToast: (text) => void toasts.push(text),
     changed() {},

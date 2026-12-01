@@ -36,7 +36,8 @@ export interface MarkHost {
   /** Sends a frame for that message, checking a quiet link first; one that can't go fails it at once. */
   sendOwned(frame: Record<string, unknown>, clientId: string): unknown;
   /** Takes a failed message out of the chat. */
-  discardFailed(clientId: string): void;
+  /** Takes the owner's copy of a send out of the chat, as it goes again under its client ID. */
+  forget(clientId: string): void;
   showToast(text: string, error?: boolean): void;
   changed(): void;
 }
@@ -261,39 +262,42 @@ export class MarkStore {
 
   /** A marked send that went before, sent again whole: marks, pictures, recordings, and words. */
   async resend(message: Message): Promise<boolean> {
+    const why = await this.again(message);
+    if (why) this.host.showToast(why, true);
+    return why === undefined;
+  }
+
+  /**
+   * Sends a marked send again whole. With `sameId` (a failed one, or one a
+   * restart lost) it goes under its own ID, which Vendetta runs at most once,
+   * and replaces it; else as a new send, the old one staying as it was.
+   * Undefined once on its way, else why not ("" while it already goes).
+   */
+  async again(message: Message, sameId = message.delivery === "failed"): Promise<string | undefined> {
     const client = message.clientId;
-    const send = client ? this.sends[client] : undefined;
-    if (!client || !send || this.resending.has(client)) {
-      if (client && !send) this.host.showToast("Its marked pictures or recordings are no longer in this browser.", true);
-      return false;
-    }
+    if (!client || this.resending.has(client)) return "";
+    const send = this.sends[client];
+    if (!send) return "Its marked pictures or recordings are no longer in this browser.";
     this.resending.add(client);
     try {
       const pictures: PreparedPicture[] = [];
       for (const picture of send.pictures) {
         const data = await this.file(picture.id);
-        if (!data) {
-          this.host.showToast("Its marked pictures or recordings are no longer in this browser.", true);
-          return false;
-        }
+        if (!data) return "Its marked pictures or recordings are no longer in this browser.";
         pictures.push({ data, numbers: picture.numbers });
       }
-      // A failed send goes again under its own ID, which Vendetta runs at most
-      // once, and replaces it. A refused or dropped one goes as a new send and stays as it was.
-      const failed = message.delivery === "failed";
       const { pictures: _, ...rest } = send;
-      if (!(await this.post(rest, pictures, failed ? client : undefined, failed ? () => this.host.discardFailed(client) : undefined))) {
-        this.host.showToast("Its recordings are no longer in this browser.", true);
-        return false;
+      if (!(await this.post(rest, pictures, sameId ? client : undefined, sameId ? () => this.host.forget(client) : undefined))) {
+        return "Its recordings are no longer in this browser.";
       }
-      if (failed) return true;
+      if (sameId) return undefined;
       // The new send keeps the recordings; the old one's pictures go.
       const { [client]: old, ...others } = this.sends;
       this.sends = others;
       this.save("sends");
       if (old) this.releasePictures(old);
       this.host.changed();
-      return true;
+      return undefined;
     } finally {
       this.resending.delete(client);
     }
