@@ -163,6 +163,22 @@ pub(crate) fn page_request(stream: &TcpStream) -> Result<Option<usize>> {
 }
 
 /// Answers one plain request for a file in `root`, then closes.
+/// A page request where no web client is installed: said, not dropped, so
+/// what checks the endpoint (`people add`'s wait) sees it answer.
+pub(crate) fn none_installed(mut stream: TcpStream, head_length: usize) -> Result<()> {
+    let mut head = vec![0; head_length];
+    stream.read_exact(&mut head)?;
+    let head = String::from_utf8_lossy(&head);
+    let method = head.split(' ').next().unwrap_or_default();
+    respond(
+        &mut stream,
+        "404 Not Found",
+        &[("Content-Type", "text/plain; charset=utf-8")],
+        b"No web client is installed here",
+        method == "HEAD",
+    )
+}
+
 pub(crate) fn serve(
     mut stream: TcpStream,
     root: &Path,
@@ -485,6 +501,31 @@ mod tests {
         let mut response = Vec::new();
         client.read_to_end(&mut response).unwrap();
         response
+    }
+
+    /// With no web client installed, a page request is answered, not dropped:
+    /// `people add` waits on the endpoint answering HTTP.
+    #[test]
+    fn a_page_request_without_a_web_client_is_told_none_is_installed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(address).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        client
+            .write_all(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let length = page_request(&server).unwrap().expect("a page request");
+        none_installed(server, length).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(
+            response.starts_with("HTTP/1.1 404 Not Found\r\n"),
+            "{response}"
+        );
+        assert!(
+            response.ends_with("No web client is installed here"),
+            "{response}"
+        );
     }
 
     /// The head as text and the body as sent.
