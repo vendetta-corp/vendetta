@@ -444,6 +444,13 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The sub-agents session `session_id`, whose transcript is `transcript`,
+    /// runs now, as the apps list them, from the harness's own records; read
+    /// with each progress read, so bounded and cheap. None by default.
+    fn subagents(&self, _session_id: &str, _transcript: &Path) -> Vec<crate::native::Subagent> {
+        Vec::new()
+    }
+
     /// A record's tool calls as `(id, name, input)`.
     fn calls<'v>(&self, _value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
         Vec::new()

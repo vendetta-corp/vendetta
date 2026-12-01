@@ -201,10 +201,20 @@ impl Harness for Served {
             read.from_turn_start,
             read.content,
         )?;
+        let subagents = result
+            .path
+            .as_deref()
+            .map(|path| self.kit.subagents(&read.read.session.session_id, path))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(crate::native::Subagent::valid)
+            .take(crate::native::MAX_SUBAGENTS)
+            .collect();
         Ok(Progress {
             cursor: Cursor(result.cursor),
             text: result.text,
             tools: result.tools,
+            subagents,
             turn_id: result.turn_id,
             schedule_run: result.schedule_run,
             reset: result.reset,

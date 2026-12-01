@@ -83,6 +83,7 @@ impl Harness for Echo {
                 detail: Some("cargo test".into()),
                 done: read.from_turn_start,
             }],
+            subagents: Vec::new(),
             turn_id: Some("turn".into()),
             schedule_run: None,
             reset: true,

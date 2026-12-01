@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
+import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -340,11 +340,74 @@ export default function vendetta(pi: ExtensionAPI) {
     return { supported: true, commands };
   }
 
+  // The task tool's sub-agents as its progress last told them, by their id, and
+  // the call that runs them: display only, kept in memory while they work.
+  const taskAgents = new Map<string, { call: string; background: boolean; row: Subagent }>();
+  const firstLine = (value: unknown) => typeof value === "string" ? value.split("\n").map(part => part.trim()).find(Boolean) ?? "" : "";
+  function taskProgress(call: string, result: unknown, background = false) {
+    const details = (result as { details?: { progress?: unknown; async?: unknown } } | undefined)?.details;
+    if (!Array.isArray(details?.progress)) return;
+    const async = background || (details.async !== undefined && details.async !== null);
+    for (const item of details.progress.slice(0, 64)) {
+      const progress = item as Record<string, unknown>;
+      if (typeof progress?.id !== "string" || !progress.id) continue;
+      if (progress.status !== "pending" && progress.status !== "running") { taskAgents.delete(progress.id); continue; }
+      const known = taskAgents.get(progress.id);
+      const duration = typeof progress.durationMs === "number" && progress.durationMs >= 0 ? progress.durationMs : 0;
+      const recent = Array.isArray(progress.recentTools) ? progress.recentTools.slice(-3) as Array<{ tool?: unknown; args?: unknown }> : [];
+      const tools = recent.flatMap(tool => typeof tool?.tool === "string" ? [{ name: tool.tool, detail: firstLine(tool.args), done: true }] : []);
+      if (typeof progress.currentTool === "string" && progress.currentTool)
+        tools.push({ name: progress.currentTool, detail: firstLine(progress.currentToolArgs), done: false });
+      const open = tools.filter(tool => !tool.done);
+      taskAgents.set(progress.id, { call, background: async || !!known?.background, row: {
+        id: progress.id,
+        description: firstLine(progress.description) || firstLine(progress.task) || "Task",
+        status: progress.status,
+        ...(typeof progress.agent === "string" && progress.agent ? { kind: progress.agent } : {}),
+        ...(typeof progress.resolvedModel === "string" && progress.resolvedModel ? { model: progress.resolvedModel } : {}),
+        started_ms: known?.row.started_ms ?? Date.now() - duration,
+        ...(firstLine(progress.lastIntent) ? { activity: firstLine(progress.lastIntent) } : {}),
+        tools: (open.length ? open : tools.slice(-1)).map(({ name, detail, done }) => ({ name, ...(detail ? { detail } : {}), ...(done ? { done } : {}) })),
+      } });
+    }
+    while (taskAgents.size > 64) taskAgents.delete(taskAgents.keys().next().value!);
+  }
+  // A call that ended took its sub-agents with it, but those it left running as
+  // async jobs, which go when omp no longer lists their job.
+  function taskEnded(call: string, result: unknown) {
+    taskProgress(call, result);
+    for (const [id, agent] of taskAgents) {
+      if (agent.call !== call) continue;
+      if (!agent.background) { taskAgents.delete(id); continue; }
+      // What it does next reaches only its job: show none rather than a stale call.
+      const { activity: _, tools: __, ...row } = agent.row;
+      agent.row = row;
+    }
+  }
+  /** The sub-agents working now: the task tool's, and its async jobs omp lists. */
+  function readSubagents(): Subagent[] {
+    let running: Array<{ id?: unknown; type?: unknown; status?: unknown; label?: unknown; startTime?: unknown; agentId?: unknown }> = [];
+    try { running = context?.getAsyncJobSnapshot?.()?.running ?? []; } catch { /* None listed. */ }
+    const jobs = running.filter(job => job.type === "task" && job.status === "running" && typeof job.id === "string");
+    const ids = new Set(jobs.flatMap(job => [job.agentId, job.id].filter(id => typeof id === "string")));
+    for (const [id, agent] of taskAgents) if (agent.background && !ids.has(id)) taskAgents.delete(id);
+    const rows = [...taskAgents.values()].map(agent => agent.row);
+    const shown = new Set(rows.map(row => row.id));
+    for (const job of jobs) {
+      const id = typeof job.agentId === "string" ? job.agentId : job.id as string;
+      if (shown.has(id) || shown.has(job.id as string)) continue;
+      rows.push({ id, description: firstLine(job.label) || "Task", status: "running",
+        ...(typeof job.startTime === "number" && job.startTime > 0 ? { started_ms: job.startTime } : {}) });
+    }
+    return rows.sort((a, b) => (a.started_ms ?? 0) - (b.started_ms ?? 0)).slice(-16);
+  }
+
   function startBridge() {
     if (bridge || !identity()) return;
     bridge = createInteractiveBridge({
       identity,
       todos: readTodos,
+      subagents: readSubagents,
       commands: readCommands,
       inspect: () => ({ question: approvals.size ? null : pending?.question ?? null, images_supported: typeof pi.sendUserMessage === "function" }),
       answer: async request => {
@@ -567,8 +630,13 @@ export default function vendetta(pi: ExtensionAPI) {
     if (event.toolName === "ask") questions.add(event.toolCallId);
     detail = `Tool: ${event.toolName}`; publish();
   });
+  pi.on("tool_execution_update", (event, ctx) => {
+    if (!root(ctx) || event.toolName !== "task") return;
+    try { taskProgress(event.toolCallId, event.partialResult); } catch { /* Display only. */ }
+  });
   pi.on("tool_execution_end", (event, ctx) => {
     if (!root(ctx)) return;
+    if (event.toolName === "task") try { taskEnded(event.toolCallId, event.result); } catch { /* Display only. */ }
     if (pending?.toolCallId === event.toolCallId) invalidate();
     questions.delete(event.toolCallId); detail = "Working"; publish();
   });
@@ -592,7 +660,7 @@ export default function vendetta(pi: ExtensionAPI) {
     bridge?.close(); bridge = undefined;
     context = undefined;
     active = false; phase = "stopped"; detail = "Session ended";
-    questions.clear(); approvals.clear(); publish();
+    questions.clear(); approvals.clear(); taskAgents.clear(); publish();
     if (backgroundTimer) { clearInterval(backgroundTimer); backgroundTimer = undefined; }
     try { unlinkSync(destination); } catch { /* Already removed. */ }
     session = "";

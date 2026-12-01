@@ -22,11 +22,17 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "answer" | "image" | "text" | "interrupt";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "tools" | "answer" | "image" | "text" | "interrupt";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
 };
 export type Inspection = { question: Question | null; images_supported: boolean };
+/** A sub-agent the session runs now, as the apps list it: `vendetta_harness::native::Subagent`. */
+export type Subagent = {
+  id: string; description: string; status: "pending" | "running" | "waiting";
+  kind?: string; name?: string; model?: string; started_ms?: number; activity?: string;
+  tools?: Array<{ name: string; detail?: string; done?: boolean }>;
+};
 export type TodoSnapshot = { phases: Array<{ name: string; items: Array<{ text: string; status: "pending" | "in_progress" | "done" | "blocked" | "abandoned" }> }> };
 export type TodoInspection = { supported: boolean; todos: TodoSnapshot | null };
 /** A slash command the provider runs when a message types it. */
@@ -37,6 +43,8 @@ type Options = {
   identity: () => Identity | null;
   inspect: () => Promise<Inspection> | Inspection;
   todos?: () => Promise<TodoInspection> | TodoInspection;
+  /** The sub-agents the session runs now, read-only and display only. */
+  subagents?: () => Promise<Subagent[]> | Subagent[];
   /** The provider's own slash commands, read-only. */
   commands?: () => Promise<CommandInspection> | CommandInspection;
   answer: (request: Request) => Promise<void>;
@@ -83,7 +91,7 @@ function sameIdentity(a: Identity | null, b: Identity): boolean {
 
 function validRequest(value: unknown): value is Request {
   if (!record(value) || value.v !== 1 || !validIdentity(value.identity)) return false;
-  if (value.op === "inspect" || value.op === "todos" || value.op === "commands" || value.op === "interrupt") return keys(value, ["v", "identity", "op"]);
+  if (value.op === "inspect" || value.op === "todos" || value.op === "commands" || value.op === "tools" || value.op === "interrupt") return keys(value, ["v", "identity", "op"]);
   if (value.op === "answer") {
     if (!keys(value, ["v", "identity", "op", "question_id", "answers", "cancel"])
       || typeof value.question_id !== "string" || !/^[a-f0-9]{32}$/.test(value.question_id)
@@ -143,6 +151,43 @@ export function boundedQuestion(question: Question): boolean {
 }
 
 /** Validate the entire native snapshot; never export a truncated plan. */
+const MAX_SUBAGENTS = 16;
+const line = (value: unknown, chars: number): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const text = value.split(/\s+/).filter(Boolean).join(" ");
+  if (!text) return undefined;
+  const all = [...text];
+  return all.length <= chars ? text : all.slice(0, chars - 1).join("").trimEnd() + "\u2026";
+};
+/** What the worker takes of a bridge's sub-agents: each field clipped, a row
+ * without an id or task left out, at most sixteen. */
+export function boundedSubagents(value: unknown): Subagent[] {
+  if (!Array.isArray(value)) return [];
+  const rows: Subagent[] = [];
+  for (const item of value) {
+    if (rows.length >= MAX_SUBAGENTS) break;
+    if (!record(item)) continue;
+    const id = typeof item.id === "string" && item.id.length <= 128 ? item.id : "";
+    const description = line(item.description, 300);
+    const status = item.status === "pending" || item.status === "waiting" ? item.status : item.status === "running" ? "running" : null;
+    if (!id || !description || !status) continue;
+    const row: Subagent = { id, description, status };
+    for (const key of ["kind", "name", "model"] as const) { const text = line(item[key], 64); if (text) row[key] = text; }
+    const activity = line(item.activity, 300);
+    if (activity && activity !== description) row.activity = activity;
+    if (Number.isSafeInteger(item.started_ms) && (item.started_ms as number) > 0) row.started_ms = item.started_ms as number;
+    const tools = Array.isArray(item.tools) ? item.tools.flatMap(tool => {
+      const name = record(tool) ? line(tool.name, 64) : undefined;
+      if (!record(tool) || !name) return [];
+      const detail = line(tool.detail, 200);
+      return [{ name, ...(detail ? { detail } : {}), ...(tool.done === true ? { done: true } : {}) }];
+    }).slice(-4) : [];
+    if (tools.length) row.tools = tools;
+    rows.push(row);
+  }
+  return rows;
+}
+
 export function boundedTodos(value: unknown): value is TodoSnapshot {
   if (!record(value) || !keys(value, ["phases"]) || !Array.isArray(value.phases) || value.phases.length > 256) return false;
   let count = 0;
@@ -264,6 +309,12 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         if (typeof result.supported !== "boolean" || (result.supported && commands === null)) throw rejection("unavailable");
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true,
           images_supported: !!adapter.image, supported: result.supported, commands }) + "\n");
+      } else if (value.op === "tools") {
+        const subagents = adapter.subagents ? boundedSubagents(await adapter.subagents()) : [];
+        if (closed || registrations.get(adapterKey) !== adapter
+          || !sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
+        if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true,
+          images_supported: !!adapter.image, tools: [], subagents }) + "\n");
       } else if (value.op === "todos") {
         const result = adapter.todos ? await adapter.todos() : { supported: false, todos: null };
         if (closed || registrations.get(adapterKey) !== adapter

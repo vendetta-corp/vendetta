@@ -289,13 +289,14 @@ pub(crate) fn read_usage(
     Ok(Some((usage, response.config)))
 }
 
-/// A Mod bridge's subagents' calls in flight, and the subagents it lists as
-/// working, whatever its main loop's state.
+/// A native bridge's sub-agents' calls in flight (a Mod's), and the
+/// sub-agents it lists as working, whatever its main loop's state.
 pub(crate) fn read_tools(
     agent: &Agent,
     start: &str,
 ) -> Result<(Vec<ToolCall>, Vec<vendetta_harness::native::Subagent>)> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    if !capabilities.has_mod && !capabilities.native_reports {
         return Ok(Default::default());
     }
     let client = Client::new(agent, start, directory()?)?;

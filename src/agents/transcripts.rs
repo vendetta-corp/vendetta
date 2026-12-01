@@ -34,6 +34,8 @@ pub(crate) struct ProgressResult {
     /// The open turn's tool calls not yet answered, oldest first, or with
     /// none open its newest call, done.
     pub(crate) tools: Vec<ToolCall>,
+    /// The sub-agents its harness lists from its own records.
+    pub(crate) subagents: Vec<vendetta_harness::native::Subagent>,
     pub(crate) supported: bool,
     pub(crate) turn_id: Option<String>,
     pub(crate) schedule_run: Option<String>,
@@ -293,6 +295,7 @@ pub(crate) fn read_progress(
             cursor: String::new(),
             text: String::new(),
             tools: Vec::new(),
+            subagents: Vec::new(),
             supported: false,
             turn_id: None,
             schedule_run: None,
@@ -316,6 +319,7 @@ pub(crate) fn read_progress(
         cursor: progress.cursor.0,
         text: progress.text,
         tools: progress.tools,
+        subagents: progress.subagents,
         supported: true,
         turn_id: progress.turn_id,
         schedule_run: progress.schedule_run,
