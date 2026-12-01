@@ -33,7 +33,7 @@ export type Target = string;
 export const personTarget = (name: string): Target => `person:${name}`;
 export const projectTarget = (project: string, owner?: string): Target => (owner ? `project:${owner}/${project}` : `project:${project}`);
 
-const KINDS: Wire.SharingKind[] = ["claude", "git", "voice", "skill", "mcp", "vault", "item"];
+const KINDS: Wire.SharingKind[] = ["claude", "git", "voice", "skill", "mcp", "tool", "vault", "item"];
 const SOURCES: Wire.SharingSource[] = ["everyone", "person", "project"];
 const ITEM_STATES: Wire.SharingState[] = ["ok", "own", "unavailable", "gone"];
 const STATUSES: Wire.PersonStatus[] = ["online", "offline", "setting_up", "removing"];
@@ -200,5 +200,13 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 /** Items a picker covers; passwords are whole vaults and single items. */
 export function ofKind(items: Item[], kind: PickerKind): Item[] {
-  return items.filter((i) => (kind === "pass" ? i.kind === "vault" || i.kind === "item" : i.kind === kind));
+  return items.filter((i) => (kind === "pass" ? i.kind === "vault" || i.kind === "item" : kind === "mcp" ? i.kind === "mcp" || i.kind === "tool" : i.kind === kind));
+}
+
+/** The worker's tool picker for `target` (src/tools/page.rs): Everyone, a person, or one of my projects; a person's project has none. */
+export function toolsPage(target: Target): string | undefined {
+  if (target === "everyone") return "tools-_everyone";
+  if (target.startsWith("person:")) return `tools-${target.slice(7)}`;
+  if (target.startsWith("project:") && !target.slice(8).includes("/")) return `tools-_project-${target.slice(8)}`;
+  return undefined;
 }

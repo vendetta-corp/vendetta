@@ -138,6 +138,7 @@ mod tests {
             proxies: Some(Proxies {
                 claude: true,
                 git: vec!["git.example.dev".into()],
+                tools: false,
             }),
         };
         assert_eq!(

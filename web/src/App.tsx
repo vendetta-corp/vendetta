@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { store, useApp } from "./model/store";
 import { AlertBanner } from "./ui/AlertBanner";
-import { PluginScreen } from "./ui/plugin/PluginPage";
+import { PluginScreen, cameFromPage } from "./ui/plugin/PluginPage";
 import { useHome } from "./ui/plugin/slots";
 import { Chat } from "./ui/Chat";
 import { Button, Empty, cx } from "./ui/common";
@@ -134,6 +134,17 @@ export function App() {
   // A page in the viewer goes back to where it was opened from.
   const pageViewFrom = useApp((s) => (route.kind === "page_view" ? s.pageViewFrom : undefined));
   const backToSettings = useApp((s) => route.kind === "plugin" && s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === route.page));
+  // A page opened from a Settings page (a tool picker from the MCP gateway) reads in Settings' column too.
+  const inSettings = useApp((s) => {
+    if (route.kind !== "plugin") return false;
+    const settingsPage = (page: string) => s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === page);
+    let page: string | undefined = route.page;
+    for (let hops = 0; page && hops < 4; hops++) {
+      if (settingsPage(page)) return true;
+      page = cameFromPage(route.plugin, page);
+    }
+    return false;
+  });
 
   // A person's or project's screen goes back to People, a person's project to its person.
   const back =
@@ -201,7 +212,7 @@ export function App() {
       screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}`} name={route.page} preview={route.preview} chatHint={route.topic} narrow={narrow} />;
       break;
     case "plugin":
-      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} settings={backToSettings} />;
+      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} settings={inSettings} />;
       break;
     default:
       // A phone's home is the chat list; a desktop's, a plugin's home page, else it waits for a chat.

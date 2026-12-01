@@ -102,24 +102,82 @@ fn valid_item(item: &Value, kind: Kind) -> bool {
         }
 }
 
+/// Another gateway's part of the report: its name, whether it answers,
+/// its servers' tool names, and its skills' names and descriptions.
+fn valid_fleet(entry: &Value) -> bool {
+    let names = |value: &Value, max: usize| {
+        value.as_array().is_some_and(|items| {
+            items.len() <= MAX_ITEMS
+                && items.iter().all(|item| {
+                    item.as_str()
+                        .is_some_and(|name| !name.is_empty() && name.len() <= max)
+                })
+        })
+    };
+    entry.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "provider" | "online" | "servers" | "skills"))
+    }) && entry["provider"]
+        .as_str()
+        .is_some_and(crate::tools::fleet::valid_provider)
+        && entry["online"].is_boolean()
+        && entry["servers"].as_array().is_some_and(|servers| {
+            servers.len() <= MAX_ITEMS
+                && servers.iter().all(|server| {
+                    server["name"]
+                        .as_str()
+                        .is_some_and(|name| !name.is_empty() && name.len() <= 64)
+                        && names(&server["tools"], 256)
+                })
+        })
+        && entry["skills"].as_array().is_some_and(|skills| {
+            skills.len() <= MAX_ITEMS
+                && skills.iter().all(|skill| {
+                    skill["name"]
+                        .as_str()
+                        .is_some_and(|name| !name.is_empty() && name.len() <= 64)
+                        && skill["description"]
+                            .as_str()
+                            .is_some_and(|text| text.len() <= 1200)
+                })
+        })
+}
+
 /// The plugin's report, kept until the next. Returns whether it changed.
 pub(crate) fn report(value: Value) -> Result<bool> {
-    let valid = value.as_object().is_some_and(|map| map.len() == 2)
-        && [(Kind::Skill, "skills"), (Kind::Mcp, "mcp")]
-            .into_iter()
-            .all(|(kind, key)| {
-                value[key].as_array().is_some_and(|items| {
-                    items.len() <= MAX_ITEMS && items.iter().all(|item| valid_item(item, kind))
-                })
-            });
+    let valid = value.as_object().is_some_and(|map| {
+        map.keys()
+            .all(|key| matches!(key.as_str(), "skills" | "mcp" | "fleet"))
+    }) && [(Kind::Skill, "skills"), (Kind::Mcp, "mcp")]
+        .into_iter()
+        .all(|(kind, key)| {
+            value[key].as_array().is_some_and(|items| {
+                items.len() <= MAX_ITEMS && items.iter().all(|item| valid_item(item, kind))
+            })
+        })
+        && (value["fleet"].is_null()
+            || value["fleet"]
+                .as_array()
+                .is_some_and(|fleet| fleet.len() <= 64 && fleet.iter().all(valid_fleet)));
     ensure!(
         valid,
-        "share_items_report takes {{skills, mcp}} of names and states"
+        "share_items_report takes {{skills, mcp, fleet?}} of names and states"
     );
     let mut kept = reports().lock().unwrap();
     let changed = kept.as_ref() != Some(&value);
     *kept = Some(value);
     Ok(changed)
+}
+
+/// Other gateways as the plugin last reached them, for the pickers.
+pub(crate) fn fleet() -> Vec<Value> {
+    reports()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|report| report["fleet"].as_array().cloned())
+        .unwrap_or_default()
 }
 
 /// The plugin ended: its report goes with it.

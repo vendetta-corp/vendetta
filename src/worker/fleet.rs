@@ -260,7 +260,7 @@ fn ask(link: &Arc<Link>, method: &str, params: Value, timeout: Duration) -> Resu
 static ALONE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 const ALONE_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
-fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, Value)> {
+pub(crate) fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, Value)> {
     if ALONE
         .lock()
         .unwrap()

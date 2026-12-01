@@ -1,0 +1,142 @@
+{
+  "contributions": [
+    {
+      "icon": {
+        "symbol": "server"
+      },
+      "id": "mcp-gateway",
+      "label": "MCP gateway",
+      "on": {
+        "page": "mcp-gateway"
+      },
+      "order": 20,
+      "slot": "settings"
+    },
+    {
+      "icon": {
+        "symbol": "server"
+      },
+      "id": "tools",
+      "label": "Tools",
+      "on": {
+        "page": "tools"
+      },
+      "order": 20,
+      "slot": "people"
+    }
+  ],
+  "pages": {
+    "mcp-gateway": {
+      "nodes": {
+        "head": {
+          "kind": "header",
+          "subtitle": "The tools plugin is off",
+          "title": "MCP gateway"
+        },
+        "off": {
+          "children": [
+            "off:empty"
+          ],
+          "kind": "section",
+          "title": "Servers"
+        },
+        "off:empty": {
+          "kind": "empty",
+          "text": "Add [plugins.tools] to config.toml to share your MCP servers and skills.",
+          "title": "The tools plugin is off"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "off"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "MCP gateway"
+    },
+    "tools-_everyone": {
+      "nodes": {
+        "empty": {
+          "kind": "empty",
+          "text": "Add one on the MCP gateway page in Settings.",
+          "title": "No MCP servers yet"
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "No tools listed yet",
+          "title": "Tools for Everyone"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "empty"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for Everyone"
+    },
+    "tools-_host": {
+      "nodes": {
+        "empty": {
+          "kind": "empty",
+          "text": "Add one on the MCP gateway page in Settings.",
+          "title": "No MCP servers yet"
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "No tools listed yet",
+          "title": "Tools for This worker's agents"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "empty"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for This worker's agents"
+    },
+    "tools-_machines": {
+      "nodes": {
+        "head": {
+          "kind": "header",
+          "title": "Tools for your projects"
+        },
+        "projects": {
+          "children": [
+            "projects:empty"
+          ],
+          "kind": "section",
+          "title": "Container projects"
+        },
+        "projects:empty": {
+          "kind": "empty",
+          "title": "No container projects"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "projects"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools"
+    }
+  }
+}

@@ -160,3 +160,32 @@ fn accept(listener: &UnixListener, stop: &AtomicBool) {
         }
     }
 }
+
+/// The other gateways a picker here shows: each linked worker whose tools
+/// plugin offers its own (`tools_offered`), and the coordinator's when it
+/// runs one. Asked again at most every half minute.
+pub fn providers() -> Vec<String> {
+    static KNOWN: Mutex<Option<(std::time::Instant, Vec<String>)>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap();
+    if let Some((at, providers)) = known.as_ref()
+        && at.elapsed() < Duration::from_secs(30)
+    {
+        return providers.clone();
+    }
+    let mut providers = Vec::new();
+    if let Some(link) = crate::worker::fleet::link().filter(|link| !link.closed()) {
+        for (_, name, result) in
+            crate::worker::fleet::fleet(&link, "tools_offered", &serde_json::json!({}))
+        {
+            if result["offered"] == true && valid_provider(&name) {
+                providers.push(name);
+            }
+        }
+        if crate::worker::proxies::told().is_some_and(|proxies| proxies.tools) {
+            providers.push("coordinator".to_owned());
+        }
+    }
+    providers.sort();
+    *known = Some((std::time::Instant::now(), providers.clone()));
+    providers
+}

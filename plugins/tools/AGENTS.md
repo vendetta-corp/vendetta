@@ -42,6 +42,9 @@ not a coordinator runs the login.
   `coordinator/tools.sock` and the coordinator's pipes joined to `tools/provide.sock`);
   `src/coordinator/tools.rs` (the coordinator joining a worker's pipe to another worker's,
   or to its own tools plugin's socket).
+- `src/tools/page.rs`: the MCP gateway page in Settings and the tool pickers, which the worker
+  publishes and answers (`docs/dev/plugin-ui-tools.md`); `share/added.rs` serves the servers
+  added there (`[plugins.tools.upstreams.NAME]`), their tokens read from the password manager.
 - `src/tools/migrate.rs`: `vendetta tools migrate`, the move onto this plugin, run once at a
   worker's or coordinator's start on an earlier install, and by the deploy.
 
@@ -123,6 +126,9 @@ as couldn't start, and no token on the person's side or in a log.
 agents take one tool of the other's, every tool of the coordinator's, and the other's skill;
 calls run on each provider's side, a new tool travels the chain, a provider stopped stays
 listed and is told offline, and no provider's mark reaches the consumer.
+`python3 tests/tools_pages.py` has the real pages on an owned worker: listed, a switch sharing
+a tool, All, Add and Remove in the config, and a caller not the owner refused; the apps' checks
+are `docs/dev/plugin-ui-tools.md`'s.
 `python3 tests/tools_migrate.py` runs the migration on owned copies of a real install's
 configs: dry run, the run, a second run, the coordinator's, and a coordinator's start.
 The gateway's unit tests (`cargo nextest run -p vendetta-tools`) run it against

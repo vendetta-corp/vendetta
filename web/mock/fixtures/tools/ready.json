@@ -1,0 +1,2632 @@
+{
+  "contributions": [
+    {
+      "icon": {
+        "symbol": "server"
+      },
+      "id": "mcp-gateway",
+      "label": "MCP gateway",
+      "on": {
+        "page": "mcp-gateway"
+      },
+      "order": 20,
+      "slot": "settings"
+    },
+    {
+      "icon": {
+        "symbol": "server"
+      },
+      "id": "tools",
+      "label": "Tools",
+      "on": {
+        "page": "tools"
+      },
+      "order": 20,
+      "slot": "people"
+    }
+  ],
+  "pages": {
+    "mcp-gateway": {
+      "nodes": {
+        "head": {
+          "kind": "header",
+          "subtitle": "7 servers · 11 tools",
+          "title": "MCP gateway"
+        },
+        "remote": {
+          "children": [
+            "remote:arch",
+            "remote:coordinator"
+          ],
+          "kind": "section",
+          "title": "Other workers"
+        },
+        "remote:arch": {
+          "detail": "1 server · 3 tools",
+          "kind": "toggle_row",
+          "status": "Online",
+          "title": "arch",
+          "tone": "ok"
+        },
+        "remote:coordinator": {
+          "detail": "1 server · 1 tool",
+          "kind": "toggle_row",
+          "status": "Offline",
+          "title": "Coordinator",
+          "tone": "muted"
+        },
+        "server:github": {
+          "detail": "HTTP · 4 tools · from your Claude",
+          "kind": "toggle_row",
+          "status": "Ready",
+          "title": "github",
+          "tone": "ok"
+        },
+        "server:homelab": {
+          "actions": [
+            {
+              "ask": {
+                "choices": [
+                  {
+                    "label": "Remove",
+                    "on": {
+                      "action": "remove_server",
+                      "args": {
+                        "name": "homelab"
+                      }
+                    },
+                    "style": "destructive"
+                  }
+                ],
+                "text": "Projects and people that take its tools lose them. Its token stays in your password manager.",
+                "title": "Remove homelab?"
+              },
+              "label": "Remove",
+              "on": {
+                "action": "remove_server",
+                "args": {
+                  "name": "homelab"
+                }
+              }
+            }
+          ],
+          "detail": "HTTP · 6 tools · added here",
+          "kind": "toggle_row",
+          "status": "Ready",
+          "title": "homelab",
+          "tone": "ok"
+        },
+        "server:notion": {
+          "detail": "HTTP · 1 tool · from your Claude · Sign in to it in your Claude (/mcp)",
+          "kind": "toggle_row",
+          "status": "Needs sign-in",
+          "title": "notion",
+          "tone": "ask"
+        },
+        "server:old-feed": {
+          "detail": "SSE · from your Claude · It uses the old SSE transport",
+          "kind": "toggle_row",
+          "status": "Can't be shared",
+          "title": "old-feed",
+          "tone": "muted"
+        },
+        "server:printer-cam": {
+          "detail": "Command · from your Claude · The tools plugin's log says why",
+          "kind": "toggle_row",
+          "status": "Couldn't start",
+          "title": "printer-cam",
+          "tone": "alarm"
+        },
+        "server:vault": {
+          "actions": [
+            {
+              "ask": {
+                "choices": [
+                  {
+                    "label": "Remove",
+                    "on": {
+                      "action": "remove_server",
+                      "args": {
+                        "name": "vault"
+                      }
+                    },
+                    "style": "destructive"
+                  }
+                ],
+                "text": "Projects and people that take its tools lose them. Its token stays in your password manager.",
+                "title": "Remove vault?"
+              },
+              "label": "Remove",
+              "on": {
+                "action": "remove_server",
+                "args": {
+                  "name": "vault"
+                }
+              }
+            }
+          ],
+          "detail": "HTTP · added here · Confirm its token in Settings → Secrets",
+          "kind": "toggle_row",
+          "status": "Waiting for its token",
+          "title": "vault",
+          "tone": "ask"
+        },
+        "server:weather": {
+          "detail": "Command · from your Claude",
+          "kind": "toggle_row",
+          "status": "Not listed yet",
+          "title": "weather",
+          "tone": "muted"
+        },
+        "servers": {
+          "children": [
+            "server:github",
+            "server:homelab",
+            "server:notion",
+            "server:printer-cam",
+            "server:vault",
+            "server:weather",
+            "server:old-feed",
+            "servers:add",
+            "servers:note"
+          ],
+          "kind": "section",
+          "title": "On this worker"
+        },
+        "servers:add": {
+          "ask": {
+            "choices": [
+              {
+                "label": "Add",
+                "on": {
+                  "action": "add_server",
+                  "args": {}
+                },
+                "style": "primary"
+              }
+            ],
+            "fields": [
+              {
+                "id": "name",
+                "label": "Name",
+                "placeholder": "homelab"
+              },
+              {
+                "id": "url",
+                "label": "URL",
+                "placeholder": "https://gateway.example/mcp"
+              },
+              {
+                "id": "token",
+                "label": "Token in your password manager",
+                "placeholder": "pass://Vault/Item"
+              }
+            ],
+            "note": "Confirm the token's item in Settings → Secrets, then the server is ready.",
+            "text": "An HTTP server, such as another MCP gateway. Its token stays in your password manager.",
+            "title": "Add an MCP server"
+          },
+          "icon": "plus",
+          "kind": "button",
+          "label": "Add a server",
+          "on": {
+            "action": "add_server",
+            "args": {}
+          },
+          "style": "secondary"
+        },
+        "servers:note": {
+          "kind": "text",
+          "style": "caption",
+          "text": "Each project and person sees one MCP server, vendetta, with only the tools you pick for them. Servers run here, as you."
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "servers",
+            "remote",
+            "who"
+          ],
+          "kind": "stack"
+        },
+        "who": {
+          "children": [
+            "who:tools-_everyone",
+            "who:tools-_host",
+            "who:tools-ana",
+            "who:tools-_project-vendetta"
+          ],
+          "kind": "section",
+          "title": "Who gets what"
+        },
+        "who:tools-_everyone": {
+          "icon": {
+            "symbol": "team"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-_everyone"
+          },
+          "text": "1 skill",
+          "title": "Everyone"
+        },
+        "who:tools-_host": {
+          "icon": {
+            "symbol": "server"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-_host"
+          },
+          "text": "3 tools",
+          "title": "This worker's agents"
+        },
+        "who:tools-_project-vendetta": {
+          "icon": {
+            "symbol": "box"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-_project-vendetta"
+          },
+          "text": "1 skill",
+          "title": "vendetta"
+        },
+        "who:tools-ana": {
+          "icon": {
+            "symbol": "person"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-ana"
+          },
+          "text": "7 tools · 1 skill",
+          "title": "Ana"
+        }
+      },
+      "root": "top",
+      "title": "MCP gateway"
+    },
+    "tools-_everyone": {
+      "nodes": {
+        "all:bambu@arch": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "mcp:bambu@arch"
+            }
+          },
+          "search": [
+            "bambu",
+            "arch"
+          ],
+          "title": "All tools of bambu",
+          "value": false
+        },
+        "all:github": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "mcp:github"
+            }
+          },
+          "search": [
+            "github",
+            "This worker"
+          ],
+          "title": "All tools of github",
+          "value": false
+        },
+        "all:homelab": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "mcp:homelab"
+            }
+          },
+          "search": [
+            "homelab",
+            "This worker"
+          ],
+          "title": "All tools of homelab",
+          "value": false
+        },
+        "all:notion": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "mcp:notion"
+            }
+          },
+          "search": [
+            "notion",
+            "This worker"
+          ],
+          "title": "All tools of notion",
+          "value": false
+        },
+        "all:printer-cam": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "mcp:printer-cam"
+            }
+          },
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "title": "All tools of printer-cam",
+          "value": false
+        },
+        "all:search@coordinator": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "mcp:search@coordinator"
+            }
+          },
+          "search": [
+            "search",
+            "Coordinator"
+          ],
+          "title": "All tools of search",
+          "value": false
+        },
+        "all:weather": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "mcp:weather"
+            }
+          },
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "title": "All tools of weather",
+          "value": false
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "0 of 15 tools",
+          "title": "Tools for Everyone"
+        },
+        "none:printer-cam": {
+          "kind": "text",
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "none:weather": {
+          "kind": "text",
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "provider:_here": {
+          "children": [
+            "server:github",
+            "server:homelab",
+            "server:notion",
+            "server:printer-cam",
+            "server:weather"
+          ],
+          "kind": "section",
+          "title": "This worker"
+        },
+        "provider:arch": {
+          "children": [
+            "server:bambu@arch"
+          ],
+          "kind": "section",
+          "title": "arch"
+        },
+        "provider:coordinator": {
+          "children": [
+            "server:search@coordinator"
+          ],
+          "kind": "section",
+          "title": "Coordinator"
+        },
+        "server:bambu@arch": {
+          "children": [
+            "all:bambu@arch",
+            "tool:bambu@arch/get_printer_status",
+            "tool:bambu@arch/camera_snapshot",
+            "tool:bambu@arch/pause_print"
+          ],
+          "kind": "section",
+          "title": "bambu"
+        },
+        "server:github": {
+          "children": [
+            "all:github",
+            "tool:github/create_issue",
+            "tool:github/get_file_contents",
+            "tool:github/list_pull_requests",
+            "tool:github/search_code"
+          ],
+          "kind": "section",
+          "title": "github"
+        },
+        "server:homelab": {
+          "children": [
+            "all:homelab",
+            "tool:homelab/karakeep_search_bookmarks",
+            "tool:homelab/plane_cycle",
+            "tool:homelab/plane_workitem",
+            "tool:homelab/posthog_query",
+            "tool:homelab/search_console_inspect_url",
+            "tool:homelab/windmill_run_script"
+          ],
+          "kind": "section",
+          "title": "homelab"
+        },
+        "server:notion": {
+          "children": [
+            "all:notion",
+            "tool:notion/notion_search"
+          ],
+          "kind": "section",
+          "title": "notion"
+        },
+        "server:printer-cam": {
+          "children": [
+            "all:printer-cam",
+            "none:printer-cam"
+          ],
+          "kind": "section",
+          "title": "printer-cam"
+        },
+        "server:search@coordinator": {
+          "children": [
+            "all:search@coordinator",
+            "tool:search@coordinator/web_search"
+          ],
+          "kind": "section",
+          "title": "search · offline"
+        },
+        "server:weather": {
+          "children": [
+            "all:weather",
+            "none:weather"
+          ],
+          "kind": "section",
+          "title": "weather"
+        },
+        "skill:deploy": {
+          "detail": "deploy/setup.md looks like it holds a secret",
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "skill:deploy"
+            }
+          },
+          "search": [
+            "deploy",
+            "skill"
+          ],
+          "status": "Can't be shared",
+          "title": "deploy",
+          "value": false
+        },
+        "skill:notes": {
+          "detail": "Take notes well",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "skill:notes"
+            }
+          },
+          "search": [
+            "notes",
+            "skill"
+          ],
+          "title": "notes",
+          "value": true
+        },
+        "skill:release@arch": {
+          "detail": "arch · Cut a release and publish its notes",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "skill:release@arch"
+            }
+          },
+          "search": [
+            "release",
+            "skill",
+            "arch"
+          ],
+          "title": "release",
+          "value": false
+        },
+        "skills": {
+          "children": [
+            "skill:notes",
+            "skill:deploy",
+            "skill:release@arch"
+          ],
+          "kind": "section",
+          "title": "Skills"
+        },
+        "tool:bambu@arch/camera_snapshot": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:bambu@arch/camera_snapshot"
+            }
+          },
+          "search": [
+            "camera_snapshot",
+            "bambu",
+            "arch"
+          ],
+          "title": "camera_snapshot",
+          "value": false
+        },
+        "tool:bambu@arch/get_printer_status": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:bambu@arch/get_printer_status"
+            }
+          },
+          "search": [
+            "get_printer_status",
+            "bambu",
+            "arch"
+          ],
+          "title": "get_printer_status",
+          "value": false
+        },
+        "tool:bambu@arch/pause_print": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:bambu@arch/pause_print"
+            }
+          },
+          "search": [
+            "pause_print",
+            "bambu",
+            "arch"
+          ],
+          "title": "pause_print",
+          "value": false
+        },
+        "tool:github/create_issue": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:github/create_issue"
+            }
+          },
+          "search": [
+            "create_issue",
+            "github",
+            "This worker"
+          ],
+          "title": "create_issue",
+          "value": false
+        },
+        "tool:github/get_file_contents": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:github/get_file_contents"
+            }
+          },
+          "search": [
+            "get_file_contents",
+            "github",
+            "This worker"
+          ],
+          "title": "get_file_contents",
+          "value": false
+        },
+        "tool:github/list_pull_requests": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:github/list_pull_requests"
+            }
+          },
+          "search": [
+            "list_pull_requests",
+            "github",
+            "This worker"
+          ],
+          "title": "list_pull_requests",
+          "value": false
+        },
+        "tool:github/search_code": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:github/search_code"
+            }
+          },
+          "search": [
+            "search_code",
+            "github",
+            "This worker"
+          ],
+          "title": "search_code",
+          "value": false
+        },
+        "tool:homelab/karakeep_search_bookmarks": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:homelab/karakeep_search_bookmarks"
+            }
+          },
+          "search": [
+            "karakeep_search_bookmarks",
+            "homelab",
+            "This worker"
+          ],
+          "title": "karakeep_search_bookmarks",
+          "value": false
+        },
+        "tool:homelab/plane_cycle": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:homelab/plane_cycle"
+            }
+          },
+          "search": [
+            "plane_cycle",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_cycle",
+          "value": false
+        },
+        "tool:homelab/plane_workitem": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:homelab/plane_workitem"
+            }
+          },
+          "search": [
+            "plane_workitem",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_workitem",
+          "value": false
+        },
+        "tool:homelab/posthog_query": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:homelab/posthog_query"
+            }
+          },
+          "search": [
+            "posthog_query",
+            "homelab",
+            "This worker"
+          ],
+          "title": "posthog_query",
+          "value": false
+        },
+        "tool:homelab/search_console_inspect_url": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:homelab/search_console_inspect_url"
+            }
+          },
+          "search": [
+            "search_console_inspect_url",
+            "homelab",
+            "This worker"
+          ],
+          "title": "search_console_inspect_url",
+          "value": false
+        },
+        "tool:homelab/windmill_run_script": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:homelab/windmill_run_script"
+            }
+          },
+          "search": [
+            "windmill_run_script",
+            "homelab",
+            "This worker"
+          ],
+          "title": "windmill_run_script",
+          "value": false
+        },
+        "tool:notion/notion_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:notion/notion_search"
+            }
+          },
+          "search": [
+            "notion_search",
+            "notion",
+            "This worker"
+          ],
+          "title": "notion_search",
+          "value": false
+        },
+        "tool:search@coordinator/web_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "everyone",
+              "what": "tool:search@coordinator/web_search"
+            }
+          },
+          "search": [
+            "web_search",
+            "search",
+            "Coordinator"
+          ],
+          "title": "web_search",
+          "value": false
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "provider:_here",
+            "provider:arch",
+            "provider:coordinator",
+            "skills"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for Everyone"
+    },
+    "tools-_host": {
+      "nodes": {
+        "all:bambu@arch": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "mcp:bambu@arch"
+            }
+          },
+          "search": [
+            "bambu",
+            "arch"
+          ],
+          "title": "All tools of bambu",
+          "value": true
+        },
+        "all:github": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "mcp:github"
+            }
+          },
+          "search": [
+            "github",
+            "This worker"
+          ],
+          "title": "All tools of github",
+          "value": false
+        },
+        "all:homelab": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "mcp:homelab"
+            }
+          },
+          "search": [
+            "homelab",
+            "This worker"
+          ],
+          "title": "All tools of homelab",
+          "value": false
+        },
+        "all:notion": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "mcp:notion"
+            }
+          },
+          "search": [
+            "notion",
+            "This worker"
+          ],
+          "title": "All tools of notion",
+          "value": false
+        },
+        "all:printer-cam": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "mcp:printer-cam"
+            }
+          },
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "title": "All tools of printer-cam",
+          "value": false
+        },
+        "all:search@coordinator": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "mcp:search@coordinator"
+            }
+          },
+          "search": [
+            "search",
+            "Coordinator"
+          ],
+          "title": "All tools of search",
+          "value": false
+        },
+        "all:weather": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "mcp:weather"
+            }
+          },
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "title": "All tools of weather",
+          "value": false
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "3 of 15 tools",
+          "title": "Tools for This worker's agents"
+        },
+        "none:printer-cam": {
+          "kind": "text",
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "none:weather": {
+          "kind": "text",
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "provider:_here": {
+          "children": [
+            "server:github",
+            "server:homelab",
+            "server:notion",
+            "server:printer-cam",
+            "server:weather"
+          ],
+          "kind": "section",
+          "title": "This worker"
+        },
+        "provider:arch": {
+          "children": [
+            "server:bambu@arch"
+          ],
+          "kind": "section",
+          "title": "arch"
+        },
+        "provider:coordinator": {
+          "children": [
+            "server:search@coordinator"
+          ],
+          "kind": "section",
+          "title": "Coordinator"
+        },
+        "server:bambu@arch": {
+          "children": [
+            "all:bambu@arch",
+            "tool:bambu@arch/get_printer_status",
+            "tool:bambu@arch/camera_snapshot",
+            "tool:bambu@arch/pause_print"
+          ],
+          "kind": "section",
+          "title": "bambu"
+        },
+        "server:github": {
+          "children": [
+            "all:github",
+            "tool:github/create_issue",
+            "tool:github/get_file_contents",
+            "tool:github/list_pull_requests",
+            "tool:github/search_code"
+          ],
+          "kind": "section",
+          "title": "github"
+        },
+        "server:homelab": {
+          "children": [
+            "all:homelab",
+            "tool:homelab/karakeep_search_bookmarks",
+            "tool:homelab/plane_cycle",
+            "tool:homelab/plane_workitem",
+            "tool:homelab/posthog_query",
+            "tool:homelab/search_console_inspect_url",
+            "tool:homelab/windmill_run_script"
+          ],
+          "kind": "section",
+          "title": "homelab"
+        },
+        "server:notion": {
+          "children": [
+            "all:notion",
+            "tool:notion/notion_search"
+          ],
+          "kind": "section",
+          "title": "notion"
+        },
+        "server:printer-cam": {
+          "children": [
+            "all:printer-cam",
+            "none:printer-cam"
+          ],
+          "kind": "section",
+          "title": "printer-cam"
+        },
+        "server:search@coordinator": {
+          "children": [
+            "all:search@coordinator",
+            "tool:search@coordinator/web_search"
+          ],
+          "kind": "section",
+          "title": "search · offline"
+        },
+        "server:weather": {
+          "children": [
+            "all:weather",
+            "none:weather"
+          ],
+          "kind": "section",
+          "title": "weather"
+        },
+        "skill:deploy": {
+          "detail": "deploy/setup.md looks like it holds a secret",
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "skill:deploy"
+            }
+          },
+          "search": [
+            "deploy",
+            "skill"
+          ],
+          "status": "Can't be shared",
+          "title": "deploy",
+          "value": false
+        },
+        "skill:notes": {
+          "detail": "Take notes well",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "skill:notes"
+            }
+          },
+          "search": [
+            "notes",
+            "skill"
+          ],
+          "title": "notes",
+          "value": false
+        },
+        "skill:release@arch": {
+          "detail": "arch · Cut a release and publish its notes",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "skill:release@arch"
+            }
+          },
+          "search": [
+            "release",
+            "skill",
+            "arch"
+          ],
+          "title": "release",
+          "value": false
+        },
+        "skills": {
+          "children": [
+            "skill:notes",
+            "skill:deploy",
+            "skill:release@arch"
+          ],
+          "kind": "section",
+          "title": "Skills"
+        },
+        "tool:bambu@arch/camera_snapshot": {
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:bambu@arch/camera_snapshot"
+            }
+          },
+          "search": [
+            "camera_snapshot",
+            "bambu",
+            "arch"
+          ],
+          "status": "With all of bambu",
+          "title": "camera_snapshot",
+          "value": true
+        },
+        "tool:bambu@arch/get_printer_status": {
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:bambu@arch/get_printer_status"
+            }
+          },
+          "search": [
+            "get_printer_status",
+            "bambu",
+            "arch"
+          ],
+          "status": "With all of bambu",
+          "title": "get_printer_status",
+          "value": true
+        },
+        "tool:bambu@arch/pause_print": {
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:bambu@arch/pause_print"
+            }
+          },
+          "search": [
+            "pause_print",
+            "bambu",
+            "arch"
+          ],
+          "status": "With all of bambu",
+          "title": "pause_print",
+          "value": true
+        },
+        "tool:github/create_issue": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:github/create_issue"
+            }
+          },
+          "search": [
+            "create_issue",
+            "github",
+            "This worker"
+          ],
+          "title": "create_issue",
+          "value": false
+        },
+        "tool:github/get_file_contents": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:github/get_file_contents"
+            }
+          },
+          "search": [
+            "get_file_contents",
+            "github",
+            "This worker"
+          ],
+          "title": "get_file_contents",
+          "value": false
+        },
+        "tool:github/list_pull_requests": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:github/list_pull_requests"
+            }
+          },
+          "search": [
+            "list_pull_requests",
+            "github",
+            "This worker"
+          ],
+          "title": "list_pull_requests",
+          "value": false
+        },
+        "tool:github/search_code": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:github/search_code"
+            }
+          },
+          "search": [
+            "search_code",
+            "github",
+            "This worker"
+          ],
+          "title": "search_code",
+          "value": false
+        },
+        "tool:homelab/karakeep_search_bookmarks": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:homelab/karakeep_search_bookmarks"
+            }
+          },
+          "search": [
+            "karakeep_search_bookmarks",
+            "homelab",
+            "This worker"
+          ],
+          "title": "karakeep_search_bookmarks",
+          "value": false
+        },
+        "tool:homelab/plane_cycle": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:homelab/plane_cycle"
+            }
+          },
+          "search": [
+            "plane_cycle",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_cycle",
+          "value": false
+        },
+        "tool:homelab/plane_workitem": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:homelab/plane_workitem"
+            }
+          },
+          "search": [
+            "plane_workitem",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_workitem",
+          "value": false
+        },
+        "tool:homelab/posthog_query": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:homelab/posthog_query"
+            }
+          },
+          "search": [
+            "posthog_query",
+            "homelab",
+            "This worker"
+          ],
+          "title": "posthog_query",
+          "value": false
+        },
+        "tool:homelab/search_console_inspect_url": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:homelab/search_console_inspect_url"
+            }
+          },
+          "search": [
+            "search_console_inspect_url",
+            "homelab",
+            "This worker"
+          ],
+          "title": "search_console_inspect_url",
+          "value": false
+        },
+        "tool:homelab/windmill_run_script": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:homelab/windmill_run_script"
+            }
+          },
+          "search": [
+            "windmill_run_script",
+            "homelab",
+            "This worker"
+          ],
+          "title": "windmill_run_script",
+          "value": false
+        },
+        "tool:notion/notion_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:notion/notion_search"
+            }
+          },
+          "search": [
+            "notion_search",
+            "notion",
+            "This worker"
+          ],
+          "title": "notion_search",
+          "value": false
+        },
+        "tool:search@coordinator/web_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "host",
+              "what": "tool:search@coordinator/web_search"
+            }
+          },
+          "search": [
+            "web_search",
+            "search",
+            "Coordinator"
+          ],
+          "title": "web_search",
+          "value": false
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "provider:_here",
+            "provider:arch",
+            "provider:coordinator",
+            "skills"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for This worker's agents"
+    },
+    "tools-_machines": {
+      "nodes": {
+        "head": {
+          "kind": "header",
+          "title": "Tools for your projects"
+        },
+        "project:pinebox": {
+          "icon": {
+            "symbol": "box"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-_project-pinebox"
+          },
+          "title": "pinebox"
+        },
+        "project:vendetta": {
+          "icon": {
+            "symbol": "box"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-_project-vendetta"
+          },
+          "title": "vendetta"
+        },
+        "projects": {
+          "children": [
+            "project:pinebox",
+            "project:vendetta"
+          ],
+          "kind": "section",
+          "title": "Container projects"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "projects"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools"
+    },
+    "tools-_project-vendetta": {
+      "nodes": {
+        "all:bambu@arch": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "mcp:bambu@arch"
+            }
+          },
+          "search": [
+            "bambu",
+            "arch"
+          ],
+          "title": "All tools of bambu",
+          "value": false
+        },
+        "all:github": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "mcp:github"
+            }
+          },
+          "search": [
+            "github",
+            "This worker"
+          ],
+          "title": "All tools of github",
+          "value": false
+        },
+        "all:homelab": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "mcp:homelab"
+            }
+          },
+          "search": [
+            "homelab",
+            "This worker"
+          ],
+          "title": "All tools of homelab",
+          "value": false
+        },
+        "all:notion": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "mcp:notion"
+            }
+          },
+          "search": [
+            "notion",
+            "This worker"
+          ],
+          "title": "All tools of notion",
+          "value": false
+        },
+        "all:printer-cam": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "mcp:printer-cam"
+            }
+          },
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "title": "All tools of printer-cam",
+          "value": false
+        },
+        "all:search@coordinator": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "mcp:search@coordinator"
+            }
+          },
+          "search": [
+            "search",
+            "Coordinator"
+          ],
+          "title": "All tools of search",
+          "value": false
+        },
+        "all:weather": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "mcp:weather"
+            }
+          },
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "title": "All tools of weather",
+          "value": false
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "0 of 15 tools",
+          "title": "Tools for vendetta"
+        },
+        "none:printer-cam": {
+          "kind": "text",
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "none:weather": {
+          "kind": "text",
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "provider:_here": {
+          "children": [
+            "server:github",
+            "server:homelab",
+            "server:notion",
+            "server:printer-cam",
+            "server:weather"
+          ],
+          "kind": "section",
+          "title": "This worker"
+        },
+        "provider:arch": {
+          "children": [
+            "server:bambu@arch"
+          ],
+          "kind": "section",
+          "title": "arch"
+        },
+        "provider:coordinator": {
+          "children": [
+            "server:search@coordinator"
+          ],
+          "kind": "section",
+          "title": "Coordinator"
+        },
+        "server:bambu@arch": {
+          "children": [
+            "all:bambu@arch",
+            "tool:bambu@arch/get_printer_status",
+            "tool:bambu@arch/camera_snapshot",
+            "tool:bambu@arch/pause_print"
+          ],
+          "kind": "section",
+          "title": "bambu"
+        },
+        "server:github": {
+          "children": [
+            "all:github",
+            "tool:github/create_issue",
+            "tool:github/get_file_contents",
+            "tool:github/list_pull_requests",
+            "tool:github/search_code"
+          ],
+          "kind": "section",
+          "title": "github"
+        },
+        "server:homelab": {
+          "children": [
+            "all:homelab",
+            "tool:homelab/karakeep_search_bookmarks",
+            "tool:homelab/plane_cycle",
+            "tool:homelab/plane_workitem",
+            "tool:homelab/posthog_query",
+            "tool:homelab/search_console_inspect_url",
+            "tool:homelab/windmill_run_script"
+          ],
+          "kind": "section",
+          "title": "homelab"
+        },
+        "server:notion": {
+          "children": [
+            "all:notion",
+            "tool:notion/notion_search"
+          ],
+          "kind": "section",
+          "title": "notion"
+        },
+        "server:printer-cam": {
+          "children": [
+            "all:printer-cam",
+            "none:printer-cam"
+          ],
+          "kind": "section",
+          "title": "printer-cam"
+        },
+        "server:search@coordinator": {
+          "children": [
+            "all:search@coordinator",
+            "tool:search@coordinator/web_search"
+          ],
+          "kind": "section",
+          "title": "search · offline"
+        },
+        "server:weather": {
+          "children": [
+            "all:weather",
+            "none:weather"
+          ],
+          "kind": "section",
+          "title": "weather"
+        },
+        "skill:deploy": {
+          "detail": "deploy/setup.md looks like it holds a secret",
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "skill:deploy"
+            }
+          },
+          "search": [
+            "deploy",
+            "skill"
+          ],
+          "status": "Can't be shared",
+          "title": "deploy",
+          "value": false
+        },
+        "skill:notes": {
+          "detail": "Take notes well",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "skill:notes"
+            }
+          },
+          "search": [
+            "notes",
+            "skill"
+          ],
+          "title": "notes",
+          "value": true
+        },
+        "skill:release@arch": {
+          "detail": "arch · Cut a release and publish its notes",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "skill:release@arch"
+            }
+          },
+          "search": [
+            "release",
+            "skill",
+            "arch"
+          ],
+          "title": "release",
+          "value": false
+        },
+        "skills": {
+          "children": [
+            "skill:notes",
+            "skill:deploy",
+            "skill:release@arch"
+          ],
+          "kind": "section",
+          "title": "Skills"
+        },
+        "tool:bambu@arch/camera_snapshot": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:bambu@arch/camera_snapshot"
+            }
+          },
+          "search": [
+            "camera_snapshot",
+            "bambu",
+            "arch"
+          ],
+          "title": "camera_snapshot",
+          "value": false
+        },
+        "tool:bambu@arch/get_printer_status": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:bambu@arch/get_printer_status"
+            }
+          },
+          "search": [
+            "get_printer_status",
+            "bambu",
+            "arch"
+          ],
+          "title": "get_printer_status",
+          "value": false
+        },
+        "tool:bambu@arch/pause_print": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:bambu@arch/pause_print"
+            }
+          },
+          "search": [
+            "pause_print",
+            "bambu",
+            "arch"
+          ],
+          "title": "pause_print",
+          "value": false
+        },
+        "tool:github/create_issue": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:github/create_issue"
+            }
+          },
+          "search": [
+            "create_issue",
+            "github",
+            "This worker"
+          ],
+          "title": "create_issue",
+          "value": false
+        },
+        "tool:github/get_file_contents": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:github/get_file_contents"
+            }
+          },
+          "search": [
+            "get_file_contents",
+            "github",
+            "This worker"
+          ],
+          "title": "get_file_contents",
+          "value": false
+        },
+        "tool:github/list_pull_requests": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:github/list_pull_requests"
+            }
+          },
+          "search": [
+            "list_pull_requests",
+            "github",
+            "This worker"
+          ],
+          "title": "list_pull_requests",
+          "value": false
+        },
+        "tool:github/search_code": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:github/search_code"
+            }
+          },
+          "search": [
+            "search_code",
+            "github",
+            "This worker"
+          ],
+          "title": "search_code",
+          "value": false
+        },
+        "tool:homelab/karakeep_search_bookmarks": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:homelab/karakeep_search_bookmarks"
+            }
+          },
+          "search": [
+            "karakeep_search_bookmarks",
+            "homelab",
+            "This worker"
+          ],
+          "title": "karakeep_search_bookmarks",
+          "value": false
+        },
+        "tool:homelab/plane_cycle": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:homelab/plane_cycle"
+            }
+          },
+          "search": [
+            "plane_cycle",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_cycle",
+          "value": false
+        },
+        "tool:homelab/plane_workitem": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:homelab/plane_workitem"
+            }
+          },
+          "search": [
+            "plane_workitem",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_workitem",
+          "value": false
+        },
+        "tool:homelab/posthog_query": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:homelab/posthog_query"
+            }
+          },
+          "search": [
+            "posthog_query",
+            "homelab",
+            "This worker"
+          ],
+          "title": "posthog_query",
+          "value": false
+        },
+        "tool:homelab/search_console_inspect_url": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:homelab/search_console_inspect_url"
+            }
+          },
+          "search": [
+            "search_console_inspect_url",
+            "homelab",
+            "This worker"
+          ],
+          "title": "search_console_inspect_url",
+          "value": false
+        },
+        "tool:homelab/windmill_run_script": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:homelab/windmill_run_script"
+            }
+          },
+          "search": [
+            "windmill_run_script",
+            "homelab",
+            "This worker"
+          ],
+          "title": "windmill_run_script",
+          "value": false
+        },
+        "tool:notion/notion_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:notion/notion_search"
+            }
+          },
+          "search": [
+            "notion_search",
+            "notion",
+            "This worker"
+          ],
+          "title": "notion_search",
+          "value": false
+        },
+        "tool:search@coordinator/web_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "project:vendetta",
+              "what": "tool:search@coordinator/web_search"
+            }
+          },
+          "search": [
+            "web_search",
+            "search",
+            "Coordinator"
+          ],
+          "title": "web_search",
+          "value": false
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "provider:_here",
+            "provider:arch",
+            "provider:coordinator",
+            "skills"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for vendetta"
+    },
+    "tools-ana": {
+      "nodes": {
+        "all:bambu@arch": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "mcp:bambu@arch"
+            }
+          },
+          "search": [
+            "bambu",
+            "arch"
+          ],
+          "title": "All tools of bambu",
+          "value": false
+        },
+        "all:github": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "mcp:github"
+            }
+          },
+          "search": [
+            "github",
+            "This worker"
+          ],
+          "title": "All tools of github",
+          "value": true
+        },
+        "all:homelab": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "mcp:homelab"
+            }
+          },
+          "search": [
+            "homelab",
+            "This worker"
+          ],
+          "title": "All tools of homelab",
+          "value": false
+        },
+        "all:notion": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "mcp:notion"
+            }
+          },
+          "search": [
+            "notion",
+            "This worker"
+          ],
+          "title": "All tools of notion",
+          "value": false
+        },
+        "all:printer-cam": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "mcp:printer-cam"
+            }
+          },
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "title": "All tools of printer-cam",
+          "value": false
+        },
+        "all:search@coordinator": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "mcp:search@coordinator"
+            }
+          },
+          "search": [
+            "search",
+            "Coordinator"
+          ],
+          "title": "All tools of search",
+          "value": false
+        },
+        "all:weather": {
+          "detail": "New tools it adds come too",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "mcp:weather"
+            }
+          },
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "title": "All tools of weather",
+          "value": false
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "7 of 15 tools",
+          "title": "Tools for Ana"
+        },
+        "none:printer-cam": {
+          "kind": "text",
+          "search": [
+            "printer-cam",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "none:weather": {
+          "kind": "text",
+          "search": [
+            "weather",
+            "This worker"
+          ],
+          "style": "caption",
+          "text": "Its tools show once it has been listed."
+        },
+        "provider:_here": {
+          "children": [
+            "server:github",
+            "server:homelab",
+            "server:notion",
+            "server:printer-cam",
+            "server:weather"
+          ],
+          "kind": "section",
+          "title": "This worker"
+        },
+        "provider:arch": {
+          "children": [
+            "server:bambu@arch"
+          ],
+          "kind": "section",
+          "title": "arch"
+        },
+        "provider:coordinator": {
+          "children": [
+            "server:search@coordinator"
+          ],
+          "kind": "section",
+          "title": "Coordinator"
+        },
+        "server:bambu@arch": {
+          "children": [
+            "all:bambu@arch",
+            "tool:bambu@arch/get_printer_status",
+            "tool:bambu@arch/camera_snapshot",
+            "tool:bambu@arch/pause_print"
+          ],
+          "kind": "section",
+          "title": "bambu"
+        },
+        "server:github": {
+          "children": [
+            "all:github",
+            "tool:github/create_issue",
+            "tool:github/get_file_contents",
+            "tool:github/list_pull_requests",
+            "tool:github/search_code"
+          ],
+          "kind": "section",
+          "title": "github"
+        },
+        "server:homelab": {
+          "children": [
+            "all:homelab",
+            "tool:homelab/karakeep_search_bookmarks",
+            "tool:homelab/plane_cycle",
+            "tool:homelab/plane_workitem",
+            "tool:homelab/posthog_query",
+            "tool:homelab/search_console_inspect_url",
+            "tool:homelab/windmill_run_script"
+          ],
+          "kind": "section",
+          "title": "homelab"
+        },
+        "server:notion": {
+          "children": [
+            "all:notion",
+            "tool:notion/notion_search"
+          ],
+          "kind": "section",
+          "title": "notion"
+        },
+        "server:printer-cam": {
+          "children": [
+            "all:printer-cam",
+            "none:printer-cam"
+          ],
+          "kind": "section",
+          "title": "printer-cam"
+        },
+        "server:search@coordinator": {
+          "children": [
+            "all:search@coordinator",
+            "tool:search@coordinator/web_search"
+          ],
+          "kind": "section",
+          "title": "search · offline"
+        },
+        "server:weather": {
+          "children": [
+            "all:weather",
+            "none:weather"
+          ],
+          "kind": "section",
+          "title": "weather"
+        },
+        "skill:deploy": {
+          "detail": "deploy/setup.md looks like it holds a secret",
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "skill:deploy"
+            }
+          },
+          "search": [
+            "deploy",
+            "skill"
+          ],
+          "status": "Can't be shared",
+          "title": "deploy",
+          "value": false
+        },
+        "skill:notes": {
+          "detail": "Take notes well",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "skill:notes"
+            }
+          },
+          "search": [
+            "notes",
+            "skill"
+          ],
+          "title": "notes",
+          "value": true
+        },
+        "skill:release@arch": {
+          "detail": "arch · Cut a release and publish its notes",
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "skill:release@arch"
+            }
+          },
+          "search": [
+            "release",
+            "skill",
+            "arch"
+          ],
+          "title": "release",
+          "value": false
+        },
+        "skills": {
+          "children": [
+            "skill:notes",
+            "skill:deploy",
+            "skill:release@arch"
+          ],
+          "kind": "section",
+          "title": "Skills"
+        },
+        "tool:bambu@arch/camera_snapshot": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:bambu@arch/camera_snapshot"
+            }
+          },
+          "search": [
+            "camera_snapshot",
+            "bambu",
+            "arch"
+          ],
+          "title": "camera_snapshot",
+          "value": false
+        },
+        "tool:bambu@arch/get_printer_status": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:bambu@arch/get_printer_status"
+            }
+          },
+          "search": [
+            "get_printer_status",
+            "bambu",
+            "arch"
+          ],
+          "title": "get_printer_status",
+          "value": true
+        },
+        "tool:bambu@arch/pause_print": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:bambu@arch/pause_print"
+            }
+          },
+          "search": [
+            "pause_print",
+            "bambu",
+            "arch"
+          ],
+          "title": "pause_print",
+          "value": false
+        },
+        "tool:github/create_issue": {
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:github/create_issue"
+            }
+          },
+          "search": [
+            "create_issue",
+            "github",
+            "This worker"
+          ],
+          "status": "With all of github",
+          "title": "create_issue",
+          "value": true
+        },
+        "tool:github/get_file_contents": {
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:github/get_file_contents"
+            }
+          },
+          "search": [
+            "get_file_contents",
+            "github",
+            "This worker"
+          ],
+          "status": "With all of github",
+          "title": "get_file_contents",
+          "value": true
+        },
+        "tool:github/list_pull_requests": {
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:github/list_pull_requests"
+            }
+          },
+          "search": [
+            "list_pull_requests",
+            "github",
+            "This worker"
+          ],
+          "status": "With all of github",
+          "title": "list_pull_requests",
+          "value": true
+        },
+        "tool:github/search_code": {
+          "kind": "toggle_row",
+          "locked": true,
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:github/search_code"
+            }
+          },
+          "search": [
+            "search_code",
+            "github",
+            "This worker"
+          ],
+          "status": "With all of github",
+          "title": "search_code",
+          "value": true
+        },
+        "tool:homelab/karakeep_search_bookmarks": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:homelab/karakeep_search_bookmarks"
+            }
+          },
+          "search": [
+            "karakeep_search_bookmarks",
+            "homelab",
+            "This worker"
+          ],
+          "title": "karakeep_search_bookmarks",
+          "value": false
+        },
+        "tool:homelab/plane_cycle": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:homelab/plane_cycle"
+            }
+          },
+          "search": [
+            "plane_cycle",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_cycle",
+          "value": true
+        },
+        "tool:homelab/plane_workitem": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:homelab/plane_workitem"
+            }
+          },
+          "search": [
+            "plane_workitem",
+            "homelab",
+            "This worker"
+          ],
+          "title": "plane_workitem",
+          "value": true
+        },
+        "tool:homelab/posthog_query": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:homelab/posthog_query"
+            }
+          },
+          "search": [
+            "posthog_query",
+            "homelab",
+            "This worker"
+          ],
+          "title": "posthog_query",
+          "value": false
+        },
+        "tool:homelab/search_console_inspect_url": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:homelab/search_console_inspect_url"
+            }
+          },
+          "search": [
+            "search_console_inspect_url",
+            "homelab",
+            "This worker"
+          ],
+          "title": "search_console_inspect_url",
+          "value": false
+        },
+        "tool:homelab/windmill_run_script": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:homelab/windmill_run_script"
+            }
+          },
+          "search": [
+            "windmill_run_script",
+            "homelab",
+            "This worker"
+          ],
+          "title": "windmill_run_script",
+          "value": false
+        },
+        "tool:notion/notion_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:notion/notion_search"
+            }
+          },
+          "search": [
+            "notion_search",
+            "notion",
+            "This worker"
+          ],
+          "title": "notion_search",
+          "value": false
+        },
+        "tool:search@coordinator/web_search": {
+          "kind": "toggle_row",
+          "on": {
+            "action": "toggle",
+            "args": {
+              "to": "person:ana",
+              "what": "tool:search@coordinator/web_search"
+            }
+          },
+          "search": [
+            "web_search",
+            "search",
+            "Coordinator"
+          ],
+          "title": "web_search",
+          "value": false
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "provider:_here",
+            "provider:arch",
+            "provider:coordinator",
+            "skills"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for Ana"
+    }
+  }
+}

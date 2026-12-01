@@ -61,6 +61,12 @@ struct Cli {
 /// `vendetta tools`.
 #[derive(Subcommand)]
 enum ToolsCommand {
+    /// The gateway's servers, the other workers' gateways, and each place
+    /// that takes tools with the sessions using each server; never a definition.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
     /// Move this install onto the tools plugin: [plugins.tools] in each config
     /// that ran the Claude proxy (yours, each person's), the share table moved,
     /// old bridge sockets removed. Runs once at the worker's start; again changes nothing.
@@ -475,6 +481,12 @@ fn main() -> Result<()> {
     }) = &cli.command
     {
         return tools::migrate::command(cli.config.as_deref(), *dry_run, *coordinator);
+    }
+    if let Some(Action::Tools {
+        command: ToolsCommand::Status { json },
+    }) = &cli.command
+    {
+        return tools::status_command(*json);
     }
     if let Some(Action::McpBridge { socket }) = &cli.command {
         return vendetta_tools::mcp_bridge::run(socket, claude_proxy::admin_name());

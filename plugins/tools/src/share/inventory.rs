@@ -491,7 +491,7 @@ pub fn description(text: &str) -> String {
     }
 }
 
-fn server(name: &str, definition: &Value, source: &str, root: Option<&Path>) -> Option<Server> {
+pub fn server(name: &str, definition: &Value, source: &str, root: Option<&Path>) -> Option<Server> {
     if !valid_name(name) || !definition.is_object() {
         return None;
     }

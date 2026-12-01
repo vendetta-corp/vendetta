@@ -152,7 +152,17 @@ computer, which take them at their next start.
 # claude_json = "~/.claude.json"
 # reviewed = ["glab/references/troubleshooting.md:SHA256"]  # a flagged file you checked
 # offer = true                         # offer your servers and skills to your other workers
+[plugins.tools.upstreams.homelab]      # a server added by hand, such as another MCP gateway
+url = "https://gateway.example/mcp"
+token = { secret = "pass://Homelab/Gateway" }  # read from your password manager once you confirm it
 ```
+
+**Settings → MCP gateway** lists your servers with their state and what to do (sign in,
+confirm a token), adds one by its URL and the token's item in your password manager (and
+removes those added there), shows your other workers' gateways, and who gets what. Each
+person's and project's **MCP tools** row on its Sharing list opens its picker: every tool of
+every server, grouped by worker and server, with search, an All switch per server (new tools
+it adds come too), and a switch per tool.
 
 **Across workers.** Joined to a [coordinator](/running/coordinator/), each worker's tools reach the
 others: `--mcp SERVER@WORKER`, `--tool SERVER@WORKER/TOOL`, and `--skill NAME@WORKER` pick

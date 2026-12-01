@@ -833,7 +833,7 @@ export interface OverviewMe {
 	projects: MyProject[];
 }
 
-export type SharingKind = "claude" | "git" | "voice" | "skill" | "mcp" | "vault" | "item";
+export type SharingKind = "claude" | "git" | "voice" | "skill" | "mcp" | "tool" | "vault" | "item";
 
 /** Where a shared item comes from, widest first. */
 export type SharingSource = "everyone" | "person" | "project";
