@@ -29,6 +29,7 @@ pub(crate) struct Resolved {
 pub(crate) fn takes(target: &To, what: &What) -> bool {
     match target {
         To::Everyone | To::Person(_) => true,
+        To::Host => matches!(what, What::Skill(_) | What::Mcp(_) | What::Tool { .. }),
         To::Project { owner, .. } => match what {
             What::Voice => false,
             What::Claude | What::Git => owner.is_some(),
@@ -39,9 +40,14 @@ pub(crate) fn takes(target: &To, what: &What) -> bool {
 
 /// What `target` gets from `store`. For `everyone`, Everyone's own entries.
 pub(crate) fn resolve_in(store: &Store, target: &To) -> Vec<Resolved> {
-    let mut levels: Vec<(Source, To)> = vec![(Source::Everyone, To::Everyone)];
+    // The host's agents take only their own entries.
+    let mut levels: Vec<(Source, To)> = if *target == To::Host {
+        vec![(Source::Project, To::Host)]
+    } else {
+        vec![(Source::Everyone, To::Everyone)]
+    };
     match target {
-        To::Everyone => {}
+        To::Everyone | To::Host => {}
         To::Person(name) => levels.push((Source::Person, To::Person(name.clone()))),
         To::Project { owner, .. } => {
             if let Some(owner) = owner {

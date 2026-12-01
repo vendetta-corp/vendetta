@@ -92,7 +92,7 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
     );
     let wanted: BTreeSet<String> = ["one".to_owned(), "two".to_owned()].into();
     wait("both servers were listed", || {
-        gateway.upkeep(&wanted);
+        gateway.upkeep(&wanted, &BTreeSet::new());
         gateway
             .listed()
             .values()
@@ -111,7 +111,7 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
     let (near, far) = UnixStream::pair().unwrap();
     {
         let (gate, gateway) = (gate.clone(), gateway.clone());
-        thread::spawn(move || session::serve(far, gate, gateway));
+        thread::spawn(move || session::serve(far, gate, gateway, None));
     }
     let mut client = Client {
         writer: near.try_clone().unwrap(),
@@ -151,7 +151,7 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
     // The server says its tools changed: listed again, and the session told.
     std::fs::write(&one_tools, r#"["search", "get", "new"]"#).unwrap();
     wait("the change was listed", || {
-        gateway.upkeep(&wanted);
+        gateway.upkeep(&wanted, &BTreeSet::new());
         gateway.listed()["one"].len() == 3
     });
     gate.set_view(gateway.view("machine:m", &picks.0, &picks.1));

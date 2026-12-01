@@ -13,7 +13,8 @@ const SLOW: Duration = Duration::from_secs(75);
 
 #[derive(clap::Args, Debug, Default)]
 pub struct Share {
-    /// `everyone`, a person, one of your projects, or PERSON/PROJECT;
+    /// `everyone`, `host` (the agents this worker starts on its own
+    /// computer), a person, one of your projects, or PERSON/PROJECT;
     /// `person:NAME` and `project:NAME` when a word names both.
     pub target: Option<String>,
     #[arg(long)]
@@ -25,10 +26,12 @@ pub struct Share {
     /// One of your skills, by name.
     #[arg(long, value_name = "NAME")]
     pub skill: Vec<String>,
-    /// One of your MCP servers, by name: every tool it lists, later ones too.
+    /// One of your MCP servers, by name: every tool it lists, later ones too;
+    /// another worker's (or the coordinator's) NAME@WORKER.
     #[arg(long, value_name = "NAME")]
     pub mcp: Vec<String>,
-    /// One tool of one of your MCP servers: SERVER/TOOL.
+    /// One tool of one of your MCP servers: SERVER/TOOL; another worker's
+    /// (or the coordinator's) SERVER@WORKER/TOOL.
     #[arg(long, value_name = "SERVER/TOOL")]
     pub tool: Vec<String>,
     /// A whole vault: SCHEME://VAULT, by name or id.
@@ -94,7 +97,11 @@ fn refused(error: &anyhow::Error) -> ! {
 /// TARGET as the store names it. A bare word is a person or one of your
 /// projects; one naming both is refused.
 pub(crate) fn target(word: &str, overview: &Value) -> Result<String> {
-    if word == "everyone" || word.starts_with("person:") || word.starts_with("project:") {
+    if word == "everyone"
+        || word == "host"
+        || word.starts_with("person:")
+        || word.starts_with("project:")
+    {
         return Ok(word.to_owned());
     }
     if word.contains('/') {
@@ -120,10 +127,8 @@ pub(crate) fn target(word: &str, overview: &Value) -> Result<String> {
 
 /// The resolved list the overview holds for `to`.
 pub(crate) fn list_of<'a>(overview: &'a Value, to: &str) -> Option<&'a Value> {
-    if to == "everyone" {
-        return overview
-            .get("everyone")
-            .map(|everyone| &everyone["sharing"]);
+    if to == "everyone" || to == "host" {
+        return overview.get(to).map(|list| &list["sharing"]);
     }
     let people = overview["people"].as_array().into_iter().flatten();
     if let Some(name) = to.strip_prefix("person:") {
@@ -426,6 +431,7 @@ mod tests {
             "project:ana/pinebox"
         );
         assert_eq!(target("everyone", &overview).unwrap(), "everyone");
+        assert_eq!(target("host", &overview).unwrap(), "host");
         let mut both = overview.clone();
         both["me"]["projects"][0]["name"] = json!("ana");
         assert!(

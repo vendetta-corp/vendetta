@@ -133,6 +133,8 @@ impl Connection {
 
 pub fn run() -> Result<()> {
     vendetta_protocol::exit_on_panic();
+    // Once, on the upgrade to the tools plugin, before its config is read.
+    crate::tools::migrate::on_start(None, true);
     let config = super::Config::load(&super::config_path())?;
     let state = super::state_directory();
     std::fs::DirBuilder::new()
@@ -916,7 +918,15 @@ fn session_loop(
             }
             // A connection to one of its own proxy targets, never another's.
             Own::Connect { s, target, socket } => {
-                link.join_pipe(s, super::proxies::socket(coordinator, id, &target, &socket));
+                match target.strip_prefix("tools:") {
+                    // Another gateway's, this worker's tools plugin asking.
+                    Some(provider) => {
+                        super::tools::pipe(coordinator, id, &link, s, provider, &socket)
+                    }
+                    None => {
+                        link.join_pipe(s, super::proxies::socket(coordinator, id, &target, &socket))
+                    }
+                }
                 Ok(())
             }
             other => bail!("Unexpected line from a linked worker: {other:?}"),
