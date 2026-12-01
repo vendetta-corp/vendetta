@@ -52,8 +52,8 @@ pub struct Background {
     /// The harness's id for it: a sub-agent's or a task's.
     pub id: String,
     pub kind: BackgroundKind,
-    /// A background shell whose process tree holds a listening socket: a
-    /// server, which does not keep the session working
+    /// A background shell whose own command holds a listening TCP socket,
+    /// steadily: a server, which does not keep the session working
     /// ([`crate::serving`]). Judged by whoever can see its processes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serving: bool,

@@ -8,10 +8,11 @@ background subagent and a web server of its own in the background
 slow shell command. Vendetta lists the session as running, the subagent's
 command as its working line, so its managers do not hear it finished; a prompt
 sent meanwhile runs as one typed then would. The subagent's report wakes the
-session into an ordinary new turn, which starts `sleep 30` in the background:
-running once it ends while that sleep runs, the server marked as serving. The
-sleep's end, which Claude reports by waking it, leaves it idle while the server
-still runs.
+session into an ordinary new turn, which starts a long job in the background
+whose fifth process down listens on TCP, as a test run's worker does: running
+once it ends while that job runs, past the time a server takes to be judged
+one, the server marked as serving and the job not. The job's end, which Claude
+reports by waking it, leaves it idle while the server still runs.
 The native record names both as Claude's Stop and agent list report them: this
 fails when Claude changes that shape. Nothing touches the terminal.
 """
@@ -41,9 +42,25 @@ TASK = 'SYNTHETIC BACKGROUND TASK for the owned fixture'
 GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-background-{os.getpid()}.gate'
 SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
          f'for _ in range(600))"')
-# The main loop's own background work: a server, and a plain long command.
+# The main loop's own background work: a server, and a long job that listens deep inside, as
+# a test run's worker does, until the test opens its gate.
 SERVE = 'python3 -m http.server 0 --bind 127.0.0.1'
-REST = 'sleep 30'
+JOB = Path(tempfile.gettempdir()) / f'vendetta-claude-background-{os.getpid()}.job.py'
+JOB_LISTENS = JOB.with_suffix('.listens')
+JOB_GATE = JOB.with_suffix('.gate')
+REST = f'python3 {JOB} 5'
+JOB_SCRIPT = f"""
+import os, socket, subprocess, sys, time
+depth = int(sys.argv[1])
+if depth > 1:
+    sys.exit(subprocess.call([sys.executable, __file__, str(depth - 1)]))
+s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen()
+open({str(JOB_LISTENS)!r}, 'w').close()
+any(os.path.exists({str(JOB_GATE)!r}) or time.sleep(0.1) for _ in range(900))
+"""
+# How long a background shell's listener holds before it is judged a server
+# (vendetta_harness::serving::SETTLE), and a margin.
+SETTLE_S = 5 + 3
 REPORT = 'SYNTHETIC BACKGROUND REPORT'
 NOTIFIED = 'SYNTHETIC REPORT READ'
 SECOND = 'SYNTHETIC SECOND PROMPT while the subagent works'
@@ -64,7 +81,7 @@ def reply(text, request):
         answered = max((i for i, m in enumerate(messages) if m.get('role') == 'assistant'), default=-1)
         last = json.dumps(messages[answered + 1:])
         if 'task-notification' in last and 'toolu_owned_rest' in text:
-            # Claude telling it the sleep it started in the background ended.
+            # Claude telling it the job it started in the background ended.
             answer = REST_READ
         elif 'task-notification' in last:
             # The subagent's report: it starts a plain long command in the background.
@@ -144,6 +161,7 @@ def main():
         print('SKIP claude is not installed')
         return
     root = Path(tempfile.mkdtemp(prefix='vt-cb-'))
+    JOB.write_text(JOB_SCRIPT)
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     control = None
@@ -246,20 +264,25 @@ def main():
             wait(lambda: state('running'), lambda: f'After the prompt sent meanwhile ran, the session read {claude()}')
             GATE.touch()
 
-            # The subagent's report wakes it into an ordinary new turn, which starts a sleep in the
-            # background; once that turn ends, the sleep keeps it working, the server does not.
+            # The subagent's report wakes it into an ordinary new turn, which starts a long job in the
+            # background; once that turn ends, the job keeps it working, though a process deep inside
+            # it listens, and the server does not.
             wait(lambda: NOTIFIED in screen(), lambda: f'The subagent\'s report did not run:\n{screen()}', timeout=60)
             wait(lambda: subagents() == [], lambda: f'A finished subagent stayed listed: {subagents()}', timeout=30)
             wait(lambda: shells() == [False, True] or None,
-                 lambda: f'The report\'s turn did not leave its sleep and server: {background()}', timeout=30)
-            for _ in range(10):
-                assert state('running'), f'With its sleep running, the session read {claude()}:\n{screen()}'
+                 lambda: f'The report\'s turn did not leave its job and server: {background()}', timeout=30)
+            wait(lambda: JOB_LISTENS.exists(), lambda: 'The job\'s deep listener never listened', timeout=30)
+            held = time.monotonic() + SETTLE_S
+            while time.monotonic() < held:
+                assert state('running'), f'With its job running, the session read {claude()}:\n{screen()}'
+                assert shells() == [False, True], f'The job read as a server: {background()}'
                 time.sleep(.2)
-            assert REST_READ not in screen(), f'The sleep ended too soon:\n{screen()}'
+            assert REST_READ not in screen(), f'The job ended too soon:\n{screen()}'
+            JOB_GATE.touch()
 
-            # The sleep ends: Claude wakes the session to say so, and it reads idle with its
+            # The job ends: Claude wakes the session to say so, and it reads idle with its
             # server still running.
-            wait(lambda: REST_READ in screen(), lambda: f'Claude did not report the sleep\'s end:\n{screen()}', timeout=90)
+            wait(lambda: REST_READ in screen(), lambda: f'Claude did not report the job\'s end:\n{screen()}', timeout=90)
             agent = wait(lambda: state('idle'), lambda: f'Only its server left, the session stayed busy: {claude()}\n{screen()}', timeout=30)
             assert shells() == [True], background()
             for _ in range(10):
@@ -274,6 +297,8 @@ def main():
         stop_strays(root)
         server.shutdown()
         GATE.unlink(missing_ok=True)
+        for path in (JOB, JOB_LISTENS, JOB_GATE):
+            path.unlink(missing_ok=True)
         shutil.rmtree(root, ignore_errors=True)
 
 

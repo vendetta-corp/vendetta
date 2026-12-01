@@ -1,11 +1,19 @@
-//! Which background shells serve: a process tree holding a listening socket.
+//! Which background shells serve: the shell's own command holds a listening
+//! TCP socket, steadily.
 //!
-//! A background shell whose process tree holds a listening socket (TCP or UDP
-//! listening, or a listening Unix socket) is a server, which does not keep its
-//! session working ([`crate::status::Background::serving`]). Read from `/proc`,
-//! bounded; elsewhere nothing serves, so every shell counts as work.
+//! A background shell is a server ([`crate::status::Background::serving`]),
+//! which does not keep its session working, when a listening TCP socket is held
+//! by the shell or a process at most [`MAX_DEPTH`] levels below it: its own
+//! command and what that starts directly (`python3 -m http.server`, `npm run
+//! dev` → sh → node, `cargo run` → its binary). A listener deeper down, under
+//! another program (a test run's worker, a build's helper), and a Unix or UDP
+//! socket (an ssh control master, an agent) leave it work. [`Judge`] decides
+//! only once a reading held [`SETTLE`], so a job whose listeners come and go
+//! does not flap. Read from `/proc`, bounded; elsewhere nothing serves, so
+//! every shell counts as work.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 /// The most processes of one tree read.
 const MAX_PROCESSES: usize = 256;
@@ -13,16 +21,65 @@ const MAX_PROCESSES: usize = 256;
 const MAX_THREADS: usize = 256;
 /// The most descriptors of one tree read.
 const MAX_DESCRIPTORS: usize = 4096;
+/// How far below the shell a listener counts: its command (1), what that runs
+/// (2, `npm` → `node`), and one more (3, a dev server's forked child).
+pub const MAX_DEPTH: usize = 3;
+/// How long a reading holds before the judgment follows it.
+pub const SETTLE: Duration = Duration::from_secs(5);
 
-/// Whether the process tree of `pid`, itself and its descendants, holds a
-/// listening socket.
-pub fn serves(pid: u32) -> bool {
-    imp::serves(pid)
+/// The listening TCP sockets, by inode, held by the shell `pid` or a process
+/// at most [`MAX_DEPTH`] levels below it.
+pub fn listeners(pid: u32) -> HashSet<u64> {
+    imp::listeners(pid)
 }
 
 /// The child processes of `pid`.
 pub fn children(pid: u32) -> Vec<u32> {
     imp::children(pid)
+}
+
+/// Whether one background shell serves, judged from its readings of
+/// [`listeners`] over time: a server once one listening socket has been held
+/// [`SETTLE`], work again once none has been seen for as long.
+#[derive(Debug, Default)]
+pub struct Judge {
+    /// The listeners held now, each since it was first seen.
+    held: HashMap<u64, Instant>,
+    /// Since when no listener has been held, while judged a server.
+    none_since: Option<Instant>,
+    serving: bool,
+}
+
+impl Judge {
+    /// Takes a reading; whether the shell serves.
+    pub fn read(&mut self, listeners: &HashSet<u64>, now: Instant) -> bool {
+        self.held.retain(|inode, _| listeners.contains(inode));
+        for inode in listeners {
+            self.held.entry(*inode).or_insert(now);
+        }
+        if self.serving {
+            if self.held.is_empty() {
+                let since = *self.none_since.get_or_insert(now);
+                if now.duration_since(since) >= SETTLE {
+                    self.serving = false;
+                    self.none_since = None;
+                }
+            } else {
+                self.none_since = None;
+            }
+        } else if self
+            .held
+            .values()
+            .any(|since| now.duration_since(*since) >= SETTLE)
+        {
+            self.serving = true;
+        }
+        self.serving
+    }
+
+    pub fn serving(&self) -> bool {
+        self.serving
+    }
 }
 
 /// A `/proc/net` table's rows, its header skipped, split into fields.
@@ -34,9 +91,8 @@ fn rows(table: &str) -> Vec<Vec<&str>> {
         .collect()
 }
 
-/// The listening sockets' inodes in a namespace's `/proc/net` tables: TCP in
-/// LISTEN, UDP bound with no peer, and Unix sockets accepting connections.
-pub fn listening(tcp: &[&str], udp: &[&str], unix: &str) -> HashSet<u64> {
+/// The listening sockets' inodes in a namespace's `/proc/net/tcp` tables.
+pub fn listening(tcp: &[&str]) -> HashSet<u64> {
     let mut inodes = HashSet::new();
     for table in tcp {
         for row in rows(table) {
@@ -45,30 +101,12 @@ pub fn listening(tcp: &[&str], udp: &[&str], unix: &str) -> HashSet<u64> {
             }
         }
     }
-    for table in udp {
-        for row in rows(table) {
-            // Bound and unconnected: a peer-less socket in TCP_CLOSE.
-            if row.len() > 9 && row[3] == "07" && row[2].ends_with(":0000") {
-                inodes.extend(row[9].parse::<u64>().ok().filter(|inode| *inode != 0));
-            }
-        }
-    }
-    for row in rows(unix) {
-        // __SO_ACCEPTCON: listen() was called on it.
-        let accepting = row
-            .get(3)
-            .and_then(|flags| u32::from_str_radix(flags, 16).ok())
-            .is_some_and(|flags| flags & 0x0001_0000 != 0);
-        if accepting && row.len() > 6 {
-            inodes.extend(row[6].parse::<u64>().ok().filter(|inode| *inode != 0));
-        }
-    }
     inodes
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{MAX_DESCRIPTORS, MAX_PROCESSES, MAX_THREADS};
+    use super::{MAX_DEPTH, MAX_DESCRIPTORS, MAX_PROCESSES, MAX_THREADS};
     use std::collections::{HashSet, VecDeque};
     use std::fs;
 
@@ -88,17 +126,21 @@ mod imp {
         children
     }
 
+    /// `pid` and its descendants at most [`MAX_DEPTH`] levels below it.
     fn tree(pid: u32) -> Vec<u32> {
         let mut seen = vec![pid];
-        let mut queue = VecDeque::from([pid]);
-        while let Some(next) = queue.pop_front() {
+        let mut queue = VecDeque::from([(pid, 0)]);
+        while let Some((next, depth)) = queue.pop_front() {
+            if depth >= MAX_DEPTH {
+                continue;
+            }
             for child in children(next) {
                 if seen.len() >= MAX_PROCESSES {
                     return seen;
                 }
                 if !seen.contains(&child) {
                     seen.push(child);
-                    queue.push_back(child);
+                    queue.push_back((child, depth + 1));
                 }
             }
         }
@@ -133,31 +175,28 @@ mod imp {
         inodes
     }
 
-    pub fn serves(pid: u32) -> bool {
-        let held = sockets(&tree(pid));
+    pub fn listeners(pid: u32) -> HashSet<u64> {
+        let mut held = sockets(&tree(pid));
         if held.is_empty() {
-            return false;
+            return held;
         }
         let table =
             |name: &str| fs::read_to_string(format!("/proc/{pid}/net/{name}")).unwrap_or_default();
-        let (tcp, tcp6, udp, udp6, unix) = (
-            table("tcp"),
-            table("tcp6"),
-            table("udp"),
-            table("udp6"),
-            table("unix"),
-        );
-        !super::listening(&[&tcp, &tcp6], &[&udp, &udp6], &unix).is_disjoint(&held)
+        let (tcp, tcp6) = (table("tcp"), table("tcp6"));
+        let listening = super::listening(&[&tcp, &tcp6]);
+        held.retain(|inode| listening.contains(inode));
+        held
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 mod imp {
+    use std::collections::HashSet;
     pub fn children(_pid: u32) -> Vec<u32> {
         Vec::new()
     }
-    pub fn serves(_pid: u32) -> bool {
-        false
+    pub fn listeners(_pid: u32) -> HashSet<u64> {
+        HashSet::new()
     }
 }
 
@@ -166,18 +205,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn listening_sockets_are_read_from_the_net_tables() {
+    fn listening_sockets_are_read_from_the_tcp_tables() {
         let tcp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   \
             0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 101 1 0 100 0 0 10 0\n   \
             1: 0100007F:9C40 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 102 1 0 20 4 30 10 -1\n";
-        let udp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n  \
-            0: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 201 2 0 0\n  \
-            1: 0100007F:D431 0100007F:0035 01 00000000:00000000 00:00000000 00000000  1000        0 202 2 0 0\n";
-        let unix = "Num       RefCount Protocol Flags    Type St Inode Path\n\
-            0000000000000000: 00000002 00000000 00010000 0001 01 301 /run/user/1000/serve.sock\n\
-            0000000000000000: 00000003 00000000 00000000 0001 03 302 /run/user/1000/serve.sock\n";
-        let inodes = listening(&[tcp], &[udp], unix);
-        assert_eq!(inodes, HashSet::from([101, 201, 301]));
+        assert_eq!(listening(&[tcp]), HashSet::from([101]));
+    }
+
+    #[test]
+    fn a_shell_serves_once_a_listener_holds_and_works_once_none_has_for_as_long() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let set = |inodes: &[u64]| inodes.iter().copied().collect::<HashSet<u64>>();
+        let mut judge = Judge::default();
+        // A listener new: work until it held SETTLE.
+        assert!(!judge.read(&set(&[1]), at(0)));
+        assert!(!judge.read(&set(&[1]), at(4)));
+        assert!(judge.read(&set(&[1]), at(5)));
+        // A restart (nodemon, a reload) drops it briefly and opens another: still a server.
+        assert!(judge.read(&set(&[]), at(6)));
+        assert!(judge.read(&set(&[2]), at(8)));
+        // None for SETTLE: work again.
+        assert!(judge.read(&set(&[]), at(9)));
+        assert!(judge.read(&set(&[]), at(13)));
+        assert!(!judge.read(&set(&[]), at(14)));
+        // Listeners that come and go, each shorter than SETTLE (a test run's): work throughout.
+        let mut churn = Judge::default();
+        for (second, inode) in (0..30).map(|s| (s, 100 + s / 3)) {
+            assert!(!churn.read(&set(&[inode]), at(second)), "{second}");
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -186,12 +242,27 @@ mod tests {
         use std::io::{BufRead, BufReader};
         use std::process::{Child, Command, Stdio};
 
-        /// A shell running `script` under Python (its child, not exec'd), once
+        /// The listener at the bottom of a chain of `depth` Python processes: each
+        /// runs the next as its child, the last binds `socket` and prints "ready".
+        const CHAIN: &str = r#"
+import socket, subprocess, sys, time
+depth, kind = int(sys.argv[1]), sys.argv[2]
+if depth > 1:
+    sys.exit(subprocess.call([sys.executable, __file__, str(depth - 1), kind]))
+if kind == "tcp":
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen()
+elif kind == "unix":
+    s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[3]); s.listen()
+print("ready", flush=True)
+time.sleep(30)
+"#;
+
+        /// A shell running `command` as its child, not exec'd, once the chain under
         /// it printed that it is ready.
-        fn shell(script: &str) -> Child {
+        fn shell(command: &str) -> Child {
             let mut child = Command::new("sh")
                 .arg("-c")
-                .arg(format!("python3 -c '{script}'; true"))
+                .arg(format!("{command}; true"))
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
@@ -203,9 +274,16 @@ mod tests {
             child
         }
 
+        /// Ends the shell's tree: only processes this test started.
         fn stop(mut child: Child) {
-            // Its Python first: only processes this test started.
-            for pid in children(child.id()) {
+            let mut queue = vec![child.id()];
+            let mut all = Vec::new();
+            while let Some(pid) = queue.pop() {
+                let below = children(pid);
+                queue.extend(&below);
+                all.extend(below);
+            }
+            for pid in all {
                 let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
             }
             let _ = child.kill();
@@ -213,32 +291,38 @@ mod tests {
         }
 
         #[test]
-        fn a_shell_whose_tree_listens_serves_and_a_plain_command_does_not() {
-            let plain = shell("import time; print(\"ready\", flush=True); time.sleep(30)");
-            let tcp = shell(
-                "import socket, time; s = socket.socket(); s.bind((\"127.0.0.1\", 0)); s.listen(); \
-                 print(\"ready\", flush=True); time.sleep(30)",
-            );
+        fn a_listener_counts_only_near_the_shells_own_command() {
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("serve.sock");
-            let unix = shell(&format!(
-                "import socket, time; s = socket.socket(socket.AF_UNIX); s.bind(\"{}\"); s.listen(); \
-                 print(\"ready\", flush=True); time.sleep(30)",
-                path.display()
+            let chain = dir.path().join("chain.py");
+            std::fs::write(&chain, CHAIN).unwrap();
+            let run = |depth: usize, kind: &str| {
+                format!(
+                    "python3 {} {depth} {kind} {}/s{depth}.sock",
+                    chain.display(),
+                    dir.path().display()
+                )
+            };
+            // `python3 -m http.server`: the shell's command listens.
+            let top = shell(&run(1, "tcp"));
+            // `npm run dev` → sh → node: a launcher, a shell, then the server.
+            let dev = shell(&format!(
+                "python3 -c 'import subprocess, sys; sys.exit(subprocess.call([\"sh\", \"-c\", sys.argv[1] + \"; true\"]))' '{}'",
+                run(1, "tcp")
             ));
-            let (plain_serves, tcp_serves, unix_serves) =
-                (serves(plain.id()), serves(tcp.id()), serves(unix.id()));
-            stop(plain);
-            stop(tcp);
-            stop(unix);
-            assert!(!plain_serves, "a plain long command read as a server");
-            assert!(
-                tcp_serves,
-                "a shell whose child listens on TCP read as no server"
-            );
-            assert!(
-                unix_serves,
-                "a shell whose child listens on a Unix socket read as no server"
+            // A test run: its worker listens five programs down.
+            let deep = shell(&run(5, "tcp"));
+            // A plain long command, and a Unix listener (an ssh control master).
+            let plain = shell(&run(1, "none"));
+            let unix = shell(&run(1, "unix"));
+            let read =
+                [&top, &dev, &deep, &plain, &unix].map(|shell| !listeners(shell.id()).is_empty());
+            for child in [top, dev, deep, plain, unix] {
+                stop(child);
+            }
+            assert_eq!(
+                read,
+                [true, true, false, false, false],
+                "top, sh → node, deep, plain, unix"
             );
         }
     }

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     fs,
     io::{Read, Write},
     os::{
@@ -372,8 +372,8 @@ struct Host {
     commands: Option<Vec<Reported>>,
     /// The newest fates the Mod reported of accepted prompts, by command id.
     deliveries: VecDeque<(String, Delivery)>,
-    /// The background shells that serve, by task id ([`Host::judge_servers`]).
-    serving: HashSet<String>,
+    /// Whether each background shell serves, by task id ([`Host::judge_servers`]).
+    serving: HashMap<String, vendetta_harness::serving::Judge>,
 }
 
 /// The background shells Claude runs for the session `root`, by task id: its
@@ -956,8 +956,9 @@ impl Host {
         self.healthy = None;
     }
     /// Judges again which of the session's background shells serve: those
-    /// whose process tree holds a listening socket. Whether that changed.
-    fn judge_servers(&mut self) -> bool {
+    /// whose own command holds a listening TCP socket, steadily
+    /// ([`vendetta_harness::serving`]). Whether that changed.
+    fn judge_servers(&mut self, now: Instant) -> bool {
         let shells: Vec<&str> = self
             .snapshot
             .iter()
@@ -965,20 +966,33 @@ impl Host {
             .filter(|work| work.kind == BackgroundKind::Shell)
             .map(|work| work.id.as_str())
             .collect();
-        let serving: HashSet<String> = if shells.is_empty() {
-            HashSet::new()
+        let before: Vec<String> = self.servers();
+        let running: HashMap<String, u32> = if shells.is_empty() {
+            HashMap::new()
         } else {
             background_shells(self.identity.pid)
                 .into_iter()
-                .filter(|(id, pid)| {
-                    shells.contains(&id.as_str()) && vendetta_harness::serving::serves(*pid)
-                })
-                .map(|(id, _)| id)
+                .filter(|(id, _)| shells.contains(&id.as_str()))
                 .collect()
         };
-        let changed = serving != self.serving;
-        self.serving = serving;
-        changed
+        // A shell no longer running, or no longer named, is forgotten.
+        self.serving.retain(|id, _| running.contains_key(id));
+        for (id, pid) in running {
+            let listeners = vendetta_harness::serving::listeners(pid);
+            self.serving.entry(id).or_default().read(&listeners, now);
+        }
+        self.servers() != before
+    }
+    /// The background shells judged servers, sorted.
+    fn servers(&self) -> Vec<String> {
+        let mut servers: Vec<String> = self
+            .serving
+            .iter()
+            .filter(|(_, judge)| judge.serving())
+            .map(|(id, _)| id.clone())
+            .collect();
+        servers.sort();
+        servers
     }
     fn persist(&mut self) -> Result<()> {
         let (state, mut background) = match self.snapshot.as_ref().filter(|_| self.fresh()) {
@@ -987,7 +1001,11 @@ impl Host {
         };
         // A server is judged here, never by the Mod.
         for work in &mut background {
-            work.serving = work.kind == BackgroundKind::Shell && self.serving.contains(&work.id);
+            work.serving = work.kind == BackgroundKind::Shell
+                && self
+                    .serving
+                    .get(&work.id)
+                    .is_some_and(|judge| judge.serving());
         }
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         // The main loop's own state, unless background work it left running,
@@ -1135,7 +1153,7 @@ impl Host {
                 self.seq = snapshot.seq;
                 self.snapshot = Some(snapshot);
                 self.healthy = Some(Instant::now());
-                self.judge_servers();
+                self.judge_servers(Instant::now());
                 self.persist()?;
                 Ok(json!({"v":1,"ok":true}))
             }
@@ -1629,7 +1647,7 @@ pub(crate) fn run() -> Result<()> {
         observed: None,
         commands: None,
         deliveries: VecDeque::new(),
-        serving: HashSet::new(),
+        serving: HashMap::new(),
     };
     let earlier = earlier_records(&hooks, ID, root, &start, &host.hook);
     host.observed = carried(&earlier, root, &start);
@@ -1654,7 +1672,7 @@ pub(crate) fn run() -> Result<()> {
             }
             health_deadline = Instant::now() + Duration::from_secs(1);
             // A shell starts or stops listening between the Mod's reports.
-            if host.judge_servers() {
+            if host.judge_servers(Instant::now()) {
                 host.persist()?;
             }
             // A helper this one replaced may still have been exiting at start.

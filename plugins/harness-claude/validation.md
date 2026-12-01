@@ -54,8 +54,9 @@ which checks an open permission dialog, the session's or a background subagent's
 reads as an approval that refuses Vendetta input, and idle once declined in the terminal,
 and `python3 tests/claude_background.py`, which checks a turn that ends while its background
 subagent works reads running with its calls shown, runs a prompt sent meanwhile, still reads running
-after the subagent's report has run while a `sleep 30` it started in the background runs, reads idle
-once Claude reports that sleep's end while its background `python3 -m http.server` still runs (a
+after the subagent's report has run, past the time a server is judged one, while a job it started
+in the background runs whose fifth process down listens on TCP, reads idle
+once Claude reports that job's end while its background `python3 -m http.server` still runs (a
 server), and that Claude's Stop still names background work as the Mod reads it.
 Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
 session's agent_info shows its cost mid-turn and the limits its synthetic
