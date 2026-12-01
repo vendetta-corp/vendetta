@@ -654,3 +654,76 @@ fn a_mixed_sessions_group_moves_only_live_chats() {
             .any(|group| group.id.as_deref() == Some("group-1"))
     );
 }
+
+/// A record's group made for an agent misfiled there, as one whose folder
+/// was removed and read as the repository above it, goes once the agent
+/// reports its own record again: nothing else was ever in it. One that
+/// holds another chat stays, and only the live chat moves.
+#[test]
+fn a_group_holding_only_misfiled_chats_goes_with_them() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    let vendetta = "git:https://git.example.dev/a/vendetta";
+    let parent = "git:https://git.example.dev/a/projects";
+    harness.lock().agents = vec![
+        record_agent(vendetta, "vendetta", "a"),
+        record_agent(vendetta, "vendetta", "c"),
+    ];
+    router.tick().unwrap();
+    harness.lock().agents = vec![
+        record_agent(parent, "projects", "a"),
+        record_agent(vendetta, "vendetta", "c"),
+    ];
+    router.tick().unwrap();
+    assert_eq!(
+        groups_of(&router),
+        [Some("group-2".into()), Some("group-1".into())]
+    );
+    harness.lock().agents = vec![
+        record_agent(vendetta, "vendetta", "a"),
+        record_agent(vendetta, "vendetta", "c"),
+    ];
+    router.tick().unwrap();
+    assert_eq!(
+        groups_of(&router),
+        [Some("group-1".into()), Some("group-1".into())]
+    );
+    assert_eq!(
+        harness.lock().moved_chats.last().cloned(),
+        Some(("group-2".into(), "group-1".into(), None))
+    );
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .all(|group| group.project != parent)
+    );
+    // Settled: nothing moves again.
+    let moves = harness.lock().moved_chats.len();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().moved_chats.len(), moves);
+
+    // The parent's own chat in its group: the misfiled one moves alone.
+    harness.lock().agents = vec![
+        record_agent(parent, "projects", "b"),
+        record_agent(parent, "projects", "a"),
+        record_agent(vendetta, "vendetta", "c"),
+    ];
+    router.tick().unwrap();
+    harness.lock().agents = vec![
+        record_agent(parent, "projects", "b"),
+        record_agent(vendetta, "vendetta", "a"),
+        record_agent(vendetta, "vendetta", "c"),
+    ];
+    router.tick().unwrap();
+    let (from, into, threads) = harness.lock().moved_chats.last().cloned().unwrap();
+    assert_eq!(into, "group-1");
+    assert_eq!(threads.map(|threads| threads.len()), Some(1));
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .any(|group| group.id.as_deref() == Some(from.as_str()))
+    );
+}

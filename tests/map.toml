@@ -1281,3 +1281,9 @@ note = "check:sync fails when the docs/ pages the docs site copies changed: run 
 [[test]]
 run = "python3 ios/scripts/mock-app-pages.py --check"
 paths = ["marketplace/**", "ios/scripts/mock-app-pages.py", "ios/App/Sources/Model/MockAppPages.swift"]
+
+[[test]]
+run = "python3 tests/removed_worktree.py"
+paths = ["src/projects/registry.rs", "src/projects/identity.rs", "crates/protocol/src/agent.rs", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "src/control/methods/agents.rs", "tests/removed_worktree.py"]
+before = ["itest"]
+note = "The real app plugin on an owned worker: an agent whose worktree is removed, inside a repository holding its repository, stays in its project in list_agents, list_history, list_projects, and its chat's group; a chat filed in another project's group moves back and the group made for it goes."

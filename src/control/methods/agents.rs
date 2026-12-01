@@ -738,6 +738,13 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         let located = crate::projects::registry::locate(&entry.cwd);
         value["project_id"] = json!(located.id);
         if let Some(name) = crate::projects::registry::name_of(&located.id) {
+            // Its folder removed, one outside every terminal stays in its project.
+            if entry.server.is_empty()
+                && located.id != vendetta_protocol::rpc::projects::CHATS_ID
+                && crate::projects::registry::gone(&entry.cwd)
+            {
+                value["project"] = json!(name);
+            }
             value["project_name"] = json!(name);
         }
         if let Some(checkout) = located.checkout {
