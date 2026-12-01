@@ -265,6 +265,10 @@ def master_start(command=None):
 @contextlib.contextmanager
 def worker(binary, socket, config, env, log):
     own_data(env)
+    if os.environ.get('VENDETTA_TEST_SCOPES') == '1' and not serves(config, 'scopes'):
+        # Every owned worker with the scopes plugin on: the tests that launch agents
+        # must pass with each agent moved into a scope as well as without.
+        Path(config).write_text(Path(config).read_text() + '\n[plugins.scopes]\n')
     if serves(config, 'shortcuts'):
         # Its binds would take the owner's keys on the real desktop.
         table = tomllib.loads(Path(config).read_text())['plugins']['shortcuts']

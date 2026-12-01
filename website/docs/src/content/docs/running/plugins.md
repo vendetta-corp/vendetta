@@ -30,6 +30,7 @@ plugin can ask but never decide.
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](/using/voice/#dictation) |
 | `desktop-alerts` | Alerts as desktop notifications: `notify-send` on Linux, Notification Center on macOS | `[plugins.desktop-alerts]` | [Notifications](/using/notifications/#desktop-alerts) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](/using/notifications/#ntfy) |
+| `scopes` | Linux: each agent in its own systemd user scope with CPU, IO, task, and memory limits, stopped with whatever the agent left running once it exits | `[plugins.scopes]` | [Agent scopes](#agent-scopes) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](/using/webhooks/) |
 | `claude-proxy` | Your Claude login for container projects, yours and people's, through Unix sockets of their own, never a copy, and the skills and MCP servers you share | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](/running/machines/#your-claude-login) |
 | `git-proxy` | Your git login for the hosts you list, for container projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [machines](/running/machines/#your-git-login) |
@@ -60,6 +61,26 @@ runtime` and which Vendetta runs once per call ([Writing a provisioner](#writing
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
 different thing: they run inside an agent to report its status. See
 [Install](/start/install/#provider-integrations).
+
+### Agent scopes
+
+```toml
+[plugins.scopes]
+# cpu_weight = 50       # 1–10000; the desktop's apps have 100
+# io_weight = 50
+# tasks_max = 4096      # processes and threads
+# memory_high = "20%"   # of the machine's memory, or bytes such as "8G", or "infinity"
+# memory_max = "30%"    # the kernel kills inside the scope past this
+```
+
+On Linux with systemd's user manager, each agent the worker lists, started by
+Vendetta or by you, moves with what it has started so far into its own scope,
+`vendetta-agent-*.scope`, within a couple of seconds of starting, in the slice it ran in
+(`app.slice` when it ran in none). What
+it starts later stays there, so one runaway agent or test hits its own limits rather
+than the machine's. Once the agent exits its scope stops, ending whatever it left
+running, `setsid` daemons included. The command an agent runs is unchanged. Without
+systemd's user manager, and on macOS, the plugin logs that once and does nothing.
 
 ### Claude proxy
 
@@ -689,6 +710,25 @@ for entry in answer["events"]:                # oldest first
 The worker keeps the newest 512 entries in memory, and only while a plugin
 subscribes; it numbers them from 1 again after a restart. The fields are in
 [the protocol](/building/protocol/#activity).
+
+### Acting on agent starts
+
+A plugin that does something for each agent, such as moving it into a scope, setting
+its priority, or keeping a log, subscribes to `agent_lifecycle`. `agent_started` comes
+for each agent process the worker launches or finds, and for every one already running
+when the plugin subscribes; `agent_exited` once it is gone. Both carry `pid`,
+`start_time`, `process_key`, `conversation_key`, `provider`, `cwd`, `project`, and
+`host`. They tell of a process that has already started: a plugin cannot change what
+an agent runs, and a slow or failing plugin never holds up or breaks a launch.
+
+```python
+call("subscribe", {"topics": ["agent_lifecycle"]})
+# on each event:
+if event["kind"] == "agent_started":
+    act_on(event["pid"], event["start_time"])   # check the pid still started then
+elif event["kind"] == "resync":
+    for agent in call("list_agents")["agents"]: ...
+```
 
 Being supervised keeps other clients from these methods by accident. It is not a
 security boundary, since anything running as you can do what you can.

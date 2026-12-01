@@ -103,6 +103,9 @@ struct Hub {
     activity: crate::worker::activity::Ring,
     /// This worker's own listing events, for its coordinator's link to pass on.
     fleet_tap: Option<SyncSender<Event>>,
+    /// The agent processes running here as the last listing found them, by
+    /// process key: what `agent_started` and `agent_exited` tell of.
+    running: std::collections::BTreeMap<String, vendetta_protocol::AgentLifecycle>,
 }
 
 /// The connections of plugins that show agents' replies, holding alerts until
@@ -204,12 +207,44 @@ impl Hub {
             .any(|subscriber| subscriber.topics.contains(&Topic::Activity))
     }
 
+    /// Tells plugins of the agent processes that started and exited since
+    /// the last listing. Only this machine's processes, proven by pid and
+    /// start time; one missing from a listing while it still runs stays.
+    fn lifecycle(&mut self, listing: &Listing) {
+        let listed: std::collections::BTreeMap<_, _> = listing
+            .iter()
+            .filter_map(agent_lifecycle)
+            .map(|agent| (agent.process_key.clone(), agent))
+            .collect();
+        let exited: Vec<_> = self
+            .running
+            .iter()
+            .filter(|(key, agent)| {
+                !listed.contains_key(*key)
+                    && vendetta_protocol::process::process_start(agent.pid) != agent.start_time
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in exited {
+            if let Some(agent) = self.running.remove(&key) {
+                self.publish(&Event::AgentExited(agent));
+            }
+        }
+        for (key, agent) in listed {
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.running.entry(key) {
+                slot.insert(agent.clone());
+                self.publish(&Event::AgentStarted(agent));
+            }
+        }
+    }
+
     fn active(&self) -> bool {
         !self.subscribers.is_empty() || !self.watchers.is_empty()
     }
 
     /// A full watcher misses that listing; the next change carries current state.
     fn deliver(&mut self, listing: &Listing) {
+        self.lifecycle(listing);
         if self
             .live
             .sweep(chrono::Utc::now().timestamp_millis(), Some(listing))
@@ -852,8 +887,15 @@ fn serve_connection(
                 "hello" => Err(anyhow::anyhow!("hello was already sent")),
                 "subscribe" if subscription.is_none() => {
                     let subscribe: Subscribe = serde_json::from_value(params)?;
-                    subscription = Some(subscribe_events(hub, &writer, subscribe)?);
-                    Ok(json!({}))
+                    if subscribe.topics.contains(&Topic::AgentLifecycle) && peer.plugin().is_none()
+                    {
+                        Err(anyhow::anyhow!(
+                            "agent_lifecycle is only for supervised plugins"
+                        ))
+                    } else {
+                        subscription = Some(subscribe_events(hub, &writer, subscribe)?);
+                        Ok(json!({}))
+                    }
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
                 // Inside a machine, an agent's secret call: its host decides.
@@ -2197,6 +2239,14 @@ fn subscribe_events(
         let mut hub = hub.lock().unwrap();
         hub.next += 1;
         let key = hub.next;
+        // A plugin hears of every agent already running as it subscribes.
+        if subscribe.topics.contains(&Topic::AgentLifecycle) {
+            for agent in hub.running.values() {
+                if queue.try_send(Event::AgentStarted(agent.clone())).is_err() {
+                    overflowed.store(true, Ordering::Release);
+                }
+            }
+        }
         hub.subscribers.insert(
             key,
             Subscriber {
@@ -2334,6 +2384,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
         } else {
             // Nobody listens: a later subscriber starts from a full read.
             observed = Observed::default();
+            hub.lock().unwrap().running.clear();
         }
         wake.watch(&observed.watched());
         let tick = swept.unwrap_or(started) + FILE_TICK;
@@ -2607,6 +2658,32 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
         events.push(Event::Deletions);
     }
     events
+}
+
+/// A listed agent as `agent_started` tells of it, when its process is this
+/// machine's and still the one listed.
+fn agent_lifecycle(agent: &Value) -> Option<vendetta_protocol::AgentLifecycle> {
+    let process_key = agent["process_key"].as_str()?;
+    let (_, provider, pid, start) = vendetta_protocol::process_identity(process_key)?;
+    if start.is_empty() || vendetta_protocol::process::process_start(pid) != start {
+        return None;
+    }
+    let text = |key: &str| agent[key].as_str().unwrap_or_default().to_owned();
+    let shown = !text("pane").is_empty();
+    Some(vendetta_protocol::AgentLifecycle {
+        pid,
+        start_time: start.to_owned(),
+        process_key: process_key.to_owned(),
+        conversation_key: text("conversation_key"),
+        provider: provider.to_owned(),
+        cwd: text("cwd"),
+        project: text("project"),
+        host: if shown {
+            text("server_key")
+        } else {
+            String::new()
+        },
+    })
 }
 
 fn scan_agents(

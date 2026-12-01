@@ -93,8 +93,8 @@ pub use state::{
 pub use supervised::{control_socket, idle, run_main, supervise, terminating, watch_termination};
 pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
-    BuildInfo, Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome,
-    read_frame, read_frame_within, socket_path, socket_path_in, write_frame,
+    AgentLifecycle, BuildInfo, Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe,
+    Topic, Welcome, read_frame, read_frame_within, socket_path, socket_path_in, write_frame,
 };
 
 /// A product timer, shortened for an owned test worker by `VENDETTA_TEST_<NAME>_MS`, which

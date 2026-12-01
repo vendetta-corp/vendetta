@@ -30,6 +30,7 @@ bin vendetta-dictation
 bin vendetta-webhooks
 bin vendetta-ntfy
 bin vendetta-desktop-alerts
+bin vendetta-scopes
 bin vendetta-speech
 bin vendetta-personal-hub
 bin vendetta-claude-proxy

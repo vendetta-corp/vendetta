@@ -144,8 +144,31 @@ pub enum Event {
     /// On a coordinator: a worker enrolled, linked, went unreachable, or was
     /// removed; reread `list_workers`.
     Workers,
+    /// Supervised plugins only (topic `agent_lifecycle`): an agent's process
+    /// appeared in the worker's scan, launched by it or found running. Comes
+    /// for every running agent when a plugin subscribes.
+    AgentStarted(AgentLifecycle),
+    /// Supervised plugins only (topic `agent_lifecycle`): an agent's process
+    /// left the scan.
+    AgentExited(AgentLifecycle),
     /// Events were dropped for this subscriber; reread everything.
     Resync,
+}
+
+/// An agent process as `agent_started` and `agent_exited` tell of it: the
+/// process (`pid` and `start_time`, its start in clock ticks since boot, as
+/// `/proc/PID/stat` gives it), its keys, harness, folder, project, and the
+/// terminal host's server it shows in (empty outside every host).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AgentLifecycle {
+    pub pid: u32,
+    pub start_time: String,
+    pub process_key: String,
+    pub conversation_key: String,
+    pub provider: String,
+    pub cwd: String,
+    pub project: String,
+    pub host: String,
 }
 
 impl Event {
@@ -186,6 +209,7 @@ impl Event {
             Self::Activity { .. } => Topic::Activity,
             Self::Coordinator => Topic::Coordinator,
             Self::Workers => Topic::Workers,
+            Self::AgentStarted(_) | Self::AgentExited(_) => Topic::AgentLifecycle,
             Self::Resync => Topic::Resync,
         }
     }
@@ -229,6 +253,7 @@ pub enum Topic {
     Activity,
     Coordinator,
     Workers,
+    AgentLifecycle,
     Resync,
 }
 
@@ -410,6 +435,28 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&frame).unwrap(),
             json!({"type":"event","seq":3,"event":{"kind":"agents"}})
+        );
+    }
+
+    #[test]
+    fn lifecycle_events_carry_the_agent_flat_beside_their_kind() {
+        let agent = AgentLifecycle {
+            pid: 42,
+            start_time: "1234".into(),
+            process_key: "p".into(),
+            provider: "codex".into(),
+            ..AgentLifecycle::default()
+        };
+        let event = Event::AgentStarted(agent.clone());
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["kind"], "agent_started");
+        assert_eq!(value["pid"], 42);
+        assert_eq!(value["start_time"], "1234");
+        assert_eq!(serde_json::from_value::<Event>(value).unwrap(), event);
+        assert_eq!(Event::AgentExited(agent).topic(), Topic::AgentLifecycle);
+        assert_eq!(
+            serde_json::to_value(Topic::AgentLifecycle).unwrap(),
+            "agent_lifecycle"
         );
     }
 }

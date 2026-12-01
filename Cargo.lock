@@ -4717,6 +4717,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-scopes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-secret-exec"
 version = "0.1.0"
 dependencies = [

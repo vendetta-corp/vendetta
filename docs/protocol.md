@@ -117,6 +117,8 @@ makes it stale at once, and a changed status record as the worker publishes its
 | `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
 | `coordinator` | This worker's link to its [coordinator](#coordinator) changed; reread `coordinator_status`. |
 | `workers` | On a coordinator: a worker enrolled, linked, went unreachable, or was removed; reread `list_workers`. |
+| `agent_started {pid, start_time, process_key, conversation_key, provider, cwd, project, host}` | Topic `agent_lifecycle`, supervised plugins only: an agent process of this machine appeared in the worker's scan (about every 2 s), launched by the worker or found running; `start_time` is the kernel's start of process `pid`, as `process_identity` reads from the process key, and `host` the terminal host's server it shows in (empty outside every host). On subscribing, one comes for each agent already running. It tells of a process already started: the launch never waits for it. |
+| `agent_exited {…}` | Topic `agent_lifecycle`: that agent's process is gone, with the fields `agent_started` gave. After a `resync`, reread `list_agents`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
