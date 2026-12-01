@@ -8,6 +8,9 @@ public enum AgentState: String, Codable, Sendable, CaseIterable {
     /// (docs/dev/teams.md): shown as its own state, idle for everything that
     /// waits for a turn to end or decides what may be sent.
     case teamWorking = "team_working"
+    /// Its turn ended on its provider's usage limit: neither failed nor idle,
+    /// and no turn end, so queued sends keep waiting; the owner may still send.
+    case limited
 
     /// Approval and questions need the owner; they sort and badge first.
     public var needsAttention: Bool { agentNeedsAttention(state: rawValue) }
@@ -31,6 +34,7 @@ public enum AgentState: String, Codable, Sendable, CaseIterable {
         case .approval: return "Approval required"
         case .starting: return "Starting…"
         case .teamWorking: return "Team working"
+        case .limited: return "Usage limit"
         case .unknown: return "Unknown"
         case .exited: return "Exited"
         }
@@ -234,6 +238,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// When the agent's status was last reported, while it reports no more
     /// (its native bridge stopped). Live state, never saved.
     public var staleMs: Int64?
+    /// While limited: when its usage limit resets, where the harness knows.
+    /// Live state, never saved.
+    public var limitResetsMs: Int64?
     /// When the owner's Stop reached the agent, while that process runs on:
     /// `stopControl` words the control from it. Live state, never saved.
     public var stoppingMs: Int64?
@@ -273,7 +280,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], subagents: [Subagent] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, limitResetsMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
         declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil,
         fleetKey: String? = nil
     ) {
@@ -295,6 +302,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.ephemeral = ephemeral && !kept
         self.reloadPending = reloadPending
         self.staleMs = staleMs
+        self.limitResetsMs = state == .limited ? limitResetsMs : nil
         self.stoppingMs = stoppingMs
         self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
         self.machine = machine
@@ -316,7 +324,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             subagents: (wire.subagents ?? []).map(Subagent.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, deletesMs: wire.deletes_ms, machine: wire.machine, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, limitResetsMs: wire.limit_resets_ms, deletesMs: wire.deletes_ms, machine: wire.machine, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key)
     }
 

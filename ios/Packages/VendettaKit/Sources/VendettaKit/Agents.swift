@@ -716,6 +716,19 @@ public func staleFor(_ staleMs: Int64?, now: Date = Date()) -> String? {
     staleMs.map { wordsStaleFor(staleMs: $0, nowMs: Int64(now.timeIntervalSince1970 * 1000)) }
 }
 
+/// When a limited agent's usage limit resets, as its chat says it: "Resets
+/// in 2h 10m", or "Resets soon" once due; nil when unknown.
+public func limitResets(_ resetsMs: Int64?, now: Date = Date()) -> String? {
+    let words = wordsLimitResets(resetsMs: resetsMs, nowMs: Int64(now.timeIntervalSince1970 * 1000))
+    return words.isEmpty ? nil : words
+}
+
+/// A limited agent's state as its row says it: "Usage limit · Resets in 2h
+/// 10m", or "Usage limit" alone when the reset time is unknown.
+public func limitedLine(_ resetsMs: Int64?, now: Date = Date()) -> String {
+    [AgentState.limited.label, limitResets(resetsMs, now: now)].compactMap { $0 }.joined(separator: " · ")
+}
+
 /// When auto-delete removes a stopped conversation, as its row says it: in
 /// days, in hours under a day, in minutes under an hour, each rounded down,
 /// and "Deletes soon" once due; nil without a time.

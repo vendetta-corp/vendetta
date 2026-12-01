@@ -280,16 +280,25 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
         if (agent?.topic) store.show({ kind: "topic", topic: agent.topic });
         return;
       }
+      // What a card takes is its own: the app's single keys (T for Tasks, the list's digits) go on only when it has none.
       if (event.key === "t") {
         const live = agent?.topic ? store.state.topics[agent.topic] : undefined;
-        if (live && live.state !== "exited") store.inspect(live.id);
+        if (live && live.state !== "exited") {
+          event.preventDefault();
+          store.inspect(live.id);
+        }
         return;
       }
       const answer = /^[1-3]$/.test(event.key) ? event.key : event.key === "a" ? "approve" : event.key === "d" ? "deny" : undefined;
-      if (answer) card?.querySelector<HTMLButtonElement>(`[data-answer="${answer}"]`)?.click();
+      const button = answer ? card?.querySelector<HTMLButtonElement>(`[data-answer="${answer}"]`) : null;
+      if (button) {
+        event.preventDefault();
+        button.click();
+      }
     };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    // Ahead of the app's own keys, which a key this screen took leaves alone.
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
   }, [page, filter.query, onTree]);
 
   const context = useMemo<PageContext | undefined>(
@@ -661,7 +670,7 @@ function HeaderNode({ node }: { node: UiNode }) {
   return (
     <header className="dash-top">
       {back && (
-        <Button size="sm" variant="ghost" icon={<ArrowLeft size={15} aria-hidden />} label={`Back to ${fromTitle}`} onClick={() => store.show({ kind: "plugin", plugin: c.plugin, page: from })}>
+        <Button size="sm" variant="ghost" className="page-back" icon={<ArrowLeft size={15} aria-hidden />} label={`Back to ${fromTitle}`} onClick={() => store.show({ kind: "plugin", plugin: c.plugin, page: from })}>
           {fromTitle}
         </Button>
       )}
@@ -701,7 +710,7 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
   };
   return (
     <>
-      <Button size="sm" variant={style} busy={busy} icon={icon} onClick={run}>
+      <Button size="sm" variant={style} busy={busy} icon={icon} onClick={run} className={node.back === true ? "page-back" : undefined}>
         {label}
       </Button>
       {asking && <AskDialog ask={asking} title={label} onClose={() => setAsking(undefined)} onChoose={(choice, fields) => c.follow(choice.on!, k, undefined, choice.index, false, fields)} />}

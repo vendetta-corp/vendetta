@@ -81,6 +81,8 @@ export const topics: Record<string, J> = {
   t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, declared: { folder: "/home/demo/billing", id: "lead", paused: false, idle_stopped: false } },
   t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 29 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true, idle_stopped: false } },
   t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 28 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, idle_stopped: false, failed: "crash_loop" } },
+  // At its provider's usage limit, which resets in a little over two hours.
+  t19: { id: "t19", title: "Invoice export", state: "limited", limit_resets_ms: now + 130 * minute, group: "g-billing", master: false, read: "0", created_ms: now - 700 * minute },
   // Its Claude stopped reporting its status three hours ago.
   t15: { id: "t15", title: "Error codes table", state: "unknown", stale_ms: now - 3 * 60 * minute, group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 12 * 60 * minute, muted: true },
 };
@@ -508,6 +510,9 @@ add({
   text: "Here is this week's plan, and a log for today. Tap **Log set** after each set; send it when you're done.\n\n[Weekly plan](https://arch.example.ts.net:8743/?page=2026-10-31-weekly-plan) · [Training log](https://arch.example.ts.net:8743/?page=2026-10-31-training-log)",
   blobs: [pageBlob(weeklyPlan, "2026-10-31-weekly-plan.html"), pageBlob(trainingLog, "2026-10-31-training-log.html")],
 });
+// Invoice export stopped at its provider's usage limit, mid-turn.
+add({ topic: "t19", from: "owner", ts: now - 695 * minute, text: "Add a CSV export to the invoices page.", format: "plain", outcome: "accepted" });
+add({ topic: "t19", from: "agent", ts: now - 690 * minute, text: "The export endpoint is in. Wiring the button next." });
 // An alert from earlier: it shows, and never sounds again.
 add({ topic: "t7", from: "agent", ts: now - 20 * minute, text: "Rest is over: start set 3 of squats.", format: "plain", alert: "chime" });
 // The root chat: alerts and a timer nothing in a chat sounded, each naming its source.
@@ -687,8 +692,17 @@ export const failures: Record<string, { message: string; after: number; reason?:
 export const voices: { mime: string; size: number; head: string; hash: string; duration?: number }[] = [];
 /** Photos sent in owner messages, as the server would take them. */
 export const sentPhotos: { topic: string | null; mime: string; size: number; type?: string; file_name?: string; text: string }[] = [];
-/** Test hook: frames of these types close their connection instead of arriving, once each, as a connection that drops mid-upload. */
-export const drops = new Set<string>();
+/** Test hook: frames of these types close their connection instead of arriving, as many times as each says, as a connection that drops mid-upload. */
+export const drops = new Map<string, number>();
+
+/** Takes one of the drops for `key`: true when its frame closes the connection. */
+export function dropOnce(key: string): boolean {
+  const left = drops.get(key) ?? 0;
+  if (!left) return false;
+  if (left > 1) drops.set(key, left - 1);
+  else drops.delete(key);
+  return true;
+}
 /** Conversations deleted from history, by conversation key. */
 export const deletedHistory = new Set<string>();
 /**

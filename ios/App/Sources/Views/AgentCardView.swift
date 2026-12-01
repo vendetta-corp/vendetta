@@ -169,6 +169,12 @@ struct CardBody: View, Equatable {
             kicked("Approval", tone: Quiet.alarm, mono: true)
         case .teamWorking:
             kicked(AgentState.teamWorking.label, tone: Quiet.live, mono: false, text: agent.cardLine)
+        case .limited:
+            // The worker's detail says it and when it resets.
+            Text(agent.detail.isEmpty ? AgentState.limited.label : agent.detail)
+                .font(Quiet.Fonts.rowSecondary)
+                .foregroundStyle(Quiet.limit)
+                .lineLimit(1)
         default:
             let text = agent.cardLine
             if !text.isEmpty {

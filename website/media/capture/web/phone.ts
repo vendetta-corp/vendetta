@@ -72,7 +72,7 @@ const takes: Take[] = [
     arrange: async (page) => {
       await beat("plugin");
       // The page's entry is in the navigation's overflow at this width: it opens as its key would open it.
-      await page.locator('[data-jump-key="nav:deploys/deploys"]').waitFor({ state: "attached" });
+      await page.locator('[data-action="nav:deploys/deploys"]').waitFor({ state: "attached" });
       await page.evaluate(() => (location.hash = "#/p/deploys/deploys"));
       await page.getByText("Retry budget for outbound calls").first().waitFor();
     },

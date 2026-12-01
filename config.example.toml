@@ -78,6 +78,10 @@ keep_finished = 20
 # `vendetta agent create` without --provider, and listed first in Telegram.
 # Unset, the first launchable harness.
 default = "claude"
+# An agent whose turn ended on its provider's usage limit shows as limited, with when the
+# limit resets where its harness knows. true: once that time has passed, the worker prompts
+# it to continue where it left off (once per limit, while it still waits there).
+resume_after_limit = false
 # models: offered when creating an agent in the chooser and apps, replacing what the
 # provider's own picker offers (Claude's and Codex's); any other may be typed.
 # team: the model and effort of agents a manager creates, unless it names its own or

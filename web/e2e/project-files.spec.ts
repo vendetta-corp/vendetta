@@ -15,9 +15,10 @@ test("places a declared agent no chat shows among the project's agents, in its d
   await expect(card.locator(".project-file__state")).toHaveText("Trusted");
   const main = page.getByRole("main", { name: "billing" });
   const agents = main.getByRole("region", { name: "Agents" });
-  // As iOS places them: the lead's team stays live whole, as its file keeps it running, the one with no chat yet last in it.
+  // As iOS places them: the lead's team stays live whole, as its file keeps it running, the one with no chat yet last in it;
+  // Invoice export, at its usage limit, sorts before the ready lead.
   const rows = await agents.locator(".row").evaluateAll((rs) => rs.map((r) => `${(r as HTMLElement).dataset.depth ?? 0}${(r as HTMLElement).dataset.declared ?? (r.querySelector(".row__title")?.textContent ?? "")}`));
-  expect(rows).toEqual(["0Billing lead", "1Ledger tests", "1Invoice API", "1docs"]);
+  expect(rows).toEqual(["0Invoice export", "0Billing lead", "1Ledger tests", "1Invoice API", "1docs"]);
   await expect(main.getByRole("region", { name: "Exited" })).toHaveCount(0);
   await expect(agents.locator(".row", { hasText: "Invoice API" }).locator(".declared-mark")).toContainText("paused");
   // The card lists no agent of its own: only what waits for approval.

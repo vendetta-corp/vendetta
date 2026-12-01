@@ -25,4 +25,7 @@ pub struct Observed {
     pub detail: String,
     /// When the record that set it was written.
     pub updated_ms: i64,
+    /// While [`State::Limited`]: when the usage limit resets, where the
+    /// records say.
+    pub limit_resets_ms: Option<i64>,
 }

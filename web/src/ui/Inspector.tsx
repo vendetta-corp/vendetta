@@ -9,7 +9,7 @@ import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
+import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, LimitedWords, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
 import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
@@ -151,7 +151,7 @@ export function Inspector({ topic }: { topic?: string }) {
               <StartStatus start={info.start} />
             ) : (
               <>
-                <StateGlyph state={info.state} size={8} /> {stateLabel[info.state]}
+                <StateGlyph state={info.state} size={8} /> {info.state === "limited" ? <LimitedWords resetsMs={info.limitResetsMs} /> : stateLabel[info.state]}
               </>
             )}
             {!info.start && <DeletesIn deletesMs={info.deletesMs} />}

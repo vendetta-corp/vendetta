@@ -1,14 +1,14 @@
-// Keyboard shortcuts: the keys every screen listens for, the chat switcher, the cheat sheet, and their Settings panel.
+// Keyboard shortcuts: the keys every screen listens for, the list's numbered rows, the chat switcher, the cheat sheet, and their Settings panel.
 import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { flushSync } from "react-dom";
 import * as chat from "../kit/chatState";
-import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, hint, jumpLabels, jumpLetter, label, match, navLetters, refusal, resolve, warning } from "../kit/keymap";
+import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, boundLetters, clash, conflicts, fromEvent, hint, label, match, navLetters, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
 import { stateLabel, type Topic } from "../kit/models";
 import { groupTitle } from "../kit/sharing";
 import { arrange } from "../kit/support";
 import { type SwitcherEntry, chatVisit, projectVisit, rankSwitcher } from "../kit/switcher";
 import { above, foldTeams } from "../kit/teams";
+import { homeOf, slotted } from "../kit/ui";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { mediaOpen } from "../model/viewer";
@@ -20,14 +20,14 @@ import { isTextField, keyboardAtHand, mayFocusComposer } from "./viewport";
 /** What an action does where it is shown; false when it has nothing to do there, so the key goes on. */
 type Handler = () => boolean | void;
 
-const handlers = new Map<ActionId, Handler[]>();
+const handlers = new Map<BindingId, Handler[]>();
 
 /** Takes an action's keys while mounted: the newest screen to take one runs it. */
-export function useShortcut(id: ActionId, handler: Handler, enabled = true) {
+export function useShortcut(id: BindingId | undefined, handler: Handler, enabled = true) {
   const latest = useRef(handler);
   latest.current = handler;
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !id) return;
     const run: Handler = () => latest.current();
     handlers.set(id, [...(handlers.get(id) ?? []), run]);
     return () => {
@@ -37,18 +37,48 @@ export function useShortcut(id: ActionId, handler: Handler, enabled = true) {
 }
 
 /** Runs an action as its keys do: false when nothing on screen took it. */
-export function runAction(id: ActionId): boolean {
+export function runAction(id: BindingId): boolean {
   const list = handlers.get(id) ?? [];
   for (let i = list.length - 1; i >= 0; i--) if (list[i]() !== false) return true;
   return false;
 }
 
-let resolved: { overrides: Overrides; keys: Map<ActionId, string[]> } | undefined;
+/** The plugins' screens in the sidebar now, the home page aside: Overview is its own action. */
+export function navEntries(): NavEntry[] {
+  const list = store.uiContributions();
+  const home = homeOf(list, store.simple);
+  return slotted(list, "nav", store.simple)
+    .filter((c) => c !== home)
+    .map((c) => ({ id: navId(c.plugin, c.id), title: c.label }));
+}
 
-/** Each action's keys now: the owner's, else the defaults. */
-export function currentKeys(): Map<ActionId, string[]> {
-  if (!resolved || resolved.overrides !== store.shortcuts) resolved = { overrides: store.shortcuts, keys: resolve(store.shortcuts, MAC) };
+export function navId(plugin: string, id: string): NavId {
+  return `nav:${plugin}/${id}`;
+}
+
+let resolved: { overrides: Overrides; navs: string; keys: Map<BindingId, string[]> } | undefined;
+
+/** Each action's keys now, the plugins' screens' too: the owner's, else the defaults. */
+export function currentKeys(): Map<BindingId, string[]> {
+  const navs = navEntries();
+  const signature = navs.map((n) => `${n.id}\u0000${n.title}`).join("\u0001");
+  if (resolved && resolved.overrides === store.shortcuts && resolved.navs === signature) return resolved.keys;
+  // A plugin screen's letter is decided once on this device, and kept as more arrive.
+  const kept = readLocal<Record<string, string>>("navLetters", {});
+  const letters = navLetters(navs, boundLetters(store.shortcuts, MAC), kept);
+  if (Object.entries(letters).some(([id, l]) => kept[id] !== l)) writeLocal("navLetters", { ...kept, ...letters });
+  resolved = { overrides: store.shortcuts, navs: signature, keys: resolve(store.shortcuts, MAC, navs, letters) };
   return resolved.keys;
+}
+
+/** The letters that start the list's rows past the ninth, in order. */
+function listPages(): string[] {
+  return currentKeys().get("listPages") ?? [];
+}
+
+/** Whether the chat list is behind the open screen, as on a narrow window: what goes to it shows it. */
+export function revealList() {
+  if (store.route.kind !== "home" && document.querySelector(".shell.is-narrow")) store.show({ kind: "home" });
 }
 
 // MARK: Hints
@@ -69,38 +99,38 @@ export function useHintsShown(): boolean {
 }
 
 /** An action's first binding as a key hint beside its control; none while hints are off or it is unbound. */
-export function useHint(id: ActionId): string | undefined {
+export function useHint(id: BindingId | undefined): string | undefined {
   const shown = useHintsShown();
   const first = useApp((s) => {
     void s.shortcuts;
-    return currentKeys().get(id)?.[0];
+    return id ? currentKeys().get(id)?.[0] : undefined;
   });
   return shown && first ? hint(first, MAC) : undefined;
 }
 
 /** The chip itself: decorative, as the control's name already says what it does. */
-export function HintChip({ keys, className, jumpFor }: { keys: string; className?: string; jumpFor?: string }) {
+export function HintChip({ keys, className }: { keys: string; className?: string }) {
   return (
-    <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys} data-jump-for={jumpFor}>
+    <kbd className={cx("key-hint", className)} aria-hidden data-hint={keys}>
       {keys}
     </kbd>
   );
 }
 
-/** A header control with its jump letter as a small caption beneath it, which takes no room from the counts. */
-export function Hinted({ jump, children, className }: { jump: string; children: React.ReactNode; className?: string }) {
+/** A header control with its key as a small caption beneath it, which takes no room from the counts. */
+export function Hinted({ action, children, className }: { action: BindingId; children: React.ReactNode; className?: string }) {
   return (
-    <span className={cx("hinted", className)} data-jump-key={jump}>
+    <span className={cx("hinted", className)} data-action={action}>
       {children}
-      <JumpHint jump={jump} className="key-hint--caption" />
+      <ActionHint action={action} className="key-hint--caption" />
     </span>
   );
 }
 
-/** The letter jump mode gives what `jump` names, as a hint chip, where hints show. */
-export function JumpHint({ jump, className }: { jump: string | undefined; className?: string }) {
-  const letter = useJumpHint(jump);
-  return letter ? <HintChip keys={letter} className={cx("key-hint--jump", className)} jumpFor={jump} /> : null;
+/** An action's key, as a hint chip, where hints show. */
+export function ActionHint({ action, className }: { action: BindingId; className?: string }) {
+  const keys = useHint(action);
+  return keys ? <HintChip keys={keys} className={className} /> : null;
 }
 
 /** Chats in the list's order, members beneath their managers unless their team is folded. */
@@ -130,12 +160,17 @@ function step(by: 1 | -1) {
   if (next) store.show({ kind: "topic", topic: next });
 }
 
-/** The actions of the whole app; screens take the rest (search, the message box). */
+/** The actions of the whole app; the sidebar and screens take the rest. */
 function useAppShortcuts() {
   useShortcut("switcher", () => store.openKeyboard("switcher"));
   useShortcut("cheatSheet", () => store.openKeyboard("cheatSheet"));
   useShortcut("nextChat", () => step(1));
   useShortcut("previousChat", () => step(-1));
+  useShortcut("settings", () => store.show({ kind: "settings" }));
+  useShortcut("master", () => {
+    if (!store.masterTopic) return false;
+    store.show({ kind: "topic", topic: store.masterTopic });
+  });
   useShortcut("markRead", () => {
     const topic = openTopic();
     if (store.route.kind !== "topic") return false;
@@ -147,10 +182,6 @@ function useAppShortcuts() {
     const send = document.querySelector<HTMLButtonElement>(".chat .composer button.send-button[aria-label='Send']:not(:disabled)");
     if (!send) return false;
     send.click();
-  });
-  useShortcut("leader", () => {
-    if (jumping) return leaveJump();
-    enterJump();
   });
   useShortcut("closeChat", () => {
     // Escape closes what is open over the chat, and ends selecting agents, before it leaves it.
@@ -171,17 +202,97 @@ function held(binding: string): boolean {
   return /(^|\+)(Mod|Ctrl|Alt|Meta)\+/.test(binding);
 }
 
-/** Listens for every action's keys, and shows the switcher and cheat sheet. */
+// MARK: Numbered rows
+
+/** The list whose rows the digits open: the sidebar's, behind the open screen too. */
+const ROWS = ".sidebar__list :is(a.row__link, button.row__link, a.hit)";
+
+function listRows(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(ROWS)];
+}
+
+/** Puts each row's key on it, by its place in the list, for its badge to show. */
+function numberRows() {
+  rowsFrame = 0;
+  const pages = listPages();
+  listRows().forEach((el, i) => {
+    const key = rowKey(i, pages);
+    // The badge shows at the end of the row's second line, so the title keeps its line's width.
+    const line = el.querySelector<HTMLElement>(".row__bottom") ?? el;
+    for (const [node, name] of [[el, "keyBadge"], [line, "keyLine"]] as const) {
+      if (!key) delete node.dataset[name];
+      else if (node.dataset[name] !== key) node.dataset[name] = key;
+    }
+  });
+  if (page) markPage(page.letter);
+}
+
+let rowsFrame = 0;
+function numberSoon() {
+  if (!rowsFrame) rowsFrame = requestAnimationFrame(numberRows);
+}
+
+/** The list page typed, waiting for its digit. */
+let page: { letter: string; timer: number } | undefined;
+
+/** How long a list page's letter waits for its digit. */
+export const PAGE_MS = 1500;
+
+function markPage(letter: string | undefined) {
+  if (letter) document.documentElement.dataset.listPage = letter;
+  else delete document.documentElement.dataset.listPage;
+  for (const el of listRows()) el.classList.toggle("is-paged", !!letter && !!el.dataset.keyBadge?.startsWith(letter));
+}
+
+function setPage(letter?: string) {
+  if (page) clearTimeout(page.timer);
+  page = letter ? { letter, timer: window.setTimeout(() => setPage(), PAGE_MS) } : undefined;
+  markPage(letter);
+}
+
+/** Opens the row a key names, as a click does: false when the list has none. */
+function openRow(key: string): boolean {
+  const index = rowIndex(key, listPages());
+  const el = index === undefined ? undefined : listRows()[index];
+  if (!el || (el as HTMLButtonElement).disabled) return false;
+  el.scrollIntoView({ block: "nearest" });
+  el.click();
+  return true;
+}
+
+// MARK: Host
+
+/** Listens for every action's keys and the list's digits, and shows the switcher and cheat sheet. */
 export function KeyboardHost() {
   useAppShortcuts();
   const which = useApp((s) => s.keyboard);
+  const hintsShown = useHintsShown();
+  const pages = useApp((s) => {
+    void s.shortcuts;
+    return listPages().join("");
+  });
+  useEffect(() => {
+    document.documentElement.classList.toggle("shows-keys", hintsShown);
+  }, [hintsShown]);
+  useEffect(() => {
+    numberRows();
+    // A row added, moved, or folded away renumbers the list.
+    const observer = new MutationObserver(numberSoon);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(rowsFrame);
+      rowsFrame = 0;
+    };
+  }, [pages]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || store.recordingShortcut) return;
       const pressed = fromEvent(event, MAC);
       if (!pressed) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (isTextField(target)) {
+      const typing = isTextField(target);
+      if (typing) {
         // Escape leaves the message box, once its own uses of the key (a list, a reply, full screen) are done.
         if (pressed === "Escape") {
           if (target!.closest(".composer")) {
@@ -194,9 +305,36 @@ export function KeyboardHost() {
         if (!held(pressed)) return;
       }
       // An open dialog or menu has the keyboard.
-      if (document.querySelector("dialog[open], .menu-layer")) return;
-      const id = match(currentKeys(), pressed);
-      if (id && runAction(id)) event.preventDefault();
+      if (document.querySelector("dialog[open], .menu-layer")) return setPage();
+      const keys = currentKeys();
+      if (!typing) {
+        if (page) {
+          const letter = page.letter;
+          setPage();
+          // A page's digit opens its row; any other key goes on as itself, but Escape, which only drops the page.
+          if (/^[1-9]$/.test(pressed) || pressed === "Escape") {
+            event.preventDefault();
+            if (pressed !== "Escape") keyed(() => openRow(letter + pressed));
+            return;
+          }
+        }
+        if (/^[1-9]$/.test(pressed)) {
+          if (keyed(() => openRow(pressed))) event.preventDefault();
+          return;
+        }
+        if (keys.get("listPages")?.includes(pressed)) {
+          event.preventDefault();
+          return setPage(pressed);
+        }
+        // A control the keyboard moved to keeps Enter and Space.
+        if ((pressed === "Enter" || pressed === "Space") && target instanceof HTMLElement && target !== document.body && target.matches(":focus-visible")) return;
+      }
+      const id = match(keys, pressed);
+      // Alt+← moves by a word in a text box: going back waits for the box to be left.
+      if (!id || (typing && id === "back")) return;
+      // From a text box the caret follows where the key goes.
+      if (typing) keyedAt = -Infinity;
+      if ((typing ? runAction(id) : keyed(() => runAction(id)))) event.preventDefault();
     };
     // Before any other listener closes what it opened: whether Escape is theirs.
     const snap = (event: KeyboardEvent) => {
@@ -207,6 +345,7 @@ export function KeyboardHost() {
     return () => {
       window.removeEventListener("keydown", snap, true);
       window.removeEventListener("keydown", onKey);
+      setPage();
     };
   }, []);
   if (which === "switcher") return <Switcher onClose={() => store.openKeyboard()} />;
@@ -215,8 +354,24 @@ export function KeyboardHost() {
 }
 
 /**
+ * When a key outside a text box last went somewhere: a chat it opens leaves the caret out of its
+ * message box, so the next key goes on from there; Enter puts it in.
+ */
+let keyedAt = -Infinity;
+const KEYED_MS = 1500;
+
+function keyed(run: () => boolean): boolean {
+  const was = keyedAt;
+  keyedAt = performance.now();
+  const ran = run();
+  if (!ran) keyedAt = was;
+  return ran;
+}
+
+/**
  * Puts the caret in the open chat's message box, when this device has a keyboard and nothing else
- * is being typed in. `opened` says the owner just chose a chat, the one open already too.
+ * is being typed in, and the chat was not opened from the keyboard. `opened` says the owner just
+ * chose a chat, the one open already too.
  */
 export function focusComposerSoon(opened = false) {
   // A key pressed since the chat opened (Escape leaving the box, say) has the last word,
@@ -224,33 +379,10 @@ export function focusComposerSoon(opened = false) {
   if (opened) routedAt = presses;
   requestAnimationFrame(() => {
     noteRoute();
+    if (performance.now() - keyedAt < KEYED_MS) return;
     if (presses === routedAt && mayFocusComposer()) runAction("focusComposer");
   });
 }
-
-// MARK: Jump mode
-
-/** A thing jump mode labels: its element, and what choosing it does when that is not a click. */
-interface JumpTarget {
-  el: HTMLElement;
-  /** Its label is its hint chip, lit up where it sits, rather than one made for jump mode. */
-  onHint?: boolean;
-  fixed?: JumpFixed;
-  /** A plugin nav entry's own letter, kept across lists, tabs, and screens. */
-  letter?: string;
-  /** One of the open screen's own controls, not the sidebar's. */
-  screen?: boolean;
-  run?: () => void;
-  label?: string;
-  chip?: HTMLElement;
-  /** The element's own inline position, put back on leaving. */
-  position?: string;
-}
-
-let jumping: { targets: JumpTarget[]; typed: string; onKey: (event: KeyboardEvent) => void; focus: Element | null; off: () => void } | undefined;
-
-/** Keys jump mode took, whose release it takes too. */
-const takenKeys = new Set<string>();
 
 /** Every key pressed so far: what a caret placed a frame later checks it was not overtaken by. */
 let presses = 0;
@@ -265,383 +397,17 @@ function noteRoute() {
   routedAt = presses;
 }
 
-// Jump mode reads its keys first, before the message box, a menu, or the app's own keys see
-// them: installed as this module loads, ahead of every listener a screen adds.
 if (typeof window !== "undefined") {
+  // A pointer since: the mouse chose, and a chat it opens takes the caret again.
+  window.addEventListener("pointerdown", () => (keyedAt = -Infinity), true);
   window.addEventListener(
     "keydown",
-    (event) => {
+    () => {
       noteRoute();
       presses++;
-      if (!jumping) return;
-      jumping.onKey(event);
     },
     true,
   );
-  window.addEventListener(
-    "keyup",
-    (event) => {
-      if (!takenKeys.delete(event.code)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    },
-    true,
-  );
-}
-
-const CLICKABLE = 'a[href], button, [role="button"], [role="tab"], [role="radio"], [role="switch"], [role="checkbox"], [role="menuitem"], summary, select';
-
-function shown(el: HTMLElement): boolean {
-  if (!el.getClientRects().length) return false;
-  if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return false;
-  return typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-}
-
-/** On screen and not covered: the main screen's controls count only where they can be seen. */
-function inView(el: HTMLElement): boolean {
-  const r = el.getBoundingClientRect();
-  if (r.width < 4 || r.height < 4 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) return false;
-  const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
-  const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
-  const hit = document.elementFromPoint(x, y);
-  return !!hit && (el === hit || el.contains(hit));
-}
-
-/** The sidebar's controls that keep a letter, by the name they are read by. */
-const BY_NAME: Record<string, JumpFixed> = { Chats: "chats", History: "history", Tree: "tree", Projects: "projects", "Select agents": "selectAgents", "Stop selecting": "selectAgents" };
-
-function accessibleName(el: HTMLElement): string {
-  return (el.getAttribute("aria-label") ?? (el.textContent?.trim() || el.querySelector("[aria-label]")?.getAttribute("aria-label")) ?? "").trim();
-}
-
-/** Plugin nav entries' letters, decided once on this device and kept as more arrive. */
-function keptNavLetters(navs: { id: string; title: string }[]): Record<string, string> {
-  const kept = readLocal<Record<string, string>>("jumpNavLetters", {});
-  const letters = navLetters(navs, kept);
-  if (Object.entries(letters).some(([id, l]) => kept[id] !== l)) writeLocal("jumpNavLetters", { ...kept, ...letters });
-  return letters;
-}
-
-/**
- * What jump mode labels, in the order labels go: the fixed screens, then the sidebar's list
- * (projects and chats, those scrolled away too), the rest of the sidebar, and the open screen's
- * controls in view.
- */
-function jumpTargets(withScreen = true): JumpTarget[] {
-  const out: JumpTarget[] = [];
-  const taken = new Set<Element>();
-  const add = (t: JumpTarget) => {
-    if (taken.has(t.el) || !shown(t.el)) return;
-    if (t.fixed && out.some((o) => o.fixed === t.fixed)) return;
-    taken.add(t.el);
-    out.push(t);
-  };
-  const one = (selector: string) => document.querySelector<HTMLElement>(selector) ?? undefined;
-  for (const el of document.querySelectorAll<HTMLElement>("[data-jump]")) {
-    const fixed = el.dataset.jump as JumpFixed;
-    if (fixed in JUMP_FIXED && shown(el)) add({ el, fixed });
-  }
-  const history = [...document.querySelectorAll<HTMLElement>('.sidebar__views [role="radio"]')].find((el) => el.textContent?.trim() === "History");
-  if (history) add({ el: history, fixed: "history" });
-  for (const el of document.querySelectorAll<HTMLElement>('.sidebar__actions button[aria-label="New agent"], .dock__action')) add({ el, fixed: "newAgent" });
-  // Settings is in the sidebar's menu: its label goes on the menu's button, and opens Settings itself.
-  const more = one('.sidebar__actions button[aria-label="More"]');
-  if (more) add({ el: more, fixed: "settings", run: () => store.show({ kind: "settings" }) });
-  const sidebar = one(".sidebar");
-  // The header's buttons, the tabs, and the layouts keep their letters, whatever the list holds.
-  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__actions button, .sidebar__views [role='radio']") ?? []) {
-    const named = BY_NAME[accessibleName(el)] ?? (el.closest<HTMLElement>(".hinted[data-jump-key]")?.dataset.jumpKey as JumpFixed | undefined);
-    if (named && named in JUMP_FIXED) add({ el, fixed: named });
-  }
-  const navs = [...(sidebar?.querySelectorAll<HTMLElement>(".sidebar__nav .nav-item[data-jump-key]:not([data-jump])") ?? [])];
-  const letters = keptNavLetters(navs.map((el) => ({ id: el.dataset.jumpKey!, title: el.getAttribute("aria-label") ?? el.textContent ?? "" })));
-  for (const el of navs) add({ el, letter: letters[el.dataset.jumpKey!] });
-  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__list :is(a.row__link, button.row__link, .project__toggle, .see-all)") ?? []) add({ el });
-  for (const el of sidebar?.querySelectorAll<HTMLElement>(".sidebar__nav .nav-item, .dock__item, .sidebar__views [role='radio'], .sidebar__actions button") ?? []) add({ el });
-  if (!withScreen) return out;
-  for (const main of document.querySelectorAll<HTMLElement>("main")) for (const el of main.querySelectorAll<HTMLElement>(CLICKABLE)) if (!isTextField(el) && inView(el)) add({ el, screen: true });
-  return out;
-}
-
-/** What a line in a list is: its chip goes at the line's end, as a nav item's hint does. */
-const LINE = ".row__link, .nav-item, .dock__item, .project__toggle, .see-all";
-
-/** The hint chip that shows a target's letter, where hints show or jump mode is on. */
-function hintChipOf(t: JumpTarget): HTMLElement | null {
-  const key = jumpKey(t);
-  return key ? document.querySelector<HTMLElement>(`.key-hint--jump[data-jump-for="${CSS.escape(key)}"]`) : null;
-}
-
-/**
- * Labels each target where its hint chip sits: the chip itself, lit up, so a letter never moves
- * between hints and jump mode. What has no chip gets one by the same rules: at the end of a line in
- * a list, as a caption beneath a button. The open screen's go on a layer of their own, so no
- * container that clips its overflow cuts them.
- */
-function labelTargets(targets: JumpTarget[]) {
-  const labels = jumpLabels(targets);
-  let layer = document.querySelector<HTMLElement>(".jump-layer");
-  targets.forEach((t, i) => {
-    t.label = labels[i];
-    if (!t.label) return;
-    // Which label is whose, for a test to read.
-    t.el.dataset.jumpLabel = t.label;
-    const hint = t.screen ? null : hintChipOf(t);
-    if (hint) {
-      hint.classList.add("jump-hint");
-      hint.dataset.jump = t.label;
-      t.chip = hint;
-      t.onHint = true;
-      return;
-    }
-    const chip = document.createElement("kbd");
-    const line = !t.screen && t.el.matches(LINE);
-    chip.className = cx("key-hint", "key-hint--jump", "jump-hint", "jump-hint--made", line ? "jump-hint--end" : "key-hint--caption");
-    chip.setAttribute("aria-hidden", "true");
-    chip.dataset.jump = t.label;
-    chip.textContent = t.label.toUpperCase();
-    t.chip = chip;
-    if (t.screen) {
-      if (!layer) {
-        layer = document.createElement("div");
-        layer.className = "jump-layer";
-        layer.setAttribute("aria-hidden", "true");
-        document.body.append(layer);
-      }
-      layer.append(chip);
-      return;
-    }
-    if (getComputedStyle(t.el).position === "static") {
-      t.position = t.el.style.position;
-      t.el.style.position = "relative";
-    }
-    t.el.append(chip);
-  });
-  placeChips(targets);
-}
-
-/** Sets the open screen's chips as captions beneath their controls, inside the window. */
-function placeChips(targets: JumpTarget[]) {
-  for (const t of targets) {
-    if (!t.screen || !t.chip) continue;
-    const r = t.el.getBoundingClientRect();
-    t.chip.style.left = `${Math.min(Math.max(8, r.left + r.width / 2), innerWidth - 8)}px`;
-    t.chip.style.top = `${Math.min(r.bottom - 3, innerHeight - 12)}px`;
-  }
-}
-
-function unlabel(targets: JumpTarget[]) {
-  for (const t of targets) {
-    if (t.onHint && t.chip) {
-      t.chip.classList.remove("jump-hint", "is-typed", "is-out");
-      delete t.chip.dataset.jump;
-    } else t.chip?.remove();
-    delete t.el.dataset.jumpLabel;
-    if (t.position !== undefined) t.el.style.position = t.position;
-  }
-  document.querySelector(".jump-layer")?.remove();
-}
-
-/** Whether jump mode is on: hint chips show then, hints on or off, to be its labels. */
-let jumpOn = false;
-const jumpListeners = new Set<() => void>();
-function subscribeJump(changed: () => void) {
-  jumpListeners.add(changed);
-  return () => void jumpListeners.delete(changed);
-}
-function setJumpOn(on: boolean) {
-  if (jumpOn === on) return;
-  jumpOn = on;
-  for (const changed of jumpListeners) changed();
-}
-
-/** Shows a label on everything jump mode can reach; the next key chooses one. */
-export function enterJump() {
-  leaveJump();
-  // The sidebar's hint chips first, hints on or off: they are the labels.
-  letters = sidebarLetters();
-  flushSync(() => {
-    setJumpOn(true);
-    for (const changed of letterListeners) changed();
-  });
-  const targets = jumpTargets();
-  labelTargets(targets);
-  const onKey = (event: KeyboardEvent) => {
-    if (event.isComposing) return;
-    const pressed = fromEvent(event, MAC);
-    // Modifiers alone wait for their key.
-    if (!pressed) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    takenKeys.add(event.code);
-    if (currentKeys().get("leader")?.includes(pressed)) return leaveJump();
-    const letter = jumpLetter(event);
-    if (!letter || !jumping) return leaveJump();
-    const typed = jumping.typed + letter;
-    const left = jumping.targets.filter((t) => t.label?.startsWith(typed));
-    const exact = left.find((t) => t.label === typed);
-    if (exact) return choose(exact);
-    if (!left.length) return leaveJump();
-    jumping.typed = typed;
-    for (const t of jumping.targets) {
-      if (!t.chip) continue;
-      const on = !!t.label?.startsWith(typed);
-      t.chip.classList.toggle("is-out", !on);
-      t.chip.classList.toggle("is-typed", on);
-    }
-  };
-  // A click goes where it was meant to, focus and all.
-  const onPointer = () => leaveJump(true);
-  // What is shown changed under the labels, a row redrawn or a reply come in: label it afresh,
-  // to the same letters, unless a first letter of two is already typed.
-  let frame = 0;
-  const observer = new MutationObserver((records) => {
-    if (!jumping || jumping.typed || frame) return;
-    const ours = (n: Node) => n instanceof HTMLElement && (n.classList.contains("jump-hint") || n.classList.contains("jump-layer"));
-    if (records.every((r) => ours(r.target) || [...r.addedNodes, ...r.removedNodes].every(ours))) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      if (!jumping || jumping.typed) return;
-      unlabel(jumping.targets);
-      jumping.targets = jumpTargets();
-      labelTargets(jumping.targets);
-      observer.takeRecords();
-    });
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
-  // The box lost the caret with nothing chosen while the page kept focus: a listener ahead of
-  // ours (a browser extension's) took Escape and blurred it. Leave as Escape would, caret back.
-  // A box drawn anew lost it too, its node gone: the new one takes it back as the labels go.
-  const onFocusOut = (event: FocusEvent) => {
-    if (!jumping || event.target !== jumping.focus || event.relatedTarget) return;
-    requestAnimationFrame(() => {
-      if (!jumping || !document.hasFocus() || !(jumping.focus as Element | null)?.isConnected) return;
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
-      leaveJump();
-    });
-  };
-  const onScroll = () => jumping && placeChips(jumping.targets);
-  window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-  window.addEventListener("resize", onScroll);
-  window.addEventListener("pointerdown", onPointer, true);
-  window.addEventListener("focusout", onFocusOut, true);
-  window.addEventListener("blur", onPointer);
-  window.addEventListener("hashchange", onPointer);
-  document.documentElement.classList.add("is-jumping");
-  jumping = {
-    targets,
-    typed: "",
-    onKey,
-    // Where the caret was: leaving without choosing puts it back, so the message box keeps it.
-    focus: document.activeElement,
-    off: () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("resize", onScroll);
-      window.removeEventListener("pointerdown", onPointer, true);
-      window.removeEventListener("focusout", onFocusOut, true);
-      window.removeEventListener("blur", onPointer);
-      window.removeEventListener("hashchange", onPointer);
-    },
-  };
-}
-
-const COMPOSER = ".chat .composer__field";
-
-/** Takes every label down; unless something was chosen, the focus stays where it was. */
-export function leaveJump(chosen = false) {
-  if (!jumping) return;
-  const was = jumping;
-  jumping = undefined;
-  was.off();
-  setJumpOn(false);
-  document.documentElement.classList.remove("is-jumping");
-  unlabel(was.targets);
-  if (chosen) return;
-  // The chat's message box by what it is, not its node: a reply or a new chat may draw it anew.
-  const focus = was.focus instanceof HTMLElement && !was.focus.isConnected && was.focus.matches(".composer__field") ? document.querySelector<HTMLElement>(COMPOSER) : was.focus;
-  if (focus instanceof HTMLElement && focus !== document.body && focus.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
-}
-
-/** Does what clicking the target does, once it is scrolled into view. */
-function choose(target: JumpTarget) {
-  leaveJump(true);
-  target.el.scrollIntoView({ block: "nearest", inline: "nearest" });
-  if (target.run) target.run();
-  else {
-    target.el.click();
-    if (target.el.closest(".sidebar__list")) focusComposerSoon(true);
-  }
-}
-
-// MARK: Jump letters as hints
-
-/** What a sidebar target's hint is looked up by: its `data-jump-key` (a chat's id, the Master's too), else its fixed screen. */
-function jumpKey(t: JumpTarget): string | undefined {
-  return t.el.dataset.jumpKey ?? t.el.closest<HTMLElement>(".hinted[data-jump-key]")?.dataset.jumpKey ?? t.fixed;
-}
-
-/** The letters jump mode would give the sidebar now, by key: the same it puts on them when the leader is pressed. */
-function sidebarLetters(): Map<string, string> {
-  const targets = jumpTargets(false);
-  const labels = jumpLabels(targets);
-  const out = new Map<string, string>();
-  targets.forEach((t, i) => {
-    const key = jumpKey(t);
-    if (key && labels[i] && !out.has(key)) out.set(key, labels[i]!);
-  });
-  return out;
-}
-
-let letters = new Map<string, string>();
-const letterListeners = new Set<() => void>();
-let letterObserver: MutationObserver | undefined;
-let letterFrame = 0;
-
-function refreshLetters() {
-  letterFrame = 0;
-  const next = sidebarLetters();
-  if (next.size === letters.size && [...next].every(([k, v]) => letters.get(k) === v)) return;
-  letters = next;
-  for (const changed of letterListeners) changed();
-}
-
-function soon() {
-  if (!letterFrame) letterFrame = requestAnimationFrame(refreshLetters);
-}
-
-/** Watches the sidebar while a hint shows a letter: a row added, moved, or folded away relabels it. */
-function subscribeLetters(changed: () => void) {
-  letterListeners.add(changed);
-  if (!letterObserver) {
-    letterObserver = new MutationObserver((records) => {
-      if (records.some((r) => r.target instanceof Element && !!r.target.closest(".sidebar, .dock") && !(r.target instanceof HTMLElement && r.target.classList.contains("key-hint")))) soon();
-    });
-    letterObserver.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener("resize", soon);
-    soon();
-  }
-  return () => {
-    letterListeners.delete(changed);
-    if (letterListeners.size || !letterObserver) return;
-    letterObserver.disconnect();
-    letterObserver = undefined;
-    window.removeEventListener("resize", soon);
-    cancelAnimationFrame(letterFrame);
-    letterFrame = 0;
-  };
-}
-
-const noSubscribe = () => () => {};
-
-/** The letter jump mode gives what `key` names, in capitals, while hints show or jump mode is on. */
-export function useJumpHint(key: string | undefined): string | undefined {
-  const on = useSyncExternalStore(subscribeJump, () => jumpOn, () => false);
-  const active = (useHintsShown() || on) && !!key;
-  const letter = useSyncExternalStore(active ? subscribeLetters : noSubscribe, () => (active ? letters.get(key!) : undefined), () => undefined);
-  return letter?.toUpperCase();
 }
 
 // MARK: Switcher
@@ -798,10 +564,42 @@ function Switcher({ onClose }: { onClose: () => void }) {
 
 // MARK: Cheat sheet
 
-const GROUPS = ["Go to", "Chats", "This chat", "Help"] as const;
+const GROUPS: readonly Group[] = ["Go to", "Chats", "Lists", "This chat", "Help"];
 
-function Binding({ keys }: { keys: string[] }) {
+/** What a group lists: its actions, and in Go to the plugins' screens after Overview. */
+function entriesOf(group: Group, navs: readonly NavEntry[]): { id: BindingId; label: string }[] {
+  const actions = ACTIONS.filter((a) => a.group === group).map((a) => ({ id: a.id as BindingId, label: a.label }));
+  if (group !== "Go to") return actions;
+  return [actions[0], ...navs.map((n) => ({ id: n.id as BindingId, label: n.title })), ...actions.slice(1)];
+}
+
+function useNavs(): NavEntry[] {
+  const contributions = useApp((s) => s.uiContributions());
+  const simple = useApp((s) => s.simple);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => navEntries(), [contributions, simple]);
+}
+
+function useKeys(): Map<BindingId, string[]> {
+  const overrides = useApp((s) => s.shortcuts);
+  const navs = useNavs();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => currentKeys(), [overrides, navs]);
+}
+
+function Binding({ keys, id }: { keys: string[]; id?: BindingId }) {
   if (!keys.length) return <span className="muted small">None</span>;
+  // The list pages are letters, each before a digit: "A1–A9".
+  if (id === "listPages")
+    return (
+      <span className="list-pages">
+        {keys.map((k) => (
+          <kbd key={k} className="kbd">
+            {k}
+          </kbd>
+        ))}
+      </span>
+    );
   return (
     <>
       {keys.map((k, i) => (
@@ -814,36 +612,32 @@ function Binding({ keys }: { keys: string[] }) {
   );
 }
 
-/** What jump mode is, its leader as bound, and the letters that never move. */
-function JumpHelp({ keys }: { keys: Map<ActionId, string[]> }) {
-  const leader = keys.get("leader")?.[0];
+/** How the list's rows are numbered, with the pages as bound. */
+function ListHelp({ pages }: { pages: string[] }) {
+  const [first, second] = pages;
   return (
-    <div className="jump-help">
-      <p className="small muted">
-        {leader ? (
-          <>
-            Screens, chats, and buttons have no keys of their own. Press <kbd className="kbd">{label(leader, MAC)}</kbd>, then the letter shown beside what you want; with hints on, the sidebar shows those letters all the time.
-          </>
-        ) : (
-          "Screens, chats, and buttons have no keys of their own: give Jump mode a key to put a letter beside each."
-        )}{" "}
-        These letters never change; projects and chats take the rest, in list order, and the open screen's buttons take digits. Esc cancels and leaves the caret where it was.
-      </p>
-      <p className="jump-legend small">
-        {JUMP_FIXED_NAMES.map(([id, name]) => (
-          <span key={id}>
-            <kbd className="kbd">{JUMP_FIXED[id].toUpperCase()}</kbd> {name}
-          </span>
-        ))}
-      </p>
-    </div>
+    <p className="small muted list-help">
+      Every list numbers its rows the same way: <kbd className="kbd">1</kbd>–<kbd className="kbd">9</kbd> open the first nine
+      {first ? (
+        <>
+          , then <kbd className="kbd">{first}</kbd> and a digit the next nine ({first}1–{first}9)
+          {second ? (
+            <>
+              , <kbd className="kbd">{second}</kbd> and a digit the nine after
+            </>
+          ) : null}
+          , and so on
+        </>
+      ) : null}
+      . Keys without Ctrl, Alt, or {MAC ? "⌘" : "the Windows key"} act whenever no text box has the caret; <kbd className="kbd">Esc</kbd> leaves the message box.
+    </p>
   );
 }
 
 /** Every binding now, by group, with the message box's own keys. */
 function CheatSheet({ onClose }: { onClose: () => void }) {
-  const overrides = useApp((s) => s.shortcuts);
-  const keys = useMemo(() => resolve(overrides, MAC), [overrides]);
+  const keys = useKeys();
+  const navs = useNavs();
   return (
     <Dialog
       title="Keyboard shortcuts"
@@ -863,22 +657,28 @@ function CheatSheet({ onClose }: { onClose: () => void }) {
         </Button>
       }
     >
-      <JumpHelp keys={keys} />
+      <ListHelp pages={keys.get("listPages") ?? []} />
       <div className="cheat-sheet__groups">
         {GROUPS.map((group) => (
           <section key={group} className="cheat-sheet__group" aria-label={group}>
             <h3>{group}</h3>
             <dl>
-              {ACTIONS.filter((a) => a.group === group).map((a) => {
-                return (
-                  <div key={a.id} className="cheat-sheet__row">
-                    <dt>{a.label}</dt>
-                    <dd>
-                      <Binding keys={keys.get(a.id) ?? []} />
-                    </dd>
-                  </div>
-                );
-              })}
+              {group === "Lists" && (
+                <div className="cheat-sheet__row">
+                  <dt>The first nine rows</dt>
+                  <dd>
+                    <kbd className="kbd">1</kbd>–<kbd className="kbd">9</kbd>
+                  </dd>
+                </div>
+              )}
+              {entriesOf(group, navs).map((a) => (
+                <div key={a.id} className="cheat-sheet__row">
+                  <dt>{a.label}</dt>
+                  <dd>
+                    <Binding keys={keys.get(a.id) ?? []} id={a.id} />
+                  </dd>
+                </div>
+              ))}
             </dl>
           </section>
         ))}
@@ -902,27 +702,55 @@ function CheatSheet({ onClose }: { onClose: () => void }) {
 
 // MARK: Settings
 
-/** Settings → Shortcuts: every action's keys, recorded anew, cleared, or reset. */
+/** Settings → Shortcuts: every action's keys, recorded anew, cleared, or reset; a key another action has is refused. */
 export function ShortcutsPanel() {
   const overrides = useApp((s) => s.shortcuts);
   const hintsOn = useApp((s) => s.shortcutHints);
-  const keys = useMemo(() => resolve(overrides, MAC), [overrides]);
+  const keys = useKeys();
+  const navs = useNavs();
   const clashes = useMemo(() => conflicts(keys), [keys]);
-  const [recording, setRecording] = useState<ActionId>();
-  const [refused, setRefused] = useState<{ id: ActionId; text: string }>();
+  const [recording, setRecording] = useState<BindingId>();
+  /** The list pages typed so far, while they are being recorded. */
+  const [typed, setTypedState] = useState<string[]>([]);
+  const typedNow = useRef<string[]>([]);
+  const setTyped = (next: string[]) => {
+    typedNow.current = next;
+    setTypedState(next);
+  };
+  const [refused, setRefused] = useState<{ id: BindingId; text: string }>();
+  const name = (id: BindingId) => {
+    const action = ACTIONS.find((a) => a.id === id);
+    return action ? action.label : (navs.find((n) => n.id === id)?.title ?? id);
+  };
+  const latest = useRef({ keys, name });
+  latest.current = { keys, name };
   useEffect(() => {
     if (!recording) return;
     store.setRecordingShortcut(true);
+    setTyped([]);
+    const pages = recording === "listPages";
     const onKey = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) return setRecording(undefined);
+      const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+      if (event.key === "Escape" && plain) {
+        setRefused(undefined);
+        return setRecording(undefined);
+      }
       const binding = fromEvent(event, MAC);
       if (!binding) return;
-      const no = refusal(binding, MAC);
+      if (pages && binding === "Enter") {
+        if (typedNow.current.length) store.setShortcut("listPages", typedNow.current);
+        setRefused(undefined);
+        return setRecording(undefined);
+      }
+      if (pages && binding === "Backspace") return setTyped(typedNow.current.slice(0, -1));
+      const { keys: now, name: named } = latest.current;
+      const no = refusal(binding, MAC) ?? clash(now, recording, binding, MAC, named);
       if (no) return setRefused({ id: recording, text: no });
-      store.setShortcut(recording, [binding]);
       setRefused(undefined);
+      if (pages) return setTyped(typedNow.current.includes(binding) ? typedNow.current : [...typedNow.current, binding]);
+      store.setShortcut(recording, [binding]);
       setRecording(undefined);
     };
     window.addEventListener("keydown", onKey, true);
@@ -931,7 +759,6 @@ export function ShortcutsPanel() {
       store.setRecordingShortcut(false);
     };
   }, [recording]);
-  const name = (id: ActionId) => ACTIONS.find((a) => a.id === id)?.label ?? id;
   return (
     <section className="panel shortcuts-panel" aria-label="Shortcuts">
       <SectionLabel title="Shortcuts">
@@ -943,18 +770,26 @@ export function ShortcutsPanel() {
         <Keyboard size={18} aria-hidden />
         <div className="setting__text">
           <strong>Show shortcut hints</strong>
-          <span className="small muted">Each screen and chat in the sidebar shows its jump letter, and each control with keys shows them, on a computer with a keyboard.</span>
+          <span className="small muted">Each screen in the sidebar and each row of the list shows its key, and each control with keys shows them, on a computer with a keyboard.</span>
         </div>
         <Switch checked={hintsOn} label="Show shortcut hints" onChange={(on) => store.setShortcutHints(on)} />
       </div>
       <p className="muted small">
-        Press <kbd className="kbd">?</kbd> anywhere outside a text box to see them. Keys without Ctrl, Alt, or {MAC ? "⌘" : "the Windows key"} wait while you type in a box.
+        Press <kbd className="kbd">?</kbd> anywhere outside a text box to see them. Keys stay with this browser.
       </p>
-      <JumpHelp keys={keys} />
+      <ListHelp pages={keys.get("listPages") ?? []} />
       {GROUPS.map((group) => (
         <div key={group} className="shortcut-group" role="group" aria-label={group}>
           <h3 className="shortcut-group__title small muted">{group}</h3>
-          {ACTIONS.filter((a) => a.group === group).map((a) => {
+          {group === "Lists" && (
+            <div className="shortcut">
+              <span className="shortcut__label">The first nine rows</span>
+              <span className="shortcut__keys">
+                <kbd className="kbd">1</kbd>–<kbd className="kbd">9</kbd>
+              </span>
+            </div>
+          )}
+          {entriesOf(group, navs).map((a) => {
             const bound = keys.get(a.id) ?? [];
             const notes = [
               ...bound.flatMap((k) => {
@@ -968,11 +803,12 @@ export function ShortcutsPanel() {
               ...(refused?.id === a.id ? [{ text: refused.text, alarm: true }] : []),
             ];
             const isRecording = recording === a.id;
+            const prompt = a.id === "listPages" ? (typed.length ? `${typed.join(" ")} · Enter saves · Esc cancels` : "Type the letters in order · Enter saves · Esc cancels") : "Press the keys · Esc cancels";
             return (
               <div key={a.id} className={cx("shortcut", isRecording && "is-recording")} data-action={a.id}>
                 <span className="shortcut__label">{a.label}</span>
                 <span className="shortcut__keys" aria-live="polite">
-                  {isRecording ? <span className="shortcut__prompt small">Press the keys · Esc cancels</span> : <Binding keys={bound} />}
+                  {isRecording ? <span className="shortcut__prompt small">{prompt}</span> : <Binding keys={bound} id={a.id} />}
                 </span>
                 <span className="shortcut__actions">
                   <Button size="sm" variant="ghost" label={isRecording ? `Cancel changing ${a.label}` : `Change ${a.label}`} pressed={isRecording} onClick={() => setRecording(isRecording ? undefined : a.id)}>

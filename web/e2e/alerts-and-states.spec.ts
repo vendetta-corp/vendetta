@@ -160,6 +160,31 @@ test("a stopped conversation says when auto-delete removes it, a kept one never 
   await expect(coach.locator(".chat__head .deletes-in")).toHaveText("Deletes in 2d");
 });
 
+test("a chat at its usage limit says so and when it resets, in its row and its header, in its own colour; back to work it says nothing of it", async ({ page }) => {
+  await open(page);
+  // Invoice export's limit resets in a little over two hours: its row says so in place of its last words.
+  const limited = row(page, "Invoice export");
+  await expect(limited.locator(".row__status")).toHaveText(/^Usage limit · Resets in 2h( \d+m)?$/);
+  await expect(limited.locator(".row__status")).toHaveClass(/tone-limit/);
+  // Its mark is the half-filled glyph in the same colour.
+  await expect(limited.locator(".q-mark .state-dot.tone-limit")).toHaveAttribute("aria-label", "Usage limit");
+  await limited.click();
+  const chat = page.getByRole("main", { name: "Invoice export" });
+  await expect(chat.locator(".chat__head .chat__state")).toHaveText(/^Usage limit · Resets in 2h( \d+m)?$/);
+  await expect(page.locator(".inspector__facts .state-text")).toHaveText(/Usage limit · Resets in 2h( \d+m)?/);
+  // Limited, it still takes a prompt.
+  await expect(page.getByLabel("Message", { exact: true })).toBeEnabled();
+  if (process.env.LIMIT_SHOTS) await page.screenshot({ path: `${process.env.LIMIT_SHOTS}/limited.png` });
+  // Another agent reaches its limit live; without a known reset time it says only that.
+  await fetch(`${MOCK}/state?topic=t5&state=limited&resets=${30 * 60_000}`);
+  await expect(row(page, "Product photos").locator(".row__status")).toHaveText(/^Usage limit · Resets in (30|29)m$/);
+  await fetch(`${MOCK}/state?topic=t4&state=limited`);
+  await expect(row(page, "Checkout copy").locator(".row__status")).toHaveText("Usage limit");
+  // Once it works again, the limit is gone from its row.
+  await fetch(`${MOCK}/state?topic=t5&state=running`);
+  await expect(row(page, "Product photos")).not.toContainText("Usage limit");
+});
+
 test("a prompt the owner did not send shows as a card from its sender: Markdown with working references, a few lines until Show more, and none of the owner's marks", async ({ page }) => {
   await open(page, "#/topic/t2");
   const manager = page.getByRole("main", { name: "Fix the HUD resize" });

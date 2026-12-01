@@ -299,7 +299,7 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_everything(void*_Nonnull ptr
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_UNCONFIRMED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FAIL_UNCONFIRMED
-RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(void*_Nonnull ptr, RustBuffer keep, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_FORGET_DROPPED
@@ -1231,6 +1231,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_words_countdown(int64_t at_ms, int64_t no
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_DELETES_IN
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_DELETES_IN
 RustBuffer uniffi_vendetta_kit_fn_func_words_deletes_in(int64_t deletes_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_LIMIT_RESETS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_LIMIT_RESETS
+RustBuffer uniffi_vendetta_kit_fn_func_words_limit_resets(RustBuffer resets_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_PLAN_NAME
@@ -2465,6 +2470,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_words_countdown(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_DELETES_IN
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_DELETES_IN
 uint16_t uniffi_vendetta_kit_checksum_func_words_deletes_in(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_LIMIT_RESETS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_LIMIT_RESETS
+uint16_t uniffi_vendetta_kit_checksum_func_words_limit_resets(void
     
 );
 #endif

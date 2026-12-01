@@ -269,6 +269,7 @@ impl Router {
                     // Exited: nothing to reload, no status to go stale.
                     reload_pending: false,
                     stale_ms: None,
+                    limit_resets_ms: None,
                     stopping_ms: None,
                 };
                 (key.clone(), flags)

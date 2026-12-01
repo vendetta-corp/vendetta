@@ -105,9 +105,6 @@ paired device, and you can revoke any of them.
 
 **Simple and Advanced.** Two levels of the apps. Simple shows chats and little else; Advanced adds the rest.
 
-**Jump mode.** In the web client, a key that puts a letter on every screen, chat, and button, so
-you can go there from the keyboard.
-
 **HUD.** Cards over your desktop windows that list agents, tasks, and alerts without taking
 the keyboard.
 

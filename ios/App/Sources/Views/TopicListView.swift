@@ -2018,6 +2018,8 @@ struct TopicRow: View {
                     StartingLabel()
                 } else if state == .teamWorking {
                     TintedStatus(state: state, text: state.label, lineLimit: 3)
+                } else if state == .limited {
+                    LimitedStatus(resetsMs: topic.limitResetsMs, lineLimit: 3)
                 } else {
                     let words = subtitle(latest)
                     Text(words).font(Quiet.Fonts.rowSecondary)
@@ -2081,6 +2083,9 @@ struct TopicRow: View {
                     } else if state == .teamWorking {
                         // Idle itself, not done: what its team does shows in their own rows.
                         TintedStatus(state: state, text: state.label, glyph: false)
+                    } else if state == .limited {
+                        // Neither failed nor idle: when it can work again.
+                        LimitedStatus(resetsMs: topic.limitResetsMs)
                     } else if let declared = topic.declared, let label = declared.stateLabel {
                         // Paused or failed: its file waits for the owner to start it.
                         Text(label)
@@ -2755,6 +2760,22 @@ struct StaleFor: View {
                 }
             }
         }
+    }
+}
+
+/// A limited agent's row line in the limit's tone, "Usage limit · Resets in
+/// 2h 10m", counting down each minute.
+struct LimitedStatus: View {
+    var resetsMs: Int64?
+    var lineLimit = 1
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            TintedStatus(
+                state: .limited, text: VendettaKit.limitedLine(resetsMs, now: context.date), lineLimit: lineLimit,
+                glyph: false)
+        }
+        .accessibilityIdentifier("limited-status")
     }
 }
 

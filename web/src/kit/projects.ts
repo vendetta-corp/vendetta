@@ -9,7 +9,7 @@ import { type HistoryEntry, type Pins, arrange, entryProject } from "./support";
 import type * as Wire from "./wire";
 
 /** The states a project row counts, in the order it shows them: what needs the owner first. */
-export const COUNTED_STATES = ["approval", "question", "running", "starting", "team_working", "idle", "unknown"] as const satisfies readonly AgentState[];
+export const COUNTED_STATES = ["approval", "question", "running", "starting", "team_working", "limited", "idle", "unknown"] as const satisfies readonly AgentState[];
 
 export type CountedState = (typeof COUNTED_STATES)[number];
 

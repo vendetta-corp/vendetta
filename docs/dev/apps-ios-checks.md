@@ -32,6 +32,9 @@ does and into the same folder (`scripts/isim-build.sh`), and every case starts a
 own isim process with its own device data. isim's frames and the in-app mock share the main
 thread, so a step that needs the mock's answer waits for the screen (`drive`, `until_has`,
 `until_says` in `scripts/isim-scenario.sh`) rather than a fixed `wait`, which a busy machine outruns.
+`MUX_LONG_CHAT=N` gives the mock a running chat, `t-long`, of N messages, its agent's replies long
+Markdown (`MUX_LONG_ITEMS` list items each, 8; 0 for short ones), all but the newest 20 held as older pages: for how a
+long chat draws. isim lays out few of them in reasonable time; keep N and the items small there.
 
 Pages (`WKWebView`) draw in isim only with its web engine, `isim-webkit`, which isim's releases
 do not ship: build it from isim's `isim/runtime/isim-webkit.c` at the installed release's tag

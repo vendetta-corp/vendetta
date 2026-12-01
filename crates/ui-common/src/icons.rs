@@ -82,12 +82,14 @@ pub enum Icon {
     Ephemeral,
     /// A declared agent stopped while idle, until something prompts it.
     IdleStopped,
+    /// An agent waiting for its provider's usage limit to reset.
+    Limited,
     /// An agent of a harness this client does not know, or that declares no icon.
     Agent,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 38] = [
+const GLYPHS: [(&str, &str); 39] = [
     ("\u{f04b}", "▶"),      // nf-fa-play
     ("\u{f128}", "?"),      // nf-fa-question
     ("\u{f0ecd}", "!"),     // nf-md-shield_alert_outline
@@ -125,6 +127,7 @@ const GLYPHS: [(&str, &str); 38] = [
     ("\u{f1e0}", "⇉"),      // nf-fa-share_alt
     ("\u{f253}", "⧖"),      // nf-fa-hourglass_end
     ("\u{f04b2}", "☾"),     // nf-md-sleep
+    ("\u{f0e4}", "◑"),      // nf-fa-dashboard
     ("\u{f06a9}", "Agent"), // nf-md-robot
 ];
 
@@ -241,6 +244,7 @@ impl IconSet {
             State::Running => Icon::Running,
             State::Input => Icon::Input,
             State::Approval => Icon::Approval,
+            State::Limited => Icon::Limited,
             State::Idle => Icon::Idle,
             State::Unknown => Icon::Unknown,
         })

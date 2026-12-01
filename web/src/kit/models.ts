@@ -32,7 +32,7 @@ export function id(value: unknown): string | undefined {
 }
 
 export type AgentState = Wire.TopicState;
-const STATES: AgentState[] = ["running", "idle", "question", "approval", "starting", "team_working", "unknown", "exited"];
+const STATES: AgentState[] = ["running", "idle", "question", "approval", "starting", "team_working", "limited", "unknown", "exited"];
 
 /** Idle for delivery and turn ends: idle, or an idle manager whose team still works. */
 export function idleLike(state: AgentState | undefined): boolean {
@@ -43,19 +43,19 @@ export function agentState(value: unknown): AgentState {
   return STATES.includes(value as AgentState) ? (value as AgentState) : "unknown";
 }
 
-/** Whether a chat takes a prompt now: idle or at work, or exited, which a prompt resumes; never with a question or approval open. */
+/** Whether a chat takes a prompt now: idle or at work, at its usage limit, or exited, which a prompt resumes; never with a question or approval open. */
 export function takesInput(state: AgentState): boolean {
-  return idleLike(state) || state === "running" || state === "exited";
+  return idleLike(state) || state === "running" || state === "limited" || state === "exited";
 }
 
 /**
  * A chat's state as Simple mode shows it: working, a question, an approval,
- * its team at work, or else ready. Whether its agent still runs is never shown: an exited
+ * its team at work, its usage limit, or else ready. Whether its agent still runs is never shown: an exited
  * conversation resumes with the next message.
  */
 export function simpleState(state: AgentState): AgentState {
   if (state === "running" || state === "starting") return "running";
-  if (state === "question" || state === "approval" || state === "team_working") return state;
+  if (state === "question" || state === "approval" || state === "team_working" || state === "limited") return state;
   return "idle";
 }
 
@@ -94,6 +94,7 @@ export const stateLabel: Record<AgentState, string> = {
   approval: "Approval required",
   starting: "Starting…",
   team_working: "Team working",
+  limited: "Usage limit",
   unknown: "Unknown",
   exited: "Exited",
 };
@@ -142,6 +143,8 @@ export interface Topic {
   reloadPending: boolean;
   /** When its status was last reported, while it reports no more (its native bridge stopped): live state, never saved. */
   staleMs?: number;
+  /** While limited: when its provider's usage limit resets, where that is known: live state, never saved. */
+  limitResetsMs?: number;
   /** When the owner's Stop reached its agent, while that process runs on: Stopping, then Force stop. Live state, never saved. */
   stoppingMs?: number;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */

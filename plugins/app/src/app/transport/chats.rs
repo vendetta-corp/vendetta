@@ -228,6 +228,7 @@ impl App {
                     shares: chat.shares.clone(),
                     reload_pending: chat.reload_pending,
                     stale_ms: chat.stale_ms,
+                    limit_resets_ms: chat.limit_resets_ms,
                     stopping_ms: chat.stopping_ms,
                     master: chat.master,
                 })

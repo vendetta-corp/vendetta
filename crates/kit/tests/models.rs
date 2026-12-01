@@ -209,3 +209,35 @@ fn only_a_waiting_owner_prompt_is_cancellable() {
     assert!(!owner("cancelled", false).cancellable);
     assert!(!owner("waiting", true).cancellable);
 }
+
+#[test]
+fn a_limited_chat_says_when_its_usage_limit_resets_and_sorts_after_work() {
+    use vendetta_kit::{tree, words};
+    assert_eq!(AgentState::parse("limited"), AgentState::Limited);
+    assert_eq!(AgentState::Limited.label(), "Usage limit");
+    assert!(!AgentState::Limited.needs_attention() && !AgentState::Limited.turn_ended());
+    assert!(tree::priority(AgentState::Running) < tree::priority(AgentState::Limited));
+    assert!(tree::priority(AgentState::Limited) < tree::priority(AgentState::Idle));
+    assert_eq!(tree::simple_state(AgentState::Limited), AgentState::Limited);
+    let wire: vendetta_app_wire::Topic = serde_json::from_value(json!({
+        "id": "t1", "title": "Refactor", "state": "limited", "limit_resets_ms": 7_200_000,
+        "read": "0", "created_ms": 1, "master": false, "manager": false, "muted": false,
+        "kept": false, "ephemeral": false, "reload_pending": false, "pins": [], "tools": []}))
+    .unwrap();
+    let topic = Topic::from_wire(wire);
+    assert_eq!(
+        (topic.state, topic.limit_resets_ms),
+        (AgentState::Limited, Some(7_200_000))
+    );
+    let minute = 60_000;
+    for (resets, said) in [
+        (None, ""),
+        (Some(0), "Resets soon"),
+        (Some(30 * minute - 1), "Resets in 30m"),
+        (Some(60 * minute), "Resets in 1h"),
+        (Some(130 * minute), "Resets in 2h 10m"),
+        (Some((26 * 60 + 5) * minute), "Resets in 1d 2h"),
+    ] {
+        assert_eq!(words::limit_resets(resets, 0), said, "{resets:?}");
+    }
+}

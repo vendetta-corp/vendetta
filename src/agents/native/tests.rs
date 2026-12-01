@@ -44,6 +44,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
             heartbeat_ms,
             stale: false,
             background: Vec::new(),
+            limit_resets_ms: None,
         },
         known,
     };

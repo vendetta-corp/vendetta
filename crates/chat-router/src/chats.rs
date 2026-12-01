@@ -61,6 +61,8 @@ pub(super) struct Flags {
     pub(crate) reload_pending: bool,
     /// When its native bridge last reported, while it reports no more.
     pub(crate) stale_ms: Option<i64>,
+    /// While it is at its usage limit: when that resets, where known.
+    pub(crate) limit_resets_ms: Option<i64>,
     /// When a Stop reached its agent, which has not exited since.
     pub(crate) stopping_ms: Option<i64>,
     /// It is the Master's.
@@ -235,6 +237,7 @@ impl Router {
                         .collect(),
                     reload_pending: agent.reload_pending(),
                     stale_ms: agent.bridge_stale_ms,
+                    limit_resets_ms: agent.limit_resets_ms,
                     stopping_ms: agent.stopping_ms,
                     master: self.is_master(agent),
                 },
@@ -260,6 +263,7 @@ impl Router {
                 shares: listed.shares,
                 reload_pending: listed.reload_pending,
                 stale_ms: listed.stale_ms,
+                limit_resets_ms: listed.limit_resets_ms,
                 stopping_ms: listed.stopping_ms,
                 master: listed.master,
             });

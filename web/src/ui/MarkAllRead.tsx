@@ -4,7 +4,7 @@ import { CheckCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { store, useApp } from "../model/store";
 import { Button } from "./common";
-import { Hinted } from "./shortcuts";
+import { Hinted, useShortcut } from "./shortcuts";
 
 /** How long the in-place question waits for the second click. */
 const ASKS_FOR_MS = 4000;
@@ -20,10 +20,20 @@ export function MarkAllRead() {
   useEffect(() => {
     if (count === 0) setAsking(false);
   }, [count]);
+  // Its key asks as the first click does, and a second press does it.
+  useShortcut(
+    "markAllRead",
+    () => {
+      if (!asking) return setAsking(true);
+      setAsking(false);
+      store.markAllRead();
+    },
+    count > 0,
+  );
   if (count === 0) return null;
   if (!asking)
     return (
-      <Hinted jump="markAllRead">
+      <Hinted action="markAllRead">
         <Button variant="ghost" label="Mark all as read" icon={<CheckCheck size={16} />} onClick={() => setAsking(true)} />
       </Hinted>
     );

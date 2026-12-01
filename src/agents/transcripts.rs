@@ -96,6 +96,12 @@ fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
     if crate::agents::command_feed::is_prompt(text) {
         return Some(Origin::of(OriginKind::Worker, Some("Command feed".into())));
     }
+    if crate::agents::limit_resume::is_prompt(text) {
+        return Some(Origin::of(
+            OriginKind::Worker,
+            Some("Usage limit reset".into()),
+        ));
+    }
     vendetta_protocol::schedule_run::parse(text)
         .map(|(id, _)| Origin::of(OriginKind::Schedule, Some(id.to_owned())))
 }

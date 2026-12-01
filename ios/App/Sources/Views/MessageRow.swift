@@ -19,6 +19,9 @@ struct MessageRow: View, Equatable {
     var thread: QuestionThread? = nil
     /// Where a permission dialog sits among the approvals next to it.
     var place: GroupPlace = .none
+    /// Its text collapsed, as the chat passes it: read here, every row of a long
+    /// chat would redraw when any one collapses. Nil reads it from the model.
+    var collapsed: Bool? = nil
 
     /// The owner's own message; one sent in their place shows as its sender's card.
     var owner: Bool { message.isOwn }
@@ -29,6 +32,7 @@ struct MessageRow: View, Equatable {
         lhs.message == rhs.message && lhs.target == rhs.target && lhs.latest == rhs.latest
             && lhs.running == rhs.running && lhs.lastInRun == rhs.lastInRun
             && (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.thread == rhs.thread && lhs.place == rhs.place
+            && lhs.collapsed == rhs.collapsed
     }
 
     /// The card a message from someone else draws as, before any by its kind.
@@ -175,7 +179,7 @@ struct MessageRow: View, Equatable {
     @ViewBuilder
     var bubble: some View {
         let content = MessageContent(
-            message: message, active: latest && running, collapsed: model.isCollapsed(message.id),
+            message: message, active: latest && running, collapsed: collapsed ?? model.isCollapsed(message.id),
             toggle: toggle ?? { model.toggleCollapsed(message.id) })
         if message.kind == .image || message.kind == .video || message.kind == .album, message.text.isEmpty {
             content
@@ -267,9 +271,7 @@ struct DeliveryMark: View {
                 Button("Send Again") { model.resend(message) }
                 Button("Discard", role: .destructive) { model.discard(message) }
             } message: {
-                Text(message.blobs.isEmpty
-                    ? "The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once."
-                    : "The connection dropped before Vendetta confirmed it, so it may have it already. If it does, it shows here once the app reconnects.")
+                Text("The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once.")
             }
         case .none:
             EmptyView()

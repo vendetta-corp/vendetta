@@ -2,6 +2,7 @@
 // state every client gets.
 
 import { deflateRawSync } from "node:zlib";
+import { replied } from "./ledger";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
@@ -11,6 +12,8 @@ import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSE
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
   if (silent(ws)) return;
+  // A command's first reply is its answer from now on.
+  if (typeof text === "string" && text.length < 4096) replied(text, out);
   if (typeof text === "string" && text.length >= 2048) return ws.send(deflateRawSync(text));
   return ws.send(text);
 }
@@ -164,15 +167,16 @@ export function snapshot(known: Set<string> = new Set()): J {
   };
 }
 
-export function setState(topic: string, state: string) {
+export function setState(topic: string, state: string, limitResetsMs?: number) {
   if (state === "exited") stoppedMs[topic] ??= Date.now();
   else delete stoppedMs[topic];
   activeMs[topic] = Date.now();
-  // Tool calls are in flight only while the agent runs.
-  const { tools, stopping_ms, ...rest } = topics[topic];
+  // Tool calls are in flight only while the agent runs; a reset time only while it is limited.
+  const { tools, stopping_ms, limit_resets_ms: _, ...rest } = topics[topic];
   // An exit ends a Stop it outlived.
   const kept = { ...rest, ...(state !== "exited" && stopping_ms !== undefined ? { stopping_ms } : {}) };
-  topics[topic] = state === "running" && tools?.length ? { ...kept, state, tools } : { ...kept, state };
+  const resets = state === "limited" && limitResetsMs !== undefined ? { limit_resets_ms: limitResetsMs } : {};
+  topics[topic] = state === "running" && tools?.length ? { ...kept, state, tools } : { ...kept, state, ...resets };
   emit({ type: "topic", topic: topics[topic] });
 }
 

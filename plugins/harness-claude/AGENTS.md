@@ -123,6 +123,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   links or uncommitted edits, so only the fixed reply reaches the owner.
   A `vendetta.toml` a Write or Edit wrote is checked (`check_project_file`, 3 s, any
   failure silent); its error joins the tool's result through PostToolUse context.
+  A main-loop turn that ends on StopFailure `rate_limit` reads limited until the next turn
+  starts, with Claude's words for the helper to read the reset from; it is never continued.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain

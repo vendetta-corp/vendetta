@@ -177,6 +177,16 @@ export function shownInput(e) {
   return input;
 }
 
+/** The usage limit a StopFailure says the main loop's turn ended on, as the
+ * helper takes it: Claude's own words, first line, which name the limit and
+ * when it resets. Null for any other error. */
+export function limitHit(e) {
+  if (e?.error !== 'rate_limit') return null;
+  const text = typeof e.last_assistant_message === 'string' ? e.last_assistant_message : '';
+  const line = text.split('\n').map(part => part.trim()).find(Boolean) ?? '';
+  return { message: [...line].slice(0, 200).join('') };
+}
+
 /** The rate-limit windows and cost of `$.session.usage()` or a measurement,
  * as the helper takes them. */
 export function shownUsage(usage) {
@@ -359,6 +369,8 @@ export function linksNotice(unresolved) {
 export class NativeBridge {
   constructor() {
     this.session = null;
+    /** The usage limit the main loop's last turn ended on, until another starts. */
+    this.limit = null;
     /** Shared skills that came or went at a reload, for the next prompt sent. */
     this.reminder = null;
     this.cwd = null;
@@ -777,7 +789,8 @@ export class NativeBridge {
       subagents: this.suspended ? [] : this.subagents(), usage: this.usage, stopped: this.stopped,
       ...(approval ? { approval } : {}), ...(this.terminalPrompt ? { terminal_prompt: this.terminalPrompt } : {}),
       ...(this.dialog ? { dialog: { id: this.dialog.id, ...this.dialog.shown } } : {}),
-      background: this.suspended ? [] : this.background() };
+      background: this.suspended ? [] : this.background(),
+      ...(this.limit && !this.suspended ? { limit: this.limit } : {}) };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {

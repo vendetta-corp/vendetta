@@ -116,7 +116,7 @@ If the agent stops or exits without a reply, voice mode goes back to listening.
 
 | | Where |
 | --- | --- |
-| Web client | **Talk to Master** at the top of the sidebar; in [jump mode](/using/search-keyboard/#jump-mode), <kbd>V</kbd> |
+| Web client | **Talk to Master** at the top of the sidebar; or <kbd>V</kbd> ([keys](/using/search-keyboard/#go-to)) |
 | iPhone | The waveform button on the home screen |
 
 It needs transcription, as voice mode does, and is hidden in Simple. See [Master, managers, teams](/using/master/) for what the Master can do.

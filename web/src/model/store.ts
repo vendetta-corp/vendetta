@@ -40,7 +40,7 @@ import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { CommandLine } from "./commandLine";
 import { testMs } from "./words";
 import { VadListener } from "./vadListener";
-import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
+import { type BindingId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
@@ -281,6 +281,17 @@ function currentPath(): NetworkPath {
 
 /** A send whose connection dropped before Vendetta confirmed it: shown failed, to send again by hand. */
 export const UNCONFIRMED = "Not confirmed";
+/** A send Vendetta lost in a restart, as `lost` names it. */
+type LostSend = { client_id: string; id: string; topic?: string | null };
+
+/** A send's uploads' IDs, from its client ID, so sending it again finds what Vendetta holds (1 to 64 characters). */
+export const uploadId = (clientId: string, index: number) => `${clientId}-${index}`;
+
+/** Why a failed send of a page's marks does not go again from its chat. */
+const PAGE_MARKS_AGAIN = "Send the marks again from their page.";
+
+/** What Vendetta did with a send once it passed it on: what kept it to send again goes. */
+const PASSED_ON = new Set(["delivered", "accepted", "rejected"]);
 
 type Listener = () => void;
 
@@ -532,7 +543,16 @@ export class AppStore {
   private listeners = new Set<Listener>();
   private session?: Session;
   private saveTimer?: ReturnType<typeof setTimeout>;
-  private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void }>();
+  /** Requests waiting for their reply; `again`, one sent again once, under its own ID, should its connection drop first. */
+  private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void; again?: { frame: Record<string, unknown>; sent: boolean } }>();
+  /**
+   * The owner's sends written to a connection and not yet answered, by client
+   * ID: should it drop, each goes again once on the next, under that ID, which
+   * Vendetta runs at most once. `again` once it has.
+   */
+  private unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean }>();
+  /** Sends a restart lost that this browser could not send again, said once per page load. */
+  private lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. */
   private pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
@@ -1073,10 +1093,12 @@ export class AppStore {
   private linkChanged(state: LinkState) {
     this.link = state;
     if (state.kind !== "online") {
-      // Sends the old connection carried will hear nothing more: each waits as
-      // failed for the owner, cleared if Vendetta had it after all.
+      // Sends the old connection carried will hear nothing more. Each goes again
+      // once on the next, under its own ID, and waits as sending; one that already
+      // did waits as failed for the owner, cleared if Vendetta had it after all.
       // An upload under way resumes from what Vendetta holds once a connection is back.
-      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys()]);
+      for (const [clientId, held] of [...this.unanswered]) if (held.again) this.unanswered.delete(clientId);
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.unanswered.keys()]);
       if (unconfirmed.length) {
         this.state = failed;
         this.updateBadge();
@@ -1084,12 +1106,14 @@ export class AppStore {
       }
       // Replies to fetches and requests on the old connection will not arrive.
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
-      for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied." });
+      // A stop or an interrupt goes again once on the next, as a send does.
+      for (const [id, pending] of [...this.requests]) if (!pending.again || pending.again.sent) this.settle(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied." });
       for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied; check the chat before sending again." });
       // Uploads resume from what Vendetta holds once a connection is back.
       this.videoUploads.dropped();
     }
     if (state.kind === "online") {
+      this.sendUnanswered();
       this.videoUploads.online();
       // Agents may have changed while away: each chat asks again for its commands.
       this.dropCommands();
@@ -1125,6 +1149,28 @@ export class AppStore {
       }
     }
     this.changed();
+  }
+
+  /**
+   * Sends, stops, and interrupts the last connection wrote and heard nothing
+   * of go again once, under the same IDs: Vendetta answers one it had with its
+   * first reply and runs nothing twice.
+   */
+  private sendUnanswered() {
+    for (const [clientId, held] of [...this.unanswered]) {
+      if (held.again) continue;
+      if (chat.findLocal(this.state, clientId)?.delivery !== "sending") {
+        this.unanswered.delete(clientId);
+        continue;
+      }
+      held.again = true;
+      void this.sendOwned(held.frame, clientId, true);
+    }
+    for (const [id, pending] of [...this.requests]) {
+      if (!pending.again || pending.again.sent) continue;
+      pending.again.sent = true;
+      if (!this.sendFrame(pending.again.frame)) this.settle(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied." });
+    }
   }
 
   /** When this client last started over from the server after a frame it could not apply. */
@@ -1206,6 +1252,8 @@ export class AppStore {
         if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
+      if (event.type === "lost" && Array.isArray(event.sends)) void this.sendLost(event.sends as LostSend[]);
+      if ((event.type === "delivered" || event.type === "outcome") && event.id != null) this.passedOn(String(event.id));
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;
       const client = typeof message?.client_id === "string" ? message.client_id : undefined;
@@ -1215,15 +1263,11 @@ export class AppStore {
       if (message?.from === "owner" && client && uploads) {
         // Our own uploads are cached under their server IDs without a download; a kept note's stays kept.
         const ids = ((message.blobs as { id: string }[] | undefined) ?? []).map((b) => b.id);
+        // They stay kept under the client ID too, to send again should Vendetta lose it before passing it on.
         ids.forEach((id, index) => {
-          if (!uploads[index]) return;
           // An uploaded one streams from Vendetta like an agent's media.
-          if (!uploaded(uploads[index])) this.blobs.store(id, uploads[index].data, !!note);
-          this.blobs.remove(`local-${client}-${index}`);
+          if (uploads[index] && !uploaded(uploads[index])) this.blobs.store(id, uploads[index].data, !!note);
         });
-        // Vendetta has the message: its uploads are no longer needed.
-        for (const a of uploads) if (a.upload) this.videoUploads.cancel(a.upload);
-        this.localUploads.delete(client);
       }
       if (note) {
         const ids = ((message.blobs as { id: string }[] | undefined) ?? []).map((b) => b.id);
@@ -1233,6 +1277,10 @@ export class AppStore {
         note.blobs = ids;
         this.saveKept();
       }
+    }
+    if (frame.type === "snapshot") for (const client of [...this.localUploads.keys()]) {
+      const message = chat.findLocal(this.state, client);
+      if (message && PASSED_ON.has(message.delivery ?? "")) this.letGo(client, message.blobs.length);
     }
     this.reconcileKept();
     this.marks.settle();
@@ -1272,12 +1320,14 @@ export class AppStore {
           else this.showToast(effect.text);
           break;
         case "sendFailed":
+          this.unanswered.delete(effect.clientId);
           // Kept at once: a failed note must survive the page closing right after.
           this.flush();
           this.showToast(effect.message, true);
           this.settlePageSend(effect.clientId, { kind: "failed", message: effect.message });
           break;
         case "sent":
+          this.unanswered.delete(effect.clientId);
           this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
         case "incoming":
@@ -1405,7 +1455,7 @@ export class AppStore {
       if (page) frame.page = page.blob;
       if (attachments.length) {
         try {
-          await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction));
+          await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction), clientId);
         } catch (error) {
           this.setUploading(clientId, undefined);
           // Stopped by the owner, or failed: it waits, failed, for Send again, which resumes it.
@@ -1423,16 +1473,18 @@ export class AppStore {
 
   /**
    * Uploads the videos and large files among `attachments`, one after another,
-   * each under the ID it keeps for sending again; `progress` gets the share of their bytes held.
+   * each under the ID it keeps for sending again, made from the message's
+   * `clientId` when it has one, so sending it again finds what Vendetta holds;
+   * `progress` gets the share of their bytes held.
    */
-  async uploadFiles(attachments: Outgoing[], progress: (fraction: number) => void) {
+  async uploadFiles(attachments: Outgoing[], progress: (fraction: number) => void, clientId?: string) {
     const files = attachments.filter(uploaded);
     if (!files.length) return;
     const total = files.reduce((sum, a) => sum + a.data.size, 0) || 1;
     let before = 0;
     progress(0);
     for (const file of files) {
-      file.upload ??= crypto.randomUUID();
+      file.upload ??= clientId ? uploadId(clientId, attachments.indexOf(file)) : crypto.randomUUID();
       await this.videoUploads.upload(file.upload, file.kind === "video" ? "video" : "document", file.data, file.mime, file.fileName, (received) => progress((before + received) / total));
       before += file.data.size;
     }
@@ -1455,11 +1507,16 @@ export class AppStore {
   /**
    * Sends a frame the owner wrote, checking a silent link first, and fails it
    * at once when it could not go: offline, it was not sent; a failed write may
-   * have reached Vendetta, so it is unconfirmed. Never sent again on its own.
+   * have reached Vendetta, so it is unconfirmed. One written whose connection
+   * drops before Vendetta answers goes again once on the next (`again`).
    */
-  async sendOwned(frame: Record<string, unknown>, clientId: string): Promise<SendDelivery> {
+  async sendOwned(frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
-    if (delivery !== "written") this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
+    if (delivery === "written") this.unanswered.set(clientId, { frame, again });
+    else {
+      this.unanswered.delete(clientId);
+      this.failLocal(clientId, delivery === "notSent" ? "Offline. Not sent." : UNCONFIRMED);
+    }
     return delivery;
   }
 
@@ -1566,38 +1623,24 @@ export class AppStore {
     this.changed();
   }
 
-  /** Send a failed or refused message again as a new message. A failed one
-   *  never reached the server and is replaced; a refused one stays as it was. */
+  /** Send a failed or refused message again. A failed one goes under its own
+   *  ID, which Vendetta runs at most once, and is replaced; a refused one goes
+   *  as a new message and stays as it was. */
   async resend(message: Message) {
     const retry = message.clientId ?? message.id;
     // Only what the kit offers Send again on: a machine refusal never reached the machine; only the owner sends it anew, once the machine is back.
     if (!message.offersSendAgain || this.retrying.has(retry)) return;
-    // A marked send goes again whole, with the pictures and recordings this browser kept.
-    if (message.marks?.length && message.clientId) {
-      await this.marks.resend(message);
-      return;
-    }
     this.retrying.add(retry);
     try {
-      if (message.delivery === "failed" && message.clientId && !message.blobs.length) {
-        // Text alone goes again under its own ID: if Vendetta got it before the
-        // link dropped, it answers with that message and runs nothing twice.
-        const current = chat.findLocal(this.state, message.clientId);
-        if (current?.delivery !== "failed") return;
-        this.state = chat.discard(this.state, message.clientId);
-        this.send(message.text, message.topic, message.replyTo ?? message.progressItem, [], photoRefs(message.text, []), undefined, message.clientId);
-      } else if (message.delivery === "failed" && message.clientId) {
-        // After a reload its attachments are only in this browser's storage; it stays until they are found.
-        const attachments = this.localUploads.get(message.clientId) ?? (message.blobs.length ? await this.savedAttachments(message) : []);
-        if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
-        const current = chat.findLocal(this.state, message.clientId);
-        if (current?.delivery !== "failed") return;
-        this.state = chat.discard(this.state, message.clientId);
-        this.localUploads.delete(message.clientId);
-        for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
-        this.release(message.clientId);
-        // It names the same photos again, as it did the first time.
-        this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments));
+      if (message.delivery === "failed" && message.clientId) {
+        // If Vendetta got it before the link dropped, it answers with that message and runs nothing twice.
+        const why = await this.sendAgain(message, message.clientId);
+        if (why) this.showToast(why, true);
+      } else if (message.pageMarks?.length) {
+        this.showToast(PAGE_MARKS_AGAIN, true);
+      } else if (message.marks?.length && message.clientId) {
+        // A marked send goes again whole, as a new send, with the pictures and recordings this browser kept.
+        await this.marks.resend(message);
       } else if (message.delivery === "rejected") {
         const attachments = await this.savedAttachments(message);
         if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
@@ -1608,12 +1651,54 @@ export class AppStore {
     }
   }
 
+  /**
+   * Sends one of the owner's messages again under its own client ID, as it
+   * first went: its words, reply, marks, and attachments as this browser kept
+   * them, its uploads under the same IDs. Its old copy goes as the new one is
+   * staged. Undefined once it is on its way, else why not; "" when it changed meanwhile.
+   */
+  private async sendAgain(message: Message, clientId: string): Promise<string | undefined> {
+    if (message.pageMarks?.length) return PAGE_MARKS_AGAIN;
+    const held = { ...message, clientId };
+    if (message.marks?.length) return this.marks.again(held, true);
+    if (!message.blobs.length && !message.text.trim()) return "Nothing to send.";
+    // After a reload its attachments are only in this browser's storage.
+    const attachments = message.blobs.length ? await this.heldAttachments(held) : [];
+    if (!attachments) return "Its attachments are no longer in this browser.";
+    const current = chat.find(this.state, message.topic, message.id);
+    if (!current || current.delivery !== message.delivery) return "";
+    this.removeCopy(current);
+    // A voice note is kept again as it goes.
+    this.release(clientId);
+    // It names the same photos again, as it did the first time.
+    this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments), undefined, clientId);
+    return undefined;
+  }
+
+  /** Takes the owner's copy of a send out of the chat, as it goes again under its client ID. */
+  forget(clientId: string) {
+    const copy = chat.findLocal(this.state, clientId);
+    if (copy) this.removeCopy(copy);
+  }
+
+  private removeCopy(copy: Message) {
+    this.state = chat.removeWhere(this.state, copy.topic, (m) => m.id === copy.id);
+    this.scheduleSave();
+    this.changed();
+  }
+
+  /** A failed send's attachments: those it went with, else as this browser kept them. */
+  private async heldAttachments(message: Message): Promise<Outgoing[] | undefined> {
+    return (message.clientId && this.localUploads.get(message.clientId)) || (await this.savedAttachments(message));
+  }
+
   /** A message's attachments, as this browser kept them, or else as Vendetta still holds them. */
   private async savedAttachments(message: Message): Promise<Outgoing[] | undefined> {
     const attachments: Outgoing[] = [];
-    for (const blob of message.blobs) {
+    for (const [index, blob] of message.blobs.entries()) {
       const video = blob.mime === "video/mp4" || blob.mime === "video/quicktime";
-      let data = await this.blobs.blob(blob.id);
+      // Kept under its client ID until Vendetta passed it on.
+      let data = (await this.blobs.blob(blob.id)) ?? (message.clientId ? await this.blobs.blob(`local-${message.clientId}-${index}`) : undefined);
       // Read whole, so the copy this browser kept can go once it is sent again.
       if (data) data = new Blob([await data.arrayBuffer()], { type: data.type });
       else if (blob.id.startsWith("m-")) {
@@ -1636,14 +1721,63 @@ export class AppStore {
     const current = chat.findLocal(this.state, message.clientId);
     if (current?.delivery !== "failed") return;
     this.state = chat.discard(this.state, message.clientId);
+    this.unanswered.delete(message.clientId);
     // Its uploads are no longer wanted: Vendetta drops what it holds of them.
-    for (const a of this.localUploads.get(message.clientId) ?? []) if (a.upload) this.videoUploads.cancel(a.upload);
-    this.localUploads.delete(message.clientId);
-    for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
+    this.letGo(message.clientId, current.blobs.length);
     this.release(message.clientId);
     this.marks.discarded(message.clientId);
     this.scheduleSave();
     this.changed();
+  }
+
+  /** Vendetta passed a send on, or the owner discarded it: what this browser kept to send it again goes, and Vendetta drops its uploads. */
+  private letGo(clientId: string, count: number) {
+    const held = this.localUploads.get(clientId) ?? [];
+    for (const a of held) if (a.upload) this.videoUploads.cancel(a.upload);
+    this.localUploads.delete(clientId);
+    for (let index = 0; index < Math.max(count, held.length); index++) this.blobs.remove(`local-${clientId}-${index}`);
+  }
+
+  /** Vendetta passed the owner's message `id` on, or settled it: its attachments need not be kept to send again. */
+  private passedOn(id: string) {
+    for (const list of Object.values(this.state.messages)) {
+      const message = list.find((m) => m.id === id);
+      if (!message) continue;
+      if (message.from === "owner" && message.clientId && message.blobs.length) this.letGo(message.clientId, message.blobs.length);
+      return;
+    }
+  }
+
+  /**
+   * Sends Vendetta lost in a restart before passing them on, as one `lost`
+   * frame names them: each copy this browser still holds goes again once,
+   * under its own ID and with its attachments, and runs; one it can no longer
+   * send stays, not sent, for the owner.
+   */
+  private async sendLost(sends: LostSend[]) {
+    const seen = new Set<string>();
+    for (const lost of sends) {
+      const clientId = lost?.client_id;
+      if (typeof clientId !== "string" || lost.id == null || seen.has(clientId)) continue;
+      seen.add(clientId);
+      // Already on its way, or said it cannot go: Vendetta says `lost` on every connection until it arrives.
+      if (this.unanswered.has(clientId) || this.uploading.has(clientId) || this.retrying.has(clientId) || this.lostUnsendable.has(clientId)) continue;
+      // Only the stale copy: one already going again is a local one.
+      const id = String(lost.id);
+      const copy = chat.find(this.state, lost.topic ?? undefined, id) ?? chat.findLocal(this.state, clientId);
+      if (!copy || copy.id !== id || copy.from !== "owner") continue;
+      this.retrying.add(clientId);
+      let why: string | undefined;
+      try {
+        why = await this.sendAgain(copy, clientId);
+      } finally {
+        this.retrying.delete(clientId);
+      }
+      if (!why) continue;
+      this.lostUnsendable.add(clientId);
+      this.failLocal(clientId, "Not sent");
+      this.showToast(`Vendetta restarted before your message reached its agent. ${why}`, true);
+    }
   }
 
   /** The voice limit Vendetta last said, kept in this browser, which every recording reads at its start. */
@@ -1691,8 +1825,9 @@ export class AppStore {
 
   /** Presses a message's button; false when it could not be sent. */
   /** Presses a message's button; a secret request's choice on a save carries the `vault` the owner saw picked. */
-  press(button: Choice, message: Message, vault?: string): boolean {
-    const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data, ...(vault !== undefined ? { vault } : {}) });
+  /** Each press carries its own `request`, which a retry of the same press reuses, so Vendetta runs it once. */
+  press(button: Choice, message: Message, vault?: string, request: string = crypto.randomUUID()): boolean {
+    const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data, ...(vault !== undefined ? { vault } : {}), request });
     if (!sent) this.showToast("Offline. Choice not sent.", true);
     return sent;
   }
@@ -1728,7 +1863,7 @@ export class AppStore {
   }
 
   /** Sets one action's keys, or with none puts back its defaults; remembered. */
-  setShortcut(id: ActionId, keys: string[] | undefined) {
+  setShortcut(id: BindingId, keys: string[] | undefined) {
     this.shortcuts = rebind(this.shortcuts, id, keys, MAC);
     writeLocal("shortcuts", Object.keys(this.shortcuts).length ? this.shortcuts : null);
     this.changed();
@@ -2312,9 +2447,9 @@ export class AppStore {
    * Sends a frame under a fresh request ID and waits for its own reply; `part` gets a narration's pieces before it.
    * A read the server refused as busy, having run nothing, is asked again after a pause; nothing else is ever resent.
    */
-  async request(fields: Record<string, unknown>, timeout = 45, part?: (part: NarrationPart) => void): Promise<RequestOutcome> {
+  async request(fields: Record<string, unknown>, timeout = 45, part?: (part: NarrationPart) => void, again = false): Promise<RequestOutcome> {
     const read = isRead(String(fields.type), typeof fields.action === "string" ? fields.action : "");
-    let outcome = await this.requestOnce(fields, timeout, part);
+    let outcome = await this.requestOnce(fields, timeout, part, again);
     for (const pause of BUSY_RETRY_MS) {
       if (!read || outcome.kind !== "failed" || !outcome.busy) break;
       await new Promise((resolve) => setTimeout(resolve, pause));
@@ -2323,19 +2458,21 @@ export class AppStore {
     return outcome;
   }
 
-  private requestOnce(fields: Record<string, unknown>, timeout: number, part?: (part: NarrationPart) => void): Promise<RequestOutcome> {
+  /** `again`: written and unanswered when its connection drops, it goes once more on the next, under the same ID. */
+  private requestOnce(fields: Record<string, unknown>, timeout: number, part?: (part: NarrationPart) => void, again = false): Promise<RequestOutcome> {
     const id = crypto.randomUUID();
+    const frame = { ...fields, request: id };
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(id, { kind: "uncertain", message: "Vendetta did not reply in time." }), timeout * 1000);
-      this.requests.set(id, { resolve, timer, part });
-      if (!this.sendFrame({ ...fields, request: id })) this.settle(id, { kind: "failed", message: "Offline. Nothing was sent." });
+      this.requests.set(id, { resolve, timer, part, ...(again ? { again: { frame, sent: false } } : {}) });
+      if (!this.sendFrame(frame)) this.settle(id, { kind: "failed", message: "Offline. Nothing was sent." });
     });
   }
 
-  call(kind: string, action: string, args?: unknown, timeout = 45): Promise<RequestOutcome> {
+  call(kind: string, action: string, args?: unknown, timeout = 45, again = false): Promise<RequestOutcome> {
     const frame: Record<string, unknown> = { type: kind, action };
     if (args !== undefined) frame.args = args;
-    return this.request(frame, timeout);
+    return this.request(frame, timeout, undefined, again);
   }
 
   private settle(id: string, outcome: RequestOutcome) {

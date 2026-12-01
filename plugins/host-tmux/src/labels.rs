@@ -137,6 +137,7 @@ pub fn labels(
                         State::Running => "#a6e3a1",
                         State::Input => "#f9e2af",
                         State::Approval => "#f38ba8",
+                        State::Limited => "#fab387",
                         State::Idle => "#89b4fa",
                         State::Unknown => "#7f849c",
                     };
@@ -211,6 +212,7 @@ mod tests {
             deletes_ms: None,
             quiet: false,
             declared: None,
+            limit_resets_ms: None,
             stopping_ms: None,
         }
     }

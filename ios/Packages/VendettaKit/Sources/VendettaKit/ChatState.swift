@@ -295,7 +295,7 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     /// Sends still waiting to hear whether Vendetta took them become failed,
     /// for the owner to send again or discard: the connection that carried
-    /// them is gone, so no answer will come. Nothing is resent. A copy from
+    /// them is gone, so no answer will come. A copy from
     /// the server, as a reconnect brings one it had, clears the failure.
     /// Returns their client IDs.
     @discardableResult
@@ -303,8 +303,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         failingUnconfirmed().clients
     }
 
-    public mutating func failingUnconfirmed() -> (clients: [String], changes: Changes) {
-        let failed = own().failUnconfirmed()
+    /// As `failUnconfirmed`, but the sends `keep` names stay on their way:
+    /// the app sends those once more when it reconnects.
+    public mutating func failingUnconfirmed(except keep: [String] = []) -> (clients: [String], changes: Changes) {
+        let failed = own().failUnconfirmed(keep: keep)
         return (failed.clients, take(failed.report))
     }
 
@@ -345,7 +347,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         return take(own().remove(topic: topic, ids: ids))
     }
 
-    /// A failed message is only ever resent by the owner, never automatically.
+    /// Removes a failed message, as the owner discarded it or it goes again under its ID.
     @discardableResult
     public mutating func discard(clientId: String) -> Changes {
         take(own().discard(clientId: clientId))
@@ -453,9 +455,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         case .approval: return 0
         case .question: return 1
         case .running, .starting, .teamWorking: return 2
-        case .idle: return 3
-        case .unknown: return 4
-        case .exited: return 5
+        case .limited: return 3
+        case .idle: return 4
+        case .unknown: return 5
+        case .exited: return 6
         }
     }
 

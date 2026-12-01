@@ -18,8 +18,8 @@ async function open(page: Page, route = "#/") {
   await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
 }
 
-/** Makes the link go bad: `silent`, `refuse`, `drop`, or `clear`. */
-const link = async (...what: string[]): Promise<{ heard: string[]; refusing: boolean }> => (await fetch(`${MOCK}/link?${what.join("&")}`)).json();
+/** Makes the link go bad: `silent`, `refuse`, `deaf`, `drop`, or `clear`. */
+const link = async (...what: string[]): Promise<{ heard: string[]; unread: string[]; refusing: boolean }> => (await fetch(`${MOCK}/link?${what.join("&")}`)).json();
 
 /**
  * Clears the link and taps the banner to retry. The app retries on its own too, on a timer:
@@ -87,15 +87,26 @@ test("a send on a link silent past 15 s goes on a fresh one, once", async ({ pag
   await expect(mine(page, "Still with me?")).toHaveCount(1);
 });
 
-test("a send whose link died after it went asks Send this again?, to discard or send once more", async ({ page }) => {
+test("a send whose link died after it went goes again once on the next, and asks Send this again? when that goes unanswered too", async ({ page }) => {
   await open(page, "#/topic/t4");
-  // Heard from lately, the link looks fine: the sends go into a dead socket.
-  await link("silent");
+  // The sends reach Vendetta and go unanswered, on this connection and the next.
+  await link("deaf");
   await send(page, "First thought");
   await send(page, "Second thought");
+  await expect.poll(async () => (await link()).unread.length).toBe(2);
   await link("drop");
+  // Each goes again once on the fresh connection, under its own ID, still sending.
+  await expect.poll(async () => (await link()).unread.length, { timeout: 15_000 }).toBe(4);
+  const { unread } = await link();
+  expect(unread.slice(2)).toEqual(unread.slice(0, 2));
   const first = mine(page, "First thought");
+  await expect(first.locator(".failed-mark")).toHaveCount(0);
+  await link("drop");
   await expect(first.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 20_000 });
+  await expect(mine(page, "Second thought").locator(".failed-mark")).toContainText("Not confirmed");
+  // Nothing goes a third time on its own.
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  expect((await link("clear")).unread).toHaveLength(4);
   await first.locator(".failed-mark").click();
   const ask = page.getByRole("dialog", { name: "Send this again?" });
   await expect(ask).toContainText("Sending it again is safe: if Vendetta already has it, it runs once.");
