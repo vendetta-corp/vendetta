@@ -119,12 +119,11 @@ test("counts only chats that are not muted in a project's unread total, a muted 
 
 test("a project needing the owner says so on its row, and an emptied project goes back to the list", async ({ page }) => {
   await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("peak-coach") });
-  // At its usage limit, Meal plan sorts after work and before the ready coach.
-  await expect(page.locator(".sidebar").getByRole("region", { name: "peak-coach", exact: true }).locator(".row__title")).toHaveText(["Meal plan", "Training coach"]);
+  await expect(page.locator(".sidebar").getByRole("region", { name: "peak-coach", exact: true }).locator(".row__title").first()).toHaveText("Training coach");
   await fetch(`${MOCK}/ask?topic=t7&question=release`);
   await page.getByRole("button", { name: "Back to projects" }).click();
   await expect(projectRow(page, "peak-coach")).toHaveClass(/needs-you/);
-  await expect(countsOf(projectRow(page, "peak-coach"))).toHaveAttribute("aria-label", "1 question waiting, 1 usage limit, 1 exited");
+  await expect(countsOf(projectRow(page, "peak-coach"))).toHaveAttribute("aria-label", "1 question waiting, 1 exited");
   // A remembered project that is gone shows the projects.
   await open(page, "#/", { chatsLayout: JSON.stringify("projects"), chatsProject: JSON.stringify("nowhere") });
   await expect(page.locator(".sidebar .project-row").first()).toBeVisible();

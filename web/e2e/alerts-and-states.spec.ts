@@ -162,14 +162,14 @@ test("a stopped conversation says when auto-delete removes it, a kept one never 
 
 test("a chat at its usage limit says so and when it resets, in its row and its header, in its own colour; back to work it says nothing of it", async ({ page }) => {
   await open(page);
-  // Meal plan's limit resets in a little over two hours: its row says so in place of its last words.
-  const meals = row(page, "Meal plan");
-  await expect(meals.locator(".row__status")).toHaveText(/^Usage limit · Resets in 2h( \d+m)?$/);
-  await expect(meals.locator(".row__status")).toHaveClass(/tone-limit/);
+  // Invoice export's limit resets in a little over two hours: its row says so in place of its last words.
+  const limited = row(page, "Invoice export");
+  await expect(limited.locator(".row__status")).toHaveText(/^Usage limit · Resets in 2h( \d+m)?$/);
+  await expect(limited.locator(".row__status")).toHaveClass(/tone-limit/);
   // Its mark is the half-filled glyph in the same colour.
-  await expect(meals.locator(".q-mark .state-dot.tone-limit")).toHaveAttribute("aria-label", "Usage limit");
-  await meals.click();
-  const chat = page.getByRole("main", { name: "Meal plan" });
+  await expect(limited.locator(".q-mark .state-dot.tone-limit")).toHaveAttribute("aria-label", "Usage limit");
+  await limited.click();
+  const chat = page.getByRole("main", { name: "Invoice export" });
   await expect(chat.locator(".chat__head .chat__state")).toHaveText(/^Usage limit · Resets in 2h( \d+m)?$/);
   await expect(page.locator(".inspector__facts .state-text")).toHaveText(/Usage limit · Resets in 2h( \d+m)?/);
   // Limited, it still takes a prompt.
