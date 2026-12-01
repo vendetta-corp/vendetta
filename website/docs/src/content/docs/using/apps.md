@@ -284,6 +284,13 @@ chat. Without a worker or an app endpoint it prints a `file://` link. `vendetta 
 keep a page from working: a file outside the pages folder or over 1 MiB, network loads,
 browser storage, or a missing viewport, title, or dark colours.
 
+Add to Home Screen, in a page's viewer or menu, a chat's pinned pages, or an app in use,
+puts the page on your Home Screen list, the same on every device (Settings → Home Screen in
+the web client). Opening one shows the page full screen without the chat, still live: it
+saves, hears changes, and sends to its chat. In the web client each opens at
+`/?pin=<name>` and installs as its own app: open it, then use the browser's Install, or
+Share → Add to Home Screen on an iPhone.
+
 Agents can sound an alert, such as "back to work in 20 minutes", with
 `vendetta alert TEXT [--in 90s | --at 14:30] [--sound ping|chime|bell|alarm]`,
 or start a timer, such as a break between tasks, with `vendetta timer 90s
