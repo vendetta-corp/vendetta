@@ -740,6 +740,7 @@ impl Hub {
                 ledger::Outcome::Queued {
                     message: message_id.clone(),
                     sequence: updates.last().map_or(0, |update| update.sequence),
+                    topic: message.topic.clone(),
                 },
             )?;
         }

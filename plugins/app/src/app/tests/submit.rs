@@ -459,13 +459,25 @@ fn a_send_lost_in_a_restart_before_the_router_took_it_runs_again() {
     );
     assert_eq!(
         state.command("phone", "second"),
-        None,
-        "lost in the restart: forgotten"
+        Some(ledger::Outcome::Lost {
+            message: second.clone(),
+            topic: destination.thread.clone()
+        }),
+        "lost in the restart"
     );
+    // The device that sent it hears so, to send it again; no other does.
+    assert_eq!(
+        state.lost_frame("phone"),
+        Some(json!({"type":"lost","sends":[
+            {"client_id":"second","id":second,"topic":destination.thread}]}))
+    );
+    assert_eq!(state.lost_frame("laptop"), None);
+    assert_eq!(state.lost_sends, 1);
     drop(state);
     // So the same send again runs, and the agent gets it.
     let again = send(&reopened, "second");
     assert_ne!(again, second);
+    assert_eq!(reopened.lock().lost_frame("phone"), None, "sent again");
     let delivered = app.poll(Some(offset), &[], &[]).unwrap();
     assert_eq!(delivered.len(), 1);
     assert_eq!(delivered[0].message_id.as_deref(), Some(again.as_str()));

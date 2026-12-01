@@ -66,6 +66,8 @@ pub(super) fn session(
         send(socket, &lanes)?;
     }
     let mut epoch = shared.hub.lock().epoch.clone();
+    // The device's sends lost in a restart, told once per time some were found.
+    let mut lost_told = None;
     let mut last_frame = Instant::now();
     let mut last_ping = Instant::now();
     let mut last_check = Instant::now();
@@ -183,6 +185,18 @@ pub(super) fn session(
         send_events(socket, &events, cursor, &copies)?;
         for payload in direct {
             send(socket, &payload)?;
+        }
+        let lost = {
+            let state = shared.hub.lock();
+            (lost_told != Some(state.lost_sends))
+                .then(|| {
+                    lost_told = Some(state.lost_sends);
+                    state.lost_frame(device)
+                })
+                .flatten()
+        };
+        if let Some(lost) = lost {
+            send(socket, &lost)?;
         }
         socket.flush()?;
         let (input, output) = wait(socket.get_ref(), &waker, WAIT)?;

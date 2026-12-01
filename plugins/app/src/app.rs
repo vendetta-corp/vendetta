@@ -219,6 +219,9 @@ pub(crate) struct State {
     /// Whether the router's first poll since the plugin started settled the
     /// sends it left waiting.
     sends_settled: bool,
+    /// Counts the times sends were found lost in a restart, for connections
+    /// to tell their device again.
+    pub(crate) lost_sends: u64,
     /// The pins each chat's last `topic` event showed.
     shown_pins: HashMap<String, Vec<wire::Pin>>,
     pins_checked: Option<Instant>,
@@ -411,6 +414,7 @@ impl Hub {
                 page_cache: RefCell::default(),
                 command_waiters: HashMap::new(),
                 sends_settled: false,
+                lost_sends: 0,
                 shown_pins: HashMap::new(),
                 pins_checked: None,
                 teams: HashMap::new(),
