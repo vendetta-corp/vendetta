@@ -72,7 +72,8 @@ A project can run on a **box**: another computer whose Docker or Podman you reac
 SSH. The box needs no Vendetta: your worker drives it through the `provision-ssh`
 [provisioner](plugins.md#writing-a-provisioner), and its agents show beside this
 computer's. For a computer that runs Vendetta and agents of its own, link it with a
-[coordinator](coordinator.md) instead. Name each box once, then add projects to it:
+[coordinator](coordinator.md), or [attach](#attach-to-another-vendettas-machine) to one
+of its machines. Name each box once, then add projects to it:
 
 ```toml
 [machines.boxes.lab]
@@ -119,13 +120,41 @@ Everything else works as for a local machine: agents, the chooser (Enter opens a
   ```
 - People's machines always run on this computer.
 
+### Attach to another Vendetta's machine
+
+When the box runs its own Vendetta, attach to one of its container projects instead.
+Its agents show here and you start, prompt, approve, and open them as any machine's;
+the box's Vendetta keeps making, updating, and removing it.
+
+```toml
+[machines.boxes.studio]
+ssh = "me@studio.example"
+vendetta = true
+# vendetta_path = "/home/me/.local/bin/vendetta"   # on the box; else its PATH's
+```
+
+```sh
+vendetta machine attach studio groceries   # the box's container project
+vendetta machine detach groceries          # forget it here; it keeps running there
+```
+
+- Each call runs `vendetta machine …` on the box over SSH, so the box needs a
+  Vendetta with `machine attach` support. SSH works as for any box.
+- Its Claude, git, and providers are the box's, served by the box's own link: nothing
+  of this computer's reaches it.
+- `start` and `stop` are passed to the box's Vendetta. `create`, `recreate`, `remove`,
+  `fetch`, `update`, `login`, and `project remove` are refused: run them on the box.
+  `update-all` leaves it alone.
+- Its project files, schedules, and sharing are the box's. Attaching is CLI only; the
+  apps list its agents.
+
 ## Configuration
 
 | Key | Default | Meaning |
 |---|---|---|
 | `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless): the [provisioner](plugins.md#writing-a-provisioner) `vendetta-provision-NAME` that makes machines. |
 | `[machines] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
-| `[machines.boxes.NAME]` | none | A [box](#on-another-computer): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its machines' tags. |
+| `[machines.boxes.NAME]` | none | A [box](#on-another-computer): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its machines' tags; `vendetta = true` (and `vendetta_path`) for one whose own Vendetta's machines are [attached to](#attach-to-another-vendettas-machine). |
 | `[worker] tags` | `[]` | This computer's tags, as a place agents run. |
 | `[machines] image` | `"vendetta-machine"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
 | `[machines] registry` | `"registry.example.com/gngeorgiev/vendetta-machine"` | Where CI publishes the image as `:latest`. `""` builds it locally. |

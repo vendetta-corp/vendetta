@@ -72,6 +72,8 @@ pub(crate) fn places() -> Vec<Place> {
     links
         .all()
         .into_iter()
+        // An attached machine's project files are its box's to run.
+        .filter(|link| !link.machine.attached)
         .filter_map(|link| {
             let clone = root(&link.machine)?.to_str()?.to_owned();
             Some(Place {

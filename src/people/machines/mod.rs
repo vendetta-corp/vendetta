@@ -5,6 +5,7 @@
 //! "Project machines" section is the contract.
 
 pub mod attach;
+pub mod attached;
 pub mod boxes;
 pub mod cli;
 pub mod container;
@@ -84,7 +85,8 @@ pub(crate) struct Settings {
 }
 
 /// A box: another computer whose Docker or Podman runs machines, made by
-/// the `ssh` provisioner, which is given this table as it is.
+/// the `ssh` provisioner, which is given this table as it is; or, with
+/// `vendetta`, one whose own Vendetta runs them, attached to and never made.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BoxSettings {
@@ -99,6 +101,13 @@ pub(crate) struct BoxSettings {
     /// An SSH config file read in place of `~/.ssh/config`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) ssh_config: Option<PathBuf>,
+    /// The box runs its own Vendetta: its machines are attached to
+    /// (`vendetta machine attach`), linked only, never made or removed here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) vendetta: bool,
+    /// Its `vendetta` there, else found on its `PATH`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) vendetta_path: Option<String>,
     /// The owner's tags for its machines, which agents select by: the
     /// core's, never the provisioner's.
     #[serde(default, skip_serializing)]
@@ -180,6 +189,9 @@ pub(crate) struct Project {
     pub(super) memory: Option<String>,
     /// The box it runs on, else this computer.
     pub(crate) on_box: Option<String>,
+    /// A machine of the box's own Vendetta, attached to: its clone as the
+    /// box names it. Linked only; the box makes, updates, and removes it.
+    pub(crate) attached: Option<PathBuf>,
     /// The owner's tags for its machine.
     pub(crate) tags: Vec<String>,
 }
@@ -335,6 +347,13 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
             matches!(settings.runtime.as_str(), "docker" | "podman"),
             "machines.boxes.{name}: runtime must be docker or podman"
         );
+        ensure!(
+            settings
+                .vendetta_path
+                .as_ref()
+                .is_none_or(|path| !path.is_empty() && !path.starts_with('-')),
+            "machines.boxes.{name}: vendetta_path must be a program's path"
+        );
         validate_tags(&format!("machines.boxes.{name}.tags"), &settings.tags)?;
     }
     for (name, project) in &settings.projects {
@@ -348,7 +367,23 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
                 !crate::people::person::is_person(),
                 "{name}: a person's machines run on this computer"
             );
+            let runs_vendetta = settings.boxes.get(on).is_some_and(|on| on.vendetta);
+            ensure!(
+                project.attached.is_some() == runs_vendetta,
+                "{}",
+                if runs_vendetta {
+                    format!(
+                        "{name}: the box {on} runs its own Vendetta: attach to its machines (vendetta machine attach {on} NAME), never make one there"
+                    )
+                } else {
+                    format!("{name}: the box {on} runs no Vendetta (vendetta = true) to attach to")
+                }
+            );
         }
+        ensure!(
+            project.attached.is_none() || project.on_box.is_some(),
+            "{name}: an attached machine is on a box"
+        );
         ensure!(
             vendetta_protocol::valid_machine_name(name),
             "{name}: a machine name is 1 to 63 of a-z, 0-9, '_', '.', '-', starting with a letter or digit"
@@ -364,7 +399,7 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
             "{name}: Vendetta's own Chats project cannot be a machine"
         );
         ensure!(
-            !project.repo.as_os_str().is_empty(),
+            project.attached.is_some() || !project.repo.as_os_str().is_empty(),
             "{name}: repo is required"
         );
     }
@@ -404,6 +439,9 @@ pub(crate) struct Machine {
     /// The box it runs on, by name, else this computer: its clone is then a
     /// volume there, made inside, and nothing of this computer's is mounted.
     pub(crate) on_box: Option<(String, BoxSettings)>,
+    /// A machine of its box's own Vendetta: linked only, never made,
+    /// changed, or removed here (`vendetta machine attach`).
+    pub(crate) attached: bool,
 }
 
 impl Machine {
@@ -428,7 +466,12 @@ impl Machine {
             .with_context(|| format!("{name} is not a container project"))?;
         let repo = expand_home(&project.repo);
         let directory = state.join("machines").join(name);
-        let container = format!("{}{name}", settings.prefix);
+        // An attached machine is named to its box's Vendetta by its project.
+        let container = if project.attached.is_some() {
+            name.to_owned()
+        } else {
+            format!("{}{name}", settings.prefix)
+        };
         Ok(Self {
             name: name.to_owned(),
             claude_volume: format!("{container}-claude"),
@@ -448,7 +491,11 @@ impl Machine {
                 }),
             container,
             repo: repo.clone(),
-            clone: clone_of(state, name),
+            clone: project
+                .attached
+                .clone()
+                .unwrap_or_else(|| clone_of(state, name)),
+            attached: project.attached.is_some(),
             inbox: directory.join("inbox"),
             claude_dir: crate::claude_proxy::machine_target_dir(&directory, name),
             git_dir: crate::git_proxy::machine_target_dir(&directory, name),
@@ -506,9 +553,15 @@ impl Machine {
 }
 
 /// Where new and cloned projects are made: `[machines] checkouts`.
-/// The boxes of `[machines.boxes]`, by name.
+/// The boxes of `[machines.boxes]` machines are made on, by name: not those
+/// running their own Vendetta, whose machines are only attached to.
 pub(crate) fn box_names(settings: &Settings) -> Vec<String> {
-    settings.boxes.keys().cloned().collect()
+    settings
+        .boxes
+        .iter()
+        .filter(|(_, on)| !on.vendetta)
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 pub(crate) fn checkouts_folder(settings: &Settings) -> PathBuf {
@@ -610,6 +663,7 @@ mod tests {
                     memory: memory.map(str::to_owned),
                     on_box: None,
                     tags: Vec::new(),
+                    attached: None,
                 },
             );
             settings
@@ -637,6 +691,39 @@ mod tests {
     }
 
     #[test]
+    fn a_box_running_vendetta_only_takes_attached_machines() {
+        let mut base = settings(
+            "[boxes.lab]\nssh = \"me@lab\"\nvendetta = true\n\
+             [boxes.bare]\nssh = \"me@bare\"\n",
+        );
+        let project = |on: &str, attached: Option<&str>| Project {
+            repo: if attached.is_some() {
+                PathBuf::new()
+            } else {
+                "/r".into()
+            },
+            memory: None,
+            on_box: Some(on.into()),
+            tags: Vec::new(),
+            attached: attached.map(PathBuf::from),
+        };
+        base.projects
+            .insert("g".into(), project("lab", Some("/s/machines/g/g")));
+        validate(&base).unwrap();
+        let machine = Machine::new(&base, "g", Path::new("/state")).unwrap();
+        assert!(machine.attached && machine.remote());
+        // Named to its box by its project, its clone as the box has it.
+        assert_eq!(machine.container, "g");
+        assert_eq!(machine.clone, Path::new("/s/machines/g/g"));
+        assert_eq!(box_names(&base), ["bare"]);
+        for (on, attached) in [("lab", None), ("bare", Some("/s/g"))] {
+            let mut bad = base.clone();
+            bad.projects.insert("g".into(), project(on, attached));
+            assert!(validate(&bad).is_err(), "{on}");
+        }
+    }
+
+    #[test]
     fn nothing_on_the_host_runs_in_a_machines_folder() {
         let state = vendetta_protocol::state_directory();
         let clone = state.join("machines/g/g");
@@ -657,6 +744,7 @@ mod tests {
                 memory: None,
                 on_box: None,
                 tags: Vec::new(),
+                attached: None,
             },
         );
         let machine = Machine::new(&settings, "groceries", folder.path()).unwrap();
@@ -715,6 +803,7 @@ mod tests {
                 memory: None,
                 on_box: Some("lab".into()),
                 tags: vec!["fast".into()],
+                attached: None,
             },
         );
         assert!(validate(&settings).is_ok());
@@ -735,6 +824,7 @@ mod tests {
                 memory: None,
                 on_box: None,
                 tags: Vec::new(),
+                attached: None,
             },
         );
         let machine = Machine::new(&settings, "groceries", Path::new("/state")).unwrap();

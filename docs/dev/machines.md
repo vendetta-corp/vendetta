@@ -25,6 +25,16 @@ Read with people.md, which points here. File notes for container machines (`src/
   stream, each layer file the box's `images` already hold (the archive's `manifest.json`
   and config say which file is which layer), so a box gets only what it lacks; a box that
   refuses that stream gets the whole image.
+- `src/people/machines/attached.rs`: machines of a box running its own Vendetta
+  (`vendetta = true`; Forgejo #42): `machine attach` records one (`origin: attached`, its
+  clone as the box names it), `detach` forgets it, and `machine attached …` is the box's
+  side, which `provision-ssh`'s attached mode (`plugins/provision-ssh/src/attached.rs`)
+  runs over SSH: only that Vendetta's own machines, through its own provisioner. Here an
+  attached machine's container name is its project's; its link serves no sockets (the
+  box's link does), copies nothing in, skips the ownership labels, never reaps (the box
+  renames an attach pane's `VENDETTA_ATTACH` to `VENDETTA_ATTACHED` inside, so its
+  reaper leaves ours alone), and reads its records by its own ids; proxies, sharing,
+  project files, and `update-all` leave it out, and the CLI refuses what only its box does.
 - `src/people/machines/attach.rs`: the host's attach pane (`vendetta machine attach-pane NAME --
   ARGV`): the runtime's attach run again whenever the machine runs again, a placeholder
   meanwhile; it never ends on its own, so a session it is the only pane of, and the

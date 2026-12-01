@@ -21,6 +21,8 @@ pub enum Origin {
     Existing,
     New,
     Clone,
+    /// A machine of a box's own Vendetta (`vendetta machine attach`).
+    Attached,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,6 +46,9 @@ pub struct Entry {
     /// The owner's tags for its machine (`machine project set --tags`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// An attached machine's clone, as its box names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone: Option<PathBuf>,
 }
 
 pub type Projects = BTreeMap<String, Entry>;
@@ -107,6 +112,8 @@ pub fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
                     memory: entry.memory.clone(),
                     on_box: entry.on_box.clone(),
                     tags: entry.tags.clone(),
+                    attached: (entry.origin == Origin::Attached)
+                        .then(|| entry.clone.clone().unwrap_or_default()),
                 },
             )
         })
@@ -143,6 +150,7 @@ mod tests {
                     creating: false,
                     on_box: None,
                     tags: Vec::new(),
+                    clone: None,
                 },
             );
             Ok(())

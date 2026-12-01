@@ -239,6 +239,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
         .filter_map(|name| {
             crate::people::machines::Machine::new(&settings, name, &state)
                 .ok()
+                // An attached machine gets its box's proxies.
+                .filter(|machine| !machine.attached)
                 .map(|machine| (name.clone(), machine.directory))
         })
         .collect::<Vec<_>>();

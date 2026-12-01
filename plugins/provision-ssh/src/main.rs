@@ -1,6 +1,9 @@
 //! `vendetta-provision-ssh`: machines on a box reached over SSH, in the box's
 //! Docker or Podman, through the same CLI subset as on this computer. The
-//! box is a call's `settings` (`[machines.boxes.NAME]`).
+//! box is a call's `settings` (`[machines.boxes.NAME]`). A box that runs its
+//! own Vendetta is attached to instead (`attached.rs`).
+
+mod attached;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -18,6 +21,10 @@ impl Provisioner for Boxes {
                 .context("A box's call carries its settings")?,
         )
         .context("A box's settings")?;
+        if settings.vendetta {
+            let deadline = call.deadline();
+            return attached::Attached::new(&settings)?.call(call.request, deadline);
+        }
         let kind = match settings.runtime.as_str() {
             "docker" => Kind::Docker,
             "podman" => Kind::Podman,

@@ -740,7 +740,8 @@ impl Link {
 
     /// A box's machine's copied folders, again when they changed.
     fn copy_in(&self, runtime: &Runtime) {
-        if !self.machine.remote() {
+        // An attached machine's box copies in its own.
+        if !self.machine.remote() || self.machine.attached {
             return;
         }
         let now = super::boxes::fingerprint(&self.machine);
@@ -888,11 +889,19 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
         ensure!(hello.machine == name, "The reporter names another machine");
         *conn.hello.lock().unwrap() = Some(hello);
         // Its proxy sockets, before anything it is asked can need them, then
-        // as they come and go.
-        let folders = super::sockets::Folders {
-            claude: link.machine.claude_dir.clone(),
-            git: link.machine.git_dir.clone(),
-            providers: Some(link.machine.directory.join("providers")),
+        // as they come and go. An attached machine has its box's: none here.
+        let folders = if link.machine.attached {
+            super::sockets::Folders {
+                claude: None,
+                git: None,
+                providers: None,
+            }
+        } else {
+            super::sockets::Folders {
+                claude: link.machine.claude_dir.clone(),
+                git: link.machine.git_dir.clone(),
+                providers: Some(link.machine.directory.join("providers")),
+            }
         };
         conn.serve(&folders);
         {
@@ -1407,8 +1416,11 @@ impl Links {
                     error: None,
                     image: String::new(),
                 },
+                // An attached machine's box answers for its own only.
                 Some(container)
-                    if container.instance != instance || container.machine != link.machine.name =>
+                    if !link.machine.attached
+                        && (container.instance != instance
+                            || container.machine != link.machine.name) =>
                 {
                     Known {
                         state: Some(MachineState::Unavailable),
@@ -1544,6 +1556,7 @@ mod tests {
             cpus: None,
             pids: None,
             on_box: None,
+            attached: false,
         }
     }
 

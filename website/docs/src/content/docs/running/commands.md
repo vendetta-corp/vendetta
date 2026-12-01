@@ -1518,6 +1518,33 @@ Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
+### `vendetta machine attach`
+
+Attach to a machine of a box that runs its own Vendetta (`vendetta = true`): its agents show here; the box makes, updates, and removes it
+
+```text
+vendetta machine attach [OPTIONS] <BOX> <NAME>
+```
+
+```text
+Arguments:
+  <BOX>   The box, in [machines.boxes]
+  <NAME>  The box's container project
+```
+
+### `vendetta machine detach`
+
+Forget an attached machine here; nothing changes on its box
+
+```text
+vendetta machine detach [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  The attached machine
+```
+
 ## `vendetta share`
 
 What people and projects get from you (Claude, Git, Voice, skills, MCP servers, passwords), and container projects shared with a person

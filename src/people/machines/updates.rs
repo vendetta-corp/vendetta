@@ -164,6 +164,10 @@ pub fn run(
     let mut running = Vec::new();
     for name in context.settings.projects.keys() {
         let machine = context.machine(name)?;
+        // Its box's Vendetta keeps it on its own image.
+        if machine.attached {
+            continue;
+        }
         let container = match context.owned(&machine) {
             Ok(Some(container)) => container,
             Ok(None) => continue,
@@ -313,7 +317,7 @@ pub fn prune(context: &Machines) {
         let Ok(machine) = context.machine(name) else {
             continue;
         };
-        let Some((on_box, _)) = machine.on_box.clone() else {
+        let Some((on_box, _)) = machine.on_box.clone().filter(|_| !machine.attached) else {
             continue;
         };
         if !boxes.insert(on_box.clone()) {

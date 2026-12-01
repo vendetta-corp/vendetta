@@ -49,6 +49,14 @@ pub struct Own {
 
 impl Own {
     pub fn of(machine: &super::Machine) -> Self {
+        // An attached machine's repository is its box's: its own worker's ids stand.
+        if machine.attached {
+            return Self {
+                name: machine.name.clone(),
+                clone: machine.clone.clone(),
+                repo_id: None,
+            };
+        }
         // Its repository's here; with that folder no repository any more,
         // the id it had as one, never one named after the machine.
         let repo_id = Some(match crate::projects::identity::root(&machine.repo) {

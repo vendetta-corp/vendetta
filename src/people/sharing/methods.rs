@@ -36,7 +36,15 @@ pub(crate) fn admin_projects() -> Vec<String> {
         None => crate::people::machines::settings(None),
     };
     settings
-        .map(|settings| settings.projects.keys().cloned().collect())
+        // An attached machine is its box's to share.
+        .map(|settings| {
+            settings
+                .projects
+                .iter()
+                .filter(|(_, project)| project.attached.is_none())
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
         .unwrap_or_default()
 }
 

@@ -722,6 +722,7 @@ mod tests {
                 memory: Some("1g".into()),
                 on_box: None,
                 tags: Vec::new(),
+                attached: None,
             },
         );
         Machine::new(&settings, "groceries", Path::new("/state")).unwrap()
@@ -863,6 +864,8 @@ mod tests {
                 runtime: "podman".into(),
                 runtime_path: None,
                 ssh_config: None,
+                vendetta: false,
+                vendetta_path: None,
                 tags: Vec::new(),
             },
         ));

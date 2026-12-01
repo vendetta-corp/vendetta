@@ -853,7 +853,7 @@ absent for the host's own:
 
 | Method | Notes |
 |---|---|
-| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?, os, tags, box}], host: {os, tags}}`, every configured machine (`box` the box it runs on, `null` for this computer): `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every machine) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
+| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?, os, tags, box}], host: {os, tags}}`, every configured machine (`box` the box it runs on, `null` for this computer; `attached` true for a machine of a box's own Vendetta, whose image reads current): `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every machine) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
 
 ### Methods
 

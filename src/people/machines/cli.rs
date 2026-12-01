@@ -114,6 +114,53 @@ pub enum Command {
         #[command(subcommand)]
         command: ProjectCommand,
     },
+    /// Attach to a machine of a box that runs its own Vendetta
+    /// (`vendetta = true`): its agents show here; the box makes, updates,
+    /// and removes it.
+    Attach {
+        /// The box, in [machines.boxes].
+        #[arg(value_name = "BOX")]
+        on_box: String,
+        /// The box's container project.
+        name: String,
+    },
+    /// Forget an attached machine here; nothing changes on its box.
+    Detach {
+        /// The attached machine.
+        name: String,
+    },
+    /// What a computer attached to this one's machines asks of it over SSH.
+    #[command(hide = true)]
+    Attached {
+        #[command(subcommand)]
+        command: AttachedCommand,
+    },
+}
+
+/// The box's side of an attached machine (`vendetta-provision-ssh`'s
+/// attached mode): only this Vendetta's own machines, never one it is
+/// attached to itself.
+#[derive(clap::Subcommand)]
+pub enum AttachedCommand {
+    /// `{NAME: {status, image, labels}}` of those that exist, as JSON.
+    Containers { names: Vec<String> },
+    /// What its machines run, `{os, arch}`, as JSON.
+    Describe,
+    /// A command in the machine: a binary-safe pipe, or with --terminal on one.
+    Exec {
+        #[arg(long)]
+        terminal: bool,
+        /// NAME=VALUE, on the terminal.
+        #[arg(long, value_name = "NAME=VALUE", requires = "terminal")]
+        env: Vec<String>,
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        workdir: Option<PathBuf>,
+        name: String,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -293,11 +340,15 @@ impl Machines {
         }
     }
 
-    /// The container, refused unless this instance made it for this machine.
+    /// The container, refused unless this instance made it for this machine;
+    /// an attached machine's, as its box's Vendetta tells of its own.
     pub fn owned(&self, machine: &Machine) -> Result<Option<super::provisioner::Container>> {
         let Some(container) = self.on(machine)?.inspect(&machine.container)? else {
             return Ok(None);
         };
+        if machine.attached {
+            return Ok(Some(container));
+        }
         ensure!(
             container.instance == self.instance && container.machine == machine.name,
             "{} was not made by this Vendetta for machine {}; leaving it alone",
@@ -381,6 +432,15 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::Project { command } = command {
         return project(config, command);
     }
+    if let Command::Attached { command } = command {
+        return super::attached::serve(config, command);
+    }
+    if let Command::Attach { on_box, name } = command {
+        return super::attached::attach(config, &on_box, &name);
+    }
+    if let Command::Detach { name } = command {
+        return super::attached::detach(&name);
+    }
     if let Command::UpdateAll { wait, run } = command {
         if run {
             let client = super::updates::worker().ok();
@@ -408,6 +468,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         } => refresh(&context),
         Command::Create { name } => {
             let machine = context.machine(&name)?;
+            refuse_attached(&machine, "made")?;
             create(&context, &machine)?;
             linked(&context, &machine);
             Ok(())
@@ -421,22 +482,29 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::Stop { name, .. } => {
             let machine = context.machine(&name)?;
-            context.owned(&machine)?.context("No such machine")?;
+            // An attached machine's box says whether there is one.
+            if !machine.attached {
+                context.owned(&machine)?.context("No such machine")?;
+            }
             context.on(&machine)?.stop(&machine.container)?;
             println!("Stopped {name}");
             Ok(())
         }
         Command::Recreate { name, stop, .. } => {
             let machine = context.machine(&name)?;
+            refuse_attached(&machine, "updated")?;
             recreate(&context, &machine, stop)?;
             linked(&context, &machine);
             Ok(())
         }
         Command::Remove { name, purge, force } => {
-            remove(&context, &context.machine(&name)?, purge, force)
+            let machine = context.machine(&name)?;
+            refuse_attached(&machine, "removed")?;
+            remove(&context, &machine, purge, force)
         }
         Command::Status { name, json } => status(&context, name.as_deref(), json),
         Command::Login { name } => {
+            refuse_attached(&context.machine(&name)?, "logged in to Claude")?;
             let machine = running(&context, &name)?;
             interactive(&context, &machine, &[super::provisioner::CLAUDE])
         }
@@ -446,6 +514,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::Fetch { name, .. } => {
             let machine = context.machine(&name)?;
+            refuse_attached(&machine, "fetched from")?;
             let fetched = fetch(&context, &machine)?;
             println!("Fetched {fetched} branches into refs/remotes/machine/");
             Ok(())
@@ -453,13 +522,18 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Update {
             name, reference, ..
         } => {
+            refuse_attached(&context.machine(&name)?, "sent branches")?;
             let machine = running(&context, &name)?;
             let branch = update(&context, &machine, reference.as_deref())?;
             println!("Sent {branch} to {name} as refs/remotes/owner/{branch}");
             Ok(())
         }
         Command::AttachPane { .. } => unreachable!(),
-        Command::UpdateAll { .. } | Command::Project { .. } => unreachable!(),
+        Command::UpdateAll { .. }
+        | Command::Project { .. }
+        | Command::Attach { .. }
+        | Command::Detach { .. }
+        | Command::Attached { .. } => unreachable!(),
     }
 }
 
@@ -584,6 +658,19 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Refuses what only the box's own Vendetta does to an attached machine.
+pub(super) fn refuse_attached(machine: &Machine, what: &str) -> Result<()> {
+    if let (true, Some((on, settings))) = (machine.attached, &machine.on_box) {
+        bail!(
+            "machine_attached: {} is the box {on}'s own Vendetta's machine and is {what} there \
+             (ssh {} vendetta machine …); here it is only attached",
+            machine.name,
+            settings.ssh
+        );
+    }
+    Ok(())
 }
 
 fn running(context: &Machines, name: &str) -> Result<Machine> {
@@ -1414,6 +1501,9 @@ pub fn proxies_ready(machine: &Machine) -> Result<bool> {
 /// `create`, finishing what an earlier run left: the clone, volumes, and
 /// container each made only when missing, the container started.
 pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
+    if machine.attached {
+        return start(context, machine);
+    }
     let runtime = context.on(machine)?;
     if let Some(container) = context.owned(machine)? {
         if container.status != Status::Running {
@@ -1464,6 +1554,16 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
 }
 
 pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
+    // Its box's Vendetta starts it, as it would its own.
+    if machine.attached {
+        if context
+            .owned(machine)?
+            .is_none_or(|container| container.status != Status::Running)
+        {
+            context.on(machine)?.start(&machine.container)?;
+        }
+        return Ok(());
+    }
     let container = context.owned(machine)?.with_context(|| {
         format!(
             "No machine {}: vendetta machine create {}",
@@ -1566,7 +1666,7 @@ pub fn unfetched_in(
     if !machine.remote() {
         return unfetched(machine);
     }
-    let Some(container) = container else {
+    let Some(container) = container.filter(|_| !machine.attached) else {
         return Ok(Vec::new());
     };
     let heads = super::boxes::heads(&context.on(machine)?, machine, &container.image)?;

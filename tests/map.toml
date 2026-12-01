@@ -1040,6 +1040,13 @@ exclusive = "container-runtime"  # the box's own Podman storage beside the runti
 dirs = "real"  # rootless Podman
 
 [[test]]
+run = "python3 tests/machines_attach.py"
+paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/people/sharing/methods.rs", "src/claude_proxy.rs", "src/people/connections.rs", "tests/machines_attach.py"]
+before = ["itest", "machine"]
+needs = "Docker (or Podman with --runtime podman) and sshd for the owned box"
+exclusive = "container-runtime"  # it builds and removes a machine image
+
+[[test]]
 run = "python3 tests/machines_vm.py"
 paths = ["src/people/machines/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "tests/machines_vm.py"]
 before = ["itest", "machine"]
