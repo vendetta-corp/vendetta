@@ -269,6 +269,7 @@ fn topic(t: &Topic) -> Value {
     }
     set("deletesMs", json!(t.deletes_ms));
     set("staleMs", json!(t.stale_ms));
+    set("limitResetsMs", json!(t.limit_resets_ms));
     set("stoppingMs", json!(t.stopping_ms));
     set("machine", json!(t.machine));
     set("worker", json!(t.worker));

@@ -113,7 +113,10 @@ Events (`type`):
   ([Workers](#workers)). A `topic` event follows each change. `master` marks the Master's chat, by the worker's flag on its
   agent, never its name; Chats holds it beside the other chats. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
-  `question`, `approval`, `starting`, `team_working`, `unknown`, or `exited`; `team_working` is
+  `question`, `approval`, `starting`, `team_working`, `limited`, `unknown`, or `exited`; `limited`
+  is an agent whose turn ended on its provider's usage limit, with `limit_resets_ms` when that
+  resets where known (live, never history), shown as "Usage limit" with the time left, never
+  a turn's end for what waits to be sent; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
   `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
   a turn to end or decides what may be sent; `starting` is an

@@ -496,13 +496,14 @@ export class AgentsSlice {
   }
 
   /** Ends a chat's agent with the core's guarded shutdown: nothing is typed to it
-   *  or added to the chat, whose topic event then shows it exited. Never resent. */
+   *  or added to the chat, whose topic event then shows it exited. Sent again
+   *  once, under its own ID, only when its connection dropped unanswered. */
   async stopAgent(this: AppStore, topic: string): Promise<RequestOutcome> {
     this.stopping = new Set(this.stopping).add(topic);
     this.changed();
     // Vendetta answers once the agent has exited, or `{stopping: true}` when it runs on: its
     // topic's `stoppingMs` then shows it stopping, and Force stop after a while.
-    const outcome = await this.call("agents", "stop", { topic }, 60);
+    const outcome = await this.call("agents", "stop", { topic }, 60, true);
     const stopping = new Set(this.stopping);
     stopping.delete(topic);
     this.stopping = stopping;
@@ -529,11 +530,12 @@ export class AgentsSlice {
 
   /** Ends the turn a chat's agent is working on, as Escape does in its terminal; the
    *  agent keeps running, and its topic event then shows it ready. Nothing is added
-   *  to the chat. Never resent. */
+   *  to the chat. Sent again once, under its own ID, only when its connection
+   *  dropped unanswered. */
   async interruptAgent(this: AppStore, topic: string): Promise<RequestOutcome> {
     this.interrupting = new Set(this.interrupting).add(topic);
     this.changed();
-    const outcome = await this.call("agents", "interrupt", { topic }, 30);
+    const outcome = await this.call("agents", "interrupt", { topic }, 30, true);
     const interrupting = new Set(this.interrupting);
     interrupting.delete(topic);
     this.interrupting = interrupting;

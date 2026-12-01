@@ -622,3 +622,40 @@ fn startup_ids_from_start_pass_the_check_in_run() {
         assert!(!valid_id(bad), "{bad}");
     }
 }
+
+#[test]
+fn an_agent_at_its_usage_limit_alerts_once_saying_when_it_resets() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let detail = "Usage limit reached · resets 17:50";
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    transitions.observe(&listing(&[("a", "limited", false, detail)]), start);
+    transitions.observe(&listing(&[("a", "limited", false, detail)]), start);
+    let due = transitions.due(start + HOLD);
+    assert_eq!(
+        kinds(due.clone()),
+        [("a".to_owned(), Activity::Limited as u8)]
+    );
+    // Its reset reads idle: no turn finished, so nothing more is told.
+    transitions.observe(
+        &listing(&[("a", "idle", false, "Usage limit reset")]),
+        start + HOLD,
+    );
+    assert!(transitions.due(start + HOLD * 3).is_empty());
+    // The owner's push names it and says when, its words being no private text.
+    let message = Message::from_parts(
+        "fixture",
+        Activity::Limited,
+        "Refactor",
+        "conversation-a",
+        Some(detail),
+        false,
+        &Settings {
+            include_title: true,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(message.title, "Refactor · hit its usage limit");
+    assert_eq!(message.body, detail);
+}

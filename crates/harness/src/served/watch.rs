@@ -111,6 +111,7 @@ impl Reader {
             heartbeat_ms: 0,
             stale: false,
             background: Vec::new(),
+            limit_resets_ms: status.limit_resets_ms,
         };
         if record.write(directory).is_ok() {
             self.written = Some(status);
@@ -217,6 +218,7 @@ mod tests {
                 question_pending: false,
                 detail: String::new(),
                 updated_ms: 0,
+                limit_resets_ms: None,
             })
         }
     }

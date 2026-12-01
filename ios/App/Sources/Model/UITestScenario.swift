@@ -349,6 +349,29 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var queueId = 2
     /// The owner's uploads, as the server holds them.
     nonisolated(unsafe) static var uploads = MockUploads()
+    /// The sends this server took, by client ID, with the message each made, as
+    /// the plugin's ledger keeps them: one sent again is answered with its first
+    /// `sent` and runs nothing. A refused one is not kept.
+    nonisolated(unsafe) static var taken: [String: String] = [:]
+    /// Stops' and interrupts' first answers, by request ID: one sent again gets that answer.
+    nonisolated(unsafe) static var answered: [String: JSON] = [:]
+    /// Every send frame, and every stop and interrupt, in order, and the requests of those that ran.
+    nonisolated(unsafe) static var sends: [JSON] = []
+    nonisolated(unsafe) static var stopsAndInterrupts: [JSON] = []
+    nonisolated(unsafe) static var ran: [String] = []
+    /// How a connection drops before its answer: `unheard` before the server
+    /// reads the command, `taken` once it ran.
+    enum Cut: String { case unheard, taken }
+    /// The cuts the next sends meet, in turn (`MUX_CUT_SENDS=unheard,unheard`).
+    nonisolated(unsafe) static var cutSends: [Cut] =
+        (ProcessInfo.processInfo.environment["MUX_CUT_SENDS"] ?? "").split(separator: ",").compactMap { Cut(rawValue: String($0)) }
+    /// The cuts the next stops and interrupts meet, in turn.
+    nonisolated(unsafe) static var cutRequests: [Cut] = []
+    /// Sends a restart lost, `{client_id, id, topic}`, told to the device after
+    /// each snapshot or welcome until each arrives again.
+    nonisolated(unsafe) static var lost: [JSON] = []
+    /// Sends are taken but never passed on, as to an agent busy elsewhere.
+    nonisolated(unsafe) static var holdsDelivery = false
     /// Names given with the agents rename action, by chat.
     nonisolated(unsafe) static var names: [String: String] = [:]
     /// Chats whose agent the stop action ended.
@@ -660,12 +683,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 ])
                 push(uiFrame())
                 push(lanesFrame())
+                pushLost()
                 return
             }
             if frame["token"].string == MockServer.token {
                 push(snapshot())
                 push(uiFrame())
                 push(lanesFrame())
+                pushLost()
                 ringLater()
                 alertLater()
                 MockSharing.shared.scheduleLaunchEvents(self)
@@ -685,9 +710,21 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "send" where frame["page_marks"].array != nil:
             takePageMarks(frame)
         case "send":
+            Self.sends.append(frame)
+            let client = frame["client_id"]
+            if !Self.cutSends.isEmpty {
+                let cut = Self.cutSends.removeFirst()
+                close()
+                // Unheard, it runs nothing; taken, it runs and its answers go nowhere.
+                if cut == .unheard { return }
+            }
+            if let first = client.string.flatMap({ Self.taken[$0] }) {
+                push(["type": "sent", "client_id": client, "id": .string(first)])
+                return
+            }
+            Self.lost.removeAll { $0["client_id"] == client }
             let id = next()
             let topic = frame["topic"]
-            let client = frame["client_id"]
             if let missing = (frame["attachments"].array ?? []).first(where: { $0["upload"].string.map { !Self.uploads.complete($0) } ?? false }) {
                 push(["type": "send_failed", "client_id": client, "message": .string("The upload \(missing["upload"].string ?? "") isn't complete.")])
                 return
@@ -728,6 +765,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             // The agent turns a marked send down after it was taken, as after a restart.
             let rejecting = marked && (Self.rejectsMarks || ProcessInfo.processInfo.environment["MUX_REJECT_MARKS"] != nil)
+            if let client = client.string { Self.taken[client] = id }
             push(["type": "sent", "client_id": client, "id": .string(id)])
             var message: [String: JSON] = [
                 "id": .string(id), "topic": topic, "from": "owner", "ts": now(), "client_id": client,
@@ -807,6 +845,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // Held behind the question, or by Claude mid-turn: the owner may still take it back.
             if held || midTurn { message["cancellable"] = true }
             event(["type": "message", "message": .object(message)])
+            if Self.holdsDelivery { return }
             if awaitingApproval {
                 // Refused, then why, as the server says it: two outcomes.
                 let reason = message["kind"] == "voice"
@@ -1045,6 +1084,20 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "schedule":
             push(MockPlanner.shared.schedule(frame))
         case "agents":
+            // A stop or an interrupt runs once by its request, as the plugin's ledger keeps it.
+            if ["stop", "interrupt"].contains(frame["action"].string ?? "") {
+                Self.stopsAndInterrupts.append(frame)
+                if let request = frame["request"].string, let first = Self.answered[request] {
+                    push(first)
+                    return
+                }
+                if !Self.cutRequests.isEmpty {
+                    let cut = Self.cutRequests.removeFirst()
+                    close()
+                    if cut == .unheard { return }
+                }
+                Self.ran.append(frame["request"].string ?? "")
+            }
             if let refused = MockSharing.shared.agentsRefusal(frame) {
                 push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
                       "reason": .string(refused.reason), "message": .string(refused.message)])
@@ -1866,8 +1919,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         refreshUiSoon()
     }
 
+    /// The sends a restart lost, after a snapshot or welcome.
+    func pushLost() {
+        if !Self.lost.isEmpty { push(["type": "lost", "sends": .array(Self.lost)]) }
+    }
+
     func push(_ frame: JSON) {
         let frame = MockFleet.fields(frame, self)
+        if frame["type"] == "agents_result", ["stop", "interrupt"].contains(frame["action"].string ?? ""),
+            let request = frame["request"].string, Self.answered[request] == nil
+        {
+            Self.answered[request] = frame
+        }
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
             if let waiter {
                 self.waiter = nil

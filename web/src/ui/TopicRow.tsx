@@ -8,11 +8,10 @@ import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
-import { HintChip, useJumpHint } from "./shortcuts";
 
 export function highlight(text: string, query: string) {
   const q = query.trim();
@@ -147,7 +146,7 @@ export const TopicRow = memo(function TopicRow({
   managedBy?: string;
   /** Beneath a manager in another project: its own project leads the second line. */
   elsewhere?: boolean;
-  /** Drawn on its project's own page, which names the project already. */
+  /** Drawn under its project's header or on its page, which names the project and marks its machine already. */
   inProject?: boolean;
   /** The managers it is listed beneath, outermost first, one per line: the last is this row's. */
   above?: string;
@@ -174,10 +173,6 @@ export const TopicRow = memo(function TopicRow({
   const awayOn = useApp((s) => unreachableWorker(topic, s.endpoints, s.savedWorker(topic)));
   const away = !!awayOn;
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
-  // Each row its own key: a chat listed twice, beneath a manager and at the top of its own
-  // project or beneath two managers, has a letter on each row.
-  const jumpKey = `topic:${above ? `${above.replaceAll("\n", "/")}/` : ""}${topic.id}`;
-  const letter = useJumpHint(jumpKey);
   // A draft of only attachments says what they are.
   const draft = useApp((s) => s.drafts[topic.id] ?? s.draftMedia[topic.id]);
   const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) || s.forceStopping.has(topic.id) || topic.stoppingMs !== undefined ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
@@ -190,7 +185,9 @@ export const TopicRow = memo(function TopicRow({
   const simple = useApp((s) => s.simple);
   const preview = useApp((s) => chat.rowPreview(s.state, topic.id, topic.state));
   // A manager whose team works says so over its last words: it has not finished.
-  const subtitle = (!away && needsAttention(topic.state)) || draft ? undefined : away ? preview : topic.state === "team_working" ? stateLabel.team_working : (preview ?? stateLabel[topic.state]);
+  // At its usage limit, the row says so and when it resets, over its last words.
+  const limited = !away && topic.state === "limited";
+  const subtitle = (!away && needsAttention(topic.state)) || limited || draft ? undefined : away ? preview : topic.state === "team_working" ? stateLabel.team_working : (preview ?? stateLabel[topic.state]);
   // The second line is the state itself, not the agent's words: it takes the state's tone.
   const stateWords = !away && (topic.state === "running" || topic.state === "idle" || topic.state === "team_working") && subtitle === stateLabel[topic.state];
   const asking = useAsking(topic);
@@ -210,19 +207,24 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__top">
           {unreadCount > 0 && <UnreadDot muted={topic.muted} />}
           <span className="row__title">{highlight(title, query)}</span>
-          {/* On its project's own page, its container shows only while down, unnamed. */}
-          {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
-          {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__machine" />}
-          <SharedMark shared={topic.shared} className="row__shared" />
-          <SharesMark shares={topic.shares} className="row__shared" />
-          {topic.muted && <MutedMark className="row__muted" />}
-          {topic.kept && !simple && <KeptMark className="row__kept" />}
-          {topic.ephemeral && <EphemeralMark className="row__kept" />}
-          {topic.reloadPending && !simple && <ReloadMark className="row__reload" />}
-          {!simple && <DeclaredMark declared={topic.declared} />}
-          {busy && <Spinner size={12} label={busy} className="row__busy" />}
-          {pinned && !simple && <Pin size={12} className="row__pin" aria-label="Pinned" />}
-          <UnreadBadge count={unreadCount} muted={topic.muted} />
+          {/* The title keeps its room first: these give way, to icons and then out of sight, before it does. */}
+          <span className="row__marks">
+            {/* Under its project, whose header marks the machine, its container shows only while down, unnamed. */}
+            {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
+            {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__machine" />}
+            <SharedMark shared={topic.shared} className="row__shared" />
+            <SharesMark shares={topic.shares} className="row__shared" />
+            {topic.muted && <MutedMark className="row__muted" />}
+            {topic.kept && !simple && <KeptMark className="row__kept" />}
+            {topic.ephemeral && <EphemeralMark className="row__kept" />}
+            {topic.reloadPending && !simple && <ReloadMark className="row__reload" />}
+            {!simple && <DeclaredMark declared={topic.declared} />}
+            {busy && <Spinner size={12} label={busy} className="row__busy" />}
+          </span>
+          <span className="row__end">
+            {pinned && !simple && <Pin size={12} className="row__pin" aria-label="Pinned" />}
+            <UnreadBadge count={unreadCount} muted={topic.muted} />
+          </span>
         </span>
         <span className="row__bottom">
           {/* The name keeps the first line: its project when away from it, then its team tag, lead the second. */}
@@ -244,6 +246,10 @@ export const TopicRow = memo(function TopicRow({
             <TintedStatus state={topic.state} glyph={false} className="row__status">
               {stateLabel[topic.state]}
             </TintedStatus>
+          ) : limited ? (
+            <TintedStatus state="limited" glyph={false} className="row__status">
+              <LimitedWords resetsMs={topic.limitResetsMs} />
+            </TintedStatus>
           ) : draft ? (
             <span className="row__subtitle">
               <span className="row__draft">Draft:</span> {draft}
@@ -260,7 +266,6 @@ export const TopicRow = memo(function TopicRow({
           <StaleFor staleMs={topic.staleMs} className="row__stale" />
           {/* Simple says it in words, where the countdown would be. */}
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
-          {letter && !selecting && <HintChip keys={letter} className="row__hint key-hint--jump" jumpFor={jumpKey} />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
         <RowWhere checkout={topic.checkout} />
@@ -313,8 +318,6 @@ export const TopicRow = memo(function TopicRow({
       ) : (
         <a
           className="row__link"
-          data-jump={topic.master ? "master" : undefined}
-          data-jump-key={jumpKey}
           href={`#/topic/${encodeURIComponent(topic.id)}`}
           aria-current={selected ? "page" : undefined}
           onClick={

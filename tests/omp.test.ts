@@ -77,6 +77,16 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
     await emit("auto_retry_start"); expect(state().activity).toBe("working");
     await emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
     expect(state().activity).toBe("error");
+    // A spent usage limit, not a transient capacity error, reads limited.
+    await emit("agent_start");
+    await emit("agent_end", { messages: [{ role: "assistant", stopReason: "error",
+      errorMessage: "Codex error event: Codex is at capacity, please try again later (code=turn_rate_limit_exceeded)" }] });
+    expect(state().activity).toBe("error");
+    await emit("agent_start");
+    await emit("agent_end", { messages: [{ role: "assistant", stopReason: "error",
+      errorMessage: "Codex error event: The usage limit has been reached (code=usage_limit_reached)" }] });
+    expect(state().state).toBe("limited"); expect(state().activity).toBe("limited");
+    expect(state().detail).toBe("Usage limit reached");
     const switched = { ...ctx, sessionManager: { ...ctx.sessionManager, getSessionId: () => "switched" } };
     await emit("session_switch", {}, switched);
     await emit("agent_end", { messages: [] });
@@ -86,7 +96,8 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
     await emit("session_shutdown"); expect(existsSync(file)).toBe(false);
     expect(history().map((entry: { activity: string }) => entry.activity)).toEqual([
       "started", "working", "input", "approval", "input", "working", "input", "working",
-      "completed", "working", "error", "working", "error", "started", "working", "started", "stopped",
+      "completed", "working", "error", "working", "error", "working", "error", "working", "limited",
+      "started", "working", "started", "stopped",
     ]);
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     expect(history().every((entry: { boot: string; server: string; process_start: string; pane: string; tmux_session: string }) => entry.boot === boot && entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}` && entry.pane === "%99" && entry.tmux_session === "$0")).toBe(true);

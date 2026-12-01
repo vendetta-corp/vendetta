@@ -105,7 +105,7 @@ export const rest: [string, string][] = [
   ["Media", "Videos play in place and full screen. A viewer pages through every photo and video in a chat. Picture in Picture and a captions menu. Uploads up to 256 MB with progress and resume. Camera, drag and drop, and paste."],
   ["Lists", "Tree or projects layout. Pinned projects and chats. History with resume. Mark all as read. Twelve project colours, the same on every surface."],
   ["Look", "Light, dark, or system. An app colour, or match the project colours."],
-  ["Web", "A key for everything: jump mode, jump to a chat, step through chats, answer and approve on the overview. Every shortcut can be rebound, and <span class=\"key\">?</span> lists them."],
+  ["Web", "A key for everything: a letter per screen, numbered list rows, back, jump to a chat, step through chats, answer and approve on the overview. Every shortcut can be rebound, and <span class=\"key\">?</span> lists them."],
   ["iPad", "Split view, with the list beside the chat."],
   ["Teams", "An agent can have several managers. A team has its own model and effort, and reminders for members not acted on."],
   ["People", "Per-person switches for your Claude, git, services, and Master. Skills and MCP servers shared one by one. Their own GitHub. Managed from the app, with each step shown."],

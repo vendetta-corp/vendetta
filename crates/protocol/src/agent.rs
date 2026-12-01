@@ -8,6 +8,9 @@ pub enum State {
     Running,
     Input,
     Approval,
+    /// Its turn ended on its provider's usage limit; it waits for the reset
+    /// (`limit_resets_ms` where its harness knows when).
+    Limited,
     Idle,
     #[default]
     Unknown,
@@ -19,6 +22,7 @@ impl State {
             Self::Running => "RUNNING",
             Self::Input => "WAITING",
             Self::Approval => "APPROVAL",
+            Self::Limited => "LIMITED",
             Self::Idle => "IDLE",
             Self::Unknown => "UNKNOWN",
         }
@@ -28,8 +32,9 @@ impl State {
             Self::Approval => 0,
             Self::Input => 1,
             Self::Running => 2,
-            Self::Idle => 3,
-            Self::Unknown => 4,
+            Self::Limited => 3,
+            Self::Idle => 4,
+            Self::Unknown => 5,
         }
     }
 }
@@ -50,6 +55,9 @@ pub struct Agent {
     /// When its native bridge last reported, while it reports no more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_stale_ms: Option<i64>,
+    /// While [`State::Limited`]: when its usage limit resets, where known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_resets_ms: Option<i64>,
 }
 
 /// Where a linked window shows an agent's pane. One entry per tmux session
@@ -183,6 +191,10 @@ pub struct AgentInfo {
     /// state reads unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_stale_ms: Option<i64>,
+    /// While `limited`: when its provider's usage limit resets, where its
+    /// harness knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_resets_ms: Option<i64>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,

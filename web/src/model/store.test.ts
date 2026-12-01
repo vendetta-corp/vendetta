@@ -24,6 +24,12 @@ vi.mock("./storage", () => ({
     async blob() {
       return undefined;
     }
+    url() {
+      return undefined;
+    }
+    async load() {
+      return undefined;
+    }
     async prune() {}
     async unkeep() {}
   },
@@ -50,6 +56,55 @@ function connected() {
   const receive = (frame: Record<string, unknown>) => (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(frame);
   return { store, sent, receive };
 }
+
+describe("stops and interrupts", () => {
+  const link = (store: AppStore, kind: "online" | "connecting") => (store as unknown as { linkChanged: (s: { kind: string }) => void }).linkChanged({ kind });
+  const asked = (sent: Record<string, unknown>[], action: string) => sent.filter((frame) => frame.type === "agents" && frame.action === action);
+
+  it("go again once, under their own request, when their connection drops unanswered", async () => {
+    for (const action of ["stop", "interrupt"] as const) {
+      const { store, sent, receive } = connected();
+      const done = action === "stop" ? store.stopAgent("t1") : store.interruptAgent("t1");
+      link(store, "connecting");
+      link(store, "online");
+      expect(asked(sent, action).map((frame) => frame.request)).toEqual([asked(sent, action)[0].request, asked(sent, action)[0].request]);
+      receive({ type: "agents_result", request: asked(sent, action)[0].request, action, ok: true, value: {} });
+      expect(await done).toMatchObject({ kind: "done" });
+    }
+  });
+
+  it("read as unknown when the one sent again goes unanswered too", async () => {
+    const { store, sent } = connected();
+    const done = store.stopAgent("t1");
+    link(store, "connecting");
+    link(store, "online");
+    link(store, "connecting");
+    expect(await done).toMatchObject({ kind: "uncertain" });
+    link(store, "online");
+    expect(asked(sent, "stop")).toHaveLength(2);
+  });
+
+  it("other changes are never sent again on their own", async () => {
+    const { store, sent } = connected();
+    const done = store.call("agents", "rename", { topic: "t1", title: "X" });
+    link(store, "connecting");
+    expect(await done).toMatchObject({ kind: "uncertain" });
+    link(store, "online");
+    expect(asked(sent, "rename")).toHaveLength(1);
+  });
+});
+
+describe("presses", () => {
+  it("carry a request of their own, which a retry of the same press reuses", () => {
+    const { store, sent } = connected();
+    const message = { id: "m1", topic: "t1" } as Parameters<AppStore["press"]>[1];
+    store.press({ text: "Yes", data: "y" }, message);
+    store.press({ text: "Yes", data: "y" }, message);
+    store.press({ text: "Yes", data: "y" }, message, undefined, "r-1");
+    expect(sent.map((frame) => frame.request)).toEqual([expect.any(String), expect.any(String), "r-1"]);
+    expect(sent[0].request).not.toEqual(sent[1].request);
+  });
+});
 
 describe("stopping an agent", () => {
   it("asks Vendetta to stop it instead of sending /stop, reading as stopping until the reply", async () => {
@@ -689,6 +744,141 @@ describe("the owner's sends", () => {
     expect(checked.map((frame) => frame.client_id)).toEqual([clientId, clientId]);
     expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
     expect(mine(store, clientId).delivery).toBe("sending");
+  });
+
+  const link = (store: AppStore, kind: "online" | "connecting") => (store as unknown as { linkChanged: (s: { kind: string }) => void }).linkChanged({ kind });
+  const receive = (store: AppStore, frame: Record<string, unknown>) => (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(frame);
+  const sends = (checked: Record<string, unknown>[]) => checked.filter((frame) => frame.type === "send");
+  const photo = () => ({ kind: "photo" as const, mime: "image/png", data: new Blob(["p"]) });
+  /** Vendetta took the send as message `id`, and echoed it. */
+  const took = (store: AppStore, clientId: string, id: string, blobs: Record<string, unknown>[] = []) => {
+    receive(store, { type: "sent", client_id: clientId, id });
+    receive(store, { type: "message", seq: 2, message: { id, topic: "t1", from: "owner", ts: 1, kind: blobs.length ? "image" : "text", text: "Hi", format: "plain", client_id: clientId, blobs } });
+  };
+
+  it("go again once, under their own ID, when their connection drops unanswered, and read Not confirmed only when that goes unanswered too", async () => {
+    const { store, checked } = sending("written");
+    const clientId = store.send("Hi", "t1", undefined, [photo()])!;
+    await settled();
+    link(store, "connecting");
+    // It waits as sending for the next connection.
+    expect(mine(store, clientId).delivery).toBe("sending");
+    link(store, "online");
+    await settled();
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
+    expect(sends(checked)[1].attachments).toEqual(sends(checked)[0].attachments);
+    link(store, "connecting");
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    link(store, "online");
+    await settled();
+    expect(sends(checked)).toHaveLength(2);
+  });
+
+  it("go no more once Vendetta answered, sent or refused", async () => {
+    const { store, checked } = sending("written");
+    const taken = store.send("Hi", "t1")!;
+    const refused = store.send("Hello", "t1")!;
+    await settled();
+    receive(store, { type: "sent", client_id: taken, id: "m1" });
+    receive(store, { type: "send_failed", client_id: refused, message: "No" });
+    link(store, "connecting");
+    link(store, "online");
+    await settled();
+    expect(sends(checked)).toHaveLength(2);
+  });
+
+  it("send a failed one with attachments again under its own ID, with the same attachments", async () => {
+    const { store, checked } = sending("unconfirmed");
+    const clientId = store.send("Hi", "t1", undefined, [photo()])!;
+    await settled();
+    Object.assign(store, { session: { send: () => true, sendChecked: async (frame: Record<string, unknown>) => (checked.push(frame), "written") } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
+    expect(sends(checked)[1].attachments).toEqual(sends(checked)[0].attachments);
+    expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toHaveLength(1);
+  });
+
+  it("upload under IDs made from their client ID, so sending again finds what Vendetta holds", async () => {
+    const store = new AppStore();
+    const upload = vi.spyOn(store.videoUploads, "upload").mockResolvedValue();
+    const video = { kind: "video" as const, mime: "video/mp4", data: new Blob(["v"]) };
+    const file = { kind: "video" as const, mime: "video/mp4", data: new Blob(["w"]), upload: "kept" };
+    await store.uploadFiles([photo(), video, file], () => {}, "c1");
+    expect(upload.mock.calls.map((call) => call[0])).toEqual(["c1-1", "kept"]);
+    expect(video).toMatchObject({ upload: "c1-1" });
+  });
+
+  it("keep their attachments until Vendetta passes them on", async () => {
+    const { store } = sending("written");
+    const clientId = store.send("Hi", "t1", undefined, [photo()])!;
+    await settled();
+    took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
+    expect(removedBlobs).not.toContain(`local-${clientId}-0`);
+    receive(store, { type: "delivered", seq: 3, id: "m1" });
+    expect(removedBlobs).toContain(`local-${clientId}-0`);
+  });
+
+  it("lost in a restart, go again once per lost frame, under their own ID and with their attachments", async () => {
+    const { store, checked } = sending("written");
+    const clientId = store.send("Hi", "t1", undefined, [photo()])!;
+    await settled();
+    took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
+    const lost = { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }, { client_id: clientId, id: "m1", topic: "t1" }] };
+    receive(store, lost);
+    await settled();
+    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId, clientId]);
+    expect(sends(checked)[1].attachments).toEqual(sends(checked)[0].attachments);
+    // The stale copy went: the one going again stands in its place.
+    expect(store.state.messages.t1.filter((m) => m.clientId === clientId)).toMatchObject([{ delivery: "sending" }]);
+    // Said again before it arrived, it is already on its way.
+    receive(store, lost);
+    await settled();
+    expect(sends(checked)).toHaveLength(2);
+    took(store, clientId, "m2");
+    // On the next connection, still lost, it goes once more.
+    receive(store, { ...lost, sends: [{ client_id: clientId, id: "m2", topic: "t1" }] });
+    await settled();
+    expect(sends(checked)).toHaveLength(3);
+  });
+
+  it("lost in a restart with attachments no longer held, read as not sent, said once per page load", async () => {
+    const { store, checked } = sending("written");
+    const toasts: string[] = [];
+    store.showToast = (text: string) => void toasts.push(text);
+    const clientId = store.send("Hi", "t1", undefined, [photo()])!;
+    await settled();
+    took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
+    receive(store, { type: "delivered", seq: 3, id: "m1" });
+    const lost = { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }] };
+    receive(store, lost);
+    await settled();
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: "Not sent" });
+    expect(toasts).toEqual(["Vendetta restarted before your message reached its agent. Its attachments are no longer in this browser."]);
+    // Vendetta says it again on the next connection: nothing more is said or sent.
+    receive(store, lost);
+    await settled();
+    await settled();
+    expect(toasts).toHaveLength(1);
+    expect(sends(checked)).toHaveLength(1);
+  });
+
+  it("send a failed page-marks send again only from its page", async () => {
+    const { store, checked } = sending("written");
+    const toasts: string[] = [];
+    store.showToast = (text: string) => void toasts.push(text);
+    void store.sendPageMarks("t1", "Look", [], [{ number: 1, plugin: "diff", page: "p", item: "i", note: "Here" }]);
+    await settled();
+    // Unanswered twice, it reads Not confirmed.
+    for (const kind of ["connecting", "online", "connecting"] as const) link(store, kind);
+    await settled();
+    const failed = store.state.messages.t1.find((m) => m.pageMarks?.length)!;
+    expect(failed.delivery).toBe("failed");
+    await store.resend(failed);
+    expect(toasts).toEqual(["Send the marks again from their page."]);
+    expect(sends(checked)).toHaveLength(2);
   });
 
   it("read as not sent without a session", async () => {

@@ -297,6 +297,7 @@ fn agents_started_by_another_agent_are_not_listed() {
             source: "process".into(),
             cwd: "/project".into(),
             bridge_stale_ms: None,
+            limit_resets_ms: None,
         })
     };
     // 30 runs `claude -p` (50) from a Bash tool shell (40); 60 is separate.
@@ -344,4 +345,43 @@ fn a_reused_table_reads_only_the_processes_records_name_and_their_ancestors() {
     // Off again: read whole.
     monitor.reuse_table(None);
     assert!(!monitor.table(std::iter::empty()).1);
+}
+
+#[test]
+fn a_limited_agent_says_when_its_limit_resets_and_reads_idle_once_it_has() {
+    let limited = |resets: Option<i64>| Signal {
+        state: State::Limited,
+        detail: "claude-native-limited".into(),
+        updated_ms: 1,
+        limit_resets_ms: resets,
+        ..Signal::default()
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let later = now + 3_600_000;
+    let shown = limit_shown(limited(Some(later)), now);
+    assert_eq!(shown.state, State::Limited);
+    assert_eq!(shown.limit_resets_ms, Some(later));
+    assert_eq!(shown.detail, limited_detail(Some(later)));
+    assert!(shown.detail.starts_with("Usage limit reached · resets "));
+    // No known reset: limited until its next turn.
+    let unknown = limit_shown(limited(None), now);
+    assert_eq!(
+        (unknown.state, unknown.detail.as_str()),
+        (State::Limited, LIMITED)
+    );
+    // Past its reset: idle, ready for a prompt.
+    let reset = limit_shown(limited(Some(now - 1)), now);
+    assert_eq!(
+        (reset.state, reset.detail.as_str(), reset.limit_resets_ms),
+        (State::Idle, LIMIT_RESET, None)
+    );
+    // Another state carries no reset time.
+    let running = limit_shown(
+        Signal {
+            state: State::Running,
+            ..limited(Some(later))
+        },
+        now,
+    );
+    assert_eq!(running.limit_resets_ms, None);
 }

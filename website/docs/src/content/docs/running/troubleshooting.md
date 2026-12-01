@@ -59,7 +59,7 @@ A refused message is never sent again for you. In the apps, **Resend** sends it 
 
 ### A message reads "Offline. Not sent." or "Not confirmed"
 
-The device lost its connection. **Retry** sends it again. One that reads "Not confirmed" may have arrived: check the chat before sending again.
+The device lost its connection. **Retry** sends it again. Sending a "Not confirmed" one again is safe: Vendetta runs it at most once.
 
 ## The worker
 

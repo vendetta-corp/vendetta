@@ -602,6 +602,7 @@ fn bridged(target: &Target) -> Agent {
         source: String::new(),
         cwd: String::new(),
         bridge_stale_ms: None,
+        limit_resets_ms: None,
     }
 }
 

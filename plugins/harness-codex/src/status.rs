@@ -11,7 +11,15 @@ pub(crate) struct Rollout {
     status: Option<Observed>,
     /// The call of a question awaiting its answer.
     pending_input: Option<String>,
+    /// The current turn ended on the account's usage limit.
+    limited: bool,
+    /// When the account's usage limit resets, as its newest exhausted rate-limit
+    /// window says: the latest reset of the windows at 100%.
+    exhausted_until_ms: Option<i64>,
 }
+
+/// The detail of an agent at its usage limit.
+pub(crate) const LIMITED: &str = "Usage limit reached";
 
 impl StatusRecords for Rollout {
     fn header(&mut self, record: &Value) -> Option<(String, bool)> {
@@ -42,11 +50,30 @@ impl Rollout {
             "event_msg" => match kind {
                 "task_started" | "user_message" => {
                     self.pending_input = None;
+                    self.limited = false;
                     next = Some((State::Running, "Working".into()));
                 }
+                // The turn ends after the error that ended it: a limited one stays limited.
+                "task_complete" | "task_completed" if self.limited => {}
                 "task_complete" | "task_completed" => {
                     self.pending_input = None;
                     next = Some((State::Input, "Turn complete · ready for you".into()));
+                }
+                "error" if p["codex_error_info"] == "usage_limit_exceeded" => {
+                    self.pending_input = None;
+                    self.limited = true;
+                    next = Some((State::Limited, LIMITED.into()));
+                }
+                "token_count" if p["rate_limits"].is_object() => {
+                    self.exhausted_until_ms = exhausted_until(&p["rate_limits"]);
+                    // A reset learned after the error that ended the turn.
+                    if self.limited
+                        && let Some(status) = &mut self.status
+                        && status.limit_resets_ms != self.exhausted_until_ms
+                        && self.exhausted_until_ms.is_some()
+                    {
+                        status.limit_resets_ms = self.exhausted_until_ms;
+                    }
                 }
                 "turn_aborted" => {
                     self.pending_input = None;
@@ -96,6 +123,9 @@ impl Rollout {
         if let Some((state, detail)) = next {
             let previous = self.status.as_ref().map_or(0, |status| status.updated_ms);
             self.status = Some(Observed {
+                limit_resets_ms: (state == State::Limited)
+                    .then_some(self.exhausted_until_ms)
+                    .flatten(),
                 state,
                 question_pending,
                 detail,
@@ -107,6 +137,21 @@ impl Rollout {
             });
         }
     }
+}
+
+/// The latest reset among a `rate_limits` record's windows at 100%.
+fn exhausted_until(limits: &Value) -> Option<i64> {
+    ["primary", "secondary"]
+        .into_iter()
+        .map(|key| &limits[key])
+        .filter(|window| {
+            window["used_percent"]
+                .as_f64()
+                .is_some_and(|used| used >= 100.0)
+        })
+        .filter_map(|window| window["resets_at"].as_i64())
+        .map(|seconds| seconds.saturating_mul(1000))
+        .max()
 }
 
 #[cfg(test)]
@@ -156,5 +201,39 @@ mod tests {
             Some(("t".into(), false))
         );
         assert_eq!(rollout.header(&json!({"type":"other"})), None);
+    }
+
+    #[test]
+    fn a_turn_ended_on_the_usage_limit_reads_limited_until_the_next_turn() {
+        let mut rollout = Rollout::default();
+        let limits = |used: f64| {
+            json!({"type":"event_msg","payload":{"type":"token_count","rate_limits":{
+                "primary":{"used_percent":40.0,"window_minutes":300,"resets_at":1_800_000_000},
+                "secondary":{"used_percent":used,"window_minutes":10080,"resets_at":1_800_500_000}}}})
+        };
+        rollout.observe(&json!({"type":"event_msg","payload":{"type":"task_started"}}));
+        rollout.observe(&limits(99.0));
+        rollout.observe(&json!({"type":"event_msg","payload":{"type":"error",
+            "message":"You've hit your usage limit.","codex_error_info":"usage_limit_exceeded"}}));
+        // The window's exhaustion is learned after the error.
+        assert_eq!(state(&rollout), State::Limited);
+        assert_eq!(rollout.status().unwrap().limit_resets_ms, None);
+        rollout.observe(&limits(100.0));
+        rollout.observe(&json!({"type":"event_msg","payload":{"type":"task_complete"}}));
+        let status = rollout.status().unwrap();
+        assert_eq!(
+            (status.state, status.detail.as_str()),
+            (State::Limited, LIMITED)
+        );
+        assert_eq!(status.limit_resets_ms, Some(1_800_500_000_000));
+        // Another error is no limit; the next turn runs.
+        rollout.observe(&json!({"type":"event_msg","payload":{"type":"user_message"}}));
+        assert_eq!(state(&rollout), State::Running);
+        rollout.observe(
+            &json!({"type":"event_msg","payload":{"type":"error","codex_error_info":"other"}}),
+        );
+        rollout.observe(&json!({"type":"event_msg","payload":{"type":"task_complete"}}));
+        assert_eq!(state(&rollout), State::Input);
+        assert_eq!(rollout.status().unwrap().limit_resets_ms, None);
     }
 }

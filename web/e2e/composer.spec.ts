@@ -73,15 +73,9 @@ for (const size of [
       await expect(page.locator(".working__queue")).toContainText("2 queued");
 
       if (size.name === "desktop") {
-        // Its key shows beneath it, and jump mode reaches it by its own label.
-        await field.fill("by its label");
+        // Its key shows beneath it.
+        await field.fill("by its key");
         await expect(row(page).locator(".composer__hints--queue .key-hint")).toHaveText(/^(Ctrl|⌘)\+Enter$/);
-        await field.blur();
-        await page.keyboard.press("Alt+g");
-        const label = await expect.poll(() => queue.getAttribute("data-jump-label")).toMatch(/^[0-9A-Za-z]+$/).then(() => queue.getAttribute("data-jump-label"));
-        for (const key of label!.toLowerCase()) await page.keyboard.press(key);
-        await expect(page.locator(".working__queue")).toContainText("3 queued");
-        await expect(field).toHaveText("");
       }
     });
 

@@ -219,14 +219,12 @@ test("a vendetta:// link quoted as code still opens, drawn as code", async ({ pa
   await expect(page).toHaveURL(/#\/p\/diff\/change-c91be$/);
 });
 
-test("jump mode gives the Changes nav entry a letter that opens it", async ({ page }) => {
+test("the Changes nav entry's letter opens it", async ({ page }) => {
   await open(page, "#/topic/t4");
-  await page.keyboard.press("Alt+g");
-  const hint = page.locator('.sidebar .nav-item[data-jump-key="nav:diff/changes"] .jump-hint');
-  await expect(hint).toHaveText(/^[A-Z]{1,2}$/);
-  const letters = (await hint.textContent())!.toLowerCase();
-  for (const key of letters) await page.keyboard.press(key);
-  await expect(page.locator(".jump-hint:not(.is-out)")).toHaveCount(0);
+  await page.locator(".chat .composer__field").blur();
+  const entry = page.locator('.sidebar .nav-item[data-action="nav:diff/changes"]');
+  await expect(entry).toHaveAttribute("data-key-badge", /^[A-Z]$/);
+  await page.keyboard.press((await entry.getAttribute("data-key-badge"))!.toLowerCase());
   await expect(changeRows(page)).toHaveCount(5);
 });
 
@@ -467,13 +465,3 @@ test("a mark drafted on Uncommitted goes to the change's chat, naming the work t
   await expect(made).toContainText("On it");
 });
 
-test("jump mode gives the segmented options letters that open their views", async ({ page }) => {
-  await open(page, "#/p/diff/change-c7f3a");
-  await expect(option(page, "Commits")).toBeVisible();
-  await page.keyboard.press("Alt+g");
-  await expect(option(page, "Commits")).toHaveAttribute("data-jump-label", /^\w{1,2}$/);
-  await expect(option(page, "Uncommitted")).toHaveAttribute("data-jump-label", /^\w{1,2}$/);
-  const letters = (await option(page, "Commits").getAttribute("data-jump-label"))!.toLowerCase();
-  for (const key of letters) await page.keyboard.press(key);
-  await expect(page).toHaveURL(/#\/p\/diff\/commits-c7f3a$/);
-});

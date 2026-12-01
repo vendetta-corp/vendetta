@@ -94,6 +94,7 @@ final class UploadTests: XCTestCase {
         MockSocket.uploads = MockUploads()
         MockSocket.uploads.chunk = 4096
         UserDefaults.standard.removeObject(forKey: AppModel.uploadSendsKey)
+        UserDefaults.standard.removeObject(forKey: AppModel.heldSendsKey)
     }
 
     override func tearDown() {
@@ -145,10 +146,11 @@ final class UploadTests: XCTestCase {
     func testAVideoUploadsInPiecesThenSendsAsAVideoAndIsLetGoOnceAccepted() async throws {
         let model = await online()
         let clip = try video()
-        let upload = try XCTUnwrap(clip.upload)
         model.send(text: "look", topic: "t-running", attachments: [clip])
         // On its way: the bubble shows the local copy, and how far it got.
         let local = try XCTUnwrap(message(model, "look"))
+        // Its upload is named by the send, so a send again names the same one.
+        let upload = AppModel.uploadId(try XCTUnwrap(local.clientId), 0)
         XCTAssertEqual(local.kind, .video)
         XCTAssertEqual(local.blobs.first?.durationMs, 4_000)
         XCTAssertTrue(local.blobs.first?.id.hasPrefix("local-") == true)
@@ -277,7 +279,8 @@ final class UploadTests: XCTestCase {
         // The same upload, resumed: nothing sent twice.
         XCTAssertEqual(offsets, [0, 4096, 8192])
         let starts = MockSocket.uploads.frames.filter { $0["type"] == "upload_start" }.compactMap { $0["upload"].string }
-        XCTAssertEqual(Set(starts), [clip.upload!])
+        XCTAssertEqual(Set(starts), [AppModel.uploadId(try XCTUnwrap(message.clientId), 0)])
+        XCTAssertEqual(self.message(model, "dropped")?.clientId, message.clientId, "sent again under its own ID")
     }
 
     func testStoppingAnUploadKeepsItToSendAgainAndDiscardingLetsGoOfIt() async throws {
@@ -296,11 +299,105 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(message(model, "stop")?.delivery, .failed, "stays stopped")
         model.discard(failed)
         XCTAssertNil(message(model, "stop"))
+        let upload = AppModel.uploadId(try XCTUnwrap(sending.clientId), 0)
         let cancelled = await wait {
-            MockSocket.uploads.frames.contains { $0["type"] == "upload_cancel" && $0["upload"] == .string(clip.upload!) }
+            MockSocket.uploads.frames.contains { $0["type"] == "upload_cancel" && $0["upload"] == .string(upload) }
         }
         XCTAssertTrue(cancelled)
         XCTAssertTrue(model.uploadSends.isEmpty)
+    }
+
+    func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }
+
+    func owned(_ model: AppModel, _ client: String?) -> [Message] {
+        model.state.messages["t-running"]?.filter { $0.from == .owner && $0.clientId == client } ?? []
+    }
+
+    func photo() throws -> OutgoingAttachment {
+        try PhotoPreparation.jpeg(from: PhotoRender.renderer(CGSize(width: 8, height: 8)).image { _ in })
+    }
+
+    /// A send with a video whose connection dropped before its answer goes once
+    /// more under the same client and upload IDs; Vendetta holds the upload
+    /// whole, so no byte goes twice.
+    func testAnUnansweredSendWithAVideoGoesOnceMoreAndUploadsNothingTwice() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await online()
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "cut clip", topic: "t-running", attachments: [try video()])
+        let client = try XCTUnwrap(message(model, "cut clip")?.clientId)
+        let accepted = await wait { self.message(model, "cut clip")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        let both = sends(client)
+        XCTAssertEqual(both.count, 2)
+        XCTAssertEqual(both.map { $0["attachments"][0]["upload"].string }, Array(repeating: AppModel.uploadId(client, 0), count: 2))
+        XCTAssertEqual(offsets, [0, 4096, 8192], "uploaded once")
+        XCTAssertEqual(owned(model, client).count, 1)
+    }
+
+    /// A send a restart lost goes again under its client ID with its files,
+    /// kept on this device until Vendetta passes it on: its upload, which
+    /// the restart dropped, goes again under the same ID.
+    func testASendWithFilesARestartLostGoesAgainWithThem() async throws {
+        defer {
+            MockSocket.holdsDelivery = false
+            MockSocket.lost = []
+        }
+        let model = await online()
+        MockSocket.holdsDelivery = true
+        let picture = try photo()
+        model.send(text: "lost files", topic: "t-running", attachments: [try video(), picture])
+        let client = try XCTUnwrap(message(model, "lost files")?.clientId)
+        let taken = await wait { self.message(model, "lost files")?.delivery == .queued }
+        XCTAssertTrue(taken)
+        let id = try XCTUnwrap(message(model, "lost files")?.id)
+        XCTAssertTrue(model.blobs.isKept("local-\(client)-0"), "kept until Vendetta passes it on")
+        XCTAssertTrue(model.blobs.isKept("local-\(client)-1"))
+        // A restart: the server forgot the send and its uploads, and says so.
+        MockSocket.holdsDelivery = false
+        MockSocket.taken[client] = nil
+        MockSocket.uploads = MockUploads()
+        MockSocket.uploads.chunk = 4096
+        MockSocket.lost = [["client_id": .string(client), "id": .string(id), "topic": "t-running"]]
+        try XCTUnwrap(MockSocket.live).close()
+        let accepted = await wait { self.message(model, "lost files")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        let again = try XCTUnwrap(sends(client).last)
+        XCTAssertEqual(sends(client).count, 2)
+        XCTAssertEqual(again["attachments"][0]["upload"].string, AppModel.uploadId(client, 0))
+        XCTAssertEqual(again["attachments"][1]["data"].string, picture.data.base64EncodedString())
+        XCTAssertEqual(offsets, [0, 4096, 8192], "uploaded again whole, under the same ID")
+        XCTAssertEqual(owned(model, client).count, 1)
+        // Passed on: the copies kept for it go.
+        let released = await wait { !model.blobs.has("local-\(client)-0") && !model.blobs.has("local-\(client)-1") }
+        XCTAssertTrue(released)
+        XCTAssertNil(model.heldSends[client])
+    }
+
+    /// A lost send whose files are no longer on this device shows as not sent, with why.
+    func testALostSendWhoseFilesAreGoneShowsNotSent() async throws {
+        defer {
+            MockSocket.holdsDelivery = false
+            MockSocket.lost = []
+        }
+        let model = await online()
+        MockSocket.holdsDelivery = true
+        model.send(text: "gone files", topic: "t-running", attachments: [try photo()])
+        let client = try XCTUnwrap(message(model, "gone files")?.clientId)
+        let taken = await wait { self.message(model, "gone files")?.delivery == .queued }
+        XCTAssertTrue(taken)
+        let sent = try XCTUnwrap(message(model, "gone files"))
+        model.blobs.release("local-\(client)-0")
+        for blob in sent.blobs { model.blobs.release(blob.id) }
+        MockSocket.holdsDelivery = false
+        MockSocket.taken[client] = nil
+        MockSocket.lost = [["client_id": .string(client), "id": .string(sent.id), "topic": "t-running"]]
+        try XCTUnwrap(MockSocket.live).close()
+        let failed = await wait { self.message(model, "gone files")?.delivery == .failed }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(message(model, "gone files")?.error, "Not sent")
+        XCTAssertEqual(model.toast?.text, "Vendetta restarted before your message reached its agent. Its attachments are no longer on this iPhone.")
+        XCTAssertEqual(sends(client).count, 1)
     }
 
     func testANewAgentsFirstMessageNamesItsUploadedVideo() async throws {

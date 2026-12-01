@@ -12,13 +12,14 @@ const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
 import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
-import { hear, linkRequest, refused, resetLink, silent } from "./link";
+import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
+import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
 import { VM, coordinatorDown, fleetFields, fleetRequest, renumbered, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { fleetChats, projectSet, recordNamed, resetProjects, setWorktreeChats } from "./projects";
-import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -30,6 +31,7 @@ import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscri
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
+import { crowdedRoute } from "./rows";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
   reset();
@@ -98,6 +100,7 @@ function reset() {
   sharing.install();
   connections.reset();
   drops.clear();
+  resetLedger();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
   setMasterInHistory(false);
@@ -473,10 +476,12 @@ Bun.serve({
       return new Response("set");
     }
     if (url.pathname === "/state") {
-      // An agent changes state on its own: its chat's devices get its topic event.
+      // An agent changes state on its own: its chat's devices get its topic event. A limited one's
+      // limit resets `resets` ms from now, when given.
       const topic = url.searchParams.get("topic") ?? "";
       if (!topics[topic]) return new Response("no such topic", { status: 404 });
-      setState(topic, url.searchParams.get("state") ?? "idle");
+      const resets = url.searchParams.get("resets");
+      setState(topic, url.searchParams.get("state") ?? "idle", resets === null ? undefined : Date.now() + Number(resets));
       return new Response("changed");
     }
     if (url.pathname === "/todo") {
@@ -502,7 +507,12 @@ Bun.serve({
       if (topic && !topics[topic]) topics[topic] = { id: topic, title: "Long chat", state: "idle", group: "g-shop", master: false, read: "0", created_ms: Date.now() - 3_600_000 };
       for (const ws of sockets) ws.close();
       restartLog();
-      for (let i = 0; i < count; i++) add({ topic, from: i % 2 ? "agent" : "owner", ts: Date.now() - (count - i) * 1000, text: `While away ${i}.`, format: "plain" });
+      // `long=1`: the agent's replies are long Markdown, as a manager's reports are.
+      const long = url.searchParams.get("long") === "1";
+      for (let i = 0; i < count; i++) {
+        const agent = i % 2 === 1;
+        add({ topic, from: agent ? "agent" : "owner", ts: Date.now() - (count - i) * 1000, text: agent && long ? longReply(i) : `While away ${i}.`, format: agent && long ? "markdown" : "plain" });
+      }
       return new Response("restarted");
     }
     if (url.pathname === "/many") {
@@ -577,9 +587,9 @@ Bun.serve({
       return new Response(owner.id);
     }
     if (url.pathname === "/drop") {
-      // The next frame of this type ("send") closes its connection unread;
+      // The next frame of this type ("send") closes its connection unread, `times` times (1);
       // with `taken`, Vendetta takes it first and the connection closes before it answers.
-      drops.add((url.searchParams.get("request") ?? "send") + (url.searchParams.has("taken") ? ":taken" : ""));
+      drops.set((url.searchParams.get("request") ?? "send") + (url.searchParams.has("taken") ? ":taken" : ""), Number(url.searchParams.get("times") ?? 1));
       return new Response("dropping");
     }
     if (url.pathname === "/machine") {
@@ -593,6 +603,8 @@ Bun.serve({
       }
       return new Response(changed.length ? "changed" : "no such machine");
     }
+    const crowded = crowdedRoute(url);
+    if (crowded) return crowded;
     const uploaded = uploadsRoute(url);
     if (uploaded) return uploaded;
     const media = serveMedia(request, url);
@@ -639,6 +651,12 @@ Bun.serve({
       emit({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 0 });
       return new Response("added");
     }
+    const lost = lostRequest(url, sockets, (owner) => {
+      // Gone with the restart, as the server's memory of it.
+      const at = messages.indexOf(owner);
+      if (at >= 0) messages.splice(at, 1);
+    });
+    if (lost) return lost;
     const link = linkRequest(url, sockets);
     if (link) return link;
     const fleetAnswer = fleetRequest(url, sockets);
@@ -663,6 +681,8 @@ Bun.serve({
       } catch {
         return out(ws, JSON.stringify({ type: "error", code: "invalid", message: "Invalid message" }));
       }
+      // Deaf: a send reaches the socket and goes unread.
+      if (deaf(frame)) return;
       hear(frame);
       if (!ws.data.authed) {
         if (frame.type === "pair") {
@@ -673,6 +693,7 @@ Bun.serve({
           ws.data.authed = true;
           out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
           out(ws, JSON.stringify(renumbered(ws, { ...snapshot(), ...fleetFields(ws) })));
+          tellLost(ws, out);
           return sendUi(ws);
         }
         if (frame.type === "hello" && frame.token === TOKEN) {
@@ -684,16 +705,20 @@ Bun.serve({
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);
             else if (missed.length) out(ws, `{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
+            tellLost(ws, out);
             return sendUi(ws);
           }
           out(ws, JSON.stringify(renumbered(ws, { ...snapshot(new Set(Array.isArray(frame.known) ? frame.known : [])), ...fleetFields(ws) })));
+          tellLost(ws, out);
           return sendUi(ws);
         }
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
         return ws.close();
       }
-      if (drops.delete(frame.type)) return ws.close();
-      if (drops.delete(`${frame.type}:taken`)) {
+      if (dropOnce(frame.type)) return ws.close();
+      // The same command again runs nothing: it hears its first reply.
+      if (repeated(ws, frame, out)) return;
+      if (dropOnce(`${frame.type}:taken`)) {
         ws.close();
         return void handle(ws, frame);
       }
@@ -732,3 +757,26 @@ if (!process.env.MOCK_QUIET) setTimeout(() => {
 }, 45_000);
 
 console.log(`mock app endpoint on ws://127.0.0.1:${port}/v1 (pair code ${CODE})`);
+
+/** A long Markdown reply, as a manager's report: headings, a list, inline code, a code block, and a quote. */
+function longReply(n: number) {
+  const items = Array.from({ length: 8 }, (_, i) => `- **#${n * 8 + i} item ${i}:** built on branch \`issue-${n}-${i}\`, but its full checks haven't run, so it's not merged. The design is decided (a Cancel button in the bot, "N waiting" plus cancel all in the chooser) but not built.`);
+  return [
+    `## Status ${n}`,
+    "",
+    `While away ${n}. Everything merged to local \`main\` since the last report, checked with \`python3 tests/run.py --changed main --run\`.`,
+    "",
+    ...items,
+    "",
+    "### Next",
+    "",
+    "1. Run `sudo xcodebuild -runFirstLaunch` once so the app tests run in CI.",
+    "2. Auto-resend on reconnect, attachments and other commands.",
+    "",
+    "```swift",
+    "let rows = model.rows(topic, options(rows: shown))",
+    "```",
+    "",
+    "> My team is empty; the next batch starts from branch `scope-wip`.",
+  ].join("\n");
+}

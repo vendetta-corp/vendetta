@@ -190,6 +190,11 @@ extension MockSocket {
             topic["state"] = "unknown"
             topic["stale_ms"] = .number(base - 3 * 3_600_000)
         }
+        // Tax rules hit its provider's usage limit, which resets in about two hours.
+        if id == "t-tax", topic["state"] == "idle" {
+            topic["state"] = "limited"
+            topic["limit_resets_ms"] = .number(base + 600_000 + 2 * 3_600_000 + 10 * 60_000)
+        }
         // Its agent ran on after the owner's Stop.
         if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
@@ -248,6 +253,11 @@ extension MockSocket {
         // A member with a long name, as History shows it.
         topics.append(Self.topic("t-checklist", "Review the release checklist and notes", "idle", group: "g-mux"))
         topics.append(Self.topic("t-boss", "Review team agents and await requests", "running", group: "g-mux"))
+        // A long running chat of long Markdown replies (MUX_LONG_CHAT=N messages), most of them older.
+        if Self.longChat > 0 {
+            topics.append(Self.topic("t-long", "Manage Team Agents and Their Changes", "running", group: "g-mux"))
+            Self.holdLongChat()
+        }
         topics.append(Self.topic("t-notes", "Wire the release notes into the docs site", "running", group: "g-mux"))
         topics.append(Self.topic("t-audit", "Audit the voice limit across every client", "idle", group: "g-mux"))
         topics.append(Self.topic("t-store", "Storefront lead", "idle", group: "g-shop"))
@@ -557,6 +567,64 @@ extension MockSocket {
             snapshot["home"] = MockApps.homeList
         }
         return .object(snapshot)
+    }
+
+    /// How many messages the long chat holds (`MUX_LONG_CHAT`); none without it.
+    static let longChat = Int(ProcessInfo.processInfo.environment["MUX_LONG_CHAT"] ?? "") ?? 0
+
+    /// The long chat's messages, oldest first: the owner's prompt, then a long Markdown
+    /// reply, a minute apart, ending at the mock's base.
+    static func longChatMessages() -> [JSON] {
+        (0..<longChat).map { n in
+            let ts = base - Double(longChat - n) * 60_000
+            let owner = n % 4 == 0
+            return [
+                "id": .string(String(UInt64(ts) * 1000)), "topic": "t-long", "from": .string(owner ? "owner" : "agent"),
+                "ts": .number(ts), "kind": "text", "format": .string(owner ? "plain" : "markdown"),
+                "text": .string(owner ? "Implement issue \(n), then report what changed and what is left." : longReply(n)),
+            ]
+        }
+    }
+
+    /// How many list items each of its replies has (`MUX_LONG_ITEMS`, 8); 0 makes them short.
+    static let longItems = Int(ProcessInfo.processInfo.environment["MUX_LONG_ITEMS"] ?? "") ?? 8
+
+    /// A long reply as a manager writes one: headings, lists, inline code, and a code block.
+    static func longReply(_ n: Int) -> String {
+        // None: a short reply, for isim, which lays out long ones very slowly.
+        guard longItems > 0 else { return "**Status \(n):** merged to local `main`, checked with `tests/run.py`." }
+        let items = (0..<longItems).map { i in
+            "- **#\(n * 8 + i) \(extraThings[(n + i) % extraThings.count]):** built on branch `issue-\(n)-\(i)`, but its full checks haven't run, so it's not merged. The design is decided (a Cancel button in the bot, \"N waiting\" plus cancel all in the chooser) but not built."
+        }
+        return """
+        ## Status \(n)
+
+        Everything merged to local `main` since the last report, checked with `python3 tests/run.py --changed main --run`. \
+        The weekly usage limit is at about \(60 + n % 40)% and resets Wednesday at 16:00.
+
+        \(items.joined(separator: "\n"))
+
+        ### Next
+
+        1. Run `sudo xcodebuild -runFirstLaunch` once so the app tests run in CI.
+        2. Auto-resend on reconnect, attachments and other commands.
+        3. Finish the follow-ups listed above and merge them.
+
+        ```swift
+        let rows = model.rows(topic, options(rows: shown))
+        for row in rows.rows where row.isFolded { print(row.id) }
+        ```
+
+        > My team is empty; the next batch starts from branch `scope-wip`.
+        """
+    }
+
+    /// Holds all but the long chat's 20 newest messages as older, which `older` pages read.
+    static func holdLongChat() {
+        guard windowed["t-long"] == nil else { return }
+        let all = longChatMessages()
+        windowed["t-long"] = Array(all.suffix(20))
+        olderHeld["t-long"] = Array(all.dropLast(20))
     }
 }
 

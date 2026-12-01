@@ -16,7 +16,7 @@ use std::{
 use vendetta_protocol::State;
 
 /// The states a native record's detail names, as `{id}-native-{state}`.
-pub const STATES: [&str; 5] = ["running", "idle", "input", "approval", "unknown"];
+pub const STATES: [&str; 6] = ["running", "idle", "input", "approval", "limited", "unknown"];
 
 /// The start of the name of every native record harness `id`'s helpers of
 /// root `root`, started at `start`, keep: `{id}-native-{root}-{start}-`,

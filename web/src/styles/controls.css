@@ -399,6 +399,11 @@ input[type="range"] {
 .state-dot.tone-quiet::before {
   inset: 22%;
 }
+/* At its usage limit: a half-filled ring, as the terminal's ◑. */
+.state-dot.tone-limit::before {
+  background: linear-gradient(90deg, transparent 50%, var(--tone) 50%);
+  border: max(1.5px, calc(var(--glyph, 10px) * 0.14)) solid var(--tone);
+}
 .tone-live {
   --tone: var(--tone-live);
 }
@@ -410,6 +415,9 @@ input[type="range"] {
 }
 .tone-alarm {
   --tone: var(--tone-alarm);
+}
+.tone-limit {
+  --tone: var(--tone-limit);
 }
 .tone-quiet {
   --tone: var(--tone-quiet);

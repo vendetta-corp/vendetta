@@ -1,6 +1,6 @@
 ---
 title: Search and keyboard
-description: Find a message in a chat or across chats, and drive the web client from the keyboard with jump mode and rebindable shortcuts.
+description: Find a message in a chat or across chats, and drive the web client from the keyboard with single-key, rebindable shortcuts.
 ---
 
 How to find things in the apps, and how to use the web client without the mouse, for anyone who uses them daily. Search works the same in the web client and the iPhone app; the keyboard section is for the web client.
@@ -24,7 +24,7 @@ Pick **Search in chat** from the chat's menu. In the web client in Advanced ther
 
 ## Search across chats
 
-Use the search field above the chat list. In the web client, :kbd[Ctrl+Shift+K] goes to it (:kbd[Cmd+Shift+K] on a Mac).
+Use the search field above the chat list. In the web client, <kbd>/</kbd> goes to it.
 
 | Scope | Finds |
 | --- | --- |
@@ -45,15 +45,31 @@ In [Simple](/using/simple-advanced/) the scopes are hidden and search finds chat
 
 Press <kbd>?</kbd> outside a text box to see every shortcut. **Change shortcuts** at the bottom of that list opens Settings → Shortcuts.
 
-### Shortcuts
+Keys act alone, with no leader key, whenever no text box has the caret. <kbd>Esc</kbd> leaves the message box and <kbd>Enter</kbd> puts the caret back. An open dialog or menu takes the keyboard first.
+
+### Go to
+
+| Key | Goes to | Key | Goes to |
+| --- | --- | --- | --- |
+| <kbd>O</kbd> | Overview | <kbd>L</kbd> | Chats |
+| <kbd>T</kbd> | Tasks | <kbd>H</kbd> | History |
+| <kbd>C</kbd> | Calendar | <kbd>U</kbd> | Tree layout |
+| <kbd>R</kbd> | Schedules | <kbd>P</kbd> | Projects layout |
+| <kbd>E</kbd> | Sharing | <kbd>M</kbd> | Master |
+| <kbd>S</kbd> | Settings | <kbd>/</kbd> | Search chats |
+
+A plugin's screen takes the first free letter of its name, or else the last free letter, and keeps it.
 
 | Key | Does |
 | --- | --- |
-| :kbd[Alt+G] | Jump mode: a key on everything |
+| <kbd>Backspace</kbd> or :kbd[Alt+←] | Back: out of a project in the list, then off the screen |
 | :kbd[Ctrl+K] | Jump to a chat or project by a few letters of its name; with nothing typed, the last opened first |
-| :kbd[Ctrl+Shift+K] | Search chats |
+| <kbd>N</kbd> | New agent |
+| <kbd>X</kbd> | Select agents |
+| <kbd>V</kbd> | Talk to Master |
+| <kbd>K</kbd> | Command |
+| :kbd[Shift+R] | Mark all as read (press twice) |
 | :kbd[Alt+↓] / :kbd[Alt+↑] | Next chat / previous chat |
-| :kbd[Alt+I] | Go to the message box |
 | :kbd[Alt+R] | Mark the chat as read |
 | :kbd[Shift+Enter] | Send the message, from anywhere but a text box |
 | <kbd>Esc</kbd> | Close the chat |
@@ -61,30 +77,17 @@ Press <kbd>?</kbd> outside a text box to see every shortcut. **Change shortcuts*
 
 On a Mac, <kbd>Ctrl</kbd> in this table is <kbd>Cmd</kbd>.
 
-Keys without <kbd>Ctrl</kbd>, <kbd>Alt</kbd>, or <kbd>Cmd</kbd> wait while you type in a box, and an open dialog or menu takes the keyboard first.
+### Lists
 
-### Jump mode
+Chats, History, Projects, and a project's agents all number their rows the same way, by position:
 
-Screens, chats, and buttons have no keys of their own. In :term[jump mode], :kbd[Alt+G], from a text box too, puts a label on each: press it to go there.
+- <kbd>1</kbd>–<kbd>9</kbd> open the first nine rows.
+- <kbd>A</kbd> then a digit opens the next nine (A1–A9), then <kbd>B</kbd>, <kbd>Q</kbd>, <kbd>W</kbd>, <kbd>Y</kbd>, and <kbd>Z</kbd>.
+- No screen uses those six letters. After one, the list waits a moment for the digit. <kbd>Esc</kbd> cancels.
 
-These letters never change:
+A chat opened from the keyboard leaves the caret out of its message box, so the next key goes on. A chat opened with the mouse puts it there.
 
-| Key | Goes to | Key | Goes to |
-| --- | --- | --- | --- |
-| <kbd>O</kbd> | Overview | <kbd>N</kbd> | New agent |
-| <kbd>C</kbd> | Calendar | <kbd>A</kbd> | Mark all as read |
-| <kbd>T</kbd> | Tasks | <kbd>V</kbd> | Talk to Master |
-| <kbd>R</kbd> | Schedules | <kbd>X</kbd> | Select agents |
-| <kbd>H</kbd> | History | <kbd>L</kbd> | Chats |
-| <kbd>S</kbd> | Settings | <kbd>U</kbd> | Tree layout |
-| <kbd>M</kbd> | Master | <kbd>P</kbd> | Projects layout |
-
-- Projects and chats in the sidebar take the letters left, in list order, home row first, and two letters each once those run out.
-- The open screen's buttons take digits.
-- A plugin's screen takes the first free letter of its name, or else the last free letter, and keeps it.
-- <kbd>Esc</kbd>, or any key without a label, cancels and leaves the caret where it was.
-
-With **Show shortcut hints** on in Settings → Shortcuts, the sidebar shows the letters all the time, on a computer with a keyboard and a mouse.
+With **Show shortcut hints** on in Settings → Shortcuts, each screen and row shows its key in one column at the right, on a computer with a keyboard and a mouse.
 
 ### In the message box
 
@@ -98,7 +101,7 @@ With **Show shortcut hints** on in Settings → Shortcuts, the sidebar shows the
 | :kbd[Ctrl+K] | Link the selected text. With nothing selected, it jumps to a chat. |
 | :kbd[Ctrl+Shift+X] | Strikethrough |
 
-These are fixed. In the full-screen editor <kbd>Enter</kbd> is a new line and :kbd[Ctrl+Enter] sends. With a mouse or trackpad, opening a chat puts the caret in its message box unless you are typing somewhere else.
+These are fixed. In the full-screen editor <kbd>Enter</kbd> is a new line and :kbd[Ctrl+Enter] sends.
 
 ### On the overview
 
@@ -111,6 +114,8 @@ These are fixed. In the full-screen editor <kbd>Enter</kbd> is a new line and :k
 | <kbd>1</kbd>–<kbd>3</kbd> | Pick an option of the question in focus |
 | <kbd>A</kbd> / <kbd>D</kbd> | Approve / deny |
 
+While a card has the focus, its keys come before the ones above.
+
 ### Rebind a shortcut
 
 Settings → Shortcuts lists every action in the first table.
@@ -122,7 +127,7 @@ Settings → Shortcuts lists every action in the first table.
 | **Reset** | Puts the action's default back |
 | **Reset all** | Puts every default back |
 
-It warns when a key is already another action's (only the one listed first runs), or when the browser uses it. Keys the browser never gives a page, such as the ones that open or close a tab, are refused.
+It refuses a key that is already another action's, a digit, and keys the browser never gives a page, such as the ones that open or close a tab. It warns when the browser has its own use for a key. The list's letters change the same way: type them in order, then <kbd>Enter</kbd>.
 
 Your bindings are kept in that browser. Another browser, or another device, has its own.
 

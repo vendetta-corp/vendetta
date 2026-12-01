@@ -311,6 +311,7 @@ pub struct KitTopic {
     pub kept: bool,
     pub reload_pending: bool,
     pub stale_ms: Option<i64>,
+    pub limit_resets_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
     pub deletes_ms: Option<i64>,
     pub machine: Option<String>,
@@ -367,6 +368,7 @@ fn topic(t: &Topic) -> KitTopic {
         kept: t.kept,
         reload_pending: t.reload_pending,
         stale_ms: t.stale_ms,
+        limit_resets_ms: t.limit_resets_ms,
         stopping_ms: t.stopping_ms,
         deletes_ms: t.deletes_ms,
         subagents: (!t.subagents.is_empty()).then(|| json(&t.subagents)),
@@ -743,9 +745,11 @@ impl ChatEngine {
         })
     }
 
-    pub fn fail_unconfirmed(&self) -> KitFailed {
+    /// Sends still unconfirmed fail, but for those `keep` names: the ones
+    /// the app sends once more when it reconnects.
+    pub fn fail_unconfirmed(&self, keep: Vec<String>) -> KitFailed {
         self.with(|chat| {
-            let clients = chat.fail_unconfirmed();
+            let clients = chat.fail_unconfirmed_except(&keep);
             KitFailed {
                 clients,
                 report: report(chat, vec![], false),

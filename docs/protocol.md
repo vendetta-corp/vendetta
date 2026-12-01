@@ -246,9 +246,10 @@ which `list_history` and `overview` entries of its conversations carry too: the 
 Chats in the Master's folder, titled "Master"), its presentation (`title`,
 `state`, `detail`, `updated_ms`, `question_pending`, and `starting`: its
 provider has reported nothing since its process started, at most five minutes
-ago; `list_history` marks live entries the same way; and `bridge_stale_ms`, when
+ago; `list_history` marks live entries the same way; `bridge_stale_ms`, when
 a Claude's Mod last reported, present only while it reports no more and its `state`
-reads `unknown`), and its place in tmux:
+reads `unknown`; and `limit_resets_ms`, when its provider's usage limit resets, present
+only while its `state` is `limited` and its harness knows), and its place in tmux:
 `pane`, `pane_index`, `window`, `window_index`, `window_name`, `project`,
 `tmux_session_id`, `managed`, and `sessions`. A window linked into several
 sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
@@ -258,6 +259,17 @@ session ID. `vendetta-protocol` exposes the presentation subset as `AgentInfo`.
 `list_agents` and `list_history` entries carry `annotations: {PLUGIN: {key: value}}` while a
 supervised plugin's [annotations](#annotations-and-notes) name their conversation; absent
 when none do.
+
+`state` is `running`, `input`, `approval`, `limited`, `idle`, or `unknown`. `limited` is an
+agent whose turn ended on its provider's usage limit (Claude's `rate_limit`, Codex's
+`usage_limit_exceeded`, an omp provider error naming a usage limit): its `detail` reads
+`Usage limit reached`, with ` · resets HH:MM` in the worker's time (a day first when not
+today) where `limit_resets_ms` is known. Once that time has passed it reads `idle`, `detail`
+`Usage limit reset`; with no known reset it stays `limited` until its next turn. It takes
+`send_message` as an idle agent does; idle stops and ephemeral deletion leave it alone. With
+`[harnesses] resume_after_limit`, the worker prompts it to continue a minute after its reset,
+once, while it still reads idle on that reset with no question (origin `worker`, named
+`Usage limit reset`).
 
 `team_working` is `true` on a manager whose own `state` is `idle` while an agent anywhere
 beneath it (its members, their members, any depth, by `teams`) is live with `state`
@@ -525,8 +537,8 @@ from 1.
 
 Each entry: `{seq, at_ms, kind, conversation_key, process_key, provider, project,
 title, text, anchor, route}`. `kind` is `finished`, `question`, `approval`,
-`error`, or `exited`; `at_ms` when the agent's state changed. `text` is a finished
-turn's reply or what a question or error says, one plain paragraph of at most 400
+`error`, `limited`, or `exited`; `at_ms` when the agent's state changed. `text` is a finished
+turn's reply, what a question or error says, or a limited agent's detail with its reset, one plain paragraph of at most 400
 characters, empty when unknown; `anchor` the reply's anchor, as reply links take it.
 `route {owner, managers, muted, member, manager, master}`: whether the owner was
 alerted, the manager keys it was relayed to, whether the owner muted it, whether it
@@ -764,7 +776,7 @@ neither list nor touch.
 | `plan_selection {targets, entries, scopes}` | The owner's: the deletion plan for what they selected, `{plan, places}`, built from the worker's own state as `delete_selection` rebuilds it: `targets` the terminals to close as `[kind, location]`, `entries` the `list_history` entries to delete, each with the topics and chats bound to it and where they live, and `scopes` the selection's projects, windows, and panes, whose members it lists; `places` is `[topic, {platform, name}]` for each topic and chat, for showing. The chooser shows it and hands `plan` back unchanged. |
 | `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
-| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}` `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
+| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}` `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
 | `project_colors {}` | `{colors: [{project, person?, color}]}`: every project colour the worker keeps, live or not; a live project without one takes one first, from one read of the agents, Chats before the rest, those needing the owner first, then the busiest. Each project keeps the colour it was first given, 0 to 11 (hue `45 + 30 × color` degrees), the first in the order 0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11 that no other live project has, or the least used. |
 | `canvas_color {project, color, person?}` | Gives any project, live or not, another of the 12 colors, 0 to 11, kept from then on (at most 500, those not live and oldest dropped first); `person` names another person's shared project. A name up to 256 bytes without control characters. Publishes `canvas`. |
 | `screen {id}` | The agent's visible terminal screen: `{id, cols, rows, lines, hash}`, `lines` rows of runs `{t, fg?, bg?, b?, d?, i?, u?, v?}` (text; colors `"0"` to `"15"` from the client's palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), at most 300 columns and 120 rows; `hash` changes with the screen. Rejects agents outside tmux (`no_terminal`). Untrusted terminal output, never kept. |

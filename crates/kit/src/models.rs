@@ -18,18 +18,21 @@ pub enum AgentState {
     Starting,
     /// Idle, while an agent in its team, at any depth, works.
     TeamWorking,
+    /// Its turn ended on its provider's usage limit, until that resets.
+    Limited,
     Unknown,
     Exited,
 }
 
 impl AgentState {
-    pub const ALL: [AgentState; 8] = [
+    pub const ALL: [AgentState; 9] = [
         AgentState::Running,
         AgentState::Idle,
         AgentState::Question,
         AgentState::Approval,
         AgentState::Starting,
         AgentState::TeamWorking,
+        AgentState::Limited,
         AgentState::Unknown,
         AgentState::Exited,
     ];
@@ -49,6 +52,7 @@ impl AgentState {
             AgentState::Approval => "approval",
             AgentState::Starting => "starting",
             AgentState::TeamWorking => "team_working",
+            AgentState::Limited => "limited",
             AgentState::Unknown => "unknown",
             AgentState::Exited => "exited",
         }
@@ -62,6 +66,7 @@ impl AgentState {
             AgentState::Approval => "Approval required",
             AgentState::Starting => "Starting…",
             AgentState::TeamWorking => "Team working",
+            AgentState::Limited => "Usage limit",
             AgentState::Unknown => "Unknown",
             AgentState::Exited => "Exited",
         }
@@ -97,6 +102,7 @@ impl From<wire::TopicState> for AgentState {
             W::Idle => AgentState::Idle,
             W::Starting => AgentState::Starting,
             W::TeamWorking => AgentState::TeamWorking,
+            W::Limited => AgentState::Limited,
             W::Unknown => AgentState::Unknown,
             W::Exited => AgentState::Exited,
         }
@@ -162,6 +168,10 @@ pub struct Topic {
     /// state, never saved.
     #[serde(default)]
     pub stale_ms: Option<i64>,
+    /// While limited: when its usage limit resets, where known. Live state,
+    /// never saved.
+    #[serde(default)]
+    pub limit_resets_ms: Option<i64>,
     /// When the owner's Stop reached its agent, while it runs on. Live
     /// state, never saved.
     #[serde(default)]
@@ -219,6 +229,9 @@ impl Topic {
             ephemeral: topic.ephemeral,
             reload_pending: topic.reload_pending,
             stale_ms: topic.stale_ms,
+            limit_resets_ms: topic
+                .limit_resets_ms
+                .filter(|_| state == AgentState::Limited),
             stopping_ms: topic.stopping_ms,
             deletes_ms: topic
                 .deletes_ms

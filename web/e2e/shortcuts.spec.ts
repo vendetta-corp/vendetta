@@ -26,8 +26,8 @@ test.describe("on a computer", () => {
   test("a chat that opens while the owner types in a dialog leaves the caret there", async ({ page }) => {
     await open(page, "#/topic/t4");
     await expect(field(page)).toBeFocused();
-    // Jump mode's N starts a new chat.
-    await page.keyboard.press("Alt+g");
+    // N, outside the box, starts a new chat.
+    await page.keyboard.press("Escape");
     await page.keyboard.press("n");
     const dialog = page.getByRole("dialog", { name: "New chat" });
     await expect(dialog).toBeVisible();
@@ -78,34 +78,34 @@ test.describe("on a computer", () => {
     await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toHaveCount(0);
   });
 
-  test("the go-to keys are gone: jump mode reaches those screens and chats", async ({ page }) => {
+  test("the old Alt keys and the leader are gone: M goes to the Master alone", async ({ page }) => {
     await open(page, "#/topic/t5");
-    for (const key of ["Alt+Shift+1", "Alt+o", "Alt+Shift+m", "Alt+j"]) {
+    for (const key of ["Alt+Shift+1", "Alt+o", "Alt+Shift+m", "Alt+j", "Alt+g"]) {
       await page.keyboard.press(key);
       await page.waitForTimeout(100);
       await expect(page).toHaveURL(/#\/topic\/t5$/);
     }
-    await page.keyboard.press("Alt+g");
+    await page.keyboard.press("Escape");
     await page.keyboard.press("m");
     await expect(page).toHaveURL(/#\/topic\/master$/);
   });
 
-  test("a shortcut rebound in Settings works at once, keeps after a reload, and warns of clashes", async ({ page }) => {
+  test("a shortcut rebound in Settings works at once, keeps after a reload, and refuses clashes", async ({ page }) => {
     await open(page, "#/settings");
     const panel = page.getByRole("region", { name: "Shortcuts" });
     const switcherRow = panel.locator('[data-action="switcher"]');
     await expect(switcherRow).toContainText("Ctrl K");
-    await switcherRow.getByRole("button", { name: "Change Jump to a chat" }).click();
+    await switcherRow.getByRole("button", { name: "Change Jump to a chat by name" }).click();
     await expect(switcherRow).toContainText("Press the keys");
     await page.keyboard.press("Alt+p");
     await expect(switcherRow).toContainText("Alt P");
-    await expect(switcherRow.getByRole("button", { name: "Reset Jump to a chat" })).toBeVisible();
+    await expect(switcherRow.getByRole("button", { name: "Reset Jump to a chat by name" })).toBeVisible();
     // A key another action has, or the browser's own, is said so.
     const overview = panel.locator('[data-action="markRead"]');
     await overview.getByRole("button", { name: "Change Mark as read" }).click();
-    await page.keyboard.press("Alt+i");
-    await expect(overview.getByRole("alert")).toHaveText("Alt I is also Message box: only the one listed first runs.");
-    await overview.getByRole("button", { name: "Change Mark as read" }).click();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(overview.getByRole("alert")).toHaveText("Alt ↓ is already Next chat.");
+    await expect(overview).toContainText("Press the keys");
     await page.keyboard.press("Control+l");
     await expect(overview).toContainText("It replaces the browser’s own: it goes to the address bar.");
     await overview.getByRole("button", { name: "Reset Mark as read" }).click();
@@ -127,7 +127,7 @@ test.describe("on a computer", () => {
     // Cleared, it does nothing; Reset all brings back every default.
     await page.goto("/#/settings");
     const row2 = page.getByRole("region", { name: "Shortcuts" }).locator('[data-action="switcher"]');
-    await row2.getByRole("button", { name: "Clear Jump to a chat" }).click();
+    await row2.getByRole("button", { name: "Clear Jump to a chat by name" }).click();
     await expect(row2).toContainText("None");
     await page.getByRole("region", { name: "Shortcuts" }).getByRole("button", { name: "Reset all" }).click();
     await expect(row2).toContainText("Ctrl K");
@@ -144,17 +144,18 @@ test.describe("on a computer", () => {
     await page.keyboard.press("?");
     const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(sheet).toBeVisible();
-    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Jump to a chat" })).toContainText("Ctrl K");
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Jump to a chat by name" })).toContainText("Ctrl K");
     await expect(sheet.locator(".cheat-sheet__row", { hasText: "Mark as read" })).toContainText("Alt Shift R");
-    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Jump mode" })).toContainText("Alt G");
-    await expect(sheet.locator(".cheat-sheet__row", { hasText: /Overview|Chat 1/ })).toHaveCount(0);
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Jump mode" })).toHaveCount(0);
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Overview" })).toContainText("O");
+    await expect(sheet.locator(".cheat-sheet__row", { hasText: "Back" })).toContainText("Backspace");
     await expect(sheet.locator(".cheat-sheet__row", { hasText: /^Send\s*Enter$/ })).toContainText("Enter");
     await sheet.getByRole("button", { name: "Change shortcuts" }).click();
     await expect(page).toHaveURL(/#\/shortcuts$/);
     await expect(page.getByRole("region", { name: "Shortcuts" })).toBeInViewport();
   });
 
-  test("buttons and menus show no keys for what jump mode took", async ({ page }) => {
+  test("buttons and menus show no keys of their own", async ({ page }) => {
     await open(page, "#/topic/t4");
     await expect(page.getByRole("button", { name: "New agent" })).toHaveAttribute("title", "New agent");
     await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();

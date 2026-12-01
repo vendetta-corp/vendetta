@@ -6,26 +6,79 @@
 // so Shift, Alt, and the layout never change them; other keys from what they type, so "?" is "?"
 // however a layout reaches it.
 
-export type ActionId = "leader" | "switcher" | "searchChats" | "nextChat" | "previousChat" | "focusComposer" | "markRead" | "sendDraft" | "closeChat" | "cheatSheet";
+export type ActionId =
+  | "overview"
+  | "tasks"
+  | "calendar"
+  | "schedules"
+  | "sharing"
+  | "settings"
+  | "master"
+  | "chats"
+  | "history"
+  | "tree"
+  | "projects"
+  | "back"
+  | "searchChats"
+  | "switcher"
+  | "newAgent"
+  | "selectAgents"
+  | "markAllRead"
+  | "talkToMaster"
+  | "command"
+  | "nextChat"
+  | "previousChat"
+  | "listPages"
+  | "focusComposer"
+  | "markRead"
+  | "sendDraft"
+  | "closeChat"
+  | "cheatSheet";
+
+/** A plugin's screen in the sidebar, by its plugin and id: its key is decided as it first shows, and kept. */
+export type NavId = `nav:${string}`;
+
+/** What a key can be bound to: one of the app's actions, or a plugin's screen. */
+export type BindingId = ActionId | NavId;
+
+export type Group = "Go to" | "Chats" | "Lists" | "This chat" | "Help";
 
 export interface Action {
   id: ActionId;
   label: string;
-  group: "Go to" | "Chats" | "This chat" | "Help";
+  group: Group;
   keys: string[];
 }
 
 /**
- * Every action, in the order Settings and the cheat sheet list them. Screens, chats, and
- * buttons have no keys of their own: jump mode reaches them, with the letter their hint shows.
+ * Every action, in the order Settings and the cheat sheet list them. Keys without Ctrl, Alt, or
+ * ⌘ act whenever no text box has the caret; the digits open the list's rows, and `listPages`'
+ * letters, each followed by a digit, the rows past the ninth.
  */
 export const ACTIONS: readonly Action[] = [
-  { id: "leader", label: "Jump mode: a key on everything", group: "Go to", keys: ["Alt+G"] },
-  { id: "switcher", label: "Jump to a chat", group: "Go to", keys: ["Mod+K"] },
-  { id: "searchChats", label: "Search chats", group: "Chats", keys: ["Mod+Shift+K"] },
+  { id: "overview", label: "Overview", group: "Go to", keys: ["O"] },
+  { id: "tasks", label: "Tasks", group: "Go to", keys: ["T"] },
+  { id: "calendar", label: "Calendar", group: "Go to", keys: ["C"] },
+  { id: "schedules", label: "Schedules", group: "Go to", keys: ["R"] },
+  { id: "sharing", label: "Sharing", group: "Go to", keys: ["E"] },
+  { id: "settings", label: "Settings", group: "Go to", keys: ["S"] },
+  { id: "master", label: "Master", group: "Go to", keys: ["M"] },
+  { id: "chats", label: "Chats", group: "Go to", keys: ["L"] },
+  { id: "history", label: "History", group: "Go to", keys: ["H"] },
+  { id: "tree", label: "Tree layout", group: "Go to", keys: ["U"] },
+  { id: "projects", label: "Projects layout", group: "Go to", keys: ["P"] },
+  { id: "back", label: "Back", group: "Go to", keys: ["Backspace", "Alt+ArrowLeft"] },
+  { id: "searchChats", label: "Search chats", group: "Go to", keys: ["/"] },
+  { id: "switcher", label: "Jump to a chat by name", group: "Go to", keys: ["Mod+K"] },
+  { id: "newAgent", label: "New agent", group: "Chats", keys: ["N"] },
+  { id: "selectAgents", label: "Select agents", group: "Chats", keys: ["X"] },
+  { id: "markAllRead", label: "Mark all as read", group: "Chats", keys: ["Shift+R"] },
+  { id: "talkToMaster", label: "Talk to Master", group: "Chats", keys: ["V"] },
+  { id: "command", label: "Command", group: "Chats", keys: ["K"] },
   { id: "nextChat", label: "Next chat", group: "Chats", keys: ["Alt+ArrowDown"] },
   { id: "previousChat", label: "Previous chat", group: "Chats", keys: ["Alt+ArrowUp"] },
-  { id: "focusComposer", label: "Message box", group: "This chat", keys: ["Alt+I"] },
+  { id: "listPages", label: "Rows past the ninth: a letter, then 1–9", group: "Lists", keys: ["A", "B", "Q", "W", "Y", "Z"] },
+  { id: "focusComposer", label: "Message box", group: "This chat", keys: ["Enter"] },
   { id: "markRead", label: "Mark as read", group: "This chat", keys: ["Alt+R"] },
   // Outside the message box, which keeps Shift+Enter for a new line.
   { id: "sendDraft", label: "Send the message, from anywhere but a text box", group: "This chat", keys: ["Shift+Enter"] },
@@ -34,6 +87,11 @@ export const ACTIONS: readonly Action[] = [
 ];
 
 export const ACTION_IDS: ReadonlySet<string> = new Set(ACTIONS.map((a) => a.id));
+
+/** Whether an id names something a key can be bound to: an action, or a plugin's screen. */
+export function bindable(id: string): id is BindingId {
+  return ACTION_IDS.has(id) || /^nav:.+/.test(id);
+}
 
 /** Keys the message box itself reads: listed beside the actions, never rebound. */
 export const FIXED: readonly { label: string; keys: string[] }[] = [
@@ -194,7 +252,8 @@ export function label(binding: string, mac: boolean): string {
   if (!chord) return binding;
   const names = mac ? MAC_MODS : PC_MODS;
   const mods = MODIFIERS.filter((m) => chord.mods.has(m)).map((m) => names[m]);
-  const key = SYMBOLS[chord.key] ?? chord.key;
+  // ⌫ is a Mac's name for it; elsewhere the key says Backspace.
+  const key = (!mac && chord.key === "Backspace" ? "Backspace" : SYMBOLS[chord.key]) ?? chord.key;
   return mac ? [...mods, key].join("") : [...mods, key].join(" ");
 }
 
@@ -203,15 +262,28 @@ export function hint(binding: string, mac: boolean): string {
   return mac ? label(binding, mac) : label(binding, mac).split(" ").join("+");
 }
 
-/** The owner's own keys, by action: an empty list unbinds it. Only those that differ from the defaults are kept. */
-export type Overrides = Partial<Record<ActionId, string[]>>;
+/** The owner's own keys, by action or plugin screen: an empty list unbinds it. Only those that differ from the defaults are kept. */
+export type Overrides = Partial<Record<BindingId, string[]>>;
 
-/** Each action's keys: the owner's where they set them, else the defaults. */
-export function resolve(overrides: Overrides, mac: boolean): Map<ActionId, string[]> {
-  const map = new Map<ActionId, string[]>();
+/** A plugin's screen as the sidebar lists it. */
+export interface NavEntry {
+  id: NavId;
+  title: string;
+}
+
+/**
+ * Each action's keys, then each plugin screen's: the owner's where they set them, else the
+ * defaults; a plugin screen's default is the letter `navLetters` gave it.
+ */
+export function resolve(overrides: Overrides, mac: boolean, navs: readonly NavEntry[] = [], letters: Readonly<Record<string, string>> = {}): Map<BindingId, string[]> {
+  const map = new Map<BindingId, string[]>();
   for (const action of ACTIONS) {
     const keys = overrides[action.id] ?? action.keys;
     map.set(action.id, unique(keys.map((k) => normalize(k, mac)).filter((k): k is string => !!k)));
+  }
+  for (const nav of navs) {
+    const keys = overrides[nav.id] ?? (letters[nav.id] ? [letters[nav.id].toUpperCase()] : []);
+    map.set(nav.id, unique(keys.map((k) => normalize(k, mac)).filter((k): k is string => !!k)));
   }
   return map;
 }
@@ -220,28 +292,33 @@ function unique(keys: string[]): string[] {
   return [...new Set(keys)];
 }
 
-/** The binding pressed, as an action, or undefined; the first listed wins a conflict. */
-export function match(keys: ReadonlyMap<ActionId, string[]>, pressed: string): ActionId | undefined {
-  for (const [id, bound] of keys) if (bound.includes(pressed)) return id;
+/** The binding pressed, as an action, or undefined; the first listed wins a conflict. The list pages' letters are no action of their own. */
+export function match(keys: ReadonlyMap<BindingId, string[]>, pressed: string): BindingId | undefined {
+  for (const [id, bound] of keys) if (id !== "listPages" && bound.includes(pressed)) return id;
   return undefined;
 }
 
 /** Every binding two or more actions share, with those actions in list order. */
-export function conflicts(keys: ReadonlyMap<ActionId, string[]>): Map<string, ActionId[]> {
-  const by = new Map<string, ActionId[]>();
+export function conflicts(keys: ReadonlyMap<BindingId, string[]>): Map<string, BindingId[]> {
+  const by = new Map<string, BindingId[]>();
   for (const [id, bound] of keys) for (const k of bound) by.set(k, [...(by.get(k) ?? []), id]);
   for (const [k, ids] of by) if (ids.length < 2) by.delete(k);
   return by;
 }
 
-/** What setting one action's keys does: the overrides kept, defaults pruned. */
-export function rebind(overrides: Overrides, id: ActionId, keys: string[] | undefined, mac: boolean): Overrides {
-  const next: Overrides = { ...overrides };
+/** The defaults an id has, before the owner's: a plugin screen's none, as its letter is kept apart. */
+function defaultsOf(id: BindingId, mac: boolean): string[] | undefined {
   const action = ACTIONS.find((a) => a.id === id);
-  if (!action) return next;
+  return action ? unique(action.keys.map((k) => normalize(k, mac)!)) : undefined;
+}
+
+/** What setting one action's keys does: the overrides kept, defaults pruned. */
+export function rebind(overrides: Overrides, id: BindingId, keys: string[] | undefined, mac: boolean): Overrides {
+  const next: Overrides = { ...overrides };
+  if (!bindable(id)) return next;
   const normal = keys === undefined ? undefined : unique(keys.map((k) => normalize(k, mac)).filter((k): k is string => !!k));
-  const defaults = unique(action.keys.map((k) => normalize(k, mac)!));
-  if (normal === undefined || (normal.length === defaults.length && normal.every((k, i) => k === defaults[i]))) delete next[id];
+  const defaults = defaultsOf(id, mac);
+  if (normal === undefined || (defaults && normal.length === defaults.length && normal.every((k, i) => k === defaults[i]))) delete next[id];
   else next[id] = normal;
   return next;
 }
@@ -251,10 +328,23 @@ export function readOverrides(raw: unknown, mac: boolean): Overrides {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   let out: Overrides = {};
   for (const [id, keys] of Object.entries(raw as Record<string, unknown>)) {
-    if (!ACTION_IDS.has(id) || !Array.isArray(keys)) continue;
-    out = rebind(out, id as ActionId, keys.filter((k): k is string => typeof k === "string"), mac);
+    if (!bindable(id) || !Array.isArray(keys)) continue;
+    out = rebind(out, id, keys.filter((k): k is string => typeof k === "string"), mac);
   }
   return out;
+}
+
+/**
+ * Why `binding` cannot be `id`'s, or undefined when it can: a key another action has, a digit
+ * (the list's rows take them), or a list page that is not a single letter.
+ */
+export function clash(keys: ReadonlyMap<BindingId, string[]>, id: BindingId, binding: string, mac: boolean, name: (id: BindingId) => string): string | undefined {
+  const k = normalize(binding, mac);
+  if (!k) return undefined;
+  if (/^[1-9]$/.test(k)) return `${label(k, mac)} opens a row of the list.`;
+  if (id === "listPages" && !/^[A-Z]$/.test(k)) return "A list page is a single letter, with no Shift, Ctrl, Alt, or ⌘.";
+  for (const [other, bound] of keys) if (other !== id && bound.includes(k)) return `${label(k, mac)} is already ${name(other)}.`;
+  return undefined;
 }
 
 export type Reserved = { kind: "taken" | "browser"; what: string };
@@ -300,7 +390,6 @@ const BROWSER: Record<string, string> = {
   "Mod+=": "zooms in",
   "Mod+-": "zooms out",
   "Mod+0": "resets zoom",
-  "Alt+ArrowLeft": "goes back",
   "Alt+ArrowRight": "goes forward",
   "Alt+Home": "opens the home page",
   "Alt+D": "goes to the address bar",
@@ -315,7 +404,6 @@ const BROWSER: Record<string, string> = {
   Tab: "moves the focus",
   "Shift+Tab": "moves the focus",
   Space: "scrolls the page",
-  Enter: "presses what has the focus",
 };
 
 /** What the browser does with a binding first: "taken" never reaches the page, "browser" the page takes over. */
@@ -341,129 +429,62 @@ export function warning(binding: string, mac: boolean): string | undefined {
   return r.kind === "taken" ? `The browser keeps it: it ${r.what}.` : `It replaces the browser’s own: it ${r.what}.`;
 }
 
-// MARK: Jump mode
+// MARK: Lists
 
-/** The letters jump mode labels with, the home row first. */
-export const JUMP_LETTERS = "asdfghjklqwertyuiopzxcvbnm";
+/** Each row's key in a list: 1–9, then each page's letter with 1–9, in the pages' order; none past the last page. */
+export function rowKey(index: number, pages: readonly string[]): string | undefined {
+  if (index < 9) return String(index + 1);
+  const page = pages[Math.floor((index - 9) / 9)];
+  return page ? `${page}${((index - 9) % 9) + 1}` : undefined;
+}
 
-/**
- * Everything that is not a list's item keeps its letter, so the same keys always reach it,
- * whatever the list, the tab, or the screen: the screens, the header's buttons, the tabs, and the
- * layouts. Their letters are kept out of the list's, present or not.
- */
-export const JUMP_FIXED = {
-  overview: "o",
-  calendar: "c",
-  tasks: "t",
-  schedules: "r",
-  history: "h",
-  settings: "s",
-  master: "m",
-  newAgent: "n",
-  markAllRead: "a",
-  talkToMaster: "v",
-  selectAgents: "x",
-  chats: "l",
-  tree: "u",
-  projects: "p",
-  command: "k",
-} as const;
+/** Which row a key opens, or undefined for one no row has. */
+export function rowIndex(key: string, pages: readonly string[]): number | undefined {
+  const m = /^([A-Z]?)([1-9])$/.exec(key.toUpperCase());
+  if (!m) return undefined;
+  if (!m[1]) return Number(m[2]) - 1;
+  const page = pages.indexOf(m[1]);
+  return page < 0 ? undefined : 9 + page * 9 + Number(m[2]) - 1;
+}
 
-export type JumpFixed = keyof typeof JUMP_FIXED;
-
-/** The fixed screens as the cheat sheet names them, in its order. */
-export const JUMP_FIXED_NAMES: readonly [JumpFixed, string][] = [
-  ["overview", "Overview"],
-  ["calendar", "Calendar"],
-  ["tasks", "Tasks"],
-  ["schedules", "Schedules"],
-  ["history", "History"],
-  ["settings", "Settings"],
-  ["master", "Master"],
-  ["newAgent", "New agent"],
-  ["markAllRead", "Mark all as read"],
-  ["talkToMaster", "Talk to Master"],
-  ["selectAgents", "Select agents"],
-  ["chats", "Chats"],
-  ["tree", "Tree"],
-  ["projects", "Projects"],
-  ["command", "Command"],
-];
+/** The letters a plugin's screen may take: never one a list page or another action has. */
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
 /**
- * Plugin nav entries' letters, by id: the first free letter of the title, else the alphabet's last
- * free letter, decided once and kept,
- * as `kept` says, when more arrive. New ones go in id order, so which wins a letter never depends
- * on where an entry is listed. None once every letter is taken.
+ * Plugin screens' letters, by id: the first free letter of the title, else the alphabet's last
+ * free letter, decided once and kept, as `kept` says, when more arrive. New ones go in id order,
+ * so which wins a letter never depends on where an entry is listed. `taken` holds the letters
+ * bound elsewhere. None once every letter is taken.
  */
-export function navLetters(navs: readonly { id: string; title: string }[], kept: Readonly<Record<string, string>> = {}): Record<string, string> {
-  const fixed = new Set<string>(Object.values(JUMP_FIXED));
+export function navLetters(navs: readonly NavEntry[], taken: ReadonlySet<string>, kept: Readonly<Record<string, string>> = {}): Record<string, string> {
   const out: Record<string, string> = {};
-  const taken = new Set(fixed);
+  const used = new Set([...taken].map((l) => l.toLowerCase()));
   const sorted = [...navs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const n of sorted) {
     const k = kept[n.id];
-    if (k && JUMP_LETTERS.includes(k) && !taken.has(k)) {
+    if (k && LETTERS.includes(k) && !used.has(k)) {
       out[n.id] = k;
-      taken.add(k);
+      used.add(k);
     }
   }
   // Letters kept for entries not here now stay theirs, should they come back.
-  for (const [id, k] of Object.entries(kept)) if (!navs.some((n) => n.id === id)) taken.add(k);
+  for (const [id, k] of Object.entries(kept)) if (!navs.some((n) => n.id === id)) used.add(k);
   for (const n of sorted) {
     if (out[n.id]) continue;
-    // A title with no free letter takes the alphabet's last free one: the list's letters go first to last, so the fewest move.
-    const letter = [...n.title.toLowerCase()].find((l) => JUMP_LETTERS.includes(l) && !taken.has(l)) ?? [...JUMP_LETTERS].reverse().find((l) => !taken.has(l));
+    const letter = [...n.title.toLowerCase()].find((l) => LETTERS.includes(l) && !used.has(l)) ?? [...LETTERS].reverse().find((l) => !used.has(l));
     if (!letter) continue;
     out[n.id] = letter;
-    taken.add(letter);
+    used.add(letter);
   }
   return out;
 }
 
-/** The keys the open screen's own buttons take, so they never move a chat's letter. */
-export const JUMP_DIGITS = "1234567890";
-
-/** Labels for `count` targets from `alphabet`: single keys first, the last of them leading pairs once they run out. */
-function prefixFree(alphabet: readonly string[], seconds: string, count: number): string[] {
-  const prefixes = count <= alphabet.length ? 0 : Math.min(alphabet.length, Math.ceil((count - alphabet.length) / (seconds.length - 1)));
-  const singles = alphabet.slice(0, alphabet.length - prefixes);
-  return [...singles, ...alphabet.slice(alphabet.length - prefixes).flatMap((p) => [...seconds].map((l) => p + l))].slice(0, count);
-}
-
-/**
- * Each target's label in jump mode, in the order given: whatever is not a list's item its own
- * single letter (a fixed one, or `letter`, a plugin nav entry's), the list the letters none of
- * them keeps, home row first, and the open screen's buttons digits. When either runs out, its last
- * keys become the first of two, so no label starts another; none for targets past even those.
- */
-export function jumpLabels(targets: readonly { fixed?: string; letter?: string; screen?: boolean }[]): (string | undefined)[] {
-  const fixed: Record<string, string> = JUMP_FIXED;
-  const reserved = new Set([...Object.values(fixed), ...targets.flatMap((t) => (t.letter ? [t.letter] : []))]);
-  const free = [...JUMP_LETTERS].filter((l) => !reserved.has(l));
-  const used = new Set<string>();
-  const out: (string | undefined)[] = targets.map(() => undefined);
-  const rest: number[] = [];
-  const screen: number[] = [];
-  targets.forEach((t, i) => {
-    const letter = t.fixed !== undefined && Object.hasOwn(fixed, t.fixed) ? fixed[t.fixed] : t.screen ? undefined : t.letter;
-    if (t.screen) screen.push(i);
-    else if (letter === undefined) rest.push(i);
-    else if (!used.has(letter)) {
-      used.add(letter);
-      out[i] = letter;
-    }
-  });
-  prefixFree(free, JUMP_LETTERS, rest.length).forEach((l, n) => (out[rest[n]] = l));
-  prefixFree([...JUMP_DIGITS], JUMP_DIGITS, screen.length).forEach((l, n) => (out[screen[n]] = l));
+/** The bare letters bound now, a plugin screen's own aside: what its letter keeps clear of. */
+export function boundLetters(overrides: Overrides, mac: boolean): Set<string> {
+  const out = new Set<string>();
+  for (const keys of resolve(overrides, mac).values()) for (const k of keys) if (/^[A-Z]$/.test(k)) out.add(k.toLowerCase());
+  for (const [id, keys] of Object.entries(overrides)) if (id.startsWith("nav:")) for (const k of keys ?? []) if (/^[A-Z]$/i.test(k)) out.add(k.toLowerCase());
   return out;
-}
-
-/** The key a key press types in jump mode: a letter or digit with no modifier but Shift. */
-export function jumpLetter(event: KeyPress): string | undefined {
-  if (event.ctrlKey || event.altKey || event.metaKey) return undefined;
-  const key = /^(?:Key([A-Z])|Digit([0-9])|Numpad([0-9]))$/.exec(event.code);
-  return key ? (key[1] ?? key[2] ?? key[3]).toLowerCase() : undefined;
 }
 
 /** Whether this browser runs on a Mac, where Mod is ⌘. */

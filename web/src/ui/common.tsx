@@ -6,7 +6,7 @@ import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } fro
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
-import { deletesIn, initials, staleFor } from "../kit/support";
+import { deletesIn, initials, limitResets, staleFor } from "../kit/support";
 import { clip, isManager, memberNames, memberSpoken, memberTags, teamSize } from "../kit/teams";
 import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../kit/colors";
 import { providerName } from "../kit/usage";
@@ -63,6 +63,7 @@ export const stateTone: Record<AgentState, string> = {
   approval: "alarm",
   starting: "quiet",
   team_working: "live",
+  limited: "limit",
   unknown: "quiet",
   exited: "quiet",
 };
@@ -186,7 +187,7 @@ export function ManagerTag({ className, title = "Manager: it has a team", color 
   return (
     <span className={cx("team-tag", "team-tag--manager", className, ...colored(color))} style={colorStyle(color)} title={title}>
       <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
-      Manager
+      <span className="team-tag__word">Manager</span>
     </span>
   );
 }
@@ -447,6 +448,33 @@ export function StaleFor({ staleMs, className }: { staleMs?: number; className?:
   return (
     <span className={cx("stale-for", className)} title={`Its status was last reported ${new Date(staleMs!).toLocaleString()}.`}>
       {text}
+    </span>
+  );
+}
+
+/** The time now, again every `every` ms while `on`: for words that count down. */
+function useClock(every: number, on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(timer);
+  }, [every, on]);
+  return now;
+}
+
+/**
+ * A limited chat's state as its row and header say it: "Usage limit · Resets in 2h 10m", the
+ * reset words counting down each half minute; "Usage limit" alone while the reset time is unknown.
+ */
+export function LimitedWords({ resetsMs }: { resetsMs?: number }) {
+  const now = useClock(30_000, resetsMs !== undefined);
+  const resets = limitResets(resetsMs, now);
+  return (
+    <span title={resetsMs !== undefined ? `Its provider’s usage limit resets ${new Date(resetsMs).toLocaleString()}.` : "Its provider’s usage limit is reached."}>
+      {stateLabel.limited}
+      {resets && <span className="limit-resets"> · {resets}</span>}
     </span>
   );
 }

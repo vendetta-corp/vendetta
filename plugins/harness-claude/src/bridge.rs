@@ -96,6 +96,8 @@ struct WireSnapshot {
     dialog: Option<Value>,
     #[serde(default)]
     background: Option<Value>,
+    #[serde(default)]
+    limit: Option<Value>,
 }
 /// A part of a snapshot in this build's shape, or left out.
 fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<T> {
@@ -137,6 +139,8 @@ struct Snapshot {
     /// Work the session's turn left running in the background: sub-agents
     /// Claude lists as working, and the tasks its last turn's end named.
     background: Vec<Background>,
+    /// The usage limit the main loop's last turn ended on, until another starts.
+    limit: Option<limit::Hit>,
 }
 impl Snapshot {
     fn read(bytes: &[u8]) -> Result<Self> {
@@ -167,6 +171,7 @@ impl Snapshot {
                 .filter(|name| !name.is_empty() && name.len() <= 64),
             dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
             background: part(wire.background).unwrap_or_default(),
+            limit: part::<limit::Hit>(wire.limit).filter(limit::Hit::valid),
         })
     }
 }
@@ -1011,6 +1016,20 @@ impl Host {
         // The main loop's own state, unless background work it left running,
         // a server aside, keeps its ended turn working.
         let state = vendetta_harness::status::shown_state(state, question, "", &background);
+        // A turn that ended on the usage limit, settled with nothing else open,
+        // waits for its reset.
+        let hit = self
+            .snapshot
+            .as_ref()
+            .filter(|_| self.fresh() && !question && matches!(state, State::Idle | State::Input))
+            .and_then(|s| s.limit.as_ref().map(|hit| (hit, s.usage.as_ref())));
+        let (state, limit_resets_ms) = match hit {
+            Some((hit, usage)) => (
+                State::Limited,
+                limit::resets_ms(hit, usage, chrono::Utc::now()),
+            ),
+            None => (state, None),
+        };
         let detail = native::detail(
             ID,
             match state {
@@ -1018,6 +1037,7 @@ impl Host {
                 State::Idle => "idle",
                 State::Input => "input",
                 State::Approval => "approval",
+                State::Limited => "limited",
                 State::Unknown => "unknown",
             },
         );
@@ -1059,6 +1079,7 @@ impl Host {
             terminal: Vec::new(),
             stale: false,
             background,
+            limit_resets_ms,
         };
         let known = if state == State::Unknown {
             known
@@ -1754,5 +1775,6 @@ impl Executable {
     }
 }
 
+mod limit;
 #[cfg(test)]
 mod tests;

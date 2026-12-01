@@ -276,7 +276,7 @@ long ("status stale for 3h").
 - **`x` on an exited row** removes it from history. It keeps the conversation files
   and deletes its Telegram topics, Discord channels, and app chats.
 - **`!`** in history shows agents that asked for something: questions, approvals,
-  completions, and errors.
+  completions, usage limits, and errors.
 
 Exited conversations also appear as gray rows in the tree, at their recorded
 project and tab.
@@ -285,7 +285,7 @@ project and tab.
 [tui.history]
 enabled = true
 max_entries = 200   # 1–2000
-events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
+events = ["started", "working", "input", "approval", "completed", "limited", "interrupted", "stopped", "error", "detected"]
 ```
 
 Journals live in `~/.local/state/vendetta/history`, kept for seven days. They hold
