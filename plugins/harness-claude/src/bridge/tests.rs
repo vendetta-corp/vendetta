@@ -73,6 +73,7 @@ fn host() -> Host {
         observed: None,
         commands: None,
         deliveries: VecDeque::new(),
+        serving: Default::default(),
     }
 }
 #[test]
@@ -147,7 +148,7 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     assert!(changed.updated_ms > first.updated_ms);
 }
 #[test]
-fn background_work_it_waits_on_keeps_a_finished_turn_running() {
+fn background_work_keeps_a_finished_turn_running() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
@@ -161,26 +162,106 @@ fn background_work_it_waits_on_keeps_a_finished_turn_running() {
         );
         host.control("/state", body.as_bytes()).unwrap();
     };
-    // A dev server the agent does not wait on leaves the ended turn idle.
-    snapshot(&mut host, r#"[{"id":"b1","kind":"shell","waited":false}]"#);
-    assert_eq!(read(&host).state, State::Idle);
-    // A sub-agent keeps it running, and the record names it; the session still
-    // takes prompts as its idle main loop does.
+    // A shell it started in the background, a dev server included, keeps the
+    // ended turn running.
+    snapshot(&mut host, r#"[{"id":"b1","kind":"shell"}]"#);
+    assert_eq!(read(&host).state, State::Running);
+    // A sub-agent too, and the record names both; the session still takes
+    // prompts as its idle main loop does.
     snapshot(
         &mut host,
-        r#"[{"id":"b1","kind":"shell","waited":false},{"id":"a1","kind":"subagent"}]"#,
+        r#"[{"id":"b1","kind":"shell"},{"id":"a1","kind":"subagent"}]"#,
     );
     let record = read(&host);
     assert_eq!(record.state, State::Running);
     assert_eq!(record.detail, "claude-native-running");
     assert_eq!(record.background.len(), 2);
     assert!(host.ready());
-    // Its end, the turn it woke ended too: idle.
+    // Their end, the turn it woke ended too: idle.
     snapshot(&mut host, "[]");
     assert_eq!(read(&host).state, State::Idle);
     // A kind this build does not know counts as a task.
     snapshot(&mut host, r#"[{"id":"w1","kind":"later_kind"}]"#);
     assert_eq!(read(&host).state, State::Running);
+    // The helper alone judges a server: the Mod saying so counts for nothing.
+    snapshot(&mut host, r#"[{"id":"b1","kind":"shell","serving":true}]"#);
+    assert_eq!(read(&host).state, State::Running);
+}
+#[cfg(target_os = "linux")]
+#[test]
+fn a_background_shell_that_listens_serves_and_a_plain_one_works() {
+    use std::process::{Command, Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = dir.path().join("tasks");
+    fs::create_dir(&tasks).unwrap();
+    // Claude's background shells: children of its process, their output in
+    // `tasks/<id>.output`. This test process stands in for Claude.
+    let shell = |id: &str, script: &str| {
+        let output = fs::File::create(tasks.join(format!("{id}.output"))).unwrap();
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!("python3 -c '{script}'; true"))
+            .stdout(Stdio::from(output))
+            .spawn()
+            .unwrap()
+    };
+    let ready = dir.path().join("ready");
+    let mut plain = shell("bplain", "import time; time.sleep(30)");
+    let mut server = shell(
+        "bserve",
+        &format!(
+            "import socket, time; s = socket.socket(); s.bind((\"127.0.0.1\", 0)); s.listen(); \
+             open(\"{}\", \"w\").close(); time.sleep(30)",
+            ready.display()
+        ),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut host = host();
+    host.identity.pid = std::process::id();
+    host.hook = dir.path().join("claude-native.json");
+    let body = |seq: u64, background: &str| {
+        format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":{background}}}"#
+        )
+    };
+    let read = |host: &Host| -> HookRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    // The server alone leaves the ended turn idle, marked as serving.
+    let seq = host.seq + 1;
+    host.control(
+        "/state",
+        body(seq, r#"[{"id":"bserve","kind":"shell"}]"#).as_bytes(),
+    )
+    .unwrap();
+    let served = read(&host);
+    // A plain long command beside it keeps it working.
+    let seq = host.seq + 1;
+    host.control(
+        "/state",
+        body(
+            seq,
+            r#"[{"id":"bserve","kind":"shell"},{"id":"bplain","kind":"shell"}]"#,
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let working = read(&host);
+    for child in [&mut plain, &mut server] {
+        for pid in vendetta_harness::serving::children(child.id()) {
+            let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert!(ready.exists(), "the fixture server never listened");
+    assert_eq!(served.state, State::Idle, "{served:?}");
+    assert!(served.background[0].serving, "{served:?}");
+    assert_eq!(working.state, State::Running, "{working:?}");
+    assert!(!working.background[1].serving, "{working:?}");
 }
 #[test]
 fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {

@@ -325,7 +325,7 @@ export const register = on => {
     void bridge.publish(api);
     let result;
     let failed = true;
-    try { result = await Promise.race([next(e), interrupted]); failed = false; bridge.backgrounded(e, result); return result; }
+    try { result = await Promise.race([next(e), interrupted]); failed = false; return result; }
     finally { await bridge.finishTool(api, e, result, failed, epoch); }
   });
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {

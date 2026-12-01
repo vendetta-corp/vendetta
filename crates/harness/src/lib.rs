@@ -17,6 +17,7 @@ mod plugin;
 pub mod rpc;
 mod run;
 pub mod served;
+pub mod serving;
 mod session;
 pub mod status;
 #[cfg(any(test, feature = "conformance"))]

@@ -20,13 +20,20 @@ These rules are the owner's: change them only when asked, and add new ones here,
   An open permission dialog, the root's or any subagent's, background ones
   included, reads as an approval from Claude's PermissionRequest until the call
   it asks about ends or its loop's turn does; it is observed, never answered.
-  A turn that ends while background work it waits on runs reads running until
-  that work ends (issue 24), so its managers and the owner hear it finished only
-  then; it still takes prompts as its idle main loop does. The Mod reports the
-  work (`background`), and `vendetta_harness::status` alone judges it: subagents
-  Claude lists as working, and tasks its Stop names, count; a shell only if moved
-  to the background while waited on, a watch only with a deadline, so a dev
-  server never does. A subagent's report waking it is an ordinary new turn. The
+  A turn that ends while any background work it started runs reads running until
+  that work ends (issue 24; owner, 2026-12-01), so its managers and the owner hear
+  it finished only then; it still takes prompts as its idle main loop does. The
+  Mod reports the work (`background`), and `vendetta_harness::status` alone judges
+  it: subagents Claude lists as working, and every task its Stop names (builds,
+  test runs, scripts, watchers, tasks) count, whether started in the background
+  or moved there. A server does not: a background shell whose process tree holds
+  a listening socket (TCP or UDP listening, or a listening Unix socket), which
+  the helper alone judges each second from `/proc` (`vendetta_harness::serving`),
+  finding the shell as Claude's child whose output is `tasks/<id>.output`; never
+  from command text; Linux only, elsewhere every shell counts. Never carve out
+  another kind without asking the owner. A subagent's report, or Claude's notice
+  that a shell or watch ended, waking it is an ordinary new turn, whose Stop
+  names what still runs. The
   calls in flight of working subagents join its tool calls, as a shown line only.
   Claude's own forks never count.
   Those subagents, each with its task, type, model, start, and newest calls, go

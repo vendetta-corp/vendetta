@@ -22,7 +22,7 @@ const MAX_CALLS = 64;
 const MAX_SHOWN = 4;
 // Where Claude lists a subagent that the session still waits on.
 const WORKING = new Set(['pending', 'running', 'waiting']);
-// The most background tasks the Mod reports, and remembers being waited on.
+// The most background tasks the Mod reports.
 const MAX_BACKGROUND = 64;
 // Heartbeats a finished subagent keeps the session working while its report
 // is on its way to wake it: 10 s.
@@ -389,9 +389,8 @@ export class NativeBridge {
     this.calls = new Map();
     this.lastCall = null;
     // The background tasks the main loop's last turn left running, as its
-    // Stop named them, and the shells and watches the agent waits on.
+    // Stop named them.
     this.left = [];
-    this.waited = new Set();
     // Subagents that stopped working while the main loop was idle, by the
     // heartbeats left until the report they wake it with starts a turn, so
     // the gap between reads no turn end.
@@ -479,7 +478,6 @@ export class NativeBridge {
     this.calls.clear();
     this.lastCall = null;
     this.left = [];
-    this.waited.clear();
     this.seenWorking.clear();
     this.ending.clear();
     this.lastCalls.clear();
@@ -623,20 +621,6 @@ export class NativeBridge {
   loopStarted() {
     this.ending.clear();
   }
-  // A main-loop shell or watch that went to the background: the agent waits on
-  // a shell it moved there while waiting for it (its timeout, Ctrl+B, a
-  // message for the model), and on a watch with a deadline; never on a command
-  // it started there itself (often a dev server) or a watch with none.
-  backgrounded(e, result) {
-    const output = result?.result;
-    if (!output || typeof output !== 'object') return;
-    let id = null;
-    if (e.tool === 'Bash' && typeof output.backgroundTaskId === 'string' && e.run_in_background !== true) id = output.backgroundTaskId;
-    if (e.tool === 'Monitor' && typeof output.taskId === 'string' && output.persistent !== true) id = output.taskId;
-    if (!id) return;
-    if (this.waited.size >= MAX_BACKGROUND) this.waited.delete(this.waited.values().next().value);
-    this.waited.add(id);
-  }
   // What Claude's Stop names in flight as the main loop's turn ends. Agents
   // are read live from Claude's list instead.
   turnLeft(tasks) {
@@ -652,7 +636,7 @@ export class NativeBridge {
     const work = [...agents].map(id => ({ id: id.slice(0, 128), kind: 'subagent' }));
     for (const { id, type } of this.left) {
       const kind = type === 'shell' || type === 'monitor' ? type : 'task';
-      work.push({ id, kind, waited: this.waited.has(id) });
+      work.push({ id, kind });
     }
     return work.slice(0, MAX_BACKGROUND);
   }

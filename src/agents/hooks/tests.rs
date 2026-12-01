@@ -177,7 +177,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
 }
 
 #[test]
-fn a_finished_turn_with_background_work_it_waits_on_loads_running() {
+fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
     use vendetta_harness::status::{Background, BackgroundKind};
     let dir = crate::test_support::tempdir().unwrap();
     let mut record = HookRecord {
@@ -197,7 +197,7 @@ fn a_finished_turn_with_background_work_it_waits_on_loads_running() {
         background: vec![Background {
             id: "task-1".into(),
             kind: BackgroundKind::Subagent,
-            waited: false,
+            serving: false,
         }],
     };
     let path = dir.path().join("omp.json");
@@ -206,9 +206,21 @@ fn a_finished_turn_with_background_work_it_waits_on_loads_running() {
     let shown = &loaded[&record.pid][0];
     assert_eq!(shown.state, State::Running);
     assert_eq!(shown.activity, Some(Activity::Working));
-    // A dev server it does not wait on leaves it done.
+    // A shell it started in the background too, unless it serves.
     record.background[0].kind = BackgroundKind::Shell;
     record.updated_ms = 2;
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let (loaded, _) = load_from(dir.path(), false);
+    assert_eq!(loaded[&record.pid][0].state, State::Running);
+    record.background[0].serving = true;
+    record.updated_ms = 3;
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let (loaded, _) = load_from(dir.path(), false);
+    assert_eq!(loaded[&record.pid][0].state, State::Input);
+    record.background[0].serving = false;
+    // Once its jobs end, it is done.
+    record.background.clear();
+    record.updated_ms = 4;
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
     let (loaded, _) = load_from(dir.path(), false);
     assert_eq!(loaded[&record.pid][0].state, State::Input);

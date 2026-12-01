@@ -511,16 +511,15 @@ export default function vendetta(pi: ExtensionAPI) {
     historyLast = signature;
   }
 
-  // The async jobs omp runs for this session, as the worker judges background
-  // work (vendetta_harness::status::Background): a task is a subagent, which
-  // keeps a finished turn working; a bash or eval job is a shell it was not
-  // seen waiting on.
-  function background(): Array<{ id: string; kind: "subagent" | "shell"; waited?: boolean }> {
+  // The async jobs omp runs for this session, each of which keeps a finished
+  // turn working until it ends (vendetta_harness::status::Background): a task
+  // is a subagent, a bash or eval job a shell, any other job a task.
+  function background(): Array<{ id: string; kind: "subagent" | "shell" | "task" }> {
     let snapshot;
     try { snapshot = context?.getAsyncJobSnapshot?.(); } catch { return []; }
     return (snapshot?.running ?? []).filter(job => job.status === "running" && typeof job.id === "string" && job.id)
-      .slice(0, 64).map(job => job.type === "task" ? { id: job.id.slice(0, 128), kind: "subagent" as const }
-        : { id: job.id.slice(0, 128), kind: "shell" as const, waited: false });
+      .slice(0, 64).map(job => ({ id: job.id.slice(0, 128),
+        kind: job.type === "task" ? "subagent" as const : job.type === "bash" || job.type === "eval" ? "shell" as const : "task" as const }));
   }
   // While jobs run, their ends are published: one may end without waking the session.
   let backgroundKey = "[]";

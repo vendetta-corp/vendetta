@@ -52,11 +52,11 @@ pub struct Background {
     /// The harness's id for it: a sub-agent's or a task's.
     pub id: String,
     pub kind: BackgroundKind,
-    /// A shell or watcher the agent waits on: one it moved to the background
-    /// while waiting for it, or a watch with a deadline. A dev server or a
-    /// watch with none is not waited on.
-    #[serde(default)]
-    pub waited: bool,
+    /// A background shell whose process tree holds a listening socket: a
+    /// server, which does not keep the session working
+    /// ([`crate::serving`]). Judged by whoever can see its processes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub serving: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,14 +75,6 @@ pub enum BackgroundKind {
 }
 
 impl Background {
-    /// Whether it keeps the session working after its turn ended: sub-agents
-    /// and tasks always; shells and watchers only while the agent waits on them.
-    pub fn keeps_working(&self) -> bool {
-        match self.kind {
-            BackgroundKind::Subagent | BackgroundKind::Task | BackgroundKind::Other => true,
-            BackgroundKind::Shell | BackgroundKind::Monitor => self.waited,
-        }
-    }
     pub fn valid(&self) -> bool {
         !self.id.is_empty() && self.id.len() <= 128 && !self.id.chars().any(char::is_control)
     }
@@ -92,16 +84,17 @@ impl Background {
 pub const BACKGROUND_DETAIL: &str = "Waiting on background work";
 
 /// The state a record shows: a turn that ended (idle, or done and ready for the
-/// owner, with no question) while background work that keeps it working still
-/// runs reads running, so neither the owner nor a manager hears it finished
-/// until that work ends.
+/// owner, with no question) while background work other than a server still
+/// runs (a sub-agent, a task, a watcher, a shell whose tree listens on nothing)
+/// reads running, so neither the owner nor a manager hears it finished until
+/// that work ends.
 pub fn shown_state(state: State, question: bool, detail: &str, background: &[Background]) -> State {
     let ended = match state {
         State::Idle => true,
         State::Input => !question && Activity::of(state, detail) == Activity::Completed,
         _ => false,
     };
-    if ended && background.iter().any(Background::keeps_working) {
+    if ended && background.iter().any(|work| !work.serving) {
         State::Running
     } else {
         state
@@ -147,25 +140,48 @@ impl HookRecord {
 mod tests {
     use super::*;
 
-    fn work(kind: BackgroundKind, waited: bool) -> Background {
+    fn work(kind: BackgroundKind) -> Background {
         Background {
             id: "b".into(),
             kind,
-            waited,
+            serving: false,
         }
     }
 
     #[test]
     fn background_work_keeps_an_ended_turn_running() {
-        let agent = [work(BackgroundKind::Subagent, false)];
-        let server = [work(BackgroundKind::Shell, false)];
-        let build = [work(BackgroundKind::Shell, true)];
-        let watch = [work(BackgroundKind::Monitor, false)];
-        assert_eq!(shown_state(State::Idle, false, "", &agent), State::Running);
-        assert_eq!(shown_state(State::Idle, false, "", &build), State::Running);
-        assert_eq!(shown_state(State::Idle, false, "", &server), State::Idle);
-        assert_eq!(shown_state(State::Idle, false, "", &watch), State::Idle);
+        // Every kind counts, but a shell that serves.
+        let agent = [work(BackgroundKind::Subagent)];
+        for kind in [
+            BackgroundKind::Subagent,
+            BackgroundKind::Task,
+            BackgroundKind::Shell,
+            BackgroundKind::Monitor,
+            BackgroundKind::Other,
+        ] {
+            assert_eq!(
+                shown_state(State::Idle, false, "", &[work(kind)]),
+                State::Running
+            );
+        }
         assert_eq!(shown_state(State::Idle, false, "", &[]), State::Idle);
+        let server = Background {
+            serving: true,
+            ..work(BackgroundKind::Shell)
+        };
+        assert_eq!(
+            shown_state(State::Idle, false, "", std::slice::from_ref(&server)),
+            State::Idle
+        );
+        assert_eq!(
+            shown_state(
+                State::Idle,
+                false,
+                "",
+                &[server, work(BackgroundKind::Shell)]
+            ),
+            State::Running
+        );
         // A turn done and ready for the owner (omp's end) too; never a question
         // or a dialog waiting on the owner.
         let done = "Turn complete · ready for you";
@@ -204,7 +220,7 @@ mod tests {
             terminal: Vec::new(),
             heartbeat_ms: 0,
             stale: false,
-            background: vec![work(BackgroundKind::Task, false)],
+            background: vec![work(BackgroundKind::Task)],
         };
         let shown = record("Turn complete · ready for you").background_shown();
         assert_eq!(
@@ -214,6 +230,5 @@ mod tests {
         let unknown: Background =
             serde_json::from_str(r#"{"id":"x","kind":"something_new"}"#).unwrap();
         assert_eq!(unknown.kind, BackgroundKind::Other);
-        assert!(unknown.keeps_working());
     }
 }

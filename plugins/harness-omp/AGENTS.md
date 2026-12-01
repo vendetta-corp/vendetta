@@ -20,6 +20,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   skips the final sent back.
 - A `vendetta.toml` a write or edit wrote is checked (`vendetta project check`, 3 s,
   any failure silent); its error is added to the tool's result.
+- Every async job omp runs for the session (tasks, bash, eval) keeps a finished
+  turn running until it ends (owner, 2026-12-01): the extension publishes them as
+  `background` and republishes as they end. Its job snapshot names no process,
+  so a server job cannot be told apart (`vendetta_harness::serving`) and counts.
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.
 
