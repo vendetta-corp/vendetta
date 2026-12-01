@@ -231,7 +231,7 @@ message does; the agent learns which item you mean. In the chat, a plan shows on
 full when the agent makes it, then one short line per change: done, started, added,
 removed. The bar shows no tool call.
 
-**Subagents** a Claude agent runs show above the composer while they work, background
+**Subagents** a Claude, omp, or Codex agent runs show above the composer while they work, background
 ones after its turn ends too: each one's task, type, model, what it is calling now, and
 how long it has run. Tap or click one for what it is doing: its status, when it started,
 and its calls in flight.

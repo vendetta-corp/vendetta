@@ -782,6 +782,53 @@ both! {
     );
 }
 
+    fn progress_lists_the_sub_agents_codex_spawned_while_they_work() {
+    let dir = tempdir();
+    let day = dir.path().join("sessions/2026/11/30");
+    fs::create_dir_all(&day).unwrap();
+    let parent = day.join("rollout-2026-11-30T10-00-00-019ecf73-6db6-7af2-814a-f177779a0aaa.jsonl");
+    fs::write(&parent, codex_header("019ecf73-6db6-7af2-814a-f177779a0aaa", dir.path())).unwrap();
+    let child_path = |id: &str| day.join(format!("rollout-2026-11-30T10-01-00-{id}.jsonl"));
+    let spawn = |id: &str, parent: &str, nickname: &str| json!({"type":"session_meta","payload":{"id":id,
+        "timestamp":"2026-11-30T08:01:00.000Z","cwd":"/tmp","source":{"subagent":{"thread_spawn":{
+        "parent_thread_id":parent,"depth":1,"agent_nickname":nickname,"agent_role":"explorer"}}}}});
+    let child = "019ecfab-a450-7d20-a1c6-bdf90664c001";
+    let mut file = fs::File::create(child_path(child)).unwrap();
+    for record in [
+        spawn(child, "019ecf73-6db6-7af2-814a-f177779a0aaa", "Kuhn"),
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}),
+        json!({"type":"turn_context","payload":{"turn_id":"t","model":"gpt-6-codex"}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Review the rounding\nin detail"}}),
+        json!({"type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"rg roundTotal\"}"}}),
+    ] {
+        writeln!(file, "{record}").unwrap();
+    }
+    // Another session's sub-agent, and an ordinary session, are not this one's.
+    let other = "019ecfab-a450-7d20-a1c6-bdf90664c002";
+    fs::write(child_path(other), format!("{}\n{}\n", spawn(other, "019e0000-0000-0000-0000-000000000000", "Erdos"),
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}))).unwrap();
+    fs::write(day.join("rollout-2026-11-30T10-02-00-019ecfab-a450-7d20-a1c6-bdf90664c003.jsonl"),
+        codex_header("019ecfab-a450-7d20-a1c6-bdf90664c003", dir.path())).unwrap();
+    let progress = || read_progress("codex", "019ecf73-6db6-7af2-814a-f177779a0aaa", "conversation", Some(&parent), None, true,
+        ProgressContent::default()).unwrap().subagents;
+    let listed = progress();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let subagent = &listed[0];
+    assert_eq!(subagent.id, child);
+    assert_eq!(subagent.description, "Review the rounding");
+    assert_eq!(subagent.name.as_deref(), Some("Kuhn"));
+    assert_eq!(subagent.kind.as_deref(), Some("explorer"));
+    assert_eq!(subagent.model.as_deref(), Some("gpt-6-codex"));
+    assert_eq!(subagent.started_ms, Some(1_796_025_660_000));
+    assert_eq!(subagent.tools, [ToolCall { name: "Exec_command".into(), detail: Some("rg roundTotal".into()), done: false }]);
+    // Its call answered, the newest stays, done; its turn over, it is gone.
+    let mut file = fs::OpenOptions::new().append(true).open(child_path(child)).unwrap();
+    writeln!(file, "{}", json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"PRIVATE"}})).unwrap();
+    assert!(progress()[0].tools[0].done);
+    writeln!(file, "{}", json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"t"}})).unwrap();
+    assert!(progress().is_empty());
+}
+
     fn progress_lists_the_turns_open_tool_calls_or_its_newest_done() {
     let call = |name: &str, detail: &str| ToolCall {
         name: name.into(),
