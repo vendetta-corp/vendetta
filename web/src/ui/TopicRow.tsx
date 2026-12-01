@@ -2,7 +2,7 @@
 import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
-import { type AgentState, type Topic, machineDown, needsAttention, onWorkers, simpleMachine, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
+import { type AgentState, type Topic, machineDown, needsAttention, rowWorkerName, simpleMachine, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
 import { rowWhere } from "../kit/places";
 import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
@@ -168,7 +168,8 @@ export const TopicRow = memo(function TopicRow({
   const simpleMode = useApp((s) => s.simple);
   const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), machine: simpleMachine(given.machine) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
-  const fleet = useApp((s) => onWorkers(s.state.topics));
+  // As iOS: a project on one worker names it on its header alone.
+  const workerName = useApp((s) => rowWorkerName(s.state.topics, topic));
   // Another worker's while the app is direct: its last state is no longer known.
   const awayOn = useApp((s) => unreachableWorker(topic, s.endpoints, s.savedWorker(topic)));
   const away = !!awayOn;
@@ -211,7 +212,7 @@ export const TopicRow = memo(function TopicRow({
           <span className="row__title">{highlight(title, query)}</span>
           {/* On its project's own page, its container shows only while down, unnamed. */}
           {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
-          {(fleet || away) && (topic.worker ?? awayOn) && <WorkerMark names={[(topic.worker ?? awayOn)!.name]} unreachable={away} className="row__machine" />}
+          {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__machine" />}
           <SharedMark shared={topic.shared} className="row__shared" />
           <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}
