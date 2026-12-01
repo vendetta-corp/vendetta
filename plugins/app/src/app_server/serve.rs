@@ -240,9 +240,10 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     };
     // A plain page request gets the web client's files; it still holds one of the
     // connection slots, and both its head and its response are time-bounded.
-    if let Some(root) = &shared.web
-        && let Some(head) = crate::app_web::page_request(&stream)?
-    {
+    if let Some(head) = crate::app_web::page_request(&stream)? {
+        let Some(root) = &shared.web else {
+            return crate::app_web::none_installed(stream, head);
+        };
         let policy = crate::app_web::page_policy(&shared.hub.lock().workers);
         return crate::app_web::serve(stream, root, head, &policy);
     }

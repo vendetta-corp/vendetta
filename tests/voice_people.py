@@ -115,7 +115,7 @@ def speak(owner, method, args=None, **kwargs):
 def main():
     for binary in (BINARY, MESSAGING, BINARY.with_name('vendetta-speech')):
         assert binary.is_file(), f'Build the test binaries first: {binary}'
-    scratch = Path(tempfile.mkdtemp(prefix='vendetta-voice-'))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-vp-'))
     speech = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Speech)
     threading.Thread(target=speech.serve_forever, daemon=True).start()
     env = {key: value for key, value in os.environ.items()
