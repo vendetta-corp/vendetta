@@ -104,9 +104,10 @@ Notes:
   call it asks about ends. A turn that ends while its background work runs
   reads running until that work ends, and its manager hears it finished only
   then: a subagent, a background task or watch, or a background command (a
-  build, a test run, a script). A background command whose processes hold a
-  listening socket (TCP or UDP, or a Unix socket) is a server, such as a dev
-  server, and leaves the agent ready; on Linux only, elsewhere it counts as
+  build, a test run, a script). A background command that listens on a TCP port
+  itself, or through what it starts directly (`npm run dev`, `cargo run`), for
+  5 s is a server, and leaves the agent ready; a test run whose servers start
+  deeper inside it is still work; on Linux only, elsewhere it counts as
   work. Subagents' calls in flight show among its tool calls, and it still takes prompts. Installation does not change authentication,
   permissions, trust, or other plugins.
 - **omp** native questions need omp 18.1.14+, and permission dialogs need a release

@@ -26,9 +26,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Mod reports the work (`background`), and `vendetta_harness::status` alone judges
   it: subagents Claude lists as working, and every task its Stop names (builds,
   test runs, scripts, watchers, tasks) count, whether started in the background
-  or moved there. A server does not: a background shell whose process tree holds
-  a listening socket (TCP or UDP listening, or a listening Unix socket), which
-  the helper alone judges each second from `/proc` (`vendetta_harness::serving`),
+  or moved there. A server does not: a background shell whose own command holds a
+  listening TCP socket, itself or a process at most three levels below the shell
+  (`npm run dev` → sh → node; owner, 2026-12-01), never one deeper under another
+  program (a test run's worker) nor a Unix or UDP socket; judged a server once a
+  listener held 5 s and work again once none has for 5 s, so it never flaps. The
+  helper alone judges it each second from `/proc` (`vendetta_harness::serving`),
   finding the shell as Claude's child whose output is `tasks/<id>.output`; never
   from command text; Linux only, elsewhere every shell counts. Never carve out
   another kind without asking the owner. A subagent's report, or Claude's notice

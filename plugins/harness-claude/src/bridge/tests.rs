@@ -189,7 +189,7 @@ fn background_work_keeps_a_finished_turn_running() {
 }
 #[cfg(target_os = "linux")]
 #[test]
-fn a_background_shell_that_listens_serves_and_a_plain_one_works() {
+fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
     use std::process::{Command, Stdio};
     let dir = tempfile::tempdir().unwrap();
     let tasks = dir.path().join("tasks");
@@ -230,13 +230,17 @@ fn a_background_shell_that_listens_serves_and_a_plain_one_works() {
     let read = |host: &Host| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
-    // The server alone leaves the ended turn idle, marked as serving.
+    // A server new to the helper still works until its listener held a while.
     let seq = host.seq + 1;
     host.control(
         "/state",
         body(seq, r#"[{"id":"bserve","kind":"shell"}]"#).as_bytes(),
     )
     .unwrap();
+    let fresh = read(&host);
+    // Once it has, the server alone leaves the ended turn idle, marked as serving.
+    assert!(host.judge_servers(Instant::now() + vendetta_harness::serving::SETTLE));
+    host.persist().unwrap();
     let served = read(&host);
     // A plain long command beside it keeps it working.
     let seq = host.seq + 1;
@@ -258,6 +262,7 @@ fn a_background_shell_that_listens_serves_and_a_plain_one_works() {
         let _ = child.wait();
     }
     assert!(ready.exists(), "the fixture server never listened");
+    assert_eq!(fresh.state, State::Running, "{fresh:?}");
     assert_eq!(served.state, State::Idle, "{served:?}");
     assert!(served.background[0].serving, "{served:?}");
     assert_eq!(working.state, State::Running, "{working:?}");
