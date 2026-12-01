@@ -14,6 +14,16 @@ scenario cross-project "${1:-}"
 
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
 says() { grep -q "text=.*$2" "$out/$1.txt"; }
+# Within CASE ID TEXT: a view inside ID's subtree (deeper-indented lines after it) reads TEXT,
+# however many wrapper views SwiftUI puts between them.
+within() {
+  awk -v id="id=$2" -v text="text=$3" '
+    function depth(l) { match(l, /^ */); return RLENGTH }
+    on && depth($0) <= d { on = 0 }
+    on && index($0, text) { found = 1; exit }
+    !on && $0 ~ (id "([^A-Za-z0-9_-]|$)") { on = 1; d = depth($0) }
+    END { exit !found }' "$out/$1.txt"
+}
 
 list() { until_says Master; look list; to "shot $out/list.png"; }
 shop() {
@@ -41,11 +51,11 @@ check says shop "Managed by Release lead"
 check has shop topic-t-approval
 check has shop topic-t-store
 # The mark opened Release lead's chat (the lists stay beneath it in the dump).
-check sh -c "grep -A3 'id=chat-title' '$out/opened.txt' | grep -q 'text=Release lead'"
+check within opened chat-title "Release lead"
 # Vendetta's page: Deploy beneath Release lead, with its project.
 check has vendetta topic-t-approval
 check has vendetta elsewhere-project
-check sh -c "grep -A5 'id=elsewhere-project' '$out/vendetta.txt' | grep -q 'text=shop'"
+check within vendetta elsewhere-project shop
 
 if [ -n "${SHOTS:-}" ]; then
   mkdir -p "$SHOTS"
