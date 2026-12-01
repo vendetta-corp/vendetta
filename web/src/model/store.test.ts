@@ -1078,3 +1078,40 @@ describe("plugin pages", () => {
     expect(outcome.kind === "done" && parseProviderItems(outcome.value)).toEqual({ items: [{ id: "1", title: "me/shop", clone_url: "https://git.test/me/shop.git" }], cursor: "2" });
   });
 });
+
+describe("Home Screen pins", () => {
+  const features = { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 };
+  const snapshot = (fields: Record<string, unknown> = {}) => ({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [], messages: [], root_read: "0", queues: [], ...fields });
+  const gym = { page: "gym-log-1a2b3c", title: "Gym log", blob: "b1", glance: "Today: 12 sets", topic: "t7" };
+  const plan = { page: "2026-10-31-plan", title: "Weekly plan", blob: "b2" };
+
+  it("takes the snapshot's list, a home event's in its place, and none from a snapshot without it", () => {
+    const { store, receive } = connected();
+    receive(snapshot({ home: [gym] }));
+    expect(store.homePins).toEqual([gym]);
+    expect(writeLocal).toHaveBeenCalledWith("homePins", [gym]);
+    const before = store.homePins;
+    receive({ type: "home", seq: 2, pins: [gym] });
+    // The same list keeps its value, so views read it as unchanged.
+    expect(store.homePins).toBe(before);
+    receive({ type: "home", seq: 3, pins: [gym, plan] });
+    expect(store.homePins.map((p) => p.page)).toEqual([gym.page, plan.page]);
+    receive({ type: "events", events: [{ type: "home", seq: 4, pins: [plan] }] });
+    expect(store.homePins).toEqual([plan]);
+    receive(snapshot({ seq: 5 }));
+    expect(store.homePins).toEqual([]);
+  });
+
+  it("pins and unpins by page name, and says when the server refused", async () => {
+    const { store, sent, receive } = connected();
+    const pinned = store.homePin(gym.page);
+    expect(sent[0]).toMatchObject({ type: "page", action: "home_pin", args: { page: gym.page } });
+    receive({ type: "page_result", request: sent[0].request, ok: true });
+    expect(await pinned).toBe(true);
+    const unpinned = store.homeUnpin(gym.page);
+    expect(sent[1]).toMatchObject({ type: "page", action: "home_unpin", args: { page: gym.page } });
+    receive({ type: "page_result", request: sent[1].request, ok: false, message: "That is not a page" });
+    expect(await unpinned).toBe(false);
+    expect(store.toast).toMatchObject({ text: "That is not a page", error: true });
+  });
+});

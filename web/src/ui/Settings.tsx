@@ -6,6 +6,7 @@ import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } 
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ConnectionsPanel } from "./Connections";
+import { HomeScreenPanel } from "./HomePins";
 import { UiIcon } from "./plugin/icons";
 import { runContribution, useSlot } from "./plugin/slots";
 import { ShortcutsPanel } from "./shortcuts";
@@ -255,6 +256,7 @@ export function Settings({ section }: { section?: "connections" | "shortcuts" })
           </section>
           <ConnectionsPanel />
           <PluginSettings />
+          <HomeScreenPanel />
           <section className="panel">
             <SectionLabel title="Appearance" />
             <div className="setting">

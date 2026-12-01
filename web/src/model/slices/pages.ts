@@ -1,7 +1,8 @@
 // Agent pages and timers: pins, a linked page, a page's saved state, and cancelling a timer.
 
-import { linkedPageName, parseOpened, withoutPageLink } from "../../kit/pages";
-import type { AppStore, PageStateListener, RequestOutcome } from "../store";
+import { type HomePin, linkedPageName, parseOpened, withoutPageLink } from "../../kit/pages";
+import { writeLocal } from "../storage";
+import { type AppStore, type PageStateListener, type RequestOutcome, parseRoute } from "../store";
 
 export class PagesSlice {
   // MARK: Pages
@@ -49,6 +50,40 @@ export class PagesSlice {
     } catch {
       return false;
     }
+  }
+
+  // MARK: Home Screen pins
+
+  /** Puts a page on the Home Screen by its name; the `home` event brings it. False after a failure, which is a toast. */
+  async homePin(this: AppStore, page: string): Promise<boolean> {
+    return homeChange(this, "home_pin", page, "Added to the Home Screen");
+  }
+
+  /** Takes a page off the Home Screen; the `home` event shows it gone. */
+  async homeUnpin(this: AppStore, page: string): Promise<boolean> {
+    return homeChange(this, "home_unpin", page, "Removed from the Home Screen");
+  }
+
+  /** The server's list of Home Screen pins: kept, and saved for the next load when it changed. */
+  homeHeard(this: AppStore, pins: HomePin[]) {
+    if (JSON.stringify(pins) === JSON.stringify(this.homePins)) return;
+    this.homePins = pins;
+    writeLocal("homePins", pins);
+    this.changed();
+  }
+
+  /**
+   * Leaves a pin's full screen for the app: the chat it sends to (`""` the root chat),
+   * or the chat list. The address loses its `?pin=`.
+   */
+  closePin(this: AppStore, topic?: string) {
+    const url = new URL(location.href);
+    url.searchParams.delete("pin");
+    url.hash = topic === undefined ? "#/" : topic ? `#/topic/${encodeURIComponent(topic)}` : "#/root";
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    this.pinView = undefined;
+    this.route = parseRoute(location.hash);
+    this.changed();
   }
 
   closeLinkedPage(this: AppStore) {
@@ -147,4 +182,14 @@ async function watchOne(store: AppStore, name: string) {
   const changed = watched.last !== undefined && watched.last !== json;
   watched.last = json;
   if (changed) for (const listener of watched.listeners) listener(value);
+}
+
+async function homeChange(store: AppStore, action: "home_pin" | "home_unpin", page: string, success: string): Promise<boolean> {
+  const outcome = await store.call("page", action, { page }, 20);
+  if (outcome.kind === "done") {
+    store.showToast(success);
+    return true;
+  }
+  store.showToast(outcome.kind === "uncertain" ? `${outcome.message} Check the Home Screen list in Settings.` : outcome.message, true);
+  return false;
 }

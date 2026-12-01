@@ -15,6 +15,7 @@ import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
 import { PageScreen } from "./ui/PageScreen";
+import { PinScreen } from "./ui/HomePins";
 import { Pairing, Settings } from "./ui/Settings";
 import { PeopleScreen } from "./ui/People";
 import { ProviderItems } from "./ui/Connections";
@@ -114,6 +115,7 @@ export function App() {
   const inspection = useApp((s) => s.inspection);
   const editingManagers = useApp((s) => s.editingManagers);
   const linkedPage = useApp((s) => s.linkedPage);
+  const pinView = useApp((s) => s.pinView);
   const width = useWidth();
   const simple = useApp((s) => s.simple);
   // Simple mode has no inspector beside a chat; from 1280 pixels there is room, and it shows unless hidden.
@@ -148,6 +150,16 @@ export function App() {
             : { href: "#/", label: "Chats" };
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
+  // A Home Screen pin: its page full screen, without the app around it.
+  if (pinView)
+    return (
+      <>
+        <Recover part="screen">
+          <PinScreen key={pinView} name={pinView} />
+        </Recover>
+        <Toast />
+      </>
+    );
 
   let screen;
   switch (route.kind) {

@@ -5,6 +5,7 @@ import { deflateRawSync } from "node:zlib";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
+import { homeField } from "./home";
 import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
@@ -159,6 +160,7 @@ export function snapshot(known: Set<string> = new Set()): J {
     device: "mock-web",
     features,
     harnesses: HARNESSES,
+    ...homeField(),
   };
 }
 

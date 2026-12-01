@@ -2,6 +2,9 @@
 // sent and the agent's answer, and the document a page runs in.
 import { type Message, type Pin, isBlank } from "./models";
 import * as kit from "./rust";
+import type { HomePin } from "./wire";
+
+export type { HomePin };
 
 /** A page's saved state is at most this many bytes of JSON. */
 export const PAGE_STATE_LIMIT = 256 * 1024;
@@ -191,4 +194,73 @@ export function pageDocument(html: string, token: string): string {
   if (/<head(\s[^>]*)?>/i.test(html)) return html.replace(/<head(\s[^>]*)?>/i, (m) => m + head);
   if (/<html(\s[^>]*)?>/i.test(html)) return html.replace(/<html(\s[^>]*)?>/i, (m) => `${m}<head>${head}</head>`);
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
+}
+
+// MARK: Home Screen pins
+
+/** The Home Screen pins a snapshot's `home` or a `home` event's `pins` lists; anything unreadable is left out. */
+export function parseHomePins(value: unknown): HomePin[] {
+  if (!Array.isArray(value)) return [];
+  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  return value.flatMap((item): HomePin[] => {
+    const fields = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    const page = text(fields.page);
+    const blob = text(fields.blob);
+    if (!page || !blob) return [];
+    const pin: HomePin = { page, blob, title: text(fields.title)?.trim() || pageTitle("", `${page}.html`) };
+    for (const key of ["app", "icon", "glance", "topic"] as const) {
+      const v = text(fields[key]);
+      if (v) pin[key] = v;
+    }
+    return [pin];
+  });
+}
+
+/** The pin a `?pin=<name>` address opens full screen, as an installed pin starts. */
+export function linkedPinName(search: string): string | undefined {
+  const name = new URLSearchParams(search).get("pin")?.trim();
+  return name || undefined;
+}
+
+/** A pin's own address: its page full screen, the start of its web app. */
+export function pinHref(page: string): string {
+  return `/?pin=${encodeURIComponent(page)}`;
+}
+
+/** A pin's web app manifest, which the server makes from the link alone. */
+export function pinManifestHref(page: string, title: string): string {
+  return `/pin.webmanifest?page=${encodeURIComponent(page)}&title=${encodeURIComponent(title)}`;
+}
+
+/** A pin's icon as the server draws it: the title's first letter on Vendetta's tile. */
+export function pinIconHref(title: string): string {
+  return `/pin-icon.svg?title=${encodeURIComponent(title)}`;
+}
+
+/** The letter a pin's icon shows, as the server picks it: the title's first letter or digit, else V. */
+export function pinLetter(title: string): string {
+  const first = [...title].find((ch) => /[\p{L}\p{N}]/u.test(ch));
+  return first ? first.toUpperCase() : "V";
+}
+
+/** One tag the document carries while a pin is open: `<link>` or `<meta>`, with its attributes. */
+export interface HeadTag {
+  tag: "link" | "meta";
+  attrs: Record<string, string>;
+}
+
+/**
+ * What the document carries while a pin is open, so a browser installs it as its own
+ * web app: its manifest, the Home Screen metas, and `touchIcon` (a PNG: iOS ignores
+ * an SVG touch icon) when one could be drawn.
+ */
+export function pinHeadTags(page: string, title: string, touchIcon?: string): HeadTag[] {
+  return [
+    { tag: "link", attrs: { rel: "manifest", href: pinManifestHref(page, title) } },
+    { tag: "meta", attrs: { name: "apple-mobile-web-app-capable", content: "yes" } },
+    { tag: "meta", attrs: { name: "mobile-web-app-capable", content: "yes" } },
+    { tag: "meta", attrs: { name: "apple-mobile-web-app-title", content: title } },
+    { tag: "meta", attrs: { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" } },
+    ...(touchIcon ? [{ tag: "link" as const, attrs: { rel: "apple-touch-icon", href: touchIcon } }] : []),
+  ];
 }
