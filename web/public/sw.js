@@ -5,9 +5,9 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
-/** The page's route for a chat; the root chat's topic is null. */
-function route(topic) {
-  return topic ? `#/topic/${encodeURIComponent(topic)}` : "#/root";
+/** The page's route for a clicked push: its chat (the root chat's topic is null) and the chat's fleet key, which the page opens it by. */
+function route(topic, fleetKey) {
+  return `#/push/${topic ? encodeURIComponent(topic) : "root"}${fleetKey ? `/${encodeURIComponent(fleetKey)}` : ""}`;
 }
 
 /** A tab in front: like the iPhone app open, it shows the notice in the page, or nothing in that chat. */
@@ -30,6 +30,7 @@ self.addEventListener("push", (event) => {
     notice = {};
   }
   const topic = typeof notice.topic === "string" ? notice.topic : null;
+  const fleetKey = typeof notice.fleet_key === "string" ? notice.fleet_key : null;
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -41,7 +42,7 @@ self.addEventListener("push", (event) => {
         tag: notice.alert ? `vendetta-alert-${Date.now()}` : `vendetta-${topic ?? "root"}`,
         renotify: !notice.alert,
         requireInteraction: notice.alert === "alarm",
-        data: { topic, message: typeof notice.message === "string" ? notice.message : null },
+        data: { topic, fleetKey, message: typeof notice.message === "string" ? notice.message : null },
       });
     })(),
   );
@@ -50,17 +51,18 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const topic = event.notification.data?.topic ?? null;
+  const fleetKey = event.notification.data?.fleetKey ?? null;
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const client = windows.find((candidate) => candidate.focused) ?? windows[0];
       if (client) {
-        client.postMessage({ type: "vendetta-open", topic });
+        client.postMessage({ type: "vendetta-open", topic, fleetKey });
         // The browser may refuse focus; the chat opens either way.
         await client.focus().catch(() => {});
         return;
       }
-      await self.clients.openWindow(new URL(route(topic), self.registration.scope).href);
+      await self.clients.openWindow(new URL(route(topic, fleetKey), self.registration.scope).href);
     })(),
   );
 });

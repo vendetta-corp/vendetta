@@ -53,11 +53,42 @@ export async function unsubscribe(): Promise<void> {
   await subscription?.unsubscribe();
 }
 
+/**
+ * The chat a push names. Each endpoint of a coordinator's fleet numbers its chats itself and
+ * the coordinator pushes for the whole fleet, so `topic` may be another endpoint's id: its
+ * `fleetKey`, the same on every endpoint, finds the chat first.
+ */
+export interface PushTarget {
+  /** The sender's id for the chat; undefined for the root chat. */
+  topic?: string;
+  fleetKey?: string;
+}
+
+/** Where a push leads among the chats listed here: `{topic}` to open (undefined, the root chat), or "wait" while its chat is not listed. */
+export function resolvePush(target: PushTarget, topics: Record<string, { id: string; fleetKey?: string }>): { topic?: string } | "wait" {
+  if (!target.topic && !target.fleetKey) return {};
+  if (target.fleetKey) {
+    for (const topic of Object.values(topics)) if (topic.fleetKey === target.fleetKey) return { topic: topic.id };
+  }
+  const byId = target.topic ? topics[target.topic] : undefined;
+  // The same id names another conversation when its key differs.
+  if (!byId || (target.fleetKey && byId.fleetKey)) return "wait";
+  return { topic: byId.id };
+}
+
+/** `#/push/<topic or root>[/<fleet key>]`, as the service worker opens a page for a clicked push. */
+export function parsePushLink(hash: string): PushTarget | undefined {
+  const match = /^#\/push\/([^/]+)(?:\/([^/]+))?$/.exec(hash);
+  if (!match) return undefined;
+  const topic = decodeURIComponent(match[1]);
+  return { topic: topic === "root" ? undefined : topic, fleetKey: match[2] ? decodeURIComponent(match[2]) : undefined };
+}
+
 /** Calls `open` with the chat a clicked push names, as the service worker says. */
-export function onOpen(open: (topic: string | undefined) => void) {
+export function onOpen(open: (target: PushTarget) => void) {
   navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {
-    const data = event.data as { type?: string; topic?: string | null } | undefined;
-    if (data?.type === "vendetta-open") open(data.topic ?? undefined);
+    const data = event.data as { type?: string; topic?: string | null; fleetKey?: string | null } | undefined;
+    if (data?.type === "vendetta-open") open({ topic: data.topic ?? undefined, fleetKey: data.fleetKey ?? undefined });
   });
 }
 
