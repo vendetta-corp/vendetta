@@ -120,7 +120,7 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
     }
     return [];
   });
-  expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "vendetta-t1", data: { topic: "t1", message: "101" } }]);
+  expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "vendetta-t1", data: { topic: "t1", fleetKey: null, message: "101" } }]);
 
   await worker.evaluate(async () => {
     const sw = self as unknown as ServiceWorkerGlobalScope;
@@ -154,11 +154,56 @@ test("an alert push's click opens the agent's chat, and a root-chat alert's the 
       }
       return undefined;
     }, notice);
-  expect(await click({ title: "Training coach", body: "Next set", topic: "t7", message: "201", question: false, alert: "alarm" })).toEqual({ title: "Training coach", data: { topic: "t7", message: "201" }, interaction: true });
+  expect(await click({ title: "Training coach", body: "Next set", topic: "t7", message: "201", question: false, alert: "alarm" })).toEqual({ title: "Training coach", data: { topic: "t7", fleetKey: null, message: "201" }, interaction: true });
   await expect(page).toHaveURL(/#\/topic\/t7$/);
   await expect(page.getByRole("main", { name: "Settings" })).toBeHidden();
-  expect(await click({ title: "bambu-watch-p1p", body: "P1P: the print finished.", topic: null, message: "202", question: false, alert: "bell" })).toEqual({ title: "bambu-watch-p1p", data: { topic: null, message: "202" }, interaction: false });
+  expect(await click({ title: "bambu-watch-p1p", body: "P1P: the print finished.", topic: null, message: "202", question: false, alert: "bell" })).toEqual({ title: "bambu-watch-p1p", data: { topic: null, fleetKey: null, message: "202" }, interaction: false });
   await expect(page).toHaveURL(/#\/root$/);
+});
+
+/** Shows `notice` as the worker would, then clicks it. */
+async function showAndClick(worker: Worker, notice: Record<string, unknown>) {
+  await worker.evaluate(async (notice) => {
+    const sw = self as unknown as ServiceWorkerGlobalScope;
+    for (const old of await sw.registration.getNotifications()) old.close();
+    sw.dispatchEvent(new PushEvent("push", { data: JSON.stringify(notice) }));
+    for (let i = 0; i < 50; i++) {
+      const [notification] = await sw.registration.getNotifications();
+      if (notification) return sw.dispatchEvent(new NotificationEvent("notificationclick", { notification }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }, notice);
+}
+
+test("a push from another endpoint of the fleet opens its chat by its fleet key, with the page open or not", async ({ page, context }) => {
+  await fetch(`${MOCK}/reset`);
+  // Paired with worker desk, which numbers its chats `w…`; the coordinator pushes with its own ids.
+  await fetch(`${MOCK}/fleet?renumber`);
+  await context.grantPermissions(["notifications"]);
+  await context.addInitScript(standInPushService);
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1?worker=desk`, token: "mock-token" })));
+  await page.goto("/#/settings");
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await expect.poll(async () => (await frames()).length).toBe(1);
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  await inBackground(worker);
+  const notice = { title: "Release notes", body: "Done.", topic: "t1", fleet_key: "fleet-t1", message: "300", question: false, alert: null, badge: 1 };
+  await showAndClick(worker, notice);
+  await expect(page).toHaveURL(/#\/topic\/wt1$/);
+  await expect(page.getByRole("main", { name: "Settings" })).toBeHidden();
+
+  // No tab open: the click opens the page at the push's route (a synthetic click may not open
+  // a window, so the test opens it), which opens the chat once its snapshot lists it.
+  const route = await worker.evaluate(() => (self as unknown as { route(topic: string | null, fleetKey: string | null): string }).route("t1", "fleet-t1"));
+  expect(route).toBe("#/push/t1/fleet-t1");
+  await page.close();
+  const fresh = await context.newPage();
+  await fresh.goto("/" + route);
+  await expect(fresh).toHaveURL(/#\/topic\/wt1$/, { timeout: 15_000 });
+  await expect(fresh.locator(".chat__head")).toBeVisible();
 });
 
 test("push notifications say why they cannot turn on", async ({ page, context }) => {

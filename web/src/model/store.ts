@@ -595,9 +595,9 @@ export class AppStore {
   colorsAt = 0;
 
   constructor() {
-    webPush.onOpen((topic) => {
+    webPush.onOpen((target) => {
       window.focus();
-      this.show({ kind: "topic", topic });
+      this.openPush(target);
     });
     this.speaker.onChange = () => this.changed();
     this.alerts.listen();
@@ -627,10 +627,11 @@ export class AppStore {
       this.start();
       this.voiceLink();
       this.conversationLink();
+      this.pushLink();
       this.openLinkedReference();
     });
     window.addEventListener("hashchange", () => {
-      if (this.voiceLink() || this.conversationLink()) return;
+      if (this.voiceLink() || this.conversationLink() || this.pushLink()) return;
       const before = this.route;
       this.route = parseRoute(location.hash);
       // Ending the line goes back to where the owner was.
@@ -690,6 +691,48 @@ export class AppStore {
     history.replaceState(null, "", "#/" + routePath(this.route));
     this.openConversation(match[1].toLowerCase(), match[2]?.toLowerCase());
     return true;
+  }
+
+  /** `#/push/<topic>[/<fleet key>]`, the page the service worker opens for a clicked push: opens its chat. */
+  pushLink(): boolean {
+    const target = webPush.parsePushLink(location.hash);
+    if (!target || !this.hasCredentials) return false;
+    this.route = parseRoute("#/" + routePath(this.route));
+    history.replaceState(null, "", "#/" + routePath(this.route));
+    this.openPush(target);
+    return true;
+  }
+
+  /** A clicked push waiting for its chat to be listed, and the address it was clicked from. */
+  private pendingPush?: { target: webPush.PushTarget; from: string };
+
+  /**
+   * Opens a clicked push's chat, by its fleet key first, since the push may come from another
+   * endpoint of the fleet. A chat not listed yet, as when the page has just loaded, opens once
+   * it is, within 30 s, unless the owner went elsewhere meanwhile.
+   */
+  openPush(target: webPush.PushTarget) {
+    this.pendingPush = undefined;
+    const resolved = webPush.resolvePush(target, this.state.topics);
+    if (resolved !== "wait") return this.show({ kind: "topic", topic: resolved.topic });
+    const pending = { target, from: location.hash };
+    this.pendingPush = pending;
+    setTimeout(() => {
+      if (this.pendingPush !== pending) return;
+      this.pendingPush = undefined;
+      if (location.hash !== pending.from) return;
+      this.showToast(this.isOnline ? "That chat is no longer in Vendetta" : "Couldn’t reach Vendetta to open that chat", true);
+    }, testMs("PUSH_WAIT", 30_000));
+  }
+
+  /** A waiting push's chat is listed now. */
+  private openPendingPush() {
+    const pending = this.pendingPush;
+    if (!pending) return;
+    const resolved = webPush.resolvePush(pending.target, this.state.topics);
+    if (resolved === "wait") return;
+    this.pendingPush = undefined;
+    if (location.hash === pending.from) this.show({ kind: "topic", topic: resolved.topic });
   }
 
   /** The `?conversation=…&reply=…` the page was opened with; the address loses it at once. */
@@ -1226,6 +1269,7 @@ export class AppStore {
       this.carry(this.carryFrom);
     }
     this.saveFleetWorkers(topicsBefore);
+    if (this.state.topics !== topicsBefore) this.openPendingPush();
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
     for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshContainers(instance);
