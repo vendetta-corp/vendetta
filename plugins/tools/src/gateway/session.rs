@@ -2,7 +2,7 @@
 //! mcp-bridge`, speaking MCP. It lists the target's tools, and calls each on
 //! its upstream through a session of its own, started at its first call and
 //! ended with it, so an upstream that keeps state keeps it per session.
-use super::{Gate, Gateway, upstream::Upstream};
+use super::{Gate, Gateway, fleet, upstream::Upstream};
 use crate::share::bridge::MAX_LINE;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -74,6 +74,31 @@ impl Session {
         }
     }
 
+    /// Its session to another gateway, one for all that gateway's servers.
+    fn remote(&self, gateway: &Gateway, provider: &str) -> Result<Arc<Upstream>, String> {
+        let slot = self
+            .upstreams
+            .lock()
+            .unwrap()
+            .entry(format!("@{provider}"))
+            .or_default()
+            .clone();
+        let mut slot = slot.lock().unwrap();
+        if let Some(live) = slot.as_ref().filter(|live| !live.closed()) {
+            return Ok(live.clone());
+        }
+        match fleet::connect(gateway.state(), provider, Arc::new(|_: &str| {})) {
+            Ok(live) => {
+                *slot = Some(live.clone());
+                Ok(live)
+            }
+            Err(error) => {
+                eprintln!("vendetta-tools: {error:#}");
+                Err(format!("{provider} is offline"))
+            }
+        }
+    }
+
     /// Its session to `name`, started now if it has none or the definition changed.
     fn upstream(&self, gateway: &Gateway, name: &str) -> Result<Arc<Upstream>, String> {
         let server = gateway
@@ -131,7 +156,14 @@ fn failure(text: &str) -> Value {
 }
 
 /// Serves one connection until it ends; its upstream sessions end with it.
-pub fn serve(stream: UnixStream, gate: Arc<Gate>, gateway: Arc<Gateway>) -> Result<()> {
+/// `peer` is a fleet connection's number: another gateway, which may say
+/// what it wants listed and ask for skills.
+pub fn serve(
+    stream: UnixStream,
+    gate: Arc<Gate>,
+    gateway: Arc<Gateway>,
+    peer: Option<u64>,
+) -> Result<()> {
     let session = Arc::new(Session {
         writer: Mutex::new(stream.try_clone()?),
         upstreams: Mutex::default(),
@@ -153,12 +185,40 @@ pub fn serve(stream: UnixStream, gate: Arc<Gate>, gateway: Arc<Gateway>) -> Resu
         let Ok(message) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        let (Some(method), Some(id)) = (message["method"].as_str(), message.get("id")) else {
+        let method = message["method"].as_str();
+        if let (Some(peer), Some("notifications/vendetta/wanted")) = (peer, method) {
+            let servers = message["params"]["servers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .take(4096)
+                .collect();
+            gateway.peer_wants(peer, Some(servers));
+            continue;
+        }
+        let (Some(method), Some(id)) = (method, message.get("id")) else {
             // Notifications, and answers to nothing it asked.
             continue;
         };
         let params = &message["params"];
+        let asked = |answer: anyhow::Result<Value>| match answer {
+            Ok(value) => answer_of(id, value),
+            Err(error) => refusal(id, -32000, &format!("{error:#}")),
+        };
+        let inventory = || gateway.inventory.read().unwrap();
         let reply = match method {
+            "vendetta/skills" if peer.is_some() => answer(id, super::fleet::skills(&inventory())),
+            "vendetta/skill" if peer.is_some() => asked(super::fleet::skill(
+                &inventory(),
+                params["name"].as_str().unwrap_or_default(),
+            )),
+            "vendetta/skill_file" if peer.is_some() => asked(super::fleet::skill_file(
+                &inventory(),
+                params["name"].as_str().unwrap_or_default(),
+                params["hash"].as_str().unwrap_or_default(),
+                params["path"].as_str().unwrap_or_default(),
+            )),
             "initialize" => answer(
                 id,
                 json!({
@@ -202,7 +262,14 @@ pub fn serve(stream: UnixStream, gate: Arc<Gate>, gateway: Arc<Gateway>) -> Resu
         session.send(&reply);
     }
     session.close_upstreams();
+    if let Some(peer) = peer {
+        gateway.peer_wants(peer, None);
+    }
     Ok(())
+}
+
+fn answer_of(id: &Value, result: Value) -> Value {
+    answer(id, result)
 }
 
 fn call(session: &Session, gate: &Gate, gateway: &Gateway, id: &Value, params: &Value) -> Value {
@@ -211,11 +278,21 @@ fn call(session: &Session, gate: &Gate, gateway: &Gateway, id: &Value, params: &
     let Some(tool) = view.find(name) else {
         return refusal(id, -32602, &format!("Unknown tool: {name}"));
     };
-    let upstream = match session.upstream(gateway, &tool.upstream) {
+    // Another gateway's tool is `SERVER/TOOL` there.
+    let (upstream, called) = match fleet::remote(&tool.upstream) {
+        Some((server, provider)) => (
+            session
+                .remote(gateway, provider)
+                .map_err(|text| format!("{name}: {text}")),
+            format!("{server}/{}", tool.tool),
+        ),
+        None => (session.upstream(gateway, &tool.upstream), tool.tool.clone()),
+    };
+    let upstream = match upstream {
         Ok(upstream) => upstream,
         Err(text) => return answer(id, failure(&text)),
     };
-    let mut forwarded = json!({"name": tool.tool, "arguments": params["arguments"]});
+    let mut forwarded = json!({"name": called, "arguments": params["arguments"]});
     if params["arguments"].is_null() {
         forwarded["arguments"] = json!({});
     }

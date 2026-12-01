@@ -125,7 +125,9 @@ vendetta share TARGET --claude --git --voice --skill NAME --mcp NAME --tool SERV
                       --vault pass://Team --item "pass://Team/GitHub PAT" [--off]
 ```
 
-TARGET is `everyone`, a person, one of your projects, or `PERSON/PROJECT`. When a name is
+TARGET is `everyone`, `host` (the agents your worker starts on its own computer: skills and
+MCP tools only), a person, one of your projects, or `PERSON/PROJECT`. A skill, server, or tool
+of another worker's is `NAME@WORKER` ([across workers](/running/plugins/#skills-and-mcp-tools-you-share)). When a name is
 both a person and a project, say `person:NAME` or `project:NAME`. Flags repeat and run in
 order; the first refusal stops the rest and says what was done.
 

@@ -67,7 +67,7 @@ pub(crate) fn available() -> Available {
 /// of their machines (`PERSON/MACHINE`), or the admin's (`_machines/NAME`).
 fn own_key(to: &To) -> Option<String> {
     match to {
-        To::Everyone => None,
+        To::Everyone | To::Host => None,
         To::Person(name) => Some(name.clone()),
         To::Project { owner, name } => Some(crate::tools::shared::machine_key(
             owner.as_deref().unwrap_or(crate::tools::shared::MACHINES),
@@ -173,6 +173,14 @@ pub(crate) fn shown(what: &What, to: &To) -> Shown {
 }
 
 fn tool(what: &What, name: &str, to: &To) -> Shown {
+    // Another gateway's: its own side says what it has.
+    if let Some((item, provider)) = crate::tools::shared::remote(name) {
+        return Shown {
+            title: item.to_owned(),
+            detail: format!("From {provider}"),
+            state: State::Ok,
+        };
+    }
     let (key, kind) = match what {
         What::Skill(_) => ("skills", "skill"),
         _ => ("mcp", "mcp"),
@@ -226,6 +234,13 @@ fn tool(what: &What, name: &str, to: &To) -> Shown {
 /// One tool of a server: the server's state, and gone once the server's
 /// listing no longer has it.
 fn one_tool(server: &str, name: &str, to: &To) -> Shown {
+    if let Some((_, provider)) = crate::tools::shared::remote(server) {
+        return Shown {
+            title: name.to_owned(),
+            detail: format!("From {server} on {provider}"),
+            state: State::Ok,
+        };
+    }
     let of_server = tool(&What::Mcp(server.to_owned()), server, to);
     let listed = crate::tools::shared::reported("mcp")
         .and_then(|items| items.into_iter().find(|item| item["name"] == server))

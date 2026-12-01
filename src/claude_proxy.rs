@@ -259,6 +259,24 @@ pub fn current_targets() -> Result<Vec<Target>> {
             bridge: None,
         });
     }
+    // The agents this worker starts on its own computer: what the owner
+    // picked for `host`, from the tools plugin alone (their Claude login is
+    // their own, or the coordinator's above).
+    {
+        let dir = host_tools_dir();
+        let (_, shared) = given(&store, &crate::people::sharing::To::Host);
+        targets.push(Target {
+            id: HOST_TOOLS.into(),
+            kind: "host",
+            instance: None,
+            machine: None,
+            inside: dir.clone(),
+            dir,
+            claude: false,
+            shared,
+            bridge: std::env::current_exe().ok(),
+        });
+    }
     // A machine's own skill or server of a name wins: a person has their own only there.
     for target in &mut targets {
         if let Some(machine) = &target.machine {
@@ -284,9 +302,22 @@ pub(crate) fn served_people(state: &Path) -> Result<Vec<String>> {
 }
 
 /// The Claude proxy's targets: it serves the login to those that get it,
-/// and makes every one's folder, which a machine mounts.
+/// and makes every one's folder, which a machine mounts. The host's agents'
+/// tools target is the tools plugin's alone.
 pub fn targets_value() -> Result<Value> {
-    Ok(json!({ "targets": current_targets()? }))
+    let targets: Vec<Target> = current_targets()?
+        .into_iter()
+        .filter(|target| target.kind != "host")
+        .collect();
+    Ok(json!({ "targets": targets }))
+}
+
+/// The tools target of the agents this worker starts on its own computer.
+pub const HOST_TOOLS: &str = "agents";
+
+/// Its folder: `<state>/tools/host`, whose `shared/plugin` their Claude loads.
+pub fn host_tools_dir() -> PathBuf {
+    vendetta_protocol::state_directory().join("tools/host")
 }
 
 static REPORT: crate::proxies::Report = crate::proxies::Report::new();

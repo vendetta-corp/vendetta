@@ -53,6 +53,10 @@ pub(crate) fn admin_projects() -> Vec<String> {
 pub(crate) fn check(to: &To, what: &What) -> Result<()> {
     match to {
         To::Everyone => {}
+        To::Host => ensure!(
+            matches!(what, What::Skill(_) | What::Mcp(_) | What::Tool { .. }),
+            "sharing_not_here: your own agents take skills and MCP tools only"
+        ),
         To::Person(name) => ensure!(
             person_known(name)?,
             "sharing_unknown: no person called {name}"

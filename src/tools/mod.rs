@@ -3,6 +3,8 @@
 //! it (`crate::claude_proxy::current_targets`, the same targets the Claude
 //! proxy serves the login to), and its report: each target's state and the
 //! sessions using each server, counts only.
+pub(crate) mod fleet;
+pub(crate) mod migrate;
 pub(crate) mod shared;
 
 use anyhow::Result;
