@@ -2,7 +2,7 @@
 title: "The chooser"
 description: "Press Alt+s (set it up), or run vendetta tui in any terminal."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/chooser.md"
-lastUpdated: 2026-11-30
+lastUpdated: 2026-12-01
 lead: false
 ---
 
@@ -160,7 +160,7 @@ not be told; the footer says why.
 | O / r | Cycle sort / reverse |
 | t / T / Ctrl+t | Select (tag) rows for X, S, n, m, or M / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
-| S | Stop the selected or tagged agents; conversations stay restorable, and an agent with an open question or approval is left running |
+| S | Stop the selected or tagged agents; conversations stay restorable, and an agent with an open question or approval is left running. One that does not exit reads "stopping 0:07" in the history; 10 s after the Stop, S force stops that process |
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | E | The selected manager's team model and effort, by provider |
