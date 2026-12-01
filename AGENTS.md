@@ -36,7 +36,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | `plugins/git-proxy`, `src/git_proxy.rs`, `crates/git-proxy` | `plugins/git-proxy/AGENTS.md` |
 | `plugins/tailscale`, `src/plugins/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
 | `plugins/proton-pass` | `plugins/proton-pass/AGENTS.md` |
-| `plugins/harness-{gemini,opencode,codex,omp}` | that plugin's `AGENTS.md` |
+| `plugins/{harness-{gemini,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
 | the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`crates/scheduler`, `src/scheduling*`), webhooks | `docs/dev/agents.md` |
