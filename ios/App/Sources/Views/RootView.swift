@@ -129,6 +129,12 @@ struct RootView: View {
                     topic: url.lastPathComponent, title: "Push", body: "The checks passed. Merging now.", alert: false)
                 return true
             }
+            // vendetta://mock-push-tap/TOPIC[?fleet=KEY]: the owner taps a push for that chat
+            // (TOPIC "root" for the root chat), as the notification center hands it over.
+            if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-push-tap" {
+                model.openPush(UITestScenario.pushTap(url.lastPathComponent, fleet: url.query()))
+                return true
+            }
             // vendetta://mock-previews: every official app's preview, as a gallery draws them.
             if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-previews" {
                 previewGallery = true

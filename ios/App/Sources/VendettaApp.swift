@@ -129,12 +129,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) async -> UNNotificationPresentationOptions {
         let content = notification.request.content
         let topic = content.userInfo["topic"] as? String
+        let fleetKey = content.userInfo["fleet_key"] as? String
         // An agent's alert plays its own bundled sound, even from a muted chat.
         let alert = ((content.userInfo["aps"] as? [String: Any])?["sound"] as? String)?.hasPrefix("alert-") == true
         let title = content.title
         let body = content.body
         return await MainActor.run {
-            Self.model?.presentPush(topic: topic, title: title, body: body, alert: alert) ?? [.banner, .list, .sound]
+            Self.model?.presentPush(topic: topic, fleetKey: fleetKey, title: title, body: body, alert: alert) ?? [.banner, .list, .sound]
         }
     }
 

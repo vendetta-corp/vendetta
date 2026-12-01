@@ -16,6 +16,13 @@ struct UITestScenario {
         return UITestScenario(paired: arguments[index + 1] == "paired")
     }
 
+    /// A tapped push's payload in the mock's words: `root` names the root chat, `fleet=KEY` its key.
+    static func pushTap(_ topic: String, fleet: String?) -> PushTarget {
+        PushTarget(
+            topic: topic == "root" ? nil : topic,
+            fleetKey: fleet.map { $0.hasPrefix("fleet=") ? String($0.dropFirst(6)) : $0 })
+    }
+
     /// The value after `flag` among the launch arguments.
     static func argument(_ flag: String) -> String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -46,6 +53,11 @@ struct UITestScenario {
         MockSocket.startMidTurn()
         // `MUX_PINS=a,b` starts with those projects pinned.
         if let pins = environment["MUX_PINS"] { model.updatePins { $0.projects = pins.split(separator: ",").map(String.init) } }
+        // `MUX_PUSH_TAP=TOPIC[,fleet=KEY]`: launched by tapping a push, before any chat is listed.
+        if let tap = environment["MUX_PUSH_TAP"] {
+            let parts = tap.split(separator: ",", maxSplits: 1).map(String.init)
+            model.openPush(Self.pushTap(parts[0], fleet: parts.count > 1 ? parts[1] : nil))
+        }
         if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
         return model
     }
