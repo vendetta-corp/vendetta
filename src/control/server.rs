@@ -281,6 +281,8 @@ impl Server {
             .unwrap()
             .remember_in(vendetta_protocol::state_directory());
         crate::agents::prompts::install(prompts);
+        // Commands asked again under their request ID run once.
+        crate::control::requests::install(crate::control::requests::open_worker());
         // The worker's own service calls announce themselves here.
         vendetta_plugins::services::install(server.publisher());
         crate::secrets::worker().install(server.publisher());
@@ -882,6 +884,21 @@ fn serve_connection(
                 }
             } else {
                 (method, params, None)
+            };
+            // A state-changing command under a request ID asked before is
+            // answered with its first result, and runs nothing.
+            let mut params = params;
+            let ticket = match crate::control::requests::begin(&method, &mut params) {
+                Ok(None) => None,
+                Ok(Some(crate::control::requests::Begin::Run(ticket))) => Some(ticket),
+                Ok(Some(crate::control::requests::Begin::Answer(answer))) => {
+                    respond(&writer, id, answer)?;
+                    continue;
+                }
+                Err(error) => {
+                    respond(&writer, id, Err(error))?;
+                    continue;
+                }
             };
             let result = match method.as_str() {
                 "hello" => Err(anyhow::anyhow!("hello was already sent")),
@@ -1587,6 +1604,9 @@ fn serve_connection(
                 }
                 _ => control.call(&method, params),
             };
+            if let Some(ticket) = ticket {
+                ticket.finish(&result);
+            }
             // An outcome the worker cannot know, such as a machine's link
             // ending after the call was written, is not answered: the client
             // sees the connection end, which it treats as uncertain.

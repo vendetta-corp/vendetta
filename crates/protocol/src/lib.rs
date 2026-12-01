@@ -23,6 +23,7 @@ pub mod process;
 pub mod project_file;
 mod questions;
 pub mod reference;
+mod retried;
 pub mod rpc;
 pub mod schedule_run;
 pub mod secrets;
@@ -78,6 +79,7 @@ pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
     QuestionOption, SizeLimit, valid_nonce,
 };
+pub use retried::{RETRIED, ask_once, valid_request_id, with_request_id};
 pub use services::{
     At, Caller, CallerKind, MethodDeclaration, PeopleDeclaration, Remote, ServiceCall,
     ServiceDeclaration, valid_service_name,

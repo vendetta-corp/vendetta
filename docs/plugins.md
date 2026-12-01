@@ -737,7 +737,9 @@ Vendetta's own plugins follow these.
   exists when it starts as already handled, and never replay it.
 - **Never repeat an uncertain request.** If the connection ends or times out after you
   wrote a request, the worker may have acted, and a retry could send a prompt twice.
-  Report it instead. An error response is a definite answer; these are not.
+  Report it instead. An error response is a definite answer; these are not. The
+  exception: a command sent with a `request_id` may be asked again under the same ID,
+  which the worker runs at most once (`docs/protocol.md`, "Retried commands").
 - **Tie handles to their connection.** An `id` from `list_agents` works only on the
   connection that listed it. To recognize an agent across restarts, use its
   `conversation_key`.

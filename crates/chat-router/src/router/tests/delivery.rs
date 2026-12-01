@@ -89,6 +89,41 @@ fn rejected_history_input_does_not_block_new_prompts_or_replay_after_restart() {
 }
 
 #[test]
+fn a_prompt_whose_answer_a_lost_link_took_is_asked_once_more_under_its_request_id() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().lose_answer = Some("send_message");
+    harness
+        .lock()
+        .rich_updates
+        .push(historical_update(1, destination, 101, "private prompt"));
+    router.tick().unwrap();
+    // The worker ran it once and answered the re-ask from its record.
+    assert_eq!(mutations(&harness).len(), 1);
+    let asked: Vec<_> = harness
+        .lock()
+        .request_ids
+        .iter()
+        .filter(|(method, _)| method == "send_message")
+        .map(|(_, id)| id.clone())
+        .collect();
+    assert_eq!(asked.len(), 2, "one re-ask, never more");
+    assert_eq!(asked[0], asked[1]);
+    assert!(router.state.topics[0].pending.is_none());
+    // A later prompt gets an ID of its own.
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness
+        .lock()
+        .rich_updates
+        .push(historical_update(2, destination, 102, "next prompt"));
+    router.tick().unwrap();
+    let ids = harness.lock().request_ids.clone();
+    assert_eq!(ids.len(), 3);
+    assert_ne!(ids[2].1, ids[0].1);
+}
+
+#[test]
 fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
     let boot = vendetta_protocol::process::boot_id();
     let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
