@@ -1,6 +1,7 @@
 //! Regrouping: a live agent's chat in another project's group moves to its
 //! project's, and a group left over from before project records, keyed by a
-//! terminal session's name, goes with all its chats.
+//! terminal session's name, goes with all its chats, as does one holding
+//! only chats of another project.
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +10,8 @@ impl Router {
     /// Puts each live agent's chat in its project's group, a few a tick. A
     /// group keyed by a name (one made before project records, by a terminal
     /// session's name) whose live agents all belong to one other project
-    /// merges into that project's group, its ended chats too, and goes;
+    /// merges into that project's group, its ended chats too, and goes; so
+    /// does any group whose every chat is one moving to one other project;
     /// otherwise only the live chats move. Chats, shared projects, machines'
     /// agents, and agents of a worker that keeps no records stay where they are.
     pub(super) fn regroup_chats(&mut self, agents: &[Agent]) -> Result<()> {
@@ -61,7 +63,17 @@ impl Router {
                 self.state.projects.iter().any(|group| {
                     group.id.as_deref() == Some(from.as_str()) && group.name.is_empty()
                 });
-            if named && keys.len() == 1 && leaving.len() == chats.len() {
+            // A group whose every chat, ended and deleted ones too, belongs to
+            // one other project was only ever theirs by mistake, as one made
+            // while an agent's folder was misread: it goes with them.
+            let only_these = || {
+                self.state.topics.iter().enumerate().all(|(index, topic)| {
+                    topic.destination.as_ref().and_then(|d| d.group.as_deref())
+                        != Some(from.as_str())
+                        || leaving.iter().any(|&(moving, _)| moving == index)
+                })
+            };
+            if keys.len() == 1 && (named && leaving.len() == chats.len() || only_these()) {
                 let Some(into) = self.project_group(first)? else {
                     continue;
                 };
