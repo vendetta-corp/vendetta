@@ -34,6 +34,7 @@ struct PageCard: View {
                     if let topic {
                         PinMenuButton(page: page, pin: pin, topic: topic)
                     }
+                    if let name = page.page { HomeScreenButton(page: name) }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.subheadline.weight(.semibold))
@@ -108,12 +109,15 @@ struct PinMenuButton: View {
 }
 
 /// A page full screen, still interactive. After the page sends, a panel
-/// below it shows what was sent and the agent's answer as it comes.
+/// below it shows what was sent and the agent's answer as it comes. A Home
+/// Screen pin opens it on its own, with its chat a menu away.
 struct PageViewer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let page: PageRef
     let topic: String?
+    /// Opened from the Home Screen: no chat behind it to pin to or save from.
+    var pinned = false
     /// The client ID of the newest message the page sent.
     @State private var sent: String?
 
@@ -158,7 +162,28 @@ struct PageViewer: View {
             .navigationTitle(pin?.title ?? page.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let topic {
+                if pinned {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Button {
+                                dismiss()
+                                model.show(.topic(topic))
+                            } label: {
+                                Label("Open Chat", systemImage: "bubble.left.and.bubble.right")
+                            }
+                            .accessibilityIdentifier("pin-open-chat")
+                            if let name = page.page { HomeScreenButton(page: name) }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("Page actions")
+                        .accessibilityIdentifier("pin-menu")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }.accessibilityIdentifier("pin-close")
+                    }
+                }
+                if let topic, !pinned {
                     ToolbarItem(placement: .topBarLeading) {
                         if model.pinning.contains(pin?.blob ?? page.blob) {
                             ProgressView()
@@ -178,8 +203,19 @@ struct PageViewer: View {
                         }
                     }
                 }
+                if let name = page.page, !pinned {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            HomeScreenButton(page: name)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("Page actions")
+                        .accessibilityIdentifier("page-viewer-menu")
+                    }
+                }
                 // Save as app: the ask goes to the chat's composer, which shows next.
-                if let topic, let name = page.page, model.isAppInstance(name) == false {
+                if let topic, let name = page.page, !pinned, model.isAppInstance(name) == false {
                     ToolbarItem(placement: .topBarTrailing) {
                         SaveAsAppButton(page: name, title: pin?.title ?? page.title, topic: topic) {
                             dismiss()
@@ -187,7 +223,9 @@ struct PageViewer: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if !pinned {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
             }
         }
         .onAppear { model.pagesOpen += 1 }

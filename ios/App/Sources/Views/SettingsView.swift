@@ -70,6 +70,20 @@ struct SettingsView: View {
                 }
             }
 
+            Color.clear.frame(height: Quiet.Metrics.sectionAbove).quietSettingsRow(separator: false)
+            NavigationLink(value: Route.homePins) {
+                HStack(spacing: 8) {
+                    SettingsLabel("Home Screen", symbol: "apps.iphone", color: .gray)
+                    Spacer(minLength: 0)
+                    if !model.homePins.isEmpty {
+                        Text("\(model.homePins.count)").font(Quiet.Fonts.figure).foregroundStyle(Quiet.muted)
+                    }
+                }
+            }
+            .accessibilityIdentifier("settings-home-pins")
+            .quietSettingsRow()
+            note("Pages and apps you put on the Home Screen, which the Vendetta widget opens.")
+
             SectionLabel(title: "Look").quietSettingsRow(separator: false)
             Picker(selection: $appearance) {
                 ForEach(Appearance.allCases) { Text($0.title).tag($0) }

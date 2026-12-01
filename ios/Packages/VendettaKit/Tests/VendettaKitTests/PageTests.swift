@@ -80,6 +80,12 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(
             JSON.object(PageAction.save(blob: "b1", data: ["sets": [8, 8]]).fields),
             ["type": "page", "action": "save", "args": ["blob": "b1", "data": ["sets": [8, 8]]]])
+        XCTAssertEqual(
+            JSON.object(PageAction.homePin(page: "gym-log-3f9a1c").fields),
+            ["type": "page", "action": "home_pin", "args": ["page": "gym-log-3f9a1c"]])
+        XCTAssertEqual(
+            JSON.object(PageAction.homeUnpin(page: "gym-log-3f9a1c").fields),
+            ["type": "page", "action": "home_unpin", "args": ["page": "gym-log-3f9a1c"]])
     }
 
     func testPageResultsCarryTheirData() {
