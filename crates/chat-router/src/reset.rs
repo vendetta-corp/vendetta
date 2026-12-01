@@ -440,7 +440,7 @@ impl Router {
                 .then(|| key.clone())
             });
         let Some(key) = selected else {
-            self.callback_notice(
+            self.callback_refusal(
                 update,
                 "This deletion confirmation is expired or invalid. Nothing was deleted.",
             );

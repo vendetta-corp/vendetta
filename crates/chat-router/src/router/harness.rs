@@ -258,6 +258,8 @@ pub struct Harness {
     pub answer_receipt: Option<Value>,
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     pub callbacks: Vec<(String, String)>,
+    /// The texts of `callbacks` that said a press did nothing.
+    pub refusals: Vec<String>,
     pub views: Vec<(String, Value)>,
     pub private_callbacks: HashSet<String>,
     pub fail_view: bool,
@@ -980,6 +982,10 @@ impl Transport for FakeTransport {
             .push((id.to_owned(), text.to_owned()));
         ensure!(!self.0.lock().fail_callback, "Callback acknowledgment lost");
         Ok(())
+    }
+    fn answer_callback_refusal(&mut self, id: &str, text: &str) -> Result<()> {
+        self.0.lock().refusals.push(text.to_owned());
+        self.answer_callback(id, text)
     }
     fn is_private_view(&self, id: &str) -> bool {
         self.0.lock().private_callbacks.contains(id)

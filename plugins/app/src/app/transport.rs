@@ -58,6 +58,25 @@ impl App {
         Ok(destination.thread.clone())
     }
 
+    /// The toast answering a press, to the connection that pressed; a
+    /// `warning` one says the press did nothing, or its outcome is unknown.
+    fn toast(&mut self, id: &str, text: &str, warning: bool) -> Result<()> {
+        let mut state = self.hub.lock();
+        let connection = state.callbacks.remove(id).context("Unknown app callback")?;
+        let mut payload = json!({"type": "toast", "callback": id, "text": text});
+        if warning {
+            payload["warning"] = json!(true);
+        }
+        state.direct.push(Direct {
+            connection,
+            payload,
+        });
+        state.wakers.wake();
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
     /// A message's buttons go; a question menu stays a card, marked
     /// resolved, an approval says it closed, and with `answerable` both say
     /// how they can still be answered. For one issued before a restart,
@@ -924,16 +943,11 @@ impl Transport for App {
     }
 
     fn answer_callback(&mut self, id: &str, text: &str) -> Result<()> {
-        let mut state = self.hub.lock();
-        let connection = state.callbacks.remove(id).context("Unknown app callback")?;
-        state.direct.push(Direct {
-            connection,
-            payload: json!({"type": "toast", "callback": id, "text": text}),
-        });
-        state.wakers.wake();
-        drop(state);
-        self.hub.changed.notify_all();
-        Ok(())
+        self.toast(id, text, false)
+    }
+
+    fn answer_callback_refusal(&mut self, id: &str, text: &str) -> Result<()> {
+        self.toast(id, text, true)
     }
 
     fn progress_pages(&self) -> Option<usize> {

@@ -350,12 +350,12 @@ impl Router {
             ["k", token, action, index] => match index.parse::<usize>() {
                 Ok(index) => (*token, *action, Some(index)),
                 Err(_) => {
-                    self.callback_notice(update, "Unknown control. Nothing was decided.");
+                    self.callback_refusal(update, "Unknown control. Nothing was decided.");
                     return Ok(());
                 }
             },
             _ => {
-                self.callback_notice(update, "Unknown control. Nothing was decided.");
+                self.callback_refusal(update, "Unknown control. Nothing was decided.");
                 return Ok(());
             }
         };
@@ -370,14 +370,14 @@ impl Router {
             })
             .cloned()
         else {
-            self.callback_notice(update, GONE);
+            self.callback_refusal(update, GONE);
             return Ok(());
         };
         let request = match self.read_secret_requests() {
             Read::Requests(requests) => requests.into_iter().find(|r| r.id == card.request),
             Read::Off => None,
             Read::Failed => {
-                self.callback_notice(
+                self.callback_refusal(
                     update,
                     "Vendetta could not be reached. Nothing was decided.",
                 );
@@ -387,7 +387,7 @@ impl Router {
         let Some(request) = request else {
             let decision = self.ended(&card, now_ms(), &mut None);
             self.settle_secret(&card, decision);
-            self.callback_notice(update, GONE);
+            self.callback_refusal(update, GONE);
             return Ok(());
         };
         self.secrets
@@ -398,7 +398,7 @@ impl Router {
             match scope_named(action).filter(|scope| request.scopes.contains(scope)) {
                 Some(scope) => Some(scope),
                 None => {
-                    self.callback_notice(
+                    self.callback_refusal(
                         update,
                         "That choice is no longer offered. Nothing was decided.",
                     );
@@ -418,7 +418,7 @@ impl Router {
             Some(index) if allow => match vaults.get(index) {
                 Some(vault) => Some(vault.clone()),
                 None => {
-                    self.callback_notice(
+                    self.callback_refusal(
                         update,
                         "That vault is no longer offered. Nothing was decided.",
                     );
@@ -469,9 +469,9 @@ impl Router {
         match answer {
             Ok(_) => self.callback_notice(update, &said.text),
             Err(_) if expired => {
-                self.callback_notice(update, "This request expired. Nothing was decided.")
+                self.callback_refusal(update, "This request expired. Nothing was decided.")
             }
-            Err(_) => self.callback_notice(
+            Err(_) => self.callback_refusal(
                 update,
                 "The decision's outcome is unknown; check `vendetta secret requests` in a terminal.",
             ),

@@ -15,6 +15,8 @@ test("an approval whose agent restarted fails saying so, and its card says it", 
   const chat = page.locator(".chat__column");
   await chat.getByTestId("approval-card").getByRole("button", { name: "Allow once" }).click();
   await expect(page.locator(".toast")).toHaveText("The agent restarted, so this can no longer be answered. Nothing was sent.");
+  // Nothing was sent: the toast warns, never a success's tick.
+  await expect(page.locator(".toast")).toHaveClass(/toast--warning/);
   await expect(chat.getByTestId("approval-card")).toHaveCount(0);
   const ended = chat.getByTestId("approval-settled").last();
   await expect(ended.locator(".approval-card__line")).toHaveText("ClosedBash · Push the release notes");
@@ -32,6 +34,7 @@ test("a question whose agent exited fails saying a message answers it, and its c
   await expect(page.locator(".toast")).toHaveText(
     "The agent exited, so this can no longer be answered here. Send a message to continue its conversation. Nothing was sent.",
   );
+  await expect(page.locator(".toast")).toHaveClass(/toast--warning/);
   await expect(card).toHaveCount(0);
   const ended = page.locator(".asked");
   await expect(ended.getByTestId("answerable-note")).toHaveText("The agent exited. Send a message to continue its conversation.");

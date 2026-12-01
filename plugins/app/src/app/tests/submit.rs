@@ -27,6 +27,25 @@ fn presses_require_a_currently_offered_choice() {
     app.answer_callback(&callback.id, "Deleted").unwrap();
     let direct = hub.lock().direct.pop().unwrap();
     assert_eq!(direct.connection, 1);
+    assert!(direct.payload.get("warning").is_none());
+    // A press that did nothing is said as a warning.
+    let topic = destination.thread.clone();
+    let again = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"pick","format":"question",
+                "reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"x:2:yes"}]]}})),
+        )
+        .unwrap();
+    hub.press(1, topic, &again, "x:2:yes", None).unwrap();
+    let callback = hub.lock().incoming.pop_front().unwrap().callback.unwrap();
+    app.answer_callback_refusal(&callback.id, "Nothing was sent.")
+        .unwrap();
+    let direct = hub.lock().direct.pop().unwrap();
+    assert_eq!(
+        (&direct.payload["text"], &direct.payload["warning"]),
+        (&json!("Nothing was sent."), &json!(true))
+    );
 }
 
 #[test]

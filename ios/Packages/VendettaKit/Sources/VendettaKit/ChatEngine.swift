@@ -182,7 +182,7 @@ extension ChatState {
             }
             return [.rejected(code: code, message: message)]
         case "toast":
-            return frame["text"].string.map { [.toast($0)] } ?? []
+            return frame["text"].string.map { [.toast($0, warning: frame["warning"].bool == true)] } ?? []
         case "blob":
             guard let id = frame["blob"].string, let encoded = frame["data"].string,
                 let data = Data(base64Encoded: encoded)

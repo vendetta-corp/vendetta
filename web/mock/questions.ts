@@ -158,8 +158,10 @@ export const askable: Record<string, { items: AskItem[]; then: string; notes?: b
 /** A press on a question menu, as the router takes it: only the current page's buttons count. */
 export function pressQuestion(ws: any, message: J, data: string) {
   const toast = (text: string) => out(ws, JSON.stringify({ type: "toast", text }));
+  // As the router says a press that did nothing.
+  const refused = (text: string) => out(ws, JSON.stringify({ type: "toast", text, warning: true }));
   const d = drafts[message.topic];
-  if (!d || !d.menus.includes(message.id)) return toast("That choice is no longer available");
+  if (!d || !d.menus.includes(message.id)) return refused("That choice is no longer available");
   const move = (page: number) => {
     d.page = page;
     d.gen += 1;
@@ -171,7 +173,7 @@ export function pressQuestion(ws: any, message: J, data: string) {
   if (data === token(d, "cancel")) return finishQuestion(d, true, toast);
   if (d.page > 0 && data === token(d, "back")) return move(d.page - 1);
   const stale = () => {
-    toast("Question view changed. Use the latest question buttons.");
+    refused("Question view changed. Use the latest question buttons.");
     showMenu(d);
   };
   if (d.page === d.items.length) return data === token(d, "submit") ? finishQuestion(d, false, toast) : stale();

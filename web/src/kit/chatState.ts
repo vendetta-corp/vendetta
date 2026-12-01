@@ -256,7 +256,7 @@ export interface RequestResult {
 export type Effect =
   | { type: "paired"; device: string; token: string }
   | { type: "rejected"; code: string; message: string }
-  | { type: "toast"; text: string }
+  | { type: "toast"; text: string; warning?: true }
   | { type: "sendFailed"; clientId: string; message: string; reason?: Wire.Refusal }
   | { type: "sent"; clientId: string; id: string }
   | { type: "incoming"; message: Message }
@@ -351,7 +351,8 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
     }
     case "toast": {
       const text = str(f.text);
-      return [state, text ? [{ type: "toast", text }] : []];
+      // A warning: the press it answers did nothing, or its outcome is unknown.
+      return [state, text ? [f.warning === true ? { type: "toast", text, warning: true } : { type: "toast", text }] : []];
     }
     case "blob": {
       const blobId = str(f.blob);

@@ -104,6 +104,14 @@ final class ChatStateTests: XCTestCase {
     /// A reconnect with a cursor gets a `welcome` and the missed events, never
     /// a snapshot; it still says the connection came online, so lists pushed
     /// only as they change, such as project files, are asked for again.
+    /// A toast answering a press that did nothing says so as a warning.
+    func testARefusalsToastIsAWarning() {
+        var state = loaded()
+        XCTAssertEqual(state.apply(["type": "toast", "text": "Nothing was sent.", "warning": true]),
+                       [.toast("Nothing was sent.", warning: true)])
+        XCTAssertEqual(state.apply(["type": "toast", "text": "Allowed"]), [.toast("Allowed")])
+    }
+
     func testWelcomeSaysConnectedWithoutResyncing() {
         var state = loaded()
         let welcome: JSON = [

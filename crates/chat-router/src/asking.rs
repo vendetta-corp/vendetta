@@ -549,7 +549,7 @@ impl Router {
             ["a", _, "allow"] => true,
             ["a", _, "deny"] => false,
             _ => {
-                self.callback_notice(update, "Unknown approval control. Nothing was sent.");
+                self.callback_refusal(update, "Unknown approval control. Nothing was sent.");
                 return Ok(());
             }
         };
@@ -563,7 +563,7 @@ impl Router {
         }) else {
             // Settled already, perhaps by an edit whose outcome is unknown,
             // which is never replayed.
-            self.callback_notice(update, "This approval is no longer open. Nothing was sent.");
+            self.callback_refusal(update, "This approval is no longer open. Nothing was sent.");
             return Ok(());
         };
         let menu = self.state.topics[index]
@@ -585,7 +585,7 @@ impl Router {
                 ApprovalDecision::Closed,
                 Some(answerable.clone()),
             );
-            self.callback_notice(update, unanswerable_notice(&answerable));
+            self.callback_refusal(update, unanswerable_notice(&answerable));
             return Ok(());
         };
         let answer = self.call(
@@ -621,9 +621,9 @@ impl Router {
             }
             Ok(_) => {
                 let answerable = answerable.unwrap_or_else(|| Answerable::no_longer(Why::Closed));
-                self.callback_notice(update, unanswerable_notice(&answerable));
+                self.callback_refusal(update, unanswerable_notice(&answerable));
             }
-            Err(_) => self.callback_notice(
+            Err(_) => self.callback_refusal(
                 update,
                 "The answer's outcome is unknown; check the agent before answering again.",
             ),
@@ -634,6 +634,14 @@ impl Router {
     pub(super) fn callback_notice(&mut self, update: &Incoming, text: &str) {
         if let Some(callback) = &update.callback {
             let _ = self.transport.answer_callback(&callback.id, text);
+        }
+    }
+
+    /// A press that did nothing, or whose outcome is unknown, says so as a
+    /// warning where the platform shows one.
+    pub(super) fn callback_refusal(&mut self, update: &Incoming, text: &str) {
+        if let Some(callback) = &update.callback {
+            let _ = self.transport.answer_callback_refusal(&callback.id, text);
         }
     }
 
@@ -663,7 +671,7 @@ impl Router {
         let Some(draft) = self.questions.get_mut(key) else {
             if update.callback.is_some() {
                 // Its menu's cleanup, perhaps uncertain, is never replayed.
-                self.callback_notice(update, "This question is no longer active.");
+                self.callback_refusal(update, "This question is no longer active.");
                 return Ok(true);
             }
             if update.reply_to.is_some() {
@@ -704,7 +712,7 @@ impl Router {
             Ok(action) => action,
             Err(_) => {
                 self.refuse_input(update, Refusal::InvalidAnswer)?;
-                self.callback_notice(
+                self.callback_refusal(
                     update,
                     "Question view changed. Use the latest question buttons.",
                 );
@@ -811,9 +819,9 @@ impl Router {
                     match refused_as(&receipt["reason"]) {
                         Some(answerable) => {
                             self.retire_menu(index, update, answerable.clone());
-                            self.callback_notice(update, unanswerable_notice(&answerable));
+                            self.callback_refusal(update, unanswerable_notice(&answerable));
                         }
-                        None => self.callback_notice(
+                        None => self.callback_refusal(
                             update,
                             "That answer was refused. Nothing was submitted.",
                         ),
@@ -940,13 +948,15 @@ impl Router {
             match refused_as(&receipt["reason"]) {
                 Some(answerable) => {
                     self.retire_menu(index, update, answerable.clone());
-                    self.callback_notice(update, unanswerable_notice(&answerable));
+                    self.callback_refusal(update, unanswerable_notice(&answerable));
                 }
-                None if receipt["reason"] == "not_on_screen" => self.callback_notice(
+                None if receipt["reason"] == "not_on_screen" => self.callback_refusal(
                     update,
                     "The dialog is not on the agent's screen right now. Nothing was typed.",
                 ),
-                None => self.callback_notice(update, "That answer was refused. Nothing was typed."),
+                None => {
+                    self.callback_refusal(update, "That answer was refused. Nothing was typed.")
+                }
             }
             self.sync_question(index, agent, true)?;
             return Ok(true);
@@ -964,7 +974,7 @@ impl Router {
         self.accept_input(update)?;
         self.clear_question_menus(index)?;
         let name = self.harnesses().name(agent.provider.as_str());
-        self.callback_notice(update, "The dialog is still open.");
+        self.callback_refusal(update, "The dialog is still open.");
         self.notice(
             &update.destination,
             &format!(

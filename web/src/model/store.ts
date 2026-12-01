@@ -1262,7 +1262,8 @@ export class AppStore {
             setTimeout(() => !repeatsEnded(text, this.endedRecently()) && this.showToast(text), 1500);
             break;
           }
-          this.showToast(effect.text);
+          if (effect.warning) this.showWarning(effect.text);
+          else this.showToast(effect.text);
           break;
         case "sendFailed":
           // Kept at once: a failed note must survive the page closing right after.
