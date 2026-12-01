@@ -4,14 +4,8 @@
 //! `vendetta claude-proxy status`. Never a token: the plugin alone reads the
 //! admin's login.
 //!
-//! Beneath it, what the admin shares besides the login
-//! (plugins/claude-proxy/AGENTS.md): skills and MCP servers picked one by one
-//! (`shared_tools`).
-//! The MCP server a target's Claude starts for a shared server is the
-//! plugin's library (`vendetta_claude_proxy::mcp_bridge`), run by
-//! `vendetta mcp-bridge` since machines carry only `vendetta`.
-
-pub(crate) mod shared_tools;
+//! The same targets, with what the admin shares besides the login, are the
+//! tools plugin's (`crate::tools`).
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -35,8 +29,8 @@ pub(crate) fn admin_name() -> String {
 
 /// Where a machine sees its target's folder: what the admin shares.
 pub const MOUNT: &str = "/run/vendetta-claude";
-/// Where a machine reaches the folder's sockets, `claude.sock` and each
-/// shared server's: its link serves them there (`people::machines::sockets`).
+/// Where a machine reaches the folder's sockets, `claude.sock` and the
+/// tools gateway's: its link serves them there (`people::machines::sockets`).
 pub const LINK: &str = "/run/vendetta-link/claude";
 /// The `vendetta` a machine's processes run, which runs the MCP bridge there.
 pub const MACHINE_BRIDGE: &str = "/usr/local/bin/vendetta";
@@ -95,9 +89,10 @@ pub struct Target {
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
-    /// The admin's skills and MCP servers it gets, as the resolver says.
-    pub shared: crate::claude_proxy::shared_tools::Set,
-    /// The `vendetta` its processes run, for the MCP bridge.
+    /// The admin's skills, MCP servers, and tools it gets, as the resolver says.
+    pub shared: crate::tools::shared::Set,
+    /// The `vendetta` its processes run, for the MCP bridge; none for a
+    /// target that takes no tools.
     pub bridge: Option<PathBuf>,
 }
 
@@ -146,9 +141,9 @@ pub fn prepare_machine(dir: &Path, admin: bool) -> Result<()> {
 fn given(
     store: &crate::people::sharing::Store,
     target: &crate::people::sharing::To,
-) -> (bool, crate::claude_proxy::shared_tools::Set) {
+) -> (bool, crate::tools::shared::Set) {
     use crate::people::sharing::What;
-    let mut shared = crate::claude_proxy::shared_tools::Set::default();
+    let mut shared = crate::tools::shared::Set::default();
     let mut claude = false;
     for item in crate::people::sharing::resolve::resolve_in(store, target) {
         match item.what {
@@ -159,13 +154,13 @@ fn given(
             What::Mcp(name) => {
                 shared.mcp.insert(name);
             }
+            What::Tool { server, tool } => {
+                shared.tools.insert(format!("{server}/{tool}"));
+            }
             _ => {}
         }
     }
-    (
-        claude,
-        crate::claude_proxy::shared_tools::shareable_now(shared),
-    )
+    (claude, crate::tools::shared::shareable_now(shared))
 }
 
 /// Every target: the admin's machines (always the admin's Claude), and each
@@ -270,12 +265,9 @@ pub fn current_targets() -> Result<Vec<Target>> {
             let person = target
                 .instance
                 .as_deref()
-                .unwrap_or(crate::claude_proxy::shared_tools::MACHINES);
-            target.shared = crate::claude_proxy::shared_tools::without_machine_clashes(
-                &target.shared,
-                person,
-                machine,
-            );
+                .unwrap_or(crate::tools::shared::MACHINES);
+            target.shared =
+                crate::tools::shared::without_machine_clashes(&target.shared, person, machine);
         }
     }
     Ok(targets)
@@ -291,6 +283,8 @@ pub(crate) fn served_people(state: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// The Claude proxy's targets: it serves the login to those that get it,
+/// and makes every one's folder, which a machine mounts.
 pub fn targets_value() -> Result<Value> {
     Ok(json!({ "targets": current_targets()? }))
 }
@@ -327,12 +321,7 @@ fn valid(report: &Value) -> bool {
                                 | "input_tokens"
                                 | "output_tokens"
                                 | "error"
-                                | "mcp_in_use"
                         )
-                    }) && target.get("mcp_in_use").is_none_or(|in_use| {
-                        in_use.as_object().is_some_and(|counts| {
-                            counts.len() <= 256 && counts.values().all(Value::is_u64)
-                        })
                     })
                 })
             })
@@ -349,20 +338,6 @@ pub fn report(report: Value) -> Result<bool> {
 /// The plugin ended: its report goes with it.
 pub fn forget() {
     REPORT.forget();
-}
-
-/// Every target's in-use counts, to tell when sharing lists should hear of them.
-pub fn mcp_in_use_all() -> Value {
-    json!(
-        REPORT
-            .get()
-            .as_ref()
-            .and_then(|report| report["targets"].as_array())
-            .into_iter()
-            .flatten()
-            .map(|target| json!([target["id"], target["mcp_in_use"]]))
-            .collect::<Vec<_>>()
-    )
 }
 
 /// `claude_login`: the latest report, or that the plugin is not running.

@@ -4032,7 +4032,6 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tungstenite",
- "vendetta-claude-proxy",
  "vendetta-git-proxy",
  "vendetta-harness",
  "vendetta-host",
@@ -4047,6 +4046,7 @@ dependencies = [
  "vendetta-secret-exec",
  "vendetta-secrets",
  "vendetta-tmux",
+ "vendetta-tools",
  "vendetta-ui-common",
  "vt100",
  "zeroize",
@@ -4147,15 +4147,12 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "libc",
- "regex",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
- "ureq",
  "vendetta-credentials",
  "vendetta-git-proxy",
- "vendetta-http",
  "vendetta-protocol",
  "vendetta-ui-common",
 ]
@@ -4837,6 +4834,27 @@ dependencies = [
  "tempfile",
  "vendetta-host",
  "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "clap",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ureq",
+ "vendetta-credentials",
+ "vendetta-git-proxy",
+ "vendetta-http",
+ "vendetta-protocol",
+ "vendetta-ui-common",
 ]
 
 [[package]]

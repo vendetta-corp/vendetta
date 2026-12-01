@@ -1,19 +1,19 @@
 //! A target's `shared/` folder: one Claude plugin its Claude loads with
 //! `CLAUDE_CODE_PLUGIN_DIRS`, the skills picked for it copied beside it, and
-//! a bridge entry per picked MCP server.
+//! the gateway's entry while any MCP server's tools are picked.
 //!
 //! ```text
 //! shared/plugin/.claude-plugin/plugin.json
 //! shared/plugin/skills/NAME -> ../../store/NAME-HASH
-//! shared/plugin/.mcp.json        each server runs `vendetta mcp-bridge SOCKET`
+//! shared/plugin/.mcp.json        the gateway, `vendetta`: `vendetta mcp-bridge SOCKET`
 //! shared/store/NAME-HASH/…        read-only copies
-//! shared/mcp/HASH.sock            the bridge sockets
+//! shared/mcp/HASH.sock            the gateway's socket
 //! shared/state.json               what changed: {skills, mcp} digests
 //! ```
 //!
 //! Everything is private: only the account's own processes and the one
 //! container it is mounted into read it.
-use super::inventory::{Server, Skill, hex};
+use super::inventory::{Skill, hex};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -48,14 +48,14 @@ pub fn socket(server: &str) -> String {
 }
 
 /// The digests that tell a target's sessions what changed.
-pub fn digests(skills: &[&Skill], servers: &[&Server]) -> (String, String) {
+pub fn digests(skills: &[&Skill], servers: &[&str]) -> (String, String) {
     let mut skill_digest = Sha256::new();
     for skill in skills {
         skill_digest.update(format!("{}={}\n", skill.name, skill.hash));
     }
     let mut server_digest = Sha256::new();
     for server in servers {
-        server_digest.update(format!("{}={}\n", server.name, server.hash));
+        server_digest.update(format!("{server}\n"));
     }
     (
         hex(&skill_digest.finalize())[..16].to_owned(),
@@ -154,7 +154,7 @@ fn link(place: &Place, skill: &str, stored: &str) -> Result<()> {
 
 /// Brings the target's folder to these skills and servers. Returns the
 /// `state.json` digests.
-pub fn sync(place: &Place, skills: &[&Skill], servers: &[&Server]) -> Result<(String, String)> {
+pub fn sync(place: &Place, skills: &[&Skill], servers: &[&str]) -> Result<(String, String)> {
     let root = place.root();
     for sub in ["plugin/.claude-plugin", "plugin/skills", "store", "mcp"] {
         folder(&root.join(sub))?;
@@ -163,7 +163,7 @@ pub fn sync(place: &Place, skills: &[&Skill], servers: &[&Server]) -> Result<(St
     let manifest = json!({
         "name": PLUGIN_NAME,
         "version": "1.0.0",
-        "description": "Skills and MCP servers the admin shares with you, through Vendetta",
+        "description": "Skills and tools the admin shares with you, through Vendetta",
     });
     let manifest_path = root.join("plugin/.claude-plugin/plugin.json");
     if std::fs::read(&manifest_path).ok().as_deref() != Some(manifest.to_string().as_bytes()) {
@@ -200,11 +200,11 @@ pub fn sync(place: &Place, skills: &[&Skill], servers: &[&Server]) -> Result<(St
     let mut entries = Map::new();
     for server in servers {
         entries.insert(
-            server.name.clone(),
+            (*server).to_owned(),
             json!({
                 "type": "stdio",
                 "command": place.bridge,
-                "args": ["mcp-bridge", place.inside.join(socket(&server.name))],
+                "args": ["mcp-bridge", place.inside.join(socket(server))],
             }),
         );
     }
@@ -232,7 +232,7 @@ pub fn delivered_servers(dir: &Path) -> Option<std::collections::BTreeSet<String
 
 #[cfg(test)]
 mod tests {
-    use super::super::inventory::{File, Server, State, Transport};
+    use super::super::inventory::{File, State};
     use super::*;
 
     fn skill(dir: &Path, name: &str, text: &str) -> Skill {
@@ -262,19 +262,6 @@ mod tests {
         }
     }
 
-    fn server(name: &str) -> Server {
-        Server {
-            name: name.into(),
-            transport: Transport::Stdio,
-            source: "user".into(),
-            state: State::Ok,
-            reason: None,
-            definition: json!({"command": "/bin/secret-server", "env": {"T": "S3CRET"}}),
-            root: None,
-            hash: "abc".into(),
-        }
-    }
-
     #[test]
     fn a_target_gets_its_skills_and_bridges_and_loses_what_is_unpicked() {
         let source = tempfile::tempdir().unwrap();
@@ -286,8 +273,7 @@ mod tests {
         };
         let one = skill(source.path(), "one", "---\ndescription: one\n---\n");
         let two = skill(source.path(), "two", "---\ndescription: two\n---\n");
-        let gate = server("gate");
-        let first = sync(&place, &[&one, &two], &[&gate]).unwrap();
+        let first = sync(&place, &[&one, &two], &["vendetta"]).unwrap();
         let root = target.path().join(DIR);
         assert_eq!(
             std::fs::read_to_string(root.join("plugin/skills/one/SKILL.md")).unwrap(),
@@ -297,10 +283,7 @@ mod tests {
         assert_eq!(run.permissions().mode() & 0o777, 0o700);
         let mcp = std::fs::read_to_string(root.join("plugin/.mcp.json")).unwrap();
         assert!(mcp.contains("mcp-bridge") && mcp.contains("/run/vendetta-claude/shared/mcp/"));
-        assert!(
-            !mcp.contains("S3CRET") && !mcp.contains("secret-server"),
-            "{mcp}"
-        );
+        assert!(mcp.contains("\"vendetta\""), "{mcp}");
         // A changed skill swaps its link; an unpicked one goes, copy and all.
         let changed = skill(source.path(), "one", "---\ndescription: changed\n---\n");
         let second = sync(&place, &[&changed], &[]).unwrap();

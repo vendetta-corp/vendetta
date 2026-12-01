@@ -861,6 +861,7 @@ fn serve_connection(
     let mut proxy_reported = false;
     let mut git_reported = false;
     let mut shares_reported = false;
+    let mut tools_reported = false;
     let mut declared_providers = false;
     let mut published_ui = false;
     let mut declared_services = false;
@@ -1363,29 +1364,32 @@ fn serve_connection(
                     ) {
                         return Ok(json!({}));
                     }
-                    let in_use = crate::claude_proxy::mcp_in_use_all();
-                    let changed = crate::claude_proxy::report(params)?;
+                    crate::claude_proxy::report(params)?;
                     proxy_reported = as_proxy.is_none();
-                    if changed {
-                        let mut hub = hub.lock().unwrap();
-                        if crate::claude_proxy::mcp_in_use_all() != in_use {
-                            hub.publish(&Event::Sharing);
-                        }
-                    }
                     Ok(json!({}))
                 })(),
                 // Names, descriptions, and states of the admin's skills and
                 // MCP servers; never a definition.
-                "share_items_report" => (|| -> Result<Value> {
-                    proxy_role(&peer, as_proxy, "share_items_report")?;
-                    if !crate::worker::proxies::counts(
-                        as_proxy,
-                        crate::worker::proxies::CLAUDE_PLUGIN,
-                    ) {
-                        return Ok(json!({}));
+                "tools_targets" => (|| -> Result<Value> {
+                    tools_role(&peer, "tools_targets")?;
+                    crate::tools::targets_value()
+                })(),
+                "tools_report" => (|| -> Result<Value> {
+                    tools_role(&peer, "tools_report")?;
+                    let in_use = crate::tools::in_use_all();
+                    let changed = crate::tools::report(params)?;
+                    tools_reported = true;
+                    if changed && crate::tools::in_use_all() != in_use {
+                        hub.lock().unwrap().publish(&Event::Sharing);
                     }
-                    let changed = crate::claude_proxy::shared_tools::report(params)?;
-                    shares_reported = as_proxy.is_none();
+                    Ok(json!({}))
+                })(),
+                // Names, states, and counts only; never a definition.
+                "tools_status" => Ok(crate::tools::status()),
+                "share_items_report" => (|| -> Result<Value> {
+                    tools_role(&peer, "share_items_report")?;
+                    let changed = crate::tools::shared::report(params)?;
+                    shares_reported = true;
                     if changed {
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::People);
@@ -1432,19 +1436,13 @@ fn serve_connection(
                 })(),
                 // Which of the admin's names each person and machine has of its own.
                 "share_clash_names" => (|| -> Result<Value> {
-                    proxy_role(&peer, as_proxy, "share_clash_names")?;
-                    Ok(crate::claude_proxy::shared_tools::clash_names())
+                    tools_role(&peer, "share_clash_names")?;
+                    Ok(crate::tools::shared::clash_names())
                 })(),
                 "share_clashes_report" => (|| -> Result<Value> {
-                    proxy_role(&peer, as_proxy, "share_clashes_report")?;
-                    if !crate::worker::proxies::counts(
-                        as_proxy,
-                        crate::worker::proxies::CLAUDE_PLUGIN,
-                    ) {
-                        return Ok(json!({}));
-                    }
+                    tools_role(&peer, "share_clashes_report")?;
                     // A clash changes what a target gets and what its list shows.
-                    if crate::claude_proxy::shared_tools::clashes_report(&params)? {
+                    if crate::tools::shared::clashes_report(&params)? {
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::ProxyTargets);
                         hub.publish(&Event::Sharing);
@@ -1635,8 +1633,11 @@ fn serve_connection(
     if git_reported && !crate::worker::proxies::elsewhere(crate::worker::proxies::GIT_PLUGIN) {
         crate::git_proxy::forget();
     }
-    if shares_reported && claude_here && crate::claude_proxy::shared_tools::forget() {
+    if shares_reported && crate::tools::shared::forget() {
         hub.publish(&Event::People);
+    }
+    if tools_reported {
+        crate::tools::forget();
     }
     if tailnet_reported {
         crate::plugins::tailnet::forget();
@@ -1787,6 +1788,12 @@ fn proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) -> Result<()> {
         return Ok(());
     }
     peer.role(method, "proxies", |manifest| manifest.proxies)
+}
+
+/// Only the plugin that shares tools (`shares_tools`) reads its targets and
+/// reports.
+fn tools_role(peer: &Peer, method: &str) -> Result<()> {
+    peer.role(method, "shares_tools", |manifest| manifest.shares_tools)
 }
 
 /// Only the plugin that proxies git (`proxies_git`) reads its targets and

@@ -32,7 +32,8 @@ plugin can ask but never decide.
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](/using/notifications/#ntfy) |
 | `scopes` | Linux: each agent in its own systemd user scope with CPU, IO, task, and memory limits, stopped with whatever the agent left running once it exits | `[plugins.scopes]` | [Agent scopes](#agent-scopes) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](/using/webhooks/) |
-| `claude-proxy` | Your Claude login for container projects, yours and people's, through Unix sockets of their own, never a copy, and the skills and MCP servers you share | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](/running/machines/#your-claude-login) |
+| `claude-proxy` | Your Claude login for container projects, yours and people's, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](/running/machines/#your-claude-login) |
+| `tools` | The skills and MCP tools you share, with container projects, yours and people's: each gets one MCP server, its gateway, listing the tools you picked for it | `[plugins.tools]` | [Skills and MCP tools you share](#skills-and-mcp-tools-you-share) |
 | `git-proxy` | Your git login for the hosts you list, for container projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [machines](/running/machines/#your-git-login) |
 | `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](/using/tasks/) tasks for the chooser, apps, and HUD as the [`tasks` service](/building/protocol/#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](/using/tasks/), [protocol](/building/protocol/#personal-hub) |
@@ -132,16 +133,19 @@ and size, never a header or body. `vendetta git-proxy status` shows the hosts an
 target's requests. It runs without the Claude proxy, and the Claude proxy without it.
 See [machines](/running/machines/#your-git-login) and [people](/running/people/#git).
 
-### Skills and MCP servers you share
+### Skills and MCP tools you share
 
-The Claude proxy reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
+The tools plugin reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
 and enabled plugins') and MCP servers (`~/.claude.json`'s user scope and enabled plugins')
 and shares the ones you pick, one by one, on [Sharing](/running/people/#sharing) lists: Everyone, a
 person, or a project, in the apps or with `vendetta share TARGET --skill NAME` (`--mcp NAME`
-for a server). Nothing is shared until you pick it.
+for every tool of a server, `--tool SERVER/TOOL` for one). Nothing is shared until you pick
+it. It runs on each worker, and keeps running when a [coordinator](/running/coordinator/) runs your
+Claude login.
 
 ```toml
-[plugins.claude-proxy.share]           # optional: these are the defaults
+[plugins.tools]                        # optional: these are the defaults
+# credentials = "~/.claude/.credentials.json"  # your sign-ins to HTTP servers, from your Claude
 # claude_dir = "~/.claude"
 # agents_dir = "~/.agents"
 # claude_json = "~/.claude.json"
@@ -154,14 +158,21 @@ for a server). Nothing is shared until you pick it.
   private key, a link outside it, or more than 32 MiB or 4,000 files is never shared; the
   picker says which file. A flagged file you checked is cleared by its path and its
   content's SHA-256 in `reviewed`; any change flags it again.
-- **MCP servers** run on your side, as you: a stdio server is started for each connection
+- **MCP tools** reach each target through one MCP server, `vendetta`, its gateway, which
+  lists only the tools picked for it: every tool of a server picked whole, those it adds
+  later too, and each tool picked alone. A tool keeps its name; where two picked tools share
+  one, the newer is prefixed with its server (`SERVER__TOOL`), and a name once given stays
+  while the tool does, so nothing is renamed under a running conversation. Servers run on
+  your side, as you: a stdio server is started for each conversation's first call to it
   with its command and environment, an HTTP one reached with its `headers` (or what its
   `headersHelper` prints within 30 seconds: run once for all connections starting meanwhile,
   and after a failure not again for 15 seconds, doubling with each failure up to 5 minutes). A server that won't start shows as unavailable ("Couldn't start") in
-  your picker, why in the Claude proxy's log only; their Claude is told "NAME couldn't start on
-  YOUR side", and it starts for them once it can. The target's Claude runs `vendetta mcp-bridge SOCKET`, its tools
-  named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server
-  you signed in to in your Claude (`/mcp`) is reached with your sign-in: the proxy sends your
+  your picker, why in the tools plugin's log only; its tools stay listed as last listed, a
+  call is told "NAME couldn't start on YOUR side", and it starts for them once it can. The
+  target's Claude runs `vendetta mcp-bridge SOCKET`, its tools named
+  `mcp__plugin_shared_vendetta__TOOL`. The definition never leaves the plugin. Resources and
+  prompts are not shared, only tools. A server
+  you signed in to in your Claude (`/mcp`) is reached with your sign-in: the plugin sends your
   token, renews it when it expires, and saves the new one where your Claude keeps it, so your
   own Claude stays signed in; it never leaves the plugin. Until you sign in, or when renewing
   fails, your picker says "Needs sign-in on your side" and their Claude is told it couldn't
@@ -171,9 +182,11 @@ for a server). Nothing is shared until you pick it.
 - Your changes reach everyone at once, with no restart: a new skill or server shows in the
   picker; an edited skill is copied again and each idle session reloads its plugins, and the
   model of a running session is told of skills that came or went before its next prompt; a
-  changed server is restarted and the bridge tells Claude to list its tools again; a
-  removed one goes, and once it has been gone a minute it is unpicked everywhere, so adding
-  it back shares it with no one until you pick it again. A running conversation gets a newly shared server once reloaded,
+  tool that comes, changes, or goes reaches running conversations at once, the gateway
+  telling Claude to list its tools again; a changed server is started again at the next
+  call; a removed one goes, and once it has been gone a minute it is unpicked everywhere,
+  so adding it back shares it with no one until you pick it again. A running conversation
+  gets its first shared tool, or loses its last, once reloaded,
   which happens on its own: `/reload-plugins --force` runs in each session that predates it, once idle, never one
   working, asking, or awaiting approval, and their chat says "Reloaded to pick up new tools
   from YOU". Their next message in it is not cached. A session it cannot reach (no Mod
@@ -480,7 +493,8 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | Key | Vendetta's | The plugin may call |
 |---|---|---|
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](/building/protocol/#tailscale)) |
-| `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](/building/protocol/#claude-proxy)) |
+| `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`; it subscribes to `proxy` ([protocol](/building/protocol/#claude-proxy)) |
+| `shares_tools` | `tools` | `tools_targets`, `tools_report`, `share_items_report`, `share_clash_names`, `share_clashes_report`; it subscribes to `proxy` ([protocol](/building/protocol/#shared-skills-and-mcp-tools)) |
 | `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](/building/protocol/#git-proxy)) |
 | `serves_apps` | `app` | Nothing new. A [person](/running/people/)'s Vendetta sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 

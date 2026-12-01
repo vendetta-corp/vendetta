@@ -920,10 +920,18 @@ fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
         proxies: true,
         ..Manifest::default()
     };
-    supervision.trust("relay", proxies, pid, start);
+    supervision.trust("relay", proxies, pid, start.clone());
     assert!(report("proxy_report").contains("proxy_report takes"));
-    assert!(report("share_items_report").contains("share_items_report takes"));
+    // Tools are their own plugin's, never the Claude proxy's.
+    assert!(refused(report("share_items_report")));
     assert!(refused(report("expose_report")));
+    let tools = Manifest {
+        shares_tools: true,
+        ..Manifest::default()
+    };
+    supervision.trust("kit", tools, pid, start);
+    assert!(report("share_items_report").contains("share_items_report takes"));
+    assert!(report("tools_report").contains("tools_report takes"));
 }
 
 /// Set in the copy of this test binary the test below runs as the caller.

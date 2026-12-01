@@ -28,7 +28,7 @@ use std::{
         fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -123,12 +123,7 @@ pub fn proxy_call(coordinator: bool, params: Value) -> Result<(String, Value, &'
         .to_owned();
     let (plugin, runs) = match method.as_str() {
         "git_targets" | "git_report" => (GIT_PLUGIN, git()),
-        "proxy_targets"
-        | "proxy_report"
-        | "share_items_report"
-        | "share_clash_names"
-        | "share_clashes_report"
-        | "service_call" => (CLAUDE_PLUGIN, claude()),
+        "proxy_targets" | "proxy_report" => (CLAUDE_PLUGIN, claude()),
         "people" => (CLAUDE_PLUGIN, told().is_some()),
         _ => bail!("proxy_call: {method} is no proxy's"),
     };
@@ -264,28 +259,6 @@ pub fn folders(told: Vec<Folder>) {
     sync();
 }
 
-/// Whether a link from `path`, a folder's file, stays under `shared/`.
-fn link_inside(path: &str, link: &str) -> bool {
-    let mut at: Vec<&str> = path.split('/').collect();
-    at.pop();
-    for component in Path::new(link).components() {
-        match component {
-            Component::Normal(part) => match part.to_str() {
-                Some(part) => at.push(part),
-                None => return false,
-            },
-            Component::ParentDir => {
-                if at.pop().is_none() {
-                    return false;
-                }
-            }
-            Component::CurDir => {}
-            _ => return false,
-        }
-    }
-    at.first() == Some(&"shared") && at.len() > 1
-}
-
 fn folder(path: &Path) -> Result<()> {
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -294,9 +267,9 @@ fn folder(path: &Path) -> Result<()> {
         .with_context(|| format!("Make {}", path.display()))
 }
 
-/// Brings this side's folders to `files`: each written whole when it
-/// differs, through a temporary file beside it, and every other file under
-/// `shared/` removed. Sockets stay: they are [`sync`]'s.
+/// Brings this side's folders to `files`: the git proxy's `gitconfig`,
+/// written whole when it differs, through a temporary file beside it, and
+/// removed when not told. Sockets stay: they are [`sync`]'s.
 fn mirror(
     places: &[Option<PathBuf>; 2],
     files: &[crate::coordinator::proxies::File],
@@ -306,16 +279,20 @@ fn mirror(
         let Some(path) = place(places, &file.path) else {
             continue;
         };
+        ensure!(file.link.is_none(), "{} is a file, not a link", file.path);
         kept.insert(path.clone());
-        if file.data.is_none() && file.link.is_none() {
-            if std::fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_dir()) {
-                std::fs::remove_file(&path)?;
-            }
-            folder(&path)?;
-            continue;
-        }
         let parent = path.parent().context("A file has a folder")?;
         folder(parent)?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(file.data.as_deref().unwrap_or_default())
+            .context("A file's contents are base64")?;
+        let mode = file.mode & 0o700;
+        let same = std::fs::symlink_metadata(&path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o777 == mode)
+            && std::fs::read(&path).is_ok_and(|now| now == bytes);
+        if same {
+            continue;
+        }
         let temporary = parent.join(format!(
             ".{}.mirror",
             path.file_name()
@@ -323,37 +300,9 @@ fn mirror(
                 .unwrap_or("file")
         ));
         let _ = std::fs::remove_file(&temporary);
-        if let Some(link) = &file.link {
-            ensure!(
-                link_inside(&file.path, link),
-                "{} leaves its folder",
-                file.path
-            );
-            if std::fs::read_link(&path).is_ok_and(|now| now == Path::new(link)) {
-                continue;
-            }
-            std::os::unix::fs::symlink(link, &temporary)?;
-        } else {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(file.data.as_deref().unwrap_or_default())
-                .context("A file's contents are base64")?;
-            let mode = file.mode & 0o700;
-            let same = std::fs::symlink_metadata(&path)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o777 == mode)
-                && std::fs::read(&path).is_ok_and(|now| now == bytes);
-            if same {
-                continue;
-            }
-            std::fs::write(&temporary, &bytes)?;
-            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode))?;
-        }
-        if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
-            std::fs::remove_dir_all(&path)?;
-        }
+        std::fs::write(&temporary, &bytes)?;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode))?;
         std::fs::rename(&temporary, &path).with_context(|| format!("Write {}", path.display()))?;
-    }
-    if let Some(claude) = &places[0] {
-        prune(&claude.join("shared"), &kept);
     }
     if let Some(git) = &places[1] {
         let gitconfig = git.join(GITCONFIG);
@@ -362,27 +311,6 @@ fn mirror(
         }
     }
     Ok(())
-}
-
-/// Removes what is not `kept` under `at`, folders too once empty.
-fn prune(at: &Path, kept: &BTreeSet<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(at) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            prune(&path, kept);
-            if !kept.contains(&path) {
-                let _ = std::fs::remove_dir(&path);
-            }
-        } else if !kind.is_socket() && !kept.contains(&path) {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
 }
 
 struct Listening {
@@ -426,7 +354,6 @@ pub fn sync() {
         let mut mirrored = MIRRORED.lock().unwrap();
         if mirrored.0 != claude {
             crate::claude_proxy::forget();
-            crate::claude_proxy::shared_tools::forget();
         }
         if mirrored.1 != git {
             crate::git_proxy::forget();
@@ -567,18 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn links_stay_inside_shared() {
-        assert!(link_inside(
-            "shared/plugin/skills/notes",
-            "../../store/notes-1"
-        ));
-        assert!(!link_inside("shared/plugin/skills/notes", "../../../x"));
-        assert!(!link_inside("shared/plugin/skills/notes", "/etc"));
-        assert!(!link_inside("shared/x", ".."));
-    }
-
-    #[test]
-    fn a_mirror_writes_what_changed_and_removes_the_rest_but_sockets() {
+    fn a_mirror_writes_the_gitconfig_and_removes_it_when_not_told() {
         let dir = tempfile::tempdir().unwrap();
         let (claude, git) = (dir.path().join("claude"), dir.path().join("git"));
         let places = [Some(claude.clone()), Some(git.clone())];
@@ -588,65 +504,31 @@ mod tests {
             data: Some(base64::engine::general_purpose::STANDARD.encode(text)),
             link: None,
         };
-        let skill = File {
-            path: "shared/plugin/skills/notes".into(),
-            mode: 0o777,
-            data: None,
-            link: Some("../../store/notes-1".into()),
-        };
+        // The tools plugin's own folder there is never the mirror's.
+        std::fs::create_dir_all(claude.join("shared/plugin")).unwrap();
+        std::fs::write(claude.join("shared/plugin/.mcp.json"), "{}").unwrap();
         mirror(
             &places,
-            &[
-                file("gitconfig", "[x]\n"),
-                file("shared/store/notes-1/SKILL.md", "notes"),
-                file("shared/old", "gone soon"),
-                skill.clone(),
-            ],
+            &[file("gitconfig", "[x]\n"), file("shared/x", "no")],
         )
         .unwrap();
         assert_eq!(
             std::fs::read_to_string(git.join("gitconfig")).unwrap(),
             "[x]\n"
         );
-        assert_eq!(
-            std::fs::read_to_string(claude.join("shared/plugin/skills/notes/SKILL.md")).unwrap(),
-            "notes"
-        );
-        let mode = std::fs::metadata(claude.join("shared/store/notes-1/SKILL.md"))
+        let mode = std::fs::metadata(git.join("gitconfig"))
             .unwrap()
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
-        std::fs::create_dir_all(claude.join("shared/mcp")).unwrap();
-        let _socket = UnixListener::bind(claude.join("shared/mcp/a.sock")).unwrap();
-        let empty = File {
-            path: "shared/plugin/empty".into(),
-            mode: 0o700,
-            data: None,
-            link: None,
+        assert!(!claude.join("shared/x").exists());
+        mirror(&places, &[]).unwrap();
+        assert!(!git.join("gitconfig").exists());
+        assert!(claude.join("shared/plugin/.mcp.json").exists());
+        let link = File {
+            link: Some("../etc".into()),
+            ..file("gitconfig", "")
         };
-        mirror(
-            &places,
-            &[
-                file("shared/store/notes-1/SKILL.md", "notes 2"),
-                skill,
-                empty,
-            ],
-        )
-        .unwrap();
-        assert!(claude.join("shared/plugin/empty").is_dir());
-        assert!(!claude.join("shared/old").exists() && !git.join("gitconfig").exists());
-        assert!(claude.join("shared/mcp/a.sock").exists());
-        assert_eq!(
-            std::fs::read_to_string(claude.join("shared/store/notes-1/SKILL.md")).unwrap(),
-            "notes 2"
-        );
-        let escaping = File {
-            path: "shared/x".into(),
-            mode: 0o777,
-            data: None,
-            link: Some("../../etc".into()),
-        };
-        assert!(mirror(&places, &[escaping]).is_err());
+        assert!(mirror(&places, &[link]).is_err());
     }
 }

@@ -79,6 +79,7 @@ def main():
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay}"
 proxies = true
+shares_tools = true
 
 [people]
 master = false

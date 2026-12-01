@@ -47,8 +47,7 @@ pub const HOST: &str = "host";
 const WATCH: Duration = Duration::from_millis(500);
 /// How long a worker has to answer one of its proxies' questions.
 const CALL: Duration = Duration::from_secs(10);
-/// A folder's files, at most: past either, they are not mirrored.
-const MAX_FILES: usize = 4096;
+/// A gitconfig's size, at most.
 const MAX_FOLDER_BYTES: u64 = 16 * 1024 * 1024;
 /// The files one `proxy_folders` line carries, at most; the rest follow.
 const LINE_BYTES: u64 = 24 * 1024 * 1024;
@@ -105,34 +104,15 @@ pub struct File {
     pub link: Option<String>,
 }
 
-fn plain(part: &str) -> bool {
-    !part.is_empty()
-        && part != "."
-        && part != ".."
-        && part.len() <= 128
-        && part
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-+@".contains(&b))
-}
-
-/// A socket of a target's folder: the Claude proxy's, the git proxy's, or a
-/// shared MCP server's.
+/// A socket of a target's folder: the Claude proxy's or the git proxy's.
+/// What is shared besides is each worker's own tools plugin's.
 pub fn valid_socket(name: &str) -> bool {
-    match name {
-        "claude.sock" | "git.sock" => true,
-        _ => name
-            .strip_prefix("shared/mcp/")
-            .is_some_and(|file| plain(file) && file.ends_with(".sock")),
-    }
+    matches!(name, "claude.sock" | "git.sock")
 }
 
-/// A file of a target's folder: the git proxy's `gitconfig`, or what the
-/// Claude proxy shares, under `shared/`.
+/// A file of a target's folder: the git proxy's `gitconfig`.
 pub fn valid_file(path: &str) -> bool {
     path == "gitconfig"
-        || path
-            .strip_prefix("shared/")
-            .is_some_and(|rest| rest.len() <= 512 && rest.split('/').all(plain))
 }
 
 /// Whether a folder's entry is the git proxy's, else the Claude proxy's.
@@ -387,26 +367,6 @@ fn part(report: &Value, id: &str) -> Value {
     json!({"source": report["source"], "targets": targets})
 }
 
-/// Own names asked of a person or a worker's machines, said again for the
-/// worker they are of.
-fn clashes_part(report: &Value, id: &str) -> Value {
-    let clashes: Vec<Value> = report["clashes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let (of, person) = unwrap(entry["person"].as_str()?)?;
-            // A worker's machines as one: each machine's entry, never the whole's.
-            (of == id && (person.is_some() || !entry["machine"].is_null())).then(|| {
-                let mut entry = entry.clone();
-                entry["person"] = json!(person);
-                entry
-            })
-        })
-        .collect();
-    json!({ "clashes": clashes })
-}
-
 /// A report passed to each worker, kept for those linking later.
 fn report(coordinator: &Coordinator, method: &'static str, params: Value) {
     coordinator
@@ -423,8 +383,6 @@ fn report(coordinator: &Coordinator, method: &'static str, params: Value) {
 fn report_part(method: &str, report: &Value, id: &str) -> Value {
     match method {
         "proxy_report" | "git_report" => part(report, id),
-        "share_clashes_report" => clashes_part(report, id),
-        // The admin's skills and servers, the same for every worker.
         _ => report.clone(),
     }
 }
@@ -437,45 +395,6 @@ pub fn linked(coordinator: &Coordinator, id: &str) {
     for (method, report) in reports {
         tell(coordinator, id, method, report_part(method, &report, id));
     }
-}
-
-/// Each person's and each worker's machines' own names, from every worker:
-/// a worker's machines as the person `worker:ID`, its people as
-/// `worker:ID/NAME`, each asked through [`service`].
-fn clash_names(coordinator: &Coordinator) -> Value {
-    let mut people = serde_json::Map::new();
-    for (id, answer) in ask_all(coordinator, "share_clash_names", &json!({})) {
-        let Ok(answer) = answer else { continue };
-        for (person, names) in answer["people"].as_object().into_iter().flatten() {
-            people.insert(wrap_person(&id, Some(person)), names.clone());
-        }
-        people.insert(wrap_person(&id, None), answer["machines"].clone());
-    }
-    json!({"people": people, "machines": {"skills": [], "mcp": []}})
-}
-
-/// A service call the plugin makes `at` a person, as [`clash_names`] and
-/// the targets name them: sent to that worker, for its machines or one of
-/// its people. The coordinator itself has none.
-fn service(coordinator: &Coordinator, mut params: Value) -> Result<Value> {
-    let Some(person) = params["at"]["person"].as_str().map(str::to_owned) else {
-        return Ok(json!({}));
-    };
-    let (worker, inner) = unwrap(&person).context("No such person")?;
-    match inner {
-        Some(inner) => params["at"] = json!({"person": inner}),
-        None => {
-            params.as_object_mut().map(|params| params.remove("at"));
-        }
-    }
-    let link = coordinator.router.link(worker)?;
-    ask(&link, "service_call", params).map_err(|error| {
-        if vendetta_protocol::uncertain(&error) {
-            anyhow::anyhow!("service_uncertain: {error:#}")
-        } else {
-            error
-        }
-    })
 }
 
 /// The admin's people as the Master's worker has them, else the first
@@ -507,16 +426,6 @@ fn answer(coordinator: &Coordinator, plugin: &str, method: &str, params: Value) 
             report(coordinator, "git_report", params);
             json!({})
         }
-        "share_items_report" if plugin == CLAUDE => {
-            report(coordinator, "share_items_report", params);
-            json!({})
-        }
-        "share_clashes_report" if plugin == CLAUDE => {
-            report(coordinator, "share_clashes_report", params);
-            json!({})
-        }
-        "share_clash_names" if plugin == CLAUDE => clash_names(coordinator),
-        "service_call" if plugin == CLAUDE => service(coordinator, params)?,
         "people" => people(coordinator),
         // The coordinator's proxy refreshes its own login; nothing is synced to it.
         "claude_sync" if plugin == CLAUDE => json!({"synced": false}),
@@ -589,136 +498,57 @@ struct Scanned {
 }
 
 fn scan(dir: &Path) -> Scanned {
-    let mut sockets = Vec::new();
-    for sub in ["", "shared/mcp"] {
-        for entry in std::fs::read_dir(dir.join(sub))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let name = if sub.is_empty() {
-                file
-            } else {
-                format!("{sub}/{file}")
-            };
-            if entry
+    let mut sockets: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
                 .file_type()
                 .is_ok_and(|kind| kind.is_socket() && !kind.is_symlink())
-                && valid_socket(&name)
-            {
-                sockets.push(name);
-            }
-        }
-    }
+        })
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|name| valid_socket(name))
+        .collect();
     sockets.sort();
-    let mut stamp = String::new();
-    for (path, metadata) in files(dir) {
-        stamp.push_str(&format!(
-            "{path}\0{}\0{}\0{}\0{}\n",
-            metadata.mode(),
-            metadata.len(),
-            metadata.mtime(),
-            metadata.mtime_nsec()
-        ));
-    }
+    let stamp = std::fs::symlink_metadata(dir.join("gitconfig"))
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|metadata| {
+            format!(
+                "gitconfig\0{}\0{}\0{}\0{}\n",
+                metadata.mode(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec()
+            )
+        })
+        .unwrap_or_default();
     Scanned { sockets, stamp }
 }
 
-/// A folder's files and folders with their metadata, symbolic links not
-/// followed: its `gitconfig` and everything under `shared/` but sockets.
-fn files(dir: &Path) -> Vec<(String, std::fs::Metadata)> {
-    fn walk(root: &Path, at: &Path, found: &mut Vec<(String, std::fs::Metadata)>) {
-        let Ok(entries) = std::fs::read_dir(at) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
-                continue;
-            };
-            let Some(path) = entry
-                .path()
-                .strip_prefix(root)
-                .ok()
-                .and_then(Path::to_str)
-                .map(str::to_owned)
-            else {
-                continue;
-            };
-            // A proxy's file caught while it writes it comes once it is whole.
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with(".tmp-")
-                || (name.starts_with('.') && (name.ends_with(".tmp") || name.ends_with(".link")))
-            {
-                continue;
-            }
-            if !valid_file(&path) || found.len() >= MAX_FILES {
-                continue;
-            }
-            if metadata.is_dir() {
-                found.push((path, metadata));
-                walk(root, &entry.path(), found);
-            } else if metadata.is_file() || metadata.is_symlink() {
-                found.push((path, metadata));
-            }
-        }
-    }
-    let mut found = Vec::new();
-    if let Ok(metadata) = std::fs::symlink_metadata(dir.join("gitconfig"))
-        && metadata.is_file()
-    {
-        found.push(("gitconfig".to_owned(), metadata));
-    }
-    walk(dir, &dir.join("shared"), &mut found);
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    found
-}
-
-/// A folder's files, read; none past the bounds.
+/// A folder's files, read: the git proxy's `gitconfig`.
 fn read(dir: &Path) -> Result<Vec<File>> {
-    let mut total = 0;
-    let mut read = Vec::new();
-    for (path, metadata) in files(dir) {
-        let full = dir.join(&path);
-        let mode = metadata.mode() & 0o777;
-        if metadata.is_dir() {
-            read.push(File {
-                path,
-                mode,
-                data: None,
-                link: None,
-            });
-            continue;
-        }
-        if metadata.is_symlink() {
-            let link = std::fs::read_link(&full)?;
-            read.push(File {
-                path,
-                mode,
-                data: None,
-                link: Some(link.to_str().context("A link's target is text")?.to_owned()),
-            });
-            continue;
-        }
-        total += metadata.len();
-        anyhow::ensure!(
-            total <= MAX_FOLDER_BYTES,
-            "{} holds more than {} MiB",
-            dir.display(),
-            MAX_FOLDER_BYTES >> 20
-        );
-        let bytes = std::fs::read(&full).with_context(|| format!("Read {}", full.display()))?;
-        read.push(File {
-            path,
-            mode,
-            data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
-            link: None,
-        });
+    let path = dir.join("gitconfig");
+    let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+        return Ok(Vec::new());
+    };
+    if !metadata.is_file() {
+        return Ok(Vec::new());
     }
-    Ok(read)
+    anyhow::ensure!(
+        metadata.len() <= MAX_FOLDER_BYTES,
+        "{} holds more than {} MiB",
+        path.display(),
+        MAX_FOLDER_BYTES >> 20
+    );
+    let bytes = std::fs::read(&path).with_context(|| format!("Read {}", path.display()))?;
+    Ok(vec![File {
+        path: "gitconfig".into(),
+        mode: metadata.mode() & 0o777,
+        data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+        link: None,
+    }])
 }
 
 /// What one link last told its worker of its folders.
@@ -850,84 +680,36 @@ mod tests {
                 {"id": "instance:ana/machine:shop", "instance": "ana", "requests": 2},
             ]})
         );
-        let clashes = json!({"clashes": [
-            {"person": "worker:00112233aabbccdd", "machine": null, "skills": [], "mcp": []},
-            {"person": "worker:00112233aabbccdd", "machine": "lab", "skills": [], "mcp": []},
-            {"person": "worker:00112233aabbccdd/ana", "machine": null, "skills": ["x"], "mcp": []},
-            {"person": "worker:ffffffffffffffff/bo", "machine": null, "skills": [], "mcp": []},
-        ]});
-        assert_eq!(
-            clashes_part(&clashes, id),
-            json!({"clashes": [
-                {"person": null, "machine": "lab", "skills": [], "mcp": []},
-                {"person": "ana", "machine": null, "skills": ["x"], "mcp": []},
-            ]})
-        );
     }
 
     #[test]
-    fn a_folder_holds_only_proxy_sockets_and_shared_files() {
-        for good in ["claude.sock", "git.sock", "shared/mcp/0123abcd.sock"] {
+    fn a_folder_holds_only_proxy_sockets_and_the_gitconfig() {
+        for good in ["claude.sock", "git.sock"] {
             assert!(valid_socket(good), "{good}");
         }
-        for bad in [
-            "x.sock",
-            "shared/mcp/../git.sock",
-            "shared/x.sock",
-            "/claude.sock",
-        ] {
+        for bad in ["x.sock", "shared/mcp/0123abcd.sock", "/claude.sock"] {
             assert!(!valid_socket(bad), "{bad}");
         }
-        for good in [
-            "gitconfig",
-            "shared/plugin/.mcp.json",
-            "shared/plugin/.claude-plugin/plugin.json",
-            "shared/state.json",
-        ] {
-            assert!(valid_file(good), "{good}");
-        }
-        for bad in ["shared/../x", "shared//x", "x", "shared/./x", "/etc/passwd"] {
+        assert!(valid_file("gitconfig"));
+        for bad in ["shared/plugin/.mcp.json", "x", "/etc/passwd"] {
             assert!(!valid_file(bad), "{bad}");
         }
         assert!(is_git("git.sock") && is_git("gitconfig") && !is_git("claude.sock"));
     }
 
     #[test]
-    fn a_scan_finds_the_sockets_and_reads_the_files_links_kept() {
+    fn a_scan_finds_the_sockets_and_reads_the_gitconfig() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join("shared/mcp")).unwrap();
-        std::fs::create_dir_all(root.join("shared/store/notes-1")).unwrap();
-        std::fs::create_dir_all(root.join("shared/plugin/skills")).unwrap();
         let _a = std::os::unix::net::UnixListener::bind(root.join("claude.sock")).unwrap();
         let _b = std::os::unix::net::UnixListener::bind(root.join("shared/mcp/abc.sock")).unwrap();
         std::fs::write(root.join("gitconfig"), "[x]\n").unwrap();
-        std::fs::write(root.join("shared/store/notes-1/SKILL.md"), "notes").unwrap();
-        std::os::unix::fs::symlink(
-            "../../store/notes-1",
-            root.join("shared/plugin/skills/notes"),
-        )
-        .unwrap();
         let scanned = scan(root);
-        assert_eq!(scanned.sockets, ["claude.sock", "shared/mcp/abc.sock"]);
+        assert_eq!(scanned.sockets, ["claude.sock"]);
         let files = read(root).unwrap();
-        let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
-        assert_eq!(
-            paths,
-            [
-                "gitconfig",
-                "shared/mcp",
-                "shared/plugin",
-                "shared/plugin/skills",
-                "shared/plugin/skills/notes",
-                "shared/store",
-                "shared/store/notes-1",
-                "shared/store/notes-1/SKILL.md"
-            ]
-        );
-        assert_eq!(files[4].link.as_deref(), Some("../../store/notes-1"));
-        assert_eq!(files[7].data.as_deref(), Some("bm90ZXM="));
-        assert!(files[1].data.is_none() && files[1].link.is_none());
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].data.as_deref(), Some("W3hdCg=="));
         // Unchanged, the same stamp; a file changed, another.
         assert_eq!(scan(root).stamp, scanned.stamp);
         std::fs::write(root.join("gitconfig"), "[y]\nmore\n").unwrap();
