@@ -81,12 +81,14 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
         <span className="row__body">
           <span className="row__top">
             <span className="row__title">{highlight(entry.title, query)}</span>
-            <SharedMark shared={entry.shared} className="row__shared" />
-            {muted && <MutedMark className="row__muted" />}
-            {entry.kept && <KeptMark className="row__kept" />}
-            {entry.ephemeral && <EphemeralMark className="row__kept" />}
-            {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
-            {entry.state === "starting" && <span className="row__state">{stateLabel.starting}</span>}
+            <span className="row__marks">
+              <SharedMark shared={entry.shared} className="row__shared" />
+              {muted && <MutedMark className="row__muted" />}
+              {entry.kept && <KeptMark className="row__kept" />}
+              {entry.ephemeral && <EphemeralMark className="row__kept" />}
+              {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
+            </span>
+            {entry.state === "starting" && <span className="row__end row__state">{stateLabel.starting}</span>}
           </span>
           <span className="row__bottom">
             <span className="row__subtitle row__meta">

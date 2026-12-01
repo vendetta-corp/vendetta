@@ -281,6 +281,8 @@
   gap: var(--q-line-gap);
   flex: 1;
   min-width: 0;
+  /* Narrow rows show their marks as icons: what tells chats apart is the title. */
+  container: row / inline-size;
 }
 .row__top,
 .row__bottom {
@@ -289,16 +291,88 @@
   gap: 6px;
   min-width: 0;
 }
+/*
+ * The title line: the title takes its room first and wraps to a second line rather than cut short;
+ * the marks after it give way first, then the pin and unread count at its end, which never clip.
+ * Everything beside the title sits on its first line.
+ */
+.row__top {
+  --row-line: calc(var(--q-row-title) * 1.35);
+  align-items: flex-start;
+}
 .row__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-weight: 500;
   font-size: var(--q-row-title);
   line-height: 1.35;
   color: var(--q-muted);
+}
+.row__top > .q-unread-dot {
+  margin-top: calc((var(--row-line) - 7px) / 2);
+}
+/* Whatever else a title line holds (a project row's, a declared agent's) sits on its first line too. */
+.row__top > :not(.row__title, .row__marks, .row__end, .q-unread-dot, svg) {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--row-line);
+}
+.row__top > svg {
+  margin-top: calc((var(--row-line) - 12px) / 2);
+}
+.row__marks,
+.row__end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--row-line);
+}
+.row__marks {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.row__marks:empty {
+  display: none;
+}
+/* Names in the marks cut short before the title does. */
+.row__marks > :is(.machine-mark, .worker-mark, .shared-mark) {
+  flex: 0 1 auto;
+  min-width: 14px;
+  overflow: hidden;
+}
+.row__marks :is(.machine-mark__name, .worker-mark__name, .shared-mark__by) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row__end {
+  flex: none;
+  margin-left: auto;
+}
+.row__end:empty {
+  display: none;
+}
+@container row (max-width: 260px) {
+  /* Icons alone, kept whole: the title wraps beside them. */
+  .row__marks {
+    flex: none;
+  }
+  .row__marks :is(.machine-mark__name, .worker-mark__name, .shared-mark__by) {
+    display: none;
+  }
+}
+@container row (max-width: 220px) {
+  /* A manager's mark shows its team already. */
+  .row__bottom .team-tag--manager .team-tag__word {
+    display: none;
+  }
 }
 .row.is-unread .row__title,
 .row.is-selected .row__title,
@@ -316,9 +390,6 @@
   color: var(--q-faint);
 }
 /* Unread: the dot before the title says it; a count follows only past one. */
-.row .q-unread-dot {
-  align-self: center;
-}
 /* Unread messages, past one: a small filled count. */
 .row .badge {
   min-width: 0;

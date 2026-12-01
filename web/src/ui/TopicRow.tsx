@@ -146,7 +146,7 @@ export const TopicRow = memo(function TopicRow({
   managedBy?: string;
   /** Beneath a manager in another project: its own project leads the second line. */
   elsewhere?: boolean;
-  /** Drawn on its project's own page, which names the project already. */
+  /** Drawn under its project's header or on its page, which names the project and marks its machine already. */
   inProject?: boolean;
   /** The managers it is listed beneath, outermost first, one per line: the last is this row's. */
   above?: string;
@@ -207,19 +207,24 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__top">
           {unreadCount > 0 && <UnreadDot muted={topic.muted} />}
           <span className="row__title">{highlight(title, query)}</span>
-          {/* On its project's own page, its container shows only while down, unnamed. */}
-          {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
-          {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__machine" />}
-          <SharedMark shared={topic.shared} className="row__shared" />
-          <SharesMark shares={topic.shares} className="row__shared" />
-          {topic.muted && <MutedMark className="row__muted" />}
-          {topic.kept && !simple && <KeptMark className="row__kept" />}
-          {topic.ephemeral && <EphemeralMark className="row__kept" />}
-          {topic.reloadPending && !simple && <ReloadMark className="row__reload" />}
-          {!simple && <DeclaredMark declared={topic.declared} />}
-          {busy && <Spinner size={12} label={busy} className="row__busy" />}
-          {pinned && !simple && <Pin size={12} className="row__pin" aria-label="Pinned" />}
-          <UnreadBadge count={unreadCount} muted={topic.muted} />
+          {/* The title keeps its room first: these give way, to icons and then out of sight, before it does. */}
+          <span className="row__marks">
+            {/* Under its project, whose header marks the machine, its container shows only while down, unnamed. */}
+            {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
+            {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__machine" />}
+            <SharedMark shared={topic.shared} className="row__shared" />
+            <SharesMark shares={topic.shares} className="row__shared" />
+            {topic.muted && <MutedMark className="row__muted" />}
+            {topic.kept && !simple && <KeptMark className="row__kept" />}
+            {topic.ephemeral && <EphemeralMark className="row__kept" />}
+            {topic.reloadPending && !simple && <ReloadMark className="row__reload" />}
+            {!simple && <DeclaredMark declared={topic.declared} />}
+            {busy && <Spinner size={12} label={busy} className="row__busy" />}
+          </span>
+          <span className="row__end">
+            {pinned && !simple && <Pin size={12} className="row__pin" aria-label="Pinned" />}
+            <UnreadBadge count={unreadCount} muted={topic.muted} />
+          </span>
         </span>
         <span className="row__bottom">
           {/* The name keeps the first line: its project when away from it, then its team tag, lead the second. */}
