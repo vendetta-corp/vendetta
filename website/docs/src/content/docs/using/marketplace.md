@@ -2,7 +2,7 @@
 title: "Marketplace"
 description: "An app is a page an agent can pick up ready-made: a gym log, a tracker, a checklist, with notes that tell the agent how to fill it and what to do with what you send back."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/marketplace.md"
-lastUpdated: 2026-11-25
+lastUpdated: 2026-12-01
 lead: false
 ---
 

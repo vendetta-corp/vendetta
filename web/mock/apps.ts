@@ -161,13 +161,27 @@ const PAGES: Record<string, { html: () => string; state: () => unknown }> = {
   "checklist-b81d07": { html: () => assemble("checklist"), state: () => ({ ...CHECKLIST_STATE, title: "Release 0.9" }) },
 };
 
+/** The chat an app in use is by, for its Home Screen pin. */
+export function instanceTopic(page: string): string | undefined {
+  const chat = instances.find((i) => i.page === page)?.chat;
+  return chat ? CHATS[chat]?.topic : undefined;
+}
+
+/** The page with `vendetta-app` and `vendetta-icon` meta tags first in its head, as `use` writes it. */
+function withAppMeta(html: string, full: string, icon?: string): string {
+  const meta = `<meta name="vendetta-app" content="${full}">` + (icon ? `<meta name="vendetta-icon" content="${icon}">` : "");
+  const at = /<head(\s[^>]*)?>/i.exec(html);
+  return at ? html.slice(0, at.index + at[0].length) + meta + html.slice(at.index + at[0].length) : meta + html;
+}
+
 /** As it started: sources, what was allowed, instances, and their pages and state. */
 export function resetApps() {
   sources = INITIAL_SOURCES.map((s) => ({ ...s, apps: [...s.apps] }));
   allowed = new Set();
   instances = INITIAL_INSTANCES.map((i) => ({ ...i }));
   for (const [page, p] of Object.entries(PAGES)) {
-    if (!pageBlobId(page)) pageBlob(p.html(), `${page}.html`);
+    const app = INITIAL_INSTANCES.find((i) => i.page === page)!.app;
+    if (!pageBlobId(page)) pageBlob(withAppMeta(p.html(), app, OFFICIAL.find((o) => `vendetta/${o.id}` === app)?.icon), `${page}.html`);
     pageStates[page] = structuredClone(p.state());
   }
   // As the plugin keeps them: a preview of every app that may run.

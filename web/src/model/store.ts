@@ -25,7 +25,7 @@ import { type TaskList } from "../kit/tasks";
 import { type CommandList } from "../kit/commands";
 import { type AlertSound, soundFor } from "../kit/alerts";
 import * as webPush from "./push";
-import { type OpenedPage, linkedPageName } from "../kit/pages";
+import { type HomePin, type OpenedPage, linkedPageName, linkedPinName, parseHomePins } from "../kit/pages";
 import { type Ref, type Reference, anchored, linkedReference, parseReference, refTopic, replyAnchor, withoutReferenceLink } from "../kit/references";
 import { AlertPlayer } from "./alerts";
 import { closeMedia } from "./viewer";
@@ -491,6 +491,10 @@ export class AppStore {
   linkedPage?: OpenedPage;
   /** A page the address names, opened once connected, even after pairing. */
   pageLink = linkedPageName(location.search);
+  /** The owner's Home Screen pins, as the server last listed them; kept for the next load, since a reconnect replays only what changed. */
+  homePins: HomePin[] = parseHomePins(readLocal<unknown>("homePins", []));
+  /** The Home Screen pin a `?pin=<name>` address shows full screen, without the app around it. */
+  pinView = linkedPinName(location.search);
   /** A chat or reply the address names with `?conversation=…&reply=…`, opened once paired. */
   private referenceLink = linkedReference(location.search);
   /** The reply a reference asked the open chat to show; the chat takes it once. */
@@ -1188,6 +1192,8 @@ export class AppStore {
         this.pageStateHeard(event);
         continue;
       }
+      // A snapshot without `home` has none; a `home` event replaces the whole list.
+      if (event.type === "snapshot" || event.type === "home") this.homeHeard(parseHomePins(event.type === "home" ? event.pins : event.home));
       if (event.type === "ui_action_result" && typeof event.request === "string") {
         this.settle(event.request, event.ok === true ? { kind: "done", value: event } : { kind: "failed", message: typeof event.message === "string" ? event.message : "The plugin refused" });
         continue;
@@ -2085,6 +2091,8 @@ export class AppStore {
   }
 
   private updateBadge() {
+    // A pin full screen is titled and installed as its page.
+    if (this.pinView) return;
     const count = chat.totalUnread(this.state);
     document.title = count ? `(${count}) Vendetta` : "Vendetta";
     const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };

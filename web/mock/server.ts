@@ -25,6 +25,7 @@ import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, resetTurns } from "./chat";
 import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
+import { pinFile, resetHome } from "./home";
 import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscribe, resetCommand, transcribed, transcripts } from "./command";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
@@ -82,6 +83,7 @@ function reset() {
   resetTurns();
   for (const k of Object.keys(pageStates)) delete pageStates[k];
   watches.length = 0;
+  resetHome();
   setTasks(structuredClone(initial.tasks));
   setSchedules(structuredClone(initial.schedules));
   projectFiles.splice(0, projectFiles.length, ...structuredClone(INITIAL_PROJECT_FILES));
@@ -191,6 +193,8 @@ Bun.serve({
       return new Response("reset");
     }
     const url = new URL(request.url);
+    const pin = pinFile(url);
+    if (pin) return pin;
     if (url.pathname === "/empty") {
       emptyWorld();
       resetLink();
