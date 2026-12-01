@@ -1178,6 +1178,10 @@ pub trait Transport: Send {
         anyhow::bail!("Videos and audio are not supported by this transport")
     }
     fn answer_callback(&mut self, id: &str, text: &str) -> Result<()>;
+    /// The answer to a press that did nothing, or whose outcome is unknown.
+    fn answer_callback_refusal(&mut self, id: &str, text: &str) -> Result<()> {
+        self.answer_callback(id, text)
+    }
     /// Read-only native dashboard drill-downs; never authorize agent mutations.
     fn is_private_view(&self, _callback_id: &str) -> bool {
         false

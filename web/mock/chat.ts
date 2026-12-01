@@ -323,7 +323,7 @@ export function handlePress(ws: any, frame: J) {
     if (message.question) message.question = { ...message.question, resolved: true, answerable } as typeof message.question;
     if (message.approval) message.approval = { ...message.approval, decision: message.approval.decision ?? "closed", answerable } as typeof message.approval;
     emit({ type: "buttons_cleared", topic: message.topic, id: message.id, answerable });
-    return out(ws, JSON.stringify({ type: "toast", text: unanswerableNotice(unanswerable) }));
+    return out(ws, JSON.stringify({ type: "toast", text: unanswerableNotice(unanswerable), warning: true }));
   }
   if (frame.data.startsWith("q:")) return pressQuestion(ws, message, frame.data);
   if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data, frame.vault);

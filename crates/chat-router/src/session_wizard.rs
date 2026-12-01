@@ -486,7 +486,7 @@ impl Router {
             return Ok(true);
         }
         if expired_here && !command {
-            self.callback_notice(
+            self.callback_refusal(
                 update,
                 "Session menu expired. Send a new message to start again.",
             );
@@ -540,7 +540,7 @@ impl Router {
             return Ok(true);
         }
         let Some(mut wizard) = self.session_wizard.take() else {
-            self.callback_notice(update, "Session menu expired. Use /session.");
+            self.callback_refusal(update, "Session menu expired. Use /session.");
             if receipt || active {
                 self.notice(
                     &update.destination,
@@ -553,7 +553,7 @@ impl Router {
             if wizard.expires > Instant::now() {
                 self.session_wizard = Some(wizard);
             }
-            self.callback_notice(
+            self.callback_refusal(
                 update,
                 "Session menu expired or belongs to another destination.",
             );
@@ -627,7 +627,7 @@ impl Router {
                                             wizard.step = Step::Providers;
                                             changed = true;
                                         }
-                                        _ => self.callback_notice(
+                                        _ => self.callback_refusal(
                                             update,
                                             "Project directory is unavailable.",
                                         ),
@@ -1074,7 +1074,7 @@ impl Router {
                                 || callback.data == format!("i:{token}:no"))
                     })
         }) else {
-            self.callback_notice(
+            self.callback_refusal(
                 update,
                 "First-message confirmation expired or invalid. This click sent nothing.",
             );
@@ -1082,7 +1082,7 @@ impl Router {
         };
         let initial = self.initial_sessions.remove(index);
         if initial.expires <= Instant::now() {
-            self.callback_notice(update, "First message expired. Nothing was sent.");
+            self.callback_refusal(update, "First message expired. Nothing was sent.");
             self.notice(
                 &update.destination,
                 "Your first message expired. Nothing was sent. Send a new prompt here.",
@@ -1090,7 +1090,7 @@ impl Router {
             return Ok(true);
         }
         if callback.data.ends_with(":no") {
-            self.callback_notice(update, "No prompt sent.");
+            self.callback_refusal(update, "No prompt sent.");
             self.notice(
                 &update.destination,
                 "First message discarded. No prompt was sent.",

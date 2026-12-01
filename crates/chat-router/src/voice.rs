@@ -515,7 +515,7 @@ impl Router {
                 && retry.message_id == callback.message_id
                 && retry.token == callback.data
         }) else {
-            self.callback_notice(
+            self.callback_refusal(
                 update,
                 "This retry has expired. Send or forward the voice note again.",
             );

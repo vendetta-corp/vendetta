@@ -61,6 +61,7 @@ fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
         let calls = approval_calls(&harness);
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0]["approval_id"], "a".repeat(32));
+        assert!(harness.lock().refusals.is_empty());
         assert_eq!(calls[0]["allow"], allow);
         assert!(router.state.topics[0].approval.is_none());
         let menus = harness.lock().tracked.clone();
@@ -1310,6 +1311,15 @@ fn a_refused_approval_says_why_it_can_no_longer_be_answered() {
                 .any(|(_, text)| text.contains(notice) && text.contains("Nothing was sent")),
             "{reason}: {:?}",
             harness.lock().callbacks
+        );
+        // Said as a refusal, never as a success.
+        assert!(
+            harness
+                .lock()
+                .refusals
+                .iter()
+                .any(|text| text.contains(notice)),
+            "{reason}"
         );
     }
 }

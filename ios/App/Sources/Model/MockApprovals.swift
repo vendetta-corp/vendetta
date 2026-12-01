@@ -92,7 +92,7 @@ extension MockSocket {
         case "unreachable": "Vendetta cannot reach the agent's session to answer this. Answer it in the agent's terminal. Nothing was sent."
         default: "This closed or changed in the agent's terminal. Nothing was sent."
         }
-        push(["type": "toast", "text": .string(notice)])
+        push(["type": "toast", "text": .string(notice), "warning": true])
         return true
     }
 
@@ -101,7 +101,7 @@ extension MockSocket {
         let parts = data.split(separator: ":").map(String.init)
         guard parts.count == 3, parts[0] == "a", let item = Self.approvals.first(where: { $0.key == parts[1] }) else { return false }
         guard Self.approvalDecisions[item.key] == nil else {
-            push(["type": "toast", "text": "This approval is no longer open. Nothing was sent."])
+            push(["type": "toast", "text": "This approval is no longer open. Nothing was sent.", "warning": true])
             return true
         }
         let id = Self.approvalMessage(item, base: Self.base)["id"].string ?? ""

@@ -79,7 +79,7 @@ impl Router {
             .is_some_and(|callback| callback.data.starts_with("d:"))
         {
             if self.dashboard_callback(update).is_err() {
-                self.callback_notice(
+                self.callback_refusal(
                     update,
                     "This dashboard view is unavailable or expired. Reopen the pinned control dashboard.",
                 );
@@ -94,7 +94,7 @@ impl Router {
         {
             let result = self.status_callback(update);
             if result.is_err() {
-                self.callback_notice(
+                self.callback_refusal(
                     update,
                     "Status control rejected; inspect the current card and agent terminal.",
                 );

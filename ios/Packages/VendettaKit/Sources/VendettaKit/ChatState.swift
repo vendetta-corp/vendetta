@@ -4,7 +4,8 @@ import Foundation
 public enum Effect: Equatable, Sendable {
     case paired(device: String, token: String)
     case rejected(code: String, message: String)
-    case toast(String)
+    /// `warning`: the press it answers did nothing, or its outcome is unknown.
+    case toast(String, warning: Bool = false)
     /// `reason` is the refusal's code, such as `starting`: the chat's agent is still starting.
     case sendFailed(clientId: String, message: String, reason: String? = nil)
     case sent(clientId: String, id: String)

@@ -152,25 +152,25 @@ impl Router {
             .waiting_prompt(&update.destination, &callback.message_id)
             .is_none()
         {
-            self.callback_notice(update, "That message is no longer waiting.");
+            self.callback_refusal(update, "That message is no longer waiting.");
             return Ok(());
         }
         let Some(index) = self.state.topics.iter().position(|topic| {
             topic.destination.as_ref() == Some(&update.destination) && !topic.deleted
         }) else {
-            self.callback_notice(update, "That chat has no agent now.");
+            self.callback_refusal(update, "That chat has no agent now.");
             return Ok(());
         };
         let key = self.state.topics[index].conversation_key.clone();
         let agent = match self.target(&key, false) {
             Ok(agent) => agent,
             Err(_) => {
-                self.callback_notice(update, "The agent is not reachable. Nothing was sent.");
+                self.callback_refusal(update, "The agent is not reachable. Nothing was sent.");
                 return Ok(());
             }
         };
         if !self.has(agent.provider.as_str(), Capability::DeliversNow) {
-            self.callback_notice(
+            self.callback_refusal(
                 update,
                 "This agent takes it at its next step; it cannot be sent sooner.",
             );
@@ -190,7 +190,7 @@ impl Router {
             Some(_) => false,
         };
         if !superseded {
-            self.callback_notice(
+            self.callback_refusal(
                 update,
                 "An earlier action on this agent is unresolved. Nothing was sent.",
             );
@@ -198,7 +198,7 @@ impl Router {
         }
         match self.interrupt(index, update.sequence, &agent) {
             Ok(()) => self.callback_notice(update, "Stopping the turn: your message goes next."),
-            Err(_) => self.callback_notice(
+            Err(_) => self.callback_refusal(
                 update,
                 "The agent refused to stop its turn. Your message still waits.",
             ),

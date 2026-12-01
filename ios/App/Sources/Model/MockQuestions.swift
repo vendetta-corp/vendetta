@@ -135,7 +135,7 @@ extension MockSocket {
             parts[2] == (page == 2 ? "review" : String(page)),
             Self.asked.messages.last(where: { $0["format"] == "question" })?["id"].string == menu
         else {
-            push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
+            push(["type": "toast", "text": "Question view changed. Use the latest question buttons.", "warning": true])
             return
         }
         if refuseUnanswerable(topic: "t-question", message: menu) {
@@ -163,7 +163,7 @@ extension MockSocket {
         case "submit": finish(cancelled: false)
         case "cancel": finish(cancelled: true)
         default:
-            push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
+            push(["type": "toast", "text": "Question view changed. Use the latest question buttons.", "warning": true])
         }
     }
 
@@ -316,7 +316,7 @@ extension MockSocket {
         Self.dialog = dialog
         FileHandle.standardError.write(Data("MOCK dialog press: \(data)\n".utf8))
         guard dialog.answer == nil, let option = Int(parts[3]), Self.dialogOptions.indices.contains(option) else {
-            push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
+            push(["type": "toast", "text": "Question view changed. Use the latest question buttons.", "warning": true])
             return true
         }
         answerDialog(option)

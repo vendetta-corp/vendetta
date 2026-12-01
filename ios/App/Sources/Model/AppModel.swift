@@ -1175,8 +1175,8 @@ final class AppModel {
                 }
             case .rejected(let code, let message):
                 if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
-            case .toast(let text):
-                toast = Toast(text: text)
+            case .toast(let text, let warning):
+                toast = Toast(text: text, isWarning: warning)
             // Refused because its chat's agent is still starting: queued instead.
             case .sendFailed(let client, _, "starting") where queueStarting(client):
                 letSleep(client)
