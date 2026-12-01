@@ -5,6 +5,7 @@ mod commands;
 mod hooks;
 mod models;
 mod status;
+mod subagents;
 mod usage;
 
 use anyhow::Result;
@@ -242,6 +243,14 @@ impl Plugin for Codex {
     }
 
     /// It sends a call's arguments as JSON text.
+    fn subagents(
+        &self,
+        session_id: &str,
+        transcript: &Path,
+    ) -> Vec<vendetta_harness::native::Subagent> {
+        subagents::running(self, session_id, transcript)
+    }
+
     fn call_input<'v>(&self, input: &'v Value) -> std::borrow::Cow<'v, Value> {
         input
             .as_str()

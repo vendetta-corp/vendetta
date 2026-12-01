@@ -7,6 +7,7 @@ Rules for `plugins/harness-codex`.
 - `src/lib.rs`: Codex as a harness: how its processes are told apart, its logo (`logo/`), launch, resume, and live model arguments, its title index (`session_index.jsonl` beside `sessions/`), and its transcripts' records. `src/main.rs` is `run`.
 - `src/hooks.rs`: the observer hooks `install` merges into `$CODEX_HOME/hooks.json`, each running `vendetta-harness-codex hook`, and what each event records.
 - `src/status.rs`: an agent's status as its rollout records it, which the plugin follows for the worker (`watch`).
+- `src/subagents.rs`: the sub-agents a session runs now, from their own rollouts (their header names the parent thread), read on in memory with each progress read; never written anywhere.
 - `src/usage.rs`, `src/models.rs`, `src/commands.rs`: usage and limits from rollouts, the model picker, slash commands.
 - `src/tests/`: conformance, and the transcript, usage, title, session, and fate tests, each run against `Served` in process and over a loopback socket (`support.rs`).
 

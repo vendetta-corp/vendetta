@@ -118,12 +118,14 @@ Events (`type`):
   starts or the agent stops running, as a terminal keeps showing it while the
   agent thinks. A `topic` event follows each change. It is live state, never history, for
   each device to show or hide. `subagents`, whatever `state` is but `exited`, lists the
-  subagents a Claude session lists as working, background ones that outlive its turn too,
+  sub-agents the agent runs now, background ones that outlive its turn too (Claude's
+  working subagents, omp's task sub-agents and async task jobs, Codex's spawned agents),
   oldest started first, at most 16, each `{id, description, status, kind?, name?, model?,
   started_ms?, activity?, tools?}`: its task, `running`, `waiting`, or `pending`, its agent
   type, model, start (for its running time), what it says it is doing when that differs
   from its task, and its calls in flight as `tools`, or with none open its newest, done.
-  A `topic` event follows each change; live state, never history. Other harnesses list none. `manager` marks an agent that manages a team, and
+  A `topic` event follows each change; live state, never history. Other harnesses list none.
+  An omp async job's `tools` are left out once its call has returned, as omp tells no more of them. `manager` marks an agent that manages a team, and
   `managers` names the chats of the managers whose teams the agent is in, oldest first,
   leaving out a manager with no chat, absent when none is left; a `topic` event follows
   each change. Clients show a member beneath each of its managers, marked there with
