@@ -202,6 +202,37 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-running"]?.filter { $0.text == "hello" }.count, 1)
     }
 
+    /// A chat's rows are worked out again only once its messages or how it shows
+    /// them change: another chat's message, or a redraw for its bars, reuses them.
+    func testAChatsRowsAreKeptUntilItsMessagesChange() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let feed = model.feed("t-running")
+        let options = RowsOptions(rows: 60, showThinking: true, showToolCalls: true, foldResponses: false, running: true)
+        var made = 0
+        let make = { (options: RowsOptions) -> ChatRows in
+            made += 1
+            return model.rows("t-running", options)
+        }
+        let first = feed.rows(options, make: make)
+        XCTAssertEqual(feed.rows(options, make: make), first)
+        XCTAssertEqual(made, 1)
+        model.send(text: "elsewhere", topic: "t-docs")
+        _ = await wait { model.state.messages["t-docs"]?.contains { $0.text == "elsewhere" } == true }
+        XCTAssertEqual(feed.rows(options, make: make), first)
+        XCTAssertEqual(made, 1, "another chat's message keeps this chat's rows")
+        var more = options
+        more.rows = 120
+        _ = feed.rows(more, make: make)
+        XCTAssertEqual(made, 2, "more rows shown works them out again")
+        model.send(text: "hello", topic: "t-running")
+        _ = await wait { model.state.messages["t-running"]?.contains { $0.text == "hello" } == true }
+        let next = feed.rows(more, make: make)
+        XCTAssertEqual(made, 3, "its own message works them out again")
+        XCTAssertTrue(next.shown.contains { $0.text == "hello" })
+    }
+
     /// An edit in one chat, as a streaming reply or a prompt's receipt,
     /// changes that chat's feed and nothing other chats or the lists read, so
     /// only the views showing it redraw.
