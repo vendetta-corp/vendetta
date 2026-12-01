@@ -225,6 +225,10 @@ struct ChatView: View {
         let starting = info?.starting == true
         let resuming = !running && !starting && model.simple
             && info.map { SimpleState.working(state: model.shownState($0), messages: all, now: Date()) } == true
+        // At its provider's usage limit: its own bar says until when.
+        let limited: Bool = info?.state == .limited && away == nil && !starting
+        // The message box draws its own rule only with no bar above it.
+        let ruled: Bool = !(running || resuming || starting || limited || feed.progress != nil)
         let title = feed.title
         // The window, each response on its own, albums, a question's resolved
         // pages as one card, folded runs, and the running turn's status, which
@@ -484,6 +488,11 @@ struct ChatView: View {
                         StartBar(topic: info)
                             .transition(.opacity)
                     }
+                    // At its usage limit: when it can work again; messages still send.
+                    if limited {
+                        UsageLimitBar(resetsMs: info?.limitResetsMs)
+                            .transition(.opacity)
+                    }
                     // Its subagents, whatever its state: background ones outlive a turn.
                     SubagentsBar(feed: feed)
                     // Working, and the agent's Progress while it has one, all done included.
@@ -511,11 +520,12 @@ struct ChatView: View {
                         Composer(
                             topic: topic, replyTo: $replyTo, replyItem: $replyItem, running: running,
                             queues: info?.startView()?.queues == true, showsModes: !running && !starting,
-                            ruled: !(running || resuming || starting || feed.progress != nil))
+                            ruled: ruled)
                     }
                 }
                 .animation(.quietMotion, value: running || resuming)
                 .animation(.quietMotion, value: starting)
+                .animation(.quietMotion, value: limited)
                 .animation(.quietMotion, value: feed.progress == nil)
                 .animation(.quietMotion, value: model.speaker.current?.id)
                 .animation(.quietMotion, value: model.voiceMode?.topic)
@@ -1536,6 +1546,33 @@ struct ApprovalBanner: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("approval-banner")
         .onAppear { Haptics.attention() }
+    }
+}
+
+/// The line above the composer while the agent is at its provider's usage
+/// limit: "Usage limit · Resets in 2h 10m" in the limit's tone, counting down
+/// each minute.
+struct UsageLimitBar: View {
+    var resetsMs: Int64?
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            HStack(spacing: 8) {
+                StateGlyph(state: .limited, size: 9)
+                    .accessibilityHidden(true)
+                Text(VendettaKit.limitedLine(resetsMs, now: context.date))
+                    .font(Quiet.Fonts.rowSecondary.monospacedDigit())
+                    .foregroundStyle(Quiet.limit)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .background(Quiet.paper)
+        .overlay(alignment: .top) { Hairline() }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("limit-bar")
     }
 }
 

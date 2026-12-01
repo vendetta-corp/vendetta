@@ -40,6 +40,8 @@ enum Quiet {
     static let ready = dynamic(0x1666aa, 0x72b8f2)
     static let ask = dynamic(0x9d6400, 0xf3c443)
     static let alarm = dynamic(0xc2181d, 0xff645f)
+    /// At its provider's usage limit: a calm orange, apart from approval's red and a question's amber.
+    static let limit = dynamic(0xb4531b, 0xf59a62)
 
     /// Thinking's purple: the board's violet (colour 8), as thinking was purple before the quiet look.
     static let thinking = project(8)
@@ -50,6 +52,7 @@ enum Quiet {
         case .idle: ready
         case .question: ask
         case .approval: alarm
+        case .limited: limit
         case .starting, .unknown, .exited: muted
         }
     }
@@ -153,8 +156,8 @@ extension AgentState {
 // MARK: - State glyph
 
 /// The state as its shape in its tone: a dot runs (pulsing gently), a ring is
-/// ready, a diamond asks, a triangle needs approval, a small dot is unknown or
-/// gone, and an arc turns while starting. A new state cross-fades in.
+/// ready, a diamond asks, a triangle needs approval, a half-filled ring waits
+/// on a usage limit, a small dot is unknown or gone, and an arc turns while starting. A new state cross-fades in.
 struct StateGlyph: View {
     var state: AgentState
     var size: CGFloat = 10
@@ -189,6 +192,11 @@ struct StateGlyph: View {
                 .rotationEffect(.degrees(45))
         case .approval:
             GlyphTriangle().fill(color)
+        case .limited:
+            ZStack {
+                Circle().strokeBorder(color, lineWidth: max(1.5, size * 0.16))
+                GlyphHalf().fill(color)
+            }
         case .starting:
             Spinner(color: color, lineWidth: max(1.5, size * 0.16))
         case .teamWorking:
@@ -198,6 +206,19 @@ struct StateGlyph: View {
                 .foregroundStyle(color)
         case .unknown, .exited:
             Circle().fill(color).padding(size * 0.22)
+        }
+    }
+}
+
+/// A disc's right half, as the terminal's ◑.
+private struct GlyphHalf: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addArc(
+                center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
+                startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+            path.closeSubpath()
         }
     }
 }

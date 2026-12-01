@@ -8,6 +8,7 @@ public enum SimpleState {
         switch state {
         case .running, .starting: return .running
         case .teamWorking: return .teamWorking
+        case .limited: return .limited
         case .question, .approval: return state
         case .idle, .exited, .unknown: return .idle
         }

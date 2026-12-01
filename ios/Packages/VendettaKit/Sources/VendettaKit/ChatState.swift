@@ -453,9 +453,10 @@ public struct ChatState: Codable, Equatable, Sendable {
         case .approval: return 0
         case .question: return 1
         case .running, .starting, .teamWorking: return 2
-        case .idle: return 3
-        case .unknown: return 4
-        case .exited: return 5
+        case .limited: return 3
+        case .idle: return 4
+        case .unknown: return 5
+        case .exited: return 6
         }
     }
 

@@ -190,6 +190,11 @@ extension MockSocket {
             topic["state"] = "unknown"
             topic["stale_ms"] = .number(base - 3 * 3_600_000)
         }
+        // Tax rules hit its provider's usage limit, which resets in about two hours.
+        if id == "t-tax", topic["state"] == "idle" {
+            topic["state"] = "limited"
+            topic["limit_resets_ms"] = .number(base + 600_000 + 2 * 3_600_000 + 10 * 60_000)
+        }
         // Its agent ran on after the owner's Stop.
         if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
