@@ -115,6 +115,15 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Notification Center on macOS. They cover the HUD's alerts card.
 # [plugins.desktop-alerts]
 
+# Optional on Linux: each agent in its own systemd user scope with these limits, stopped
+# with whatever it left running once it exits. See docs/plugins.md#agent-scopes.
+# [plugins.scopes]
+# cpu_weight = 50       # the desktop's apps have 100
+# io_weight = 50
+# tasks_max = 4096      # processes and threads
+# memory_high = "20%"   # of the machine's memory, or bytes such as "8G"
+# memory_max = "30%"    # the kernel kills inside the scope past this
+
 # Optional phone alerts: the vendetta-ntfy plugin. Use a protected topic, not a public name.
 # [plugins.ntfy]
 # url = "https://ntfy.example.com/my-protected-topic"

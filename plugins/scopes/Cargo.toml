@@ -1,0 +1,22 @@
+[package]
+name = "vendetta-scopes"
+version = "0.1.0"
+edition = "2024"
+description = "Each Vendetta agent in its own systemd user scope with memory, CPU and task limits"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-scopes"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

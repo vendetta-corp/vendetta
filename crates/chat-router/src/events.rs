@@ -197,6 +197,8 @@ impl Router {
                 | Event::UiWanted { .. }
                 | Event::HostCall { .. }
                 | Event::FocusMaster { .. }
+                | Event::AgentStarted(_)
+                | Event::AgentExited(_)
                 | Event::Choosers => {}
             }
         }

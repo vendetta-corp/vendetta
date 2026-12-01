@@ -210,7 +210,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 29] = [
+const SHIPPED: [(&str, Manifest); 30] = [
     (
         APP,
         Manifest {
@@ -337,6 +337,8 @@ const SHIPPED: [(&str, Manifest); 29] = [
             ..HOST_ONLY
         },
     ),
+    // Agent scopes: on this machine's own systemd user manager.
+    ("scopes", HOST_ONLY),
     (SPEECH, NONE),
     (
         "personal-hub",

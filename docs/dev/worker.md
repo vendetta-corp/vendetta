@@ -27,6 +27,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
   call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
   `vendetta-scheduler`'s `plugin_upsert`/`plugin_remove`.
 - `plugins/ntfy`: the `vendetta-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `vendetta-credentials`, and reports each delivery (`notification_delivered`) so `vendetta notify test` fails with it.
+- `plugins/scopes`: the `vendetta-scopes` plugin: on `agent_started` moves the agent and its descendants into a transient user scope (`StartTransientUnit` through `busctl`, each call bounded to 5 s) in the slice the agent ran in, named `vendetta-agent-HASH-PID-START.scope` with HASH the state directory's, so a test worker's never touch the owner's; on `agent_exited`, and a sweep each minute for exits it missed, stops it. Agent lifecycle events come from `Hub::lifecycle` in `src/control/server.rs`, on each changed listing, only for processes of this machine whose pid and start time still match; one missing from a listing while it runs is not told as exited.
 - `plugins/desktop-alerts`: the `vendetta-desktop-alerts` plugin: shows each due alert with `notify-send` (Linux) or `osascript` (macOS), 3 s per attempt, its child killed with it (`PR_SET_PDEATHSIG`), and reports each delivery as ntfy does.
 - `plugins/personal-hub`: the `vendetta-personal-hub` plugin: the Personal Hub as the `tasks` service (the
   hub's snapshot normalized to `vendetta-protocol`'s `tasks` contract) and the `personal-hub` service
@@ -62,6 +63,10 @@ ntfy or alert delivery changes also run `python3 tests/ntfy.py`, which has an ow
 the real plugin against a loopback stand-in ntfy server: a post arrives with its token, a failing
 server fails `vendetta notify test`, and no token in any log. Desktop alert changes run
 `python3 tests/desktop_alerts.py`: a stand-in `notify-send` on PATH that succeeds, fails, or hangs.
+Agent lifecycle event or scopes plugin changes also run `python3 tests/agent_scopes.py`, which has an
+owned worker on an owned tmux server start a fixture agent with the plugin on: the agent and its
+`setsid` daemons in one scope with the limits, launched as they were, and the scope stopped with
+nothing left once the agent exits.
 Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned worker supervise the real
 plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
 service, `python3 tests/hub_poll.py`, which checks quiet passes leave the hub unread while a scheduled

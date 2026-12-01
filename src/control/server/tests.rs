@@ -89,6 +89,8 @@ fn calls_reach_a_per_connection_control_and_errors_stay_certain() {
     assert!(!vendetta_protocol::uncertain(&error));
     assert!(client.call("hello", json!({})).is_err());
     assert!(client.call("no_such_tool", json!({})).is_err());
+    // Agent lifecycle events are for supervised plugins.
+    assert!(client.subscribe(&[Topic::AgentLifecycle]).is_err());
     client.subscribe(&[Topic::Agents]).unwrap();
     assert!(client.subscribe(&[Topic::Agents]).is_err());
     // The connection keeps serving after errors.
@@ -161,6 +163,68 @@ fn subscribers_get_their_topics_in_order_and_resync_after_overflow() {
             seq: 1,
             event: Event::Resync
         }]
+    );
+}
+
+#[test]
+fn lifecycle_events_tell_of_this_machines_agents_starting_and_exiting() {
+    let mut hub = Hub::default();
+    let (queue, events) = mpsc::sync_channel(16);
+    hub.subscribers.insert(
+        1,
+        Subscriber {
+            topics: [Topic::AgentLifecycle].into(),
+            queue,
+            overflowed: Arc::new(AtomicBool::new(false)),
+        },
+    );
+    let boot = vendetta_protocol::process::boot_id();
+    let entry = |pid: u32, start: &str, pane: &str| {
+        json!({"process_key": vendetta_protocol::process_key(boot, "codex", pid, start),
+            "conversation_key": format!("c{pid}"), "cwd": "/work", "project": "work",
+            "pane": pane, "server_key": "tmux-1"})
+    };
+    let own = std::process::id();
+    let start = vendetta_protocol::process::process_start(own);
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let child_start = vendetta_protocol::process::process_start(child.id());
+    // Another machine's process, or a recycled pid, is never told of.
+    hub.deliver(&Arc::new(vec![
+        entry(own, &start, "%1"),
+        entry(child.id(), &child_start, ""),
+        entry(own, "1", "%2"),
+    ]));
+    let started: Vec<_> = events.try_iter().collect();
+    let Event::AgentStarted(agent) = &started[0] else {
+        panic!("{started:?}");
+    };
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert_eq!(
+        (agent.pid, agent.start_time.as_str(), agent.host.as_str()),
+        (own, start.as_str(), "tmux-1")
+    );
+    assert_eq!(
+        (agent.cwd.as_str(), agent.project.as_str()),
+        ("/work", "work")
+    );
+    assert!(matches!(&started[1], Event::AgentStarted(agent) if agent.host.is_empty()));
+    // Unlisted while it runs: no exit; listed again: no second start.
+    hub.deliver(&Arc::new(vec![entry(own, &start, "%1")]));
+    hub.deliver(&Arc::new(vec![
+        entry(own, &start, "%1"),
+        entry(child.id(), &child_start, ""),
+    ]));
+    assert_eq!(events.try_iter().count(), 0);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    hub.deliver(&Arc::new(vec![entry(own, &start, "%1")]));
+    let exited: Vec<_> = events.try_iter().collect();
+    assert!(
+        matches!(&exited[..], [Event::AgentExited(agent)] if agent.pid == child.id()),
+        "{exited:?}"
     );
 }
 
