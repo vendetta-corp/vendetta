@@ -228,6 +228,13 @@ pub struct Harness {
     pub paginate_plain: bool,
     pub cleared_keyboards: Vec<(Destination, String)>,
     pub calls: Vec<(String, Value)>,
+    /// Each retried command's method and `request_id`, asks again included;
+    /// `calls` has them without it.
+    pub request_ids: Vec<(String, String)>,
+    /// The worker's answers by request ID, as it keeps them.
+    pub answered: HashMap<String, Value>,
+    /// This method's next answer is lost with the link, after it ran.
+    pub lose_answer: Option<&'static str>,
     /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
     pub refuse_history_plan: bool,
     /// What `process_gone` answers: proven gone, and because its project was removed.
@@ -1149,7 +1156,8 @@ pub fn open_with(
     transport: Box<dyn Transport>,
 ) -> Router {
     let control_harness = harness.clone();
-    let backend = Backend::script(move |name, args| {
+    let worker = harness.clone();
+    let script = move |name: &str, args: Value| -> Result<Value> {
         let mut harness = control_harness.lock();
         harness.calls.push((name.into(), args.clone()));
         if let Some(refusal) = &harness.refuse_reads
@@ -1664,6 +1672,37 @@ pub fn open_with(
             }
             _ => bail!("Unexpected control operation"),
         }
+    };
+    // The worker's side of retried commands: one asked again under its
+    // request ID answers its first result and runs nothing.
+    let backend = Backend::script(move |name, mut args| {
+        let request_id = args
+            .as_object_mut()
+            .and_then(|args| args.remove("request_id"))
+            .and_then(|id| id.as_str().map(str::to_owned));
+        let Some(request_id) = request_id else {
+            return script(name, args);
+        };
+        {
+            let mut harness = worker.lock();
+            harness
+                .request_ids
+                .push((name.to_owned(), request_id.clone()));
+            if let Some(answer) = harness.answered.get(&request_id) {
+                return Ok(answer.clone());
+            }
+        }
+        let answer = script(name, args)?;
+        let mut harness = worker.lock();
+        harness.answered.insert(request_id, answer.clone());
+        if harness.lose_answer == Some(name) {
+            harness.lose_answer = None;
+            return Err(vendetta_protocol::Uncertain(format!(
+                "Control request {name} lost its connection"
+            ))
+            .into());
+        }
+        Ok(answer)
     });
     let mut router = Router::open(path, backend, transport, has_master, stop, None).unwrap();
     router.configure_harnesses(fixture_harnesses());
@@ -1984,6 +2023,10 @@ pub fn session_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
             assert!(launch["placement"].is_null());
             assert_eq!(launch["profile"]["name"], args["session_profile"]["name"]);
             let provider = args["provider"].clone();
+            let mut args = args;
+            if let Some(args) = args.as_object_mut() {
+                args.remove("request_id");
+            }
             let mut h = shared.lock();
             h.calls.push((name.into(), args));
             ensure!(!h.fail_master_start, "lost launch receipt");

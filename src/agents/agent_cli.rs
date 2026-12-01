@@ -849,7 +849,13 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 "expected_launch_token": launch_token, "expected_server_key": server_key}),
         ),
     };
-    let mut value = client.call(method, arguments)?;
+    // A command that changes state is asked once more under its request ID
+    // when the connection is lost: the worker runs it at most once.
+    let mut value = if vendetta_protocol::RETRIED.contains(&method) {
+        client.call_once(method, arguments)?
+    } else {
+        client.call(method, arguments)?
+    };
     without_handles(&mut value);
     with_links(&mut value, replies.as_deref());
     Ok(value)

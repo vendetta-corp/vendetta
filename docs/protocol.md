@@ -65,7 +65,27 @@ frame ends the connection without a response.
 An error response means the core reports the outcome. A connection that ends,
 or a timeout, after a request was written is **uncertain**: the core may have
 acted. `Client` returns `Uncertain` for that case. Never repeat an uncertain
-mutation.
+mutation, except under its request ID (below).
+
+### Retried commands
+
+`send_message`, `send_image`, `create_agent`, `interrupt_agent`, `close_agent`,
+`kill_agent`, `answer_agent_question`, `answer_agent_approval`, and
+`answer_agent_dialog` take an optional `request_id`: 1 to 64 bytes, no control
+characters, new for each command (`vendetta_protocol::RETRIED` lists them). The
+worker saves it, keyed by method and ID, before the command runs, and runs it at
+most once: the same method and ID again answers the first result, or waits up to
+30 s for one still running and then says so. A command running when the worker
+restarted answers an error saying its outcome is uncertain, as does one whose own
+error said so. A refusal (`rejected`) or any other error ran nothing and is
+forgotten, so the same ID may run again. IDs and results only, never a prompt's
+text, private in the state directory, kept a day, at most 1024.
+
+So asking again under the same ID after an uncertain outcome is safe.
+`Client::call_once` makes the ID and, when the call is uncertain, connects once
+more and asks once more under it; only an answer settles it, and an error to the
+re-ask stays uncertain (the first connection's agent handles are unknown to a new
+one). `vendetta agent` and the chat routers use it.
 
 ## Events
 

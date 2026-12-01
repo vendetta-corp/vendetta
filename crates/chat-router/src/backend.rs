@@ -1,6 +1,8 @@
 //! The router's only way to reach agents: the core's control socket. Every
 //! safety rule (identity, guards, uncertainty) is enforced by the core; an
-//! error after a mutation was written is uncertain and never replayed.
+//! error after a mutation was written is uncertain and never replayed, but
+//! for one re-ask under its request ID after a lost link, which the core
+//! answers with the first result, having run it at most once.
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -29,8 +31,14 @@ impl Backend {
     }
 
     pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value> {
+        let retried = vendetta_protocol::RETRIED.contains(&name);
         match self {
+            Self::Client(client) if retried => client.call_once(name, args),
             Self::Client(client) => client.call(name, args),
+            #[cfg(any(test, feature = "testing"))]
+            Self::Script(script) if retried => {
+                vendetta_protocol::ask_once(args, |args, _| (script.lock().unwrap())(name, args))
+            }
             #[cfg(any(test, feature = "testing"))]
             Self::Script(script) => (script.lock().unwrap())(name, args),
         }

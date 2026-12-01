@@ -1,6 +1,8 @@
 //! The worker's control socket (`server`), the methods it serves (`methods`),
-//! and who the owner is among its callers (`owner`).
+//! who the owner is among its callers (`owner`), and the commands asked again
+//! under their request ID (`requests`).
 
 pub(crate) mod methods;
 pub(crate) mod owner;
+pub(crate) mod requests;
 pub(crate) mod server;

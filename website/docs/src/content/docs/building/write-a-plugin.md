@@ -255,7 +255,7 @@ Every other key in the table is the plugin's own to read from the file `VENDETTA
 
 ## Rules worth knowing first
 
-- **Never repeat an uncertain request.** If the connection ends or times out after a request was written, the worker may have acted. An error response is a definite answer; a lost connection is not.
+- **Never repeat an uncertain request.** If the connection ends or times out after a request was written, the worker may have acted. An error response is a definite answer; a lost connection is not. A command sent with a `request_id` may be asked again under the same ID: the worker runs it at most once.
 - **Start from a baseline.** A plugin restarts whenever the worker does. Treat what exists at start as already handled.
 - **Handles belong to their connection.** An `id` from `list_agents` works only on the connection that listed it. To recognise an agent across restarts, use its `conversation_key`.
 - **Give slow calls their own connection.** A connection answers one request at a time.

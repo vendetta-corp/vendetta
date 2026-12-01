@@ -57,6 +57,9 @@ pub struct Client {
     events: Mutex<Receiver<Event>>,
     reader: Option<JoinHandle<()>>,
     welcome: Welcome,
+    /// The socket and label it connected with, to ask again on a fresh
+    /// connection ([`Client::call_once`]); `None` over a given stream.
+    pub(crate) origin: Option<(PathBuf, String)>,
 }
 
 impl Client {
@@ -71,7 +74,9 @@ impl Client {
     pub fn connect(path: &Path, plugin: &str) -> Result<Self> {
         let stream = UnixStream::connect(path)
             .with_context(|| format!("Control socket {} is unavailable", path.display()))?;
-        Self::over(stream, plugin)
+        let mut client = Self::over(stream, plugin)?;
+        client.origin = Some((path.to_owned(), plugin.to_owned()));
+        Ok(client)
     }
 
     /// Speak the protocol over a connected stream, such as another person's
@@ -120,6 +125,7 @@ impl Client {
                 tmux_socket: PathBuf::new(),
                 build: Default::default(),
             },
+            origin: None,
         };
         let welcome = client.call_inner(
             "hello",

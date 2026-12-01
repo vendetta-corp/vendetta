@@ -85,7 +85,11 @@ agent unlisted deletes its chats as a ready one does.
 An accepted prompt's receipt (waiting, read, dropped) marks the owner's message;
 a dropped one is told, never resent: only the owner's Resend sends it again.
 Never replay uncertain mutations, or approve a provider dialog but on the owner's
-press of its exact app buttons, forgotten before the answer goes out. Test with owned
+press of its exact app buttons, forgotten before the answer goes out. The one
+exception: a state-changing command lost with its control connection is asked once
+more, on a fresh connection, under the same `request_id` (`src/backend.rs`); the
+worker runs it at most once and answers with its first result. Never a second re-ask,
+a new ID, or a re-ask after anything but a lost link; an error to the re-ask stays uncertain. Test with owned
 agents and synthetic Bot API credentials; never send test inputs to user agents.
 
 ### Voice, replies, and images in
