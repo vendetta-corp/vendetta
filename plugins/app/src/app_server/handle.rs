@@ -202,9 +202,25 @@ pub(super) fn handle(
                 let message = value["message"].as_str().context("Missing message")?;
                 let data = value["data"].as_str().context("Missing choice")?;
                 let vault = value.get("vault").and_then(Value::as_str);
+                // The same press again, after a dropped link: taken once already.
+                let request = match &value["request"] {
+                    Value::Null => None,
+                    id => Some(short_field(id, "Invalid request ID")?.to_owned()),
+                };
+                if let Some(request) = &request
+                    && shared.hub.lock().command(device, request).is_some()
+                {
+                    return Ok(None);
+                }
                 shared
                     .hub
                     .press(connection, topic_arg(value)?, message, data, vault)?;
+                if let Some(request) = &request {
+                    shared
+                        .hub
+                        .lock()
+                        .finish_command(device, request, &Value::Null);
+                }
                 Ok(None)
             }
             "read" => {
@@ -529,6 +545,14 @@ pub(super) fn handle(
             }
             "queue" => {
                 let request = value["request"].as_str().unwrap_or_default().to_owned();
+                // The same edit again, after a dropped link: its first result.
+                let recorded = !request.is_empty() && request.len() <= 64;
+                if recorded
+                    && let Some(crate::app::ledger::Outcome::Done { reply }) =
+                        shared.hub.lock().command(device, &request)
+                {
+                    return Ok(Some(reply));
+                }
                 let topic = value["topic"]
                     .as_str()
                     .context("Only agent chats have a queue")?;
@@ -541,18 +565,22 @@ pub(super) fn handle(
                     .as_str()
                     .map(|text| with_references(shared, text, &value["mentions"], &[]))
                     .transpose()?;
-                let added = shared.hub.lock().edit_queue(
+                let mut state = shared.hub.lock();
+                let added = state.edit_queue(
                     topic,
                     value["action"].as_str().unwrap_or_default(),
                     id,
                     text.as_deref(),
                     value["index"].as_u64().map(|index| index as usize),
                 )?;
+                let reply = json!({"type":"queue_result","request":request,"ok":true,
+                    "id":added.map(|id| id.to_string())});
+                if recorded {
+                    state.finish_command(device, &request, &reply);
+                }
+                drop(state);
                 shared.hub.changed.notify_all();
-                Ok(Some(
-                    json!({"type":"queue_result","request":request,"ok":true,
-                               "id":added.map(|id| id.to_string())}),
-                ))
+                Ok(Some(reply))
             }
             "timer" => {
                 cancel_timer(shared, connection, value)?;
@@ -599,205 +627,58 @@ pub(super) fn handle(
             }
             "schedule" | "task" | "agents" => {
                 let request = short_field(&value["request"], "Missing request ID")?.to_owned();
-                let action = value["action"].as_str().unwrap_or_default();
-                if kind == "agents" && matches!(action, "stop" | "force_stop" | "interrupt") {
-                    // The same request again, after a dropped link: its first
-                    // result, or that once it ends; it runs once.
-                    match shared.hub.lock().command(device, &request) {
-                        Some(crate::app::ledger::Outcome::Done { reply }) => {
-                            let mut reply = reply;
-                            reply["request"] = json!(request);
-                            return Ok(Some(reply));
-                        }
-                        Some(crate::app::ledger::Outcome::Running { .. }) => {
-                            shared
-                                .hub
-                                .lock()
-                                .await_command(device, &request, connection);
-                            return Ok(None);
-                        }
-                        _ => {}
-                    }
-                    let conversation =
-                        stop_args(shared, &value["args"], &action.replace('_', " "))?;
-                    let topic = value["args"]["topic"].as_str().map(str::to_owned);
-                    let action_name = action.to_owned();
-                    shared.hub.lock().record_command(
-                        device,
-                        &request,
-                        crate::app::ledger::Outcome::Running {
-                            reply: format!("{kind}_result"),
-                            action: action.to_owned(),
-                        },
-                    )?;
-                    let recorded = (device.to_owned(), request.clone());
-                    let spawned = spawn_recorded(
-                        shared,
-                        connection,
-                        recorded,
-                        kind,
-                        request.clone(),
-                        action.to_owned(),
-                        move |worker| {
-                            if action_name == "stop" {
-                                stop_agent(worker, &conversation)
-                            } else if action_name == "force_stop" {
-                                force_stop_agent(worker, &conversation)
-                            } else {
-                                let done = interrupt_turn(worker, &conversation)?;
-                                // The chat keeps where its turn was cut short, for every device and reload.
-                                let mut state = worker.hub.lock();
-                                if state.mark_interrupted(&topic) {
-                                    drop(state);
-                                    worker.hub.changed.notify_all();
-                                }
-                                Ok(done)
-                            }
-                        },
+                let action = value["action"].as_str().unwrap_or_default().to_owned();
+                if !changes(kind, &action) {
+                    return command_request(
+                        shared, connection, device, kind, request, &action, value, None,
                     );
-                    if let Err(error) = spawned {
-                        // Too busy to start: it never ran.
-                        shared.hub.lock().forget_command(device, &request);
-                        return Err(error);
+                }
+                // The same request again, after a dropped link: its first
+                // result, or that once it ends; it runs once.
+                match shared.hub.lock().command(device, &request) {
+                    Some(crate::app::ledger::Outcome::Done { reply }) => {
+                        let mut reply = reply;
+                        reply["request"] = json!(request);
+                        return Ok(Some(reply));
                     }
-                    return Ok(None);
+                    Some(crate::app::ledger::Outcome::Running { .. }) => {
+                        shared
+                            .hub
+                            .lock()
+                            .await_command(device, &request, connection);
+                        return Ok(None);
+                    }
+                    _ => {}
                 }
-                if kind == "agents" && action == "mute" {
-                    let arguments = mute_args(shared, &value["args"])?;
-                    spawn_request(
-                        shared,
-                        connection,
-                        kind,
-                        request,
-                        action.to_owned(),
-                        move |worker| mute(worker, arguments),
-                    )?;
-                    return Ok(None);
-                }
-                if kind == "agents" && action == "ephemeral" {
-                    let arguments = ephemeral_args(shared, &value["args"])?;
-                    spawn_request(
-                        shared,
-                        connection,
-                        kind,
-                        request,
-                        action.to_owned(),
-                        move |worker| ephemeral(worker, arguments),
-                    )?;
-                    return Ok(None);
-                }
-                // A new agent's chat opens at once; a terminal window's agent
-                // has none and is the worker's reply alone.
-                if kind == "agents"
-                    && action == "create"
-                    && value["args"]["placement"] != "terminal"
-                {
-                    let owner = shared.clone();
-                    let device = device.to_owned();
-                    let args = value["args"].clone();
-                    spawn_request(
-                        shared,
-                        connection,
-                        kind,
-                        request,
-                        action.to_owned(),
-                        move |_| starting::create(&owner, &device, &args),
-                    )?;
-                    return Ok(None);
-                }
-                if kind == "agents" && action == "retry" {
-                    let retried = starting::retry(shared, &value["args"])?;
-                    return Ok(Some(json!({"type":"agents_result","request":request,
-                        "action":action,"ok":true,"value":retried})));
-                }
-                if kind == "agents"
-                    && action == "delete"
-                    && let Some(topic) = value["args"]["topic"].as_str()
-                    && starting::starting_chat(shared, topic)
-                {
-                    let deleted = starting::delete_starting(shared, topic)?;
-                    return Ok(Some(json!({"type":"agents_result","request":request,
-                        "action":action,"ok":true,"value":deleted})));
-                }
-                if kind == "agents" && action == "delete" {
-                    let conversation = chat_or_key(shared, &value["args"], "delete")?;
-                    spawn_request(
-                        shared,
-                        connection,
-                        kind,
-                        request,
-                        action.to_owned(),
-                        move |worker| delete_agent(worker, &conversation),
-                    )?;
-                    return Ok(None);
-                }
-                if kind == "agents" && action == "keep" {
-                    let arguments = keep_args(shared, &value["args"])?;
-                    spawn_request(
-                        shared,
-                        connection,
-                        kind,
-                        request,
-                        action.to_owned(),
-                        move |worker| keep(worker, arguments),
-                    )?;
-                    return Ok(None);
-                }
-                if kind == "agents" && action == "avatar" {
-                    set_avatar(shared, &value["args"])?;
-                    return Ok(Some(
-                        json!({"type":"agents_result","request":request,"action":action,
-                               "ok":true,"value":{}}),
-                    ));
-                }
-                let (method, arguments) = if kind == "schedule" {
-                    schedule_call(action, &value["args"])?
-                } else if kind == "agents" && action == "rename" {
-                    ("rename_agent", rename_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "assign" {
-                    ("assign_agents", assign_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "release" {
-                    ("release_agents", release_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "managers" {
-                    ("set_managers", managers_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "create" {
-                    ("create_agent", create_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "info" {
-                    ("agent_info", info_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "commands" {
-                    ("agent_commands", info_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "set_choice" {
-                    ("set_agent_choice", set_choice_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "team_choices" {
-                    ("team", team_args(shared, &value["args"])?)
-                } else if kind == "agents" && action == "set_team_choice" {
-                    (
-                        "set_team_choice",
-                        set_team_choice_args(shared, &value["args"])?,
-                    )
-                } else if kind == "agents" {
-                    agents_call(action, &value["args"])?
-                } else {
-                    ensure!(
-                        shared.tasks.load(Ordering::Relaxed),
-                        "No plugin serves tasks"
-                    );
-                    ensure!(action == "mutate", "Unsupported task action");
-                    (
-                        "service_call",
-                        tasks_call(vendetta_protocol::tasks::TASK_MUTATE, value["args"].clone()),
-                    )
-                };
-                spawn_call(
+                shared.hub.lock().record_command(
+                    device,
+                    &request,
+                    crate::app::ledger::Outcome::Running {
+                        reply: format!("{kind}_result"),
+                        action: action.clone(),
+                    },
+                )?;
+                let recorded = (device.to_owned(), request.clone());
+                let answer = command_request(
                     shared,
                     connection,
+                    device,
                     kind,
-                    request,
-                    action.to_owned(),
-                    method,
-                    arguments,
-                )?;
-                Ok(None)
+                    request.clone(),
+                    &action,
+                    value,
+                    Some(recorded),
+                );
+                let mut state = shared.hub.lock();
+                match &answer {
+                    // Answered at once: its answer is its result.
+                    Ok(Some(reply)) => state.finish_command(device, &request, reply),
+                    // Running: it records its own result once it ends.
+                    Ok(None) => {}
+                    // Refused before it ran: it may go again.
+                    Err(_) => state.forget_command(device, &request),
+                }
+                answer
             }
             _ => bail!("Unsupported request"),
         }
@@ -809,6 +690,211 @@ pub(super) fn handle(
             "code": if error.is::<Busy>() { "busy" } else { "request" },
             "request":kind,"id":value["request"],"message":error.to_string()})),
     }
+}
+
+/// Whether a `schedule`, `task`, or `agents` request changes something, so
+/// the same one again after a dropped link must answer its first result
+/// rather than run twice. Reads run again.
+fn changes(kind: &str, action: &str) -> bool {
+    match kind {
+        "schedule" => !matches!(action, "list" | "history" | "preview"),
+        "agents" => !matches!(
+            action,
+            "projects"
+                | "options"
+                | "history"
+                | "project_colors"
+                | "project_files"
+                | "info"
+                | "commands"
+                | "team_choices"
+        ),
+        _ => true,
+    }
+}
+
+/// One `schedule`, `task`, or `agents` request; `recorded`, its device and
+/// ID when it changes something, gets the result of one that runs on.
+#[allow(clippy::too_many_arguments)]
+fn command_request(
+    shared: &Arc<Shared>,
+    connection: u64,
+    device: &str,
+    kind: &str,
+    request: String,
+    action: &str,
+    value: &Value,
+    recorded: Option<(String, String)>,
+) -> Result<Option<Value>> {
+    if kind == "agents" && matches!(action, "stop" | "force_stop" | "interrupt") {
+        let conversation = stop_args(shared, &value["args"], &action.replace('_', " "))?;
+        let topic = value["args"]["topic"].as_str().map(str::to_owned);
+        let action_name = action.to_owned();
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action.to_owned(),
+            move |worker| {
+                if action_name == "stop" {
+                    stop_agent(worker, &conversation)
+                } else if action_name == "force_stop" {
+                    force_stop_agent(worker, &conversation)
+                } else {
+                    let done = interrupt_turn(worker, &conversation)?;
+                    // The chat keeps where its turn was cut short, for every device and reload.
+                    let mut state = worker.hub.lock();
+                    if state.mark_interrupted(&topic) {
+                        drop(state);
+                        worker.hub.changed.notify_all();
+                    }
+                    Ok(done)
+                }
+            },
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "mute" {
+        let arguments = mute_args(shared, &value["args"])?;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action.to_owned(),
+            move |worker| mute(worker, arguments),
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "ephemeral" {
+        let arguments = ephemeral_args(shared, &value["args"])?;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action.to_owned(),
+            move |worker| ephemeral(worker, arguments),
+        )?;
+        return Ok(None);
+    }
+    // A new agent's chat opens at once; a terminal window's agent
+    // has none and is the worker's reply alone.
+    if kind == "agents" && action == "create" && value["args"]["placement"] != "terminal" {
+        let owner = shared.clone();
+        let device = device.to_owned();
+        let args = value["args"].clone();
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action.to_owned(),
+            move |_| starting::create(&owner, &device, &args),
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "retry" {
+        let retried = starting::retry(shared, &value["args"])?;
+        return Ok(Some(json!({"type":"agents_result","request":request,
+            "action":action,"ok":true,"value":retried})));
+    }
+    if kind == "agents"
+        && action == "delete"
+        && let Some(topic) = value["args"]["topic"].as_str()
+        && starting::starting_chat(shared, topic)
+    {
+        let deleted = starting::delete_starting(shared, topic)?;
+        return Ok(Some(json!({"type":"agents_result","request":request,
+            "action":action,"ok":true,"value":deleted})));
+    }
+    if kind == "agents" && action == "delete" {
+        let conversation = chat_or_key(shared, &value["args"], "delete")?;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action.to_owned(),
+            move |worker| delete_agent(worker, &conversation),
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "keep" {
+        let arguments = keep_args(shared, &value["args"])?;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action.to_owned(),
+            move |worker| keep(worker, arguments),
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "avatar" {
+        set_avatar(shared, &value["args"])?;
+        return Ok(Some(
+            json!({"type":"agents_result","request":request,"action":action,
+                   "ok":true,"value":{}}),
+        ));
+    }
+    let (method, arguments) = if kind == "schedule" {
+        schedule_call(action, &value["args"])?
+    } else if kind == "agents" && action == "rename" {
+        ("rename_agent", rename_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "assign" {
+        ("assign_agents", assign_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "release" {
+        ("release_agents", release_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "managers" {
+        ("set_managers", managers_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "create" {
+        ("create_agent", create_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "info" {
+        ("agent_info", info_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "commands" {
+        ("agent_commands", info_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "set_choice" {
+        ("set_agent_choice", set_choice_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "team_choices" {
+        ("team", team_args(shared, &value["args"])?)
+    } else if kind == "agents" && action == "set_team_choice" {
+        (
+            "set_team_choice",
+            set_team_choice_args(shared, &value["args"])?,
+        )
+    } else if kind == "agents" {
+        agents_call(action, &value["args"])?
+    } else {
+        ensure!(
+            shared.tasks.load(Ordering::Relaxed),
+            "No plugin serves tasks"
+        );
+        ensure!(action == "mutate", "Unsupported task action");
+        (
+            "service_call",
+            tasks_call(vendetta_protocol::tasks::TASK_MUTATE, value["args"].clone()),
+        )
+    };
+    spawn_call(
+        shared,
+        connection,
+        recorded,
+        kind,
+        request,
+        action.to_owned(),
+        method,
+        arguments,
+    )?;
+    Ok(None)
 }
 
 /// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
@@ -907,6 +993,7 @@ pub(super) fn chat_commands(value: &Value, harnesses: &[wire::Harness]) -> Value
 pub(super) fn spawn_call(
     shared: &Arc<Shared>,
     connection: u64,
+    recorded: Option<(String, String)>,
     kind: &str,
     request: String,
     action: String,
@@ -922,69 +1009,83 @@ pub(super) fn spawn_call(
     // A new manager's brief waits for it to take input; on a connection of
     // its own, so the app's other calls do not wait behind it.
     let alone = method == "create_agent" && arguments["manager"] == true;
-    spawn_request(shared, connection, kind, request, action, move |worker| {
-        let mut value = if alone {
-            vendetta_protocol::Client::connect(&worker.control, "messaging")?
-                .call_timeout(method, arguments, timeout)?
-        } else {
-            client(worker)?.call_timeout(method, arguments, timeout)?
-        };
-        if method == "schedule_history" {
-            link_chats(
-                worker,
-                &mut value["history"],
-                |run| &run["receipt"]["conversation_key"],
-            );
-        } else if method == "list_history" {
-            link_chats(
-                worker,
-                &mut value["entries"],
-                |entry| &entry["conversation_key"],
-            );
-            value = json!({"entries": history_entries(&value["entries"])});
-        } else if method == "list_projects" {
-            let mut projects = projects(&value);
-            {
-                let state = worker.hub.lock();
-                if let Some(own) = state.own_worker() {
-                    super::projections::name_places(&mut projects, &own.name, &state.worker_names);
-                }
-            }
-            worker.hub.lock().set_projects(&projects)?;
-            worker.hub.changed.notify_all();
-            value = json!(projects);
-        } else if method == "launch_options" {
-            value = json!(
-                serde_json::from_value::<wire::LaunchOptions>(value)
-                    .context("Invalid launch options")?
-            );
-        } else if method == "agent_commands" {
-            let harnesses = worker.hub.lock().harnesses.clone();
-            value = chat_commands(&value, &harnesses);
-        } else if method == "set_agent_choice" {
-            // A refusal says why in the owner's words; nothing changed.
-            if value["changed"] != true {
-                bail!(
-                    "{}",
-                    value["message"]
-                        .as_str()
-                        .unwrap_or("The agent's model and effort could not be changed.")
+    spawn_request_as(
+        shared,
+        connection,
+        recorded,
+        kind,
+        request,
+        action,
+        move |worker| {
+            let mut value = if alone {
+                vendetta_protocol::Client::connect(&worker.control, "messaging")?
+                    .call_timeout(method, arguments, timeout)?
+            } else {
+                client(worker)?.call_timeout(method, arguments, timeout)?
+            };
+            if method == "schedule_history" {
+                link_chats(
+                    worker,
+                    &mut value["history"],
+                    |run| &run["receipt"]["conversation_key"],
                 );
-            }
-            value = json!(
-                serde_json::from_value::<wire::AgentChoiceChange>(value)
-                    .context("Invalid model change")?
-            );
-        } else if method == "team" || method == "set_team_choice" {
-            value = json!(
-                serde_json::from_value::<wire::TeamChoices>(json!({"choices": value["choices"]}))
+            } else if method == "list_history" {
+                link_chats(
+                    worker,
+                    &mut value["entries"],
+                    |entry| &entry["conversation_key"],
+                );
+                value = json!({"entries": history_entries(&value["entries"])});
+            } else if method == "list_projects" {
+                let mut projects = projects(&value);
+                {
+                    let state = worker.hub.lock();
+                    if let Some(own) = state.own_worker() {
+                        super::projections::name_places(
+                            &mut projects,
+                            &own.name,
+                            &state.worker_names,
+                        );
+                    }
+                }
+                worker.hub.lock().set_projects(&projects)?;
+                worker.hub.changed.notify_all();
+                value = json!(projects);
+            } else if method == "launch_options" {
+                value = json!(
+                    serde_json::from_value::<wire::LaunchOptions>(value)
+                        .context("Invalid launch options")?
+                );
+            } else if method == "agent_commands" {
+                let harnesses = worker.hub.lock().harnesses.clone();
+                value = chat_commands(&value, &harnesses);
+            } else if method == "set_agent_choice" {
+                // A refusal says why in the owner's words; nothing changed.
+                if value["changed"] != true {
+                    bail!(
+                        "{}",
+                        value["message"]
+                            .as_str()
+                            .unwrap_or("The agent's model and effort could not be changed.")
+                    );
+                }
+                value = json!(
+                    serde_json::from_value::<wire::AgentChoiceChange>(value)
+                        .context("Invalid model change")?
+                );
+            } else if method == "team" || method == "set_team_choice" {
+                value = json!(
+                    serde_json::from_value::<wire::TeamChoices>(
+                        json!({"choices": value["choices"]})
+                    )
                     .context("Invalid team choices")?
-            );
-        } else if method == "project_colors" {
-            value = json!(project_colors(&value));
-        }
-        Ok(value)
-    })
+                );
+            } else if method == "project_colors" {
+                value = json!(project_colors(&value));
+            }
+            Ok(value)
+        },
+    )
 }
 
 /// Runs one request's `work` off the connection thread and answers that
@@ -1000,18 +1101,15 @@ pub(super) fn spawn_request(
     action: String,
     work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
 ) -> Result<()> {
-    let reply_type = format!("{kind}_result");
-    spawn_reply(shared, connection, move |worker| {
-        request_reply(worker, reply_type, request, action, work)
-    })
+    spawn_request_as(shared, connection, None, kind, request, action, work)
 }
 
-/// [`spawn_request`] for a command recorded under its device and ID: its
+/// [`spawn_request`] for a command `recorded` under its device and ID: its
 /// reply is recorded too, and goes to each connection that sent it again.
-pub(super) fn spawn_recorded(
+pub(super) fn spawn_request_as(
     shared: &Arc<Shared>,
     connection: u64,
-    (device, id): (String, String),
+    recorded: Option<(String, String)>,
     kind: &str,
     request: String,
     action: String,
@@ -1020,10 +1118,12 @@ pub(super) fn spawn_recorded(
     let reply_type = format!("{kind}_result");
     spawn_reply(shared, connection, move |worker| {
         let payload = request_reply(worker, reply_type, request, action, work);
-        let mut state = worker.hub.lock();
-        state.finish_command(&device, &id, &payload);
-        drop(state);
-        worker.hub.changed.notify_all();
+        if let Some((device, id)) = recorded {
+            let mut state = worker.hub.lock();
+            state.finish_command(&device, &id, &payload);
+            drop(state);
+            worker.hub.changed.notify_all();
+        }
         payload
     })
 }

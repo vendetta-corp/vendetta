@@ -971,3 +971,75 @@ fn apps_offer_force_stop_when_the_worker_does() {
         vendetta_protocol::FORCE_STOP_AFTER_MS
     );
 }
+
+#[test]
+fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), |method, _| match method {
+        "create_schedule" => Some(Ok(json!({"id":"s-1"}))),
+        _ => Some(Ok(json!({"ok":true}))),
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let topic = app
+        .create("✓ vendetta / tests", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (mut socket, token, snapshot) = pair(&fixture);
+    let device = snapshot["device"].as_str().unwrap().to_owned();
+    let frames = [
+        json!({"type":"schedule","request":"s","action":"create",
+            "args":{"name":"nightly","cron":"0 3 * * *","prompt":"run"}}),
+        json!({"type":"agents","request":"r","action":"resume","args":{"id":"history-1"}}),
+        json!({"type":"agents","request":"p","action":"projects"}),
+        json!({"type":"queue","request":"q","action":"add","topic":topic,"text":"after this"}),
+    ];
+    let answer = |socket: &mut Client, frame: &Value| {
+        write(socket, frame.clone());
+        let kind = format!("{}_result", frame["type"].as_str().unwrap());
+        next_of(socket, &kind)
+    };
+    let first: Vec<Value> = frames
+        .iter()
+        .map(|frame| answer(&mut socket, frame))
+        .collect();
+    // The link dropped before the replies; the device sends each again.
+    drop(socket);
+    let mut socket = connect(&fixture);
+    write(&mut socket, json!({"type":"hello","token":token}));
+    next_of(&mut socket, "welcome");
+    for (frame, first) in frames.iter().zip(&first) {
+        assert_eq!(&answer(&mut socket, frame), first, "{frame}");
+    }
+    let methods: Vec<String> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(method, _)| method.clone())
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            "create_schedule",
+            "resume_agent",
+            "list_projects",
+            "list_projects"
+        ],
+        "changes once, reads again"
+    );
+    assert_eq!(
+        fixture.hub.lock().queue(&topic).items.len(),
+        1,
+        "queued once"
+    );
+    // A refusal ran nothing: it is not kept, and may go again.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"u","action":"rename","args":{"topic":"t-unknown","name":"x"}}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "u");
+    assert_eq!(fixture.hub.lock().command(&device, "u"), None);
+}

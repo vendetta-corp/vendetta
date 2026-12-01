@@ -477,7 +477,7 @@ with each step's strip and an item reply's prompt.
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
-| `press {topic, message, data, vault?}` | later `toast {text, warning?}` and router output (`warning: true` when the press did nothing, or its outcome is unknown); `vault` with a [secret request](#secret-requests)'s choice |
+| `press {topic, message, data, vault?, request?}` | later `toast {text, warning?}` and router output (`warning: true` when the press did nothing, or its outcome is unknown); `vault` with a [secret request](#secret-requests)'s choice |
 | `read {topic, upto}`, or `read {reads:[{topic, upto}]}` for up to 2000 chats at once (a project's or a team's Mark as Read), saved once | a `read` event per chat that moved |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
@@ -500,18 +500,30 @@ with each step's strip and an item reply's prompt.
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
 
-A send's `client_id` and a `stop`'s or `interrupt`'s `request` are the device's
+A send's `client_id`, and the `request` of a `queue` edit, a `press`, and each
+`schedule`, `task`, and `agents` request that changes something, are the device's
 own IDs for them, unique on that device. The server saves each with what it
 does, before it runs, so the same one sent again by that device, as after a
 dropped link, runs nothing: a send is answered with its first `sent`, a request
-with its first `agents_result`, or with that once it ends. `sent` means the
-message is on its way to the agent, not that the agent has read it. Until the
-server has passed it on, it is held in memory only, as message text is never
-saved: if the server restarts before then, the send is forgotten and the same
-send again runs.
-A send refused (`send_failed`) is not kept, so it may go again under the same
-ID. A `press` needs no ID: once the first press is taken its buttons go, and the
-same press again is refused, having run nothing. IDs are kept for a day.
+with its first result, or with that once it ends, and a press with nothing. Reads
+run again: `agents` `projects`, `options`, `history`, `project_colors`,
+`project_files`, `info`, `commands`, and `team_choices`, and `schedule` `list`,
+`history`, and `preview`. One refused before it ran (`send_failed`, `error`) is
+not kept, so it may go again under the same ID. One still running when the
+server restarted answers `uncertain`. IDs are kept for a day.
+
+`sent` means the message is on its way to the agent, not that the agent has
+read it. Until the server has passed it on (`delivered`), it is held in memory
+only, as message text is never saved. If the server restarts before then, the
+send is lost, and the server tells the device that sent it with `lost
+{sends:[{client_id, id, topic}]}`, `id` the message it had made: after the
+device's `welcome` or `snapshot`, and again whenever a restart finds more. The
+device sends each again under the same `client_id`, with its attachments, and it
+runs; one it can no longer send shows as not sent.
+
+Clients send an unanswered text send, `stop`, or `interrupt` again once when
+they reconnect, under the same ID, and a send with attachments too, under its
+uploads' same IDs: an upload the server still holds whole needs no bytes again.
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
 nothing for 70 seconds; a pong to its ping counts, so a client with nothing to say stays
