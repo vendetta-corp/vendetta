@@ -9,14 +9,14 @@ import { MOCK, open, test } from "./helpers";
 
 const SHOTS = process.env.TOOLS_SHOTS;
 
-const actions = async () => (await (await fetch(`${MOCK}/tools-actions`)).json()) as { page: string; action: string; args: Record<string, unknown>; fields?: Record<string, string> }[];
+const actions = async () => (await (await fetch(`${MOCK}/mcp-gateway-actions`)).json()) as { page: string; action: string; args: Record<string, unknown>; fields?: Record<string, string> }[];
 const screen = (page: Page, name: string) => page.getByRole("main", { name });
 
 test.beforeEach(async () => {
-  await fetch(`${MOCK}/tools?state=ready`);
+  await fetch(`${MOCK}/mcp-gateway?state=ready`);
 });
 test.afterAll(async () => {
-  await fetch(`${MOCK}/tools?off`);
+  await fetch(`${MOCK}/mcp-gateway?off`);
 });
 
 test.describe("the MCP gateway", () => {
@@ -84,11 +84,11 @@ test.describe("the MCP gateway", () => {
   });
 
   test("with no servers, and with the plugin off, the page says so", async ({ page }) => {
-    await fetch(`${MOCK}/tools?state=empty`);
+    await fetch(`${MOCK}/mcp-gateway?state=empty`);
     await open(page, "#/p/vendetta/mcp-gateway");
     await expect(screen(page, "MCP gateway").getByRole("heading", { name: "No MCP servers yet" })).toBeVisible();
     await expect(screen(page, "MCP gateway").getByRole("button", { name: "Add a server" })).toBeVisible();
-    await fetch(`${MOCK}/tools?state=off`);
+    await fetch(`${MOCK}/mcp-gateway?state=off`);
     await open(page, "#/p/vendetta/mcp-gateway");
     await expect(screen(page, "MCP gateway").getByRole("heading", { name: "The tools plugin is off" })).toBeVisible();
   });

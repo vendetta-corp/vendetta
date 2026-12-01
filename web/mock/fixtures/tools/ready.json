@@ -11,18 +11,6 @@
       },
       "order": 20,
       "slot": "settings"
-    },
-    {
-      "icon": {
-        "symbol": "server"
-      },
-      "id": "tools",
-      "label": "Tools",
-      "on": {
-        "page": "tools"
-      },
-      "order": 20,
-      "slot": "people"
     }
   ],
   "pages": {
@@ -1433,52 +1421,6 @@
       },
       "root": "top",
       "title": "Tools for This worker's agents"
-    },
-    "tools-_machines": {
-      "nodes": {
-        "head": {
-          "kind": "header",
-          "title": "Tools for your projects"
-        },
-        "project:pinebox": {
-          "icon": {
-            "symbol": "box"
-          },
-          "kind": "row",
-          "on": {
-            "page": "tools-_project-pinebox"
-          },
-          "title": "pinebox"
-        },
-        "project:vendetta": {
-          "icon": {
-            "symbol": "box"
-          },
-          "kind": "row",
-          "on": {
-            "page": "tools-_project-vendetta"
-          },
-          "title": "vendetta"
-        },
-        "projects": {
-          "children": [
-            "project:pinebox",
-            "project:vendetta"
-          ],
-          "kind": "section",
-          "title": "Container projects"
-        },
-        "top": {
-          "axis": "column",
-          "children": [
-            "head",
-            "projects"
-          ],
-          "kind": "stack"
-        }
-      },
-      "root": "top",
-      "title": "Tools"
     },
     "tools-_project-vendetta": {
       "nodes": {

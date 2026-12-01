@@ -20,8 +20,7 @@ catalogs), never a definition or a token, every second while the plugin runs (`c
   `remote`, "Other workers", while joined: a row per other gateway with its counts, Online or
   Offline; `who`, "Who gets what": a `row` per target with its counts, opening its picker.
 - `tools-TARGET`, built on request (`on_demand` prefix `tools-`; kept while opened in the last 10
-  minutes): `tools-_everyone`, `tools-_host`, `tools-PERSON`, `tools-_project-NAME`, and
-  `tools-_machines` listing the container projects. A `header` ("Tools for Ana", "7 of 15
+  minutes): `tools-_everyone`, `tools-_host`, `tools-PERSON`, and `tools-_project-NAME`. A `header` ("Tools for Ana", "7 of 15
   tools", `search`), a `section` per gateway ("This worker", then each other worker's, the
   coordinator's last), in it a `section` per server ("· offline" when its gateway is): the
   `all:SERVER` switch (`mcp:` entry: every tool, new ones too), then a `tool:SERVER/TOOL`
@@ -51,7 +50,7 @@ The apps' mocks draw samples the builder writes (`samples` in `src/tools/page.rs
 `ready`, `empty`, `off`) to `web/mock/fixtures/tools/`, checked by
 `the_sample_pages_pass_the_workers_checks_and_match_the_fixtures` (refresh with
 `VENDETTA_UPDATE_FIXTURES=1`): iOS `MockTools` (`MUX_TOOLS=FILE`), the web's `mock/tools.ts`
-(`/tools?state=…`), and the chooser's `the_mcp_gateway_pages_draw_in_a_terminal`.
+(`/mcp-gateway?state=…`), and the chooser's `the_mcp_gateway_pages_draw_in_a_terminal`.
 
 ## Validation
 
