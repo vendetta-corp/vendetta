@@ -116,7 +116,11 @@ that uses `onchange` shows it at once; otherwise it reads it when it next opens.
 
 For a page the owner will reuse (a tracker, a checklist, a log), tell them they
 can pin it in the chat: pinned pages stay above the chat's messages, and
-rewriting the file updates the pinned page.
+rewriting the file updates the pinned page. They can also add it to their Home
+Screen, where it opens full screen. There a pin shows the state's `glance`
+string under its title: keep a short line in it ("Arms + Core · 9/22 sets") if
+the page has one worth a glance, and name an icon with `<meta
+name="vendetta-icon" content="list">` (a plugin-UI icon name).
 
 ## Check and link
 

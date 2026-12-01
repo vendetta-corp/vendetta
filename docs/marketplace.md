@@ -135,6 +135,9 @@ An app is a folder:
 - `state.json`: the state a new copy starts with.
 - `preview_state` in `app.json` (optional): a state file the app's preview shows instead,
   such as a day half logged; new copies still start from `state.json`.
+- `glance` in the state (optional): a short line a Home Screen pin shows under the app's
+  name, such as "Arms + Core · 9/22 sets". The page saves it (list it in `page_keys`), or
+  the agent writes it. The pin's icon is the manifest's `icon`.
 
 Your own apps live in `~/.local/share/vendetta/marketplace/local/`. The gym log in the
 repository's `marketplace/gym-log/` is a complete example.
