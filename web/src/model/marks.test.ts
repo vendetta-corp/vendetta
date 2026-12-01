@@ -101,7 +101,7 @@ describe("marked sends", () => {
     expect(db.get("vendetta-marks")!.has("sends")).toBe(false);
   });
 
-  it("go again whole when one failed, replacing it", async () => {
+  it("go again whole when one failed, under its own ID, replacing it", async () => {
     const h = host();
     h.online = false;
     const marks = await ready(h);
@@ -110,13 +110,15 @@ describe("marked sends", () => {
     h.online = true;
     const failed = chat.findLocal(h.state, "c1")!;
     expect(await marks.resend(failed)).toBe(true);
-    expect(chat.findLocal(h.state, "c1")).toBeUndefined();
-    const again = h.frames[0] as { attachments: { kind: string; marks?: number[] }[] };
+    expect(chat.findLocal(h.state, "c1")?.delivery).toBe("sending");
+    expect(h.state.messages.t.filter((m) => m.clientId === "c1")).toHaveLength(1);
+    const again = h.frames[0] as { client_id: string; attachments: { kind: string; marks?: number[] }[] };
+    expect(again.client_id).toBe("c1");
     expect(again.attachments.map((a) => [a.kind, a.marks])).toEqual([
       ["photo", [1]],
       ["voice", [1]],
     ]);
-    expect(Object.keys(marks.sends)).toHaveLength(1);
+    expect(Object.keys(marks.sends)).toEqual(["c1"]);
     // The draft and its recording stay until the new send is accepted.
     expect(marks.drafts.g1).toBeDefined();
     expect(db.get("vendetta-mark-files")!.size).toBe(2);

@@ -93,7 +93,8 @@ test("a voice note Vendetta refuses waits in the chat, across a reload, until Re
 
 test("a voice note whose connection drops before Vendetta confirms it reads unconfirmed, and Retry sends it once", async ({ page }) => {
   await open(page, "#/topic/t5");
-  await fetch(`${MOCK}/drop?request=send`);
+  // Unanswered on this connection and once more on the next.
+  await fetch(`${MOCK}/drop?request=send&times=2`);
   await holdToRecord(page);
   const note = page.locator(".message--owner").filter({ has: page.locator(".audio") });
   // The next connection's missed events do not have it, so it never arrived.

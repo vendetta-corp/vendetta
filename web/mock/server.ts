@@ -12,13 +12,14 @@ const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
 import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
-import { hear, linkRequest, refused, resetLink, silent } from "./link";
+import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
+import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
 import { VM, coordinatorDown, fleetFields, fleetRequest, renumbered, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { fleetChats, projectSet, recordNamed, resetProjects, setWorktreeChats } from "./projects";
-import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -96,6 +97,7 @@ function reset() {
   sharing.install();
   connections.reset();
   drops.clear();
+  resetLedger();
   for (const k of Object.keys(resumed)) delete resumed[k];
   deletedHistory.clear();
   setMasterInHistory(false);
@@ -580,9 +582,9 @@ Bun.serve({
       return new Response(owner.id);
     }
     if (url.pathname === "/drop") {
-      // The next frame of this type ("send") closes its connection unread;
+      // The next frame of this type ("send") closes its connection unread, `times` times (1);
       // with `taken`, Vendetta takes it first and the connection closes before it answers.
-      drops.add((url.searchParams.get("request") ?? "send") + (url.searchParams.has("taken") ? ":taken" : ""));
+      drops.set((url.searchParams.get("request") ?? "send") + (url.searchParams.has("taken") ? ":taken" : ""), Number(url.searchParams.get("times") ?? 1));
       return new Response("dropping");
     }
     if (url.pathname === "/machine") {
@@ -642,6 +644,12 @@ Bun.serve({
       emit({ type: "tasks", available: true, tasks: tasks.filter((t) => t.status !== "done" && t.status !== "canceled"), timezone: tasksZone, as_of: new Date().toISOString(), pending: 0 });
       return new Response("added");
     }
+    const lost = lostRequest(url, sockets, (owner) => {
+      // Gone with the restart, as the server's memory of it.
+      const at = messages.indexOf(owner);
+      if (at >= 0) messages.splice(at, 1);
+    });
+    if (lost) return lost;
     const link = linkRequest(url, sockets);
     if (link) return link;
     const fleetAnswer = fleetRequest(url, sockets);
@@ -666,6 +674,8 @@ Bun.serve({
       } catch {
         return out(ws, JSON.stringify({ type: "error", code: "invalid", message: "Invalid message" }));
       }
+      // Deaf: a send reaches the socket and goes unread.
+      if (deaf(frame)) return;
       hear(frame);
       if (!ws.data.authed) {
         if (frame.type === "pair") {
@@ -676,6 +686,7 @@ Bun.serve({
           ws.data.authed = true;
           out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
           out(ws, JSON.stringify(renumbered(ws, { ...snapshot(), ...fleetFields(ws) })));
+          tellLost(ws, out);
           return sendUi(ws);
         }
         if (frame.type === "hello" && frame.token === TOKEN) {
@@ -687,16 +698,20 @@ Bun.serve({
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);
             else if (missed.length) out(ws, `{"type":"events","seq":${seq},"events":[${missed.join(",")}]}`);
+            tellLost(ws, out);
             return sendUi(ws);
           }
           out(ws, JSON.stringify(renumbered(ws, { ...snapshot(new Set(Array.isArray(frame.known) ? frame.known : [])), ...fleetFields(ws) })));
+          tellLost(ws, out);
           return sendUi(ws);
         }
         out(ws, JSON.stringify({ type: "error", code: "unauthorized", message: "This device is not paired" }));
         return ws.close();
       }
-      if (drops.delete(frame.type)) return ws.close();
-      if (drops.delete(`${frame.type}:taken`)) {
+      if (dropOnce(frame.type)) return ws.close();
+      // The same command again runs nothing: it hears its first reply.
+      if (repeated(ws, frame, out)) return;
+      if (dropOnce(`${frame.type}:taken`)) {
         ws.close();
         return void handle(ws, frame);
       }

@@ -211,9 +211,10 @@ export class MarkStore {
   /**
    * Sends marks as a reply, with the pictures that show them and the
    * recordings that speak for them, all kept here until the agent accepts it.
-   * Returns false when a recording is no longer in this browser.
+   * Returns false when a recording is no longer in this browser. `replacing`
+   * takes the failed copy it goes again for out of the chat, once nothing can stop it.
    */
-  async post(send: Omit<MarkSend, "pictures">, pictures: PreparedPicture[], clientId: string = crypto.randomUUID()): Promise<boolean> {
+  async post(send: Omit<MarkSend, "pictures">, pictures: PreparedPicture[], clientId: string = crypto.randomUUID(), replacing?: () => void): Promise<boolean> {
     if (!send.marks.length) return false;
     const voices = sendVoices(send);
     const clips: Blob[] = [];
@@ -222,6 +223,7 @@ export class MarkStore {
       if (!data) return false;
       clips.push(data);
     }
+    replacing?.();
     const kept: MarkSend["pictures"] = [];
     for (const [index, picture] of pictures.entries()) {
       const id = `local-${clientId}-m${index}`;
@@ -276,14 +278,15 @@ export class MarkStore {
         }
         pictures.push({ data, numbers: picture.numbers });
       }
-      // A failed send never reached Vendetta: it is replaced. A refused one stays as it was.
+      // A failed send goes again under its own ID, which Vendetta runs at most
+      // once, and replaces it. A refused or dropped one goes as a new send and stays as it was.
       const failed = message.delivery === "failed";
       const { pictures: _, ...rest } = send;
-      if (!(await this.post(rest, pictures))) {
+      if (!(await this.post(rest, pictures, failed ? client : undefined, failed ? () => this.host.discardFailed(client) : undefined))) {
         this.host.showToast("Its recordings are no longer in this browser.", true);
         return false;
       }
-      if (failed) this.host.discardFailed(client);
+      if (failed) return true;
       // The new send keeps the recordings; the old one's pictures go.
       const { [client]: old, ...others } = this.sends;
       this.sends = others;

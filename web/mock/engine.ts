@@ -2,6 +2,7 @@
 // state every client gets.
 
 import { deflateRawSync } from "node:zlib";
+import { replied } from "./ledger";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
@@ -10,6 +11,8 @@ import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSE
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
   if (silent(ws)) return;
+  // A command's first reply is its answer from now on.
+  if (typeof text === "string" && text.length < 4096) replied(text, out);
   if (typeof text === "string" && text.length >= 2048) return ws.send(deflateRawSync(text));
   return ws.send(text);
 }

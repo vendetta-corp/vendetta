@@ -317,7 +317,7 @@ function FailedMark({ message }: { message: Message }) {
               </>
             }
           >
-            <p className="muted">{message.blobs.length ? "The connection dropped before Vendetta confirmed it, so it may have it already. If it does, it shows here once the app reconnects." : "The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once."}</p>
+            <p className="muted">The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once.</p>
           </Dialog>
         </span>
       )}

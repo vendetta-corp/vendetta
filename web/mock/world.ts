@@ -692,8 +692,17 @@ export const failures: Record<string, { message: string; after: number; reason?:
 export const voices: { mime: string; size: number; head: string; hash: string; duration?: number }[] = [];
 /** Photos sent in owner messages, as the server would take them. */
 export const sentPhotos: { topic: string | null; mime: string; size: number; type?: string; file_name?: string; text: string }[] = [];
-/** Test hook: frames of these types close their connection instead of arriving, once each, as a connection that drops mid-upload. */
-export const drops = new Set<string>();
+/** Test hook: frames of these types close their connection instead of arriving, as many times as each says, as a connection that drops mid-upload. */
+export const drops = new Map<string, number>();
+
+/** Takes one of the drops for `key`: true when its frame closes the connection. */
+export function dropOnce(key: string): boolean {
+  const left = drops.get(key) ?? 0;
+  if (!left) return false;
+  if (left > 1) drops.set(key, left - 1);
+  else drops.delete(key);
+  return true;
+}
 /** Conversations deleted from history, by conversation key. */
 export const deletedHistory = new Set<string>();
 /**
