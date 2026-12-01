@@ -1165,7 +1165,7 @@ these. None needs root.
 | Method | Notes |
 |---|---|
 | `people_overview {}` | `{me, everyone, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT]}`. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
-| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `host` (the worker's own agents: skills and tools only), `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL` (another gateway's `NAME@PROVIDER`), `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
 | `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
 | `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
 | `people_add {name, display_name?}` | A job (`people_add`): `vendetta people add`'s steps, Claude, Git, and Voice written for them first. `exists` when they are one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, connect}`, `connect` as `people_connect` gives it, or `null` when their Vendetta did not link in time. |
@@ -1747,7 +1747,14 @@ and keeps, in each [target](#claude-proxy)'s folder, a Claude plugin the target'
 (`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the target's resolved skills copied and,
 while any of its picks is a server's tool, one MCP entry, `vendetta`, running
 `vendetta mcp-bridge SOCKET` on the target's gateway socket (`shared/mcp/*.sock`, in the
-target's folder). The gateway lists the target's tools, each under its own name or, where
+target's folder). Another gateway is an upstream too (`mcp:SERVER@PROVIDER`,
+`tool:SERVER@PROVIDER/TOOL`, `skill:NAME@PROVIDER`; `PROVIDER` a linked worker's name or
+`coordinator`), reached through the worker's `coordinator/tools.sock` (first line
+`{"to": PROVIDER}`) over the [coordinator's link](#the-coordinators-proxies). Between gateways
+the provider lists its own servers' tools as `SERVER/TOOL` and takes
+`notifications/vendetta/wanted {servers}` (those to keep listed), `vendetta/skills`,
+`vendetta/skill {name}` (`{hash, folders, files: [{path, executable}]}`), and
+`vendetta/skill_file {name, hash, path}` (`{data}`, base64, at most 3 MiB a file). The gateway lists the target's tools, each under its own name or, where
 two clash, the newer prefixed `SERVER__TOOL` (a name once given stays while the tool does),
 and calls each on its server, run as the admin. A server's command, arguments, environment,
 URL, and headers never leave the plugin, nor does the admin's sign-in to an HTTP server
@@ -1864,7 +1871,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 3); another is
+Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 4); another is
 refused.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -1986,14 +1993,21 @@ The `welcome` carries `proxies: {claude, git}`, whether the Claude proxy runs an
 proxy's hosts. A joined worker keeps it, holds its own proxy plugins in standby, and
 mirrors each of its targets' folders, which the coordinator sends once it knows the
 worker's targets and whenever one changes as `{"proxy_folders": {"folders": [{target, sockets, files?}]}}`:
-`sockets` the folder's (`claude.sock`, `git.sock`, `shared/mcp/NAME.sock`), `files`, only
-when they changed, each `{path, mode, data?, link?}` (base64 contents, a link's target, or
-neither for a folder) under `shared/` or the `gitconfig`. Each connection to a mirrored
+`sockets` the folder's (`claude.sock`, `git.sock`), `files`, only when they changed, each
+`{path, mode, data}` (base64 contents): the `gitconfig`. Each connection to a mirrored
 socket is a pipe the worker opens (`crates/link`'s `{"pipe": …}` lines, a window of 256 KiB
 each way, at most 192 at once) and names with `{"connect": {"s": S, "target": ID,
 "socket": NAME}}`. The coordinator joins it to that socket in that worker's own target's
 folder, or answers `{"pipe": {"shut": {"s": S, "error": …}}}`. A link's end shuts its
 pipes.
+
+A worker's tools plugin reaches another gateway the same way: a pipe naming `target`
+`tools:PROVIDER` (a linked worker's name, or `coordinator`) and `socket` `provide`. The
+coordinator joins it to its own tools plugin's socket, or opens a pipe on the provider's link
+naming `{"connect": {"s": S, "target": "tools", "socket": "provide"}}`, which that worker joins
+to its tools plugin's `tools/provide.sock`. Either way the coordinator writes the first line,
+`{"from": CONSUMER}`, the consumer's name; the rest is MCP between the two gateways
+([shared skills and tools](#shared-skills-and-mcp-tools)).
 
 ### Teams and mutes
 

@@ -133,7 +133,8 @@ and shares the ones you pick, one by one, on [Sharing](people.md#sharing) lists:
 person, or a project, in the apps or with `vendetta share TARGET --skill NAME` (`--mcp NAME`
 for every tool of a server, `--tool SERVER/TOOL` for one). Nothing is shared until you pick
 it. It runs on each worker, and keeps running when a [coordinator](coordinator.md) runs your
-Claude login.
+Claude login. `vendetta share host …` picks for the agents your worker starts on its own
+computer, which take them at their next start.
 
 ```toml
 [plugins.tools]                        # optional: these are the defaults
@@ -142,7 +143,24 @@ Claude login.
 # agents_dir = "~/.agents"
 # claude_json = "~/.claude.json"
 # reviewed = ["glab/references/troubleshooting.md:SHA256"]  # a flagged file you checked
+# offer = true                         # offer your servers and skills to your other workers
 ```
+
+**Across workers.** Joined to a [coordinator](coordinator.md), each worker's tools reach the
+others: `--mcp SERVER@WORKER`, `--tool SERVER@WORKER/TOOL`, and `--skill NAME@WORKER` pick
+another worker's (`@coordinator` for the coordinator's own, with `[plugins.tools]` in its
+`coordinator.toml`), so one project can take tools from several workers. Its servers run on
+that worker, as you, with its sign-ins; yours sees only the tools and their results. While
+it is away its tools stay listed and a call says it is offline; a skill keeps its last copy.
+On a clash another worker's tool is named `WORKER__SERVER__TOOL`. `offer = false` keeps a
+worker's own from the others.
+
+An install that ran the Claude proxy before this plugin moves onto it at the worker's (or
+coordinator's) next start: `[plugins.tools]` is added to each config that ran the proxy, with
+what `[plugins.claude-proxy.share]` held, and the old file is kept beside it as
+`config.toml.before-tools`. `vendetta tools migrate --dry-run` (`--coordinator` for
+`coordinator.toml`) prints what that changes; `~/.local/state/vendetta/tools/migrate.log`
+keeps what it did.
 
 - **Skills** are copied into each target's `shared/plugin`, a Claude plugin its Claude
   loads (`CLAUDE_CODE_PLUGIN_DIRS`), listed as `shared:NAME`. A skill with a file named like

@@ -155,6 +155,11 @@ pub fn remember(proxies: &Proxies) {
 /// Empty with no coordinator proxy. Machines take theirs from the image.
 pub fn launch_environment(provider: &str) -> Vec<String> {
     let mut environment = Vec::new();
+    // The skills and tools the owner picked for this worker's own agents.
+    let plugin = crate::claude_proxy::host_tools_dir().join("shared/plugin");
+    if provider == "claude" && plugin.join(".claude-plugin/plugin.json").is_file() {
+        environment.push(format!("CLAUDE_CODE_PLUGIN_DIRS={}", plugin.display()));
+    }
     let Some(proxies) = told() else {
         return environment;
     };

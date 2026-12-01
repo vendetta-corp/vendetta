@@ -327,7 +327,7 @@ fn refused(name: &str, source: &str, description: String, reason: String) -> Ski
 }
 
 /// Reads one skill whole: its files, the scan, and its digest.
-fn read_skill(name: &str, source: &str, root: &Path, reviewed: &[String]) -> Skill {
+pub fn read_skill(name: &str, source: &str, root: &Path, reviewed: &[String]) -> Skill {
     let description = std::fs::read_to_string(root.join("SKILL.md"))
         .map(|text| description(&text))
         .unwrap_or_default();

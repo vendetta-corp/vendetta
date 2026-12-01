@@ -23,6 +23,9 @@ const WAIT: Duration = Duration::from_secs(3);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum To {
     Everyone,
+    /// The agents this worker starts on its own computer: skills and tools
+    /// only, never Everyone's (owner, 2026-12-01).
+    Host,
     Person(String),
     /// A container project: the admin's (`owner` none) or a person's.
     Project {
@@ -35,6 +38,9 @@ impl To {
     pub(crate) fn parse(text: &str) -> Result<Self> {
         if text == "everyone" {
             return Ok(Self::Everyone);
+        }
+        if text == "host" {
+            return Ok(Self::Host);
         }
         if let Some(name) = text.strip_prefix("person:") {
             ensure!(
@@ -63,13 +69,15 @@ impl To {
                 name: name.to_owned(),
             });
         }
-        bail!("sharing_unknown: to is everyone, person:NAME, project:NAME, or project:PERSON/NAME")
+        bail!(
+            "sharing_unknown: to is everyone, host, person:NAME, project:NAME, or project:PERSON/NAME"
+        )
     }
 
     /// The person whose project it is, or who it is.
     pub(crate) fn person(&self) -> Option<&str> {
         match self {
-            Self::Everyone => None,
+            Self::Everyone | Self::Host => None,
             Self::Person(name) => Some(name),
             Self::Project { owner, .. } => owner.as_deref(),
         }
@@ -80,6 +88,7 @@ impl fmt::Display for To {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Everyone => f.write_str("everyone"),
+            Self::Host => f.write_str("host"),
             Self::Person(name) => write!(f, "person:{name}"),
             Self::Project { owner: None, name } => write!(f, "project:{name}"),
             Self::Project {

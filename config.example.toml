@@ -437,6 +437,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # coordinator or not. These are the defaults.
 # [plugins.tools]
 # credentials = "~/.claude/.credentials.json" # Your Claude's sign-ins to HTTP servers.
+# offer = true # Offer your servers and skills to your other workers, through the coordinator.
 # claude_dir = "~/.claude"
 # agents_dir = "~/.agents"
 # claude_json = "~/.claude.json"

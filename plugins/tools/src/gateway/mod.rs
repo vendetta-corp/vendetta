@@ -8,13 +8,14 @@
 //! cannot be reached now keeps its tools listed, its calls refused. Names
 //! are each target's (`names`), kept in `tools/names/`. A change in what a
 //! target sees is told to its sessions as `notifications/tools/list_changed`.
+pub mod fleet;
 pub mod names;
 pub mod session;
 pub mod upstream;
 
 use crate::share::{
     bridge::Outcome,
-    inventory::{Inventory, Server, State, hex},
+    inventory::{Inventory, Server, Skill, State, hex},
     oauth::Store,
 };
 use names::{Names, Wanted};
@@ -60,6 +61,8 @@ struct Catalog {
     busy: bool,
     /// It said its tools changed.
     dirty: Arc<AtomicBool>,
+    /// Another gateway's: the servers and skills last asked of it.
+    asked: (BTreeSet<String>, BTreeSet<String>),
 }
 
 /// What a target's sessions list: each tool as the target names it.
@@ -174,6 +177,13 @@ pub struct Gateway {
     /// The admin as people know them: what a target is told of a server
     /// that would not start.
     pub admin: RwLock<String>,
+    /// This plugin's state folder: the fleet socket beside it, its skills' copies.
+    state: PathBuf,
+    /// The servers each fleet connection wants kept listed.
+    peer_wanted: Mutex<BTreeMap<u64, BTreeSet<String>>>,
+    next_peer: AtomicU64,
+    /// Skills from other gateways, by `NAME@PROVIDER`: the last copy kept.
+    remote_skills: Mutex<BTreeMap<String, Skill>>,
 }
 
 impl Gateway {
@@ -195,8 +205,13 @@ impl Gateway {
             names: Mutex::default(),
             version: AtomicU64::new(0),
             admin: RwLock::new("the admin".into()),
+            state: state.to_path_buf(),
+            peer_wanted: Mutex::default(),
+            next_peer: AtomicU64::new(1),
+            remote_skills: Mutex::default(),
         };
         gateway.load_cache();
+        gateway.load_remote_skills();
         Arc::new(gateway)
     }
 
@@ -267,18 +282,32 @@ impl Gateway {
             .cloned()
     }
 
-    /// Keeps each upstream in `wanted` listed, and lets the rest go.
-    pub fn upkeep(self: &Arc<Self>, wanted: &BTreeSet<String>) {
+    /// Keeps each upstream in `wanted` listed (this gateway's servers, and
+    /// `SERVER@PROVIDER` of another's), with the skills of others in
+    /// `skills` (`NAME@PROVIDER`), and lets the rest go. What the fleet's
+    /// connections want of this gateway's servers is kept listed too.
+    pub fn upkeep(self: &Arc<Self>, wanted: &BTreeSet<String>, skills: &BTreeSet<String>) {
+        let mut local: BTreeSet<String> = wanted
+            .iter()
+            .filter(|key| fleet::remote(key).is_none())
+            .cloned()
+            .collect();
+        for servers in self.peer_wanted.lock().unwrap().values() {
+            local.extend(servers.iter().cloned());
+        }
+        let remote = fleet::by_provider(wanted, skills);
         let mut catalogs = self.catalogs.lock().unwrap();
         for (name, catalog) in catalogs.iter_mut() {
-            if !wanted.contains(name)
-                && let Some(live) = catalog.live.take()
-            {
+            let kept = match name.strip_prefix('@') {
+                Some(provider) => remote.contains_key(provider),
+                None => local.contains(name),
+            };
+            if !kept && let Some(live) = catalog.live.take() {
                 live.close();
             }
         }
         let now = Instant::now();
-        for name in wanted {
+        for name in &local {
             let Some(server) = self.server(name) else {
                 continue;
             };
@@ -311,6 +340,213 @@ impl Gateway {
                 catalog.busy = false;
             }
         }
+        for (provider, asked) in remote {
+            let catalog = catalogs.entry(format!("@{provider}")).or_default();
+            if catalog.busy || catalog.retry_at.as_ref().is_some_and(|(at, _)| *at > now) {
+                continue;
+            }
+            let due = catalog.asked != asked
+                || catalog.listed_at.is_none_or(|at| at.elapsed() >= RELIST)
+                || catalog.dirty.swap(false, Ordering::AcqRel)
+                || catalog.live.as_ref().is_none_or(|live| live.closed());
+            if !due {
+                continue;
+            }
+            catalog.busy = true;
+            let live = catalog.live.take().filter(|live| !live.closed());
+            let dirty = catalog.dirty.clone();
+            let gateway = self.clone();
+            let spawned = thread::Builder::new()
+                .name("gateway fleet".into())
+                .spawn(move || gateway.list_remote(&provider, asked, live, dirty));
+            if spawned.is_err() {
+                catalog.busy = false;
+            }
+        }
+    }
+
+    /// Lists another gateway's tools, tells it what to keep listed, and
+    /// copies the skills wanted of it that changed.
+    fn list_remote(
+        &self,
+        provider: &str,
+        asked: (BTreeSet<String>, BTreeSet<String>),
+        live: Option<Arc<Upstream>>,
+        dirty: Arc<AtomicBool>,
+    ) {
+        let key = format!("@{provider}");
+        let listed = (|| -> anyhow::Result<(Arc<Upstream>, Vec<Value>)> {
+            let live = match live {
+                Some(live) => live,
+                None => {
+                    let dirty = dirty.clone();
+                    let notify: upstream::Notify = Arc::new(move |method: &str| {
+                        if method == "notifications/tools/list_changed" {
+                            dirty.store(true, Ordering::Release);
+                        }
+                    });
+                    fleet::connect(&self.state, provider, notify)?
+                }
+            };
+            live.notification("notifications/vendetta/wanted", json!({"servers": asked.0}))?;
+            let tools = live.tools()?;
+            if !asked.1.is_empty() {
+                self.copy_skills(provider, &live, &asked.1)?;
+            }
+            Ok((live, tools))
+        })();
+        let mut catalogs = self.catalogs.lock().unwrap();
+        let catalog = catalogs.entry(key.clone()).or_default();
+        catalog.busy = false;
+        match listed {
+            Ok((live, tools)) => {
+                let changed = catalog.tools != tools;
+                catalog.tools = tools;
+                catalog.listed_at = Some(Instant::now());
+                catalog.retry_at = None;
+                catalog.error = None;
+                catalog.live = Some(live);
+                catalog.asked = asked;
+                if changed {
+                    self.keep(&key, "", &catalog.tools);
+                }
+                self.version.fetch_add(1, Ordering::AcqRel);
+            }
+            Err(error) => {
+                eprintln!("vendetta-tools: {provider}'s gateway: {error:#}");
+                catalog.error = Some(format!("{provider} is offline"));
+                catalog.retry_at = Some((Instant::now() + RETRY, String::new()));
+                self.version.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+
+    fn fleet_skills_dir(&self, provider: &str) -> PathBuf {
+        self.state.join("tools/fleet").join(provider)
+    }
+
+    /// Copies each skill in `names` whose hash at `provider` changed.
+    fn copy_skills(
+        &self,
+        provider: &str,
+        live: &Upstream,
+        names: &BTreeSet<String>,
+    ) -> anyhow::Result<()> {
+        let offered = live.request("vendetta/skills", json!({}), fleet::CONNECT)?;
+        let root = self.fleet_skills_dir(provider);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&root)?;
+        let mut index: BTreeMap<String, String> = std::fs::read(root.join("index.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
+        for entry in offered["skills"].as_array().into_iter().flatten() {
+            let (Some(name), Some(hash)) = (entry["name"].as_str(), entry["hash"].as_str()) else {
+                continue;
+            };
+            if !names.contains(name)
+                || !crate::share::inventory::valid_name(name)
+                || index.get(name).map(String::as_str) == Some(hash)
+            {
+                continue;
+            }
+            match fleet::fetch_skill(live, name, &root) {
+                Ok((hash, folder)) => {
+                    let skill = crate::share::inventory::read_skill(name, provider, &folder, &[]);
+                    index.insert(name.to_owned(), hash);
+                    self.remote_skills
+                        .lock()
+                        .unwrap()
+                        .insert(format!("{name}@{provider}"), skill);
+                }
+                Err(error) => eprintln!("vendetta-tools: {provider}'s skill {name}: {error:#}"),
+            }
+        }
+        write_private(
+            &root.join("index.json"),
+            &serde_json::to_vec(&index).unwrap_or_default(),
+        )?;
+        Ok(())
+    }
+
+    /// The skills copied from other gateways before, kept across restarts.
+    fn load_remote_skills(&self) {
+        let root = self.state.join("tools/fleet");
+        let mut kept = self.remote_skills.lock().unwrap();
+        for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            let provider = entry.file_name().to_string_lossy().into_owned();
+            let index: BTreeMap<String, String> = std::fs::read(entry.path().join("index.json"))
+                .ok()
+                .and_then(|raw| serde_json::from_slice(&raw).ok())
+                .unwrap_or_default();
+            for (name, hash) in index {
+                let folder = entry.path().join(format!("{name}-{hash}"));
+                if folder.is_dir() {
+                    let skill = crate::share::inventory::read_skill(&name, &provider, &folder, &[]);
+                    kept.insert(format!("{name}@{provider}"), skill);
+                }
+            }
+        }
+    }
+
+    /// Another gateway's skill as last copied, `NAME@PROVIDER`.
+    pub fn remote_skill(&self, key: &str) -> Option<Skill> {
+        self.remote_skills
+            .lock()
+            .unwrap()
+            .get(key)
+            .filter(|skill| skill.state == State::Ok)
+            .cloned()
+    }
+
+    /// A fleet connection's servers to keep listed; `None` when it ends.
+    pub fn peer_wants(&self, peer: u64, servers: Option<BTreeSet<String>>) {
+        let mut wanted = self.peer_wanted.lock().unwrap();
+        match servers {
+            Some(servers) => {
+                wanted.insert(peer, servers);
+            }
+            None => {
+                wanted.remove(&peer);
+            }
+        }
+    }
+
+    pub fn next_peer(&self) -> u64 {
+        self.next_peer.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// What the fleet sees of this gateway: every tool of its own servers
+    /// as listed, named `SERVER/TOOL`; never another gateway's.
+    pub fn peer_view(&self) -> View {
+        let catalogs = self.catalogs.lock().unwrap();
+        let mut tools = Vec::new();
+        for (server, catalog) in catalogs.iter() {
+            if server.starts_with('@') || self.server(server).is_none() {
+                continue;
+            }
+            for tool in &catalog.tools {
+                let Some(name) = tool["name"].as_str() else {
+                    continue;
+                };
+                let exposed = format!("{server}/{name}");
+                let mut definition = tool.clone();
+                definition["name"] = json!(exposed);
+                tools.push(Exposed {
+                    name: exposed,
+                    upstream: server.clone(),
+                    tool: name.to_owned(),
+                    definition,
+                });
+            }
+        }
+        View { tools }
+    }
+
+    pub fn state(&self) -> &Path {
+        &self.state
     }
 
     fn list(&self, server: Server, live: Option<Arc<Upstream>>, dirty: Arc<AtomicBool>) {
@@ -395,14 +631,44 @@ impl Gateway {
             let Some(name) = tool["name"].as_str() else {
                 return;
             };
+            // On a clash: `SERVER__TOOL`, another gateway's `PROVIDER__SERVER__TOOL`.
+            let prefix = match fleet::remote(upstream) {
+                Some((server, provider)) => format!("{provider}__{server}"),
+                None => upstream.to_owned(),
+            };
             wanted.push(Wanted {
                 upstream: upstream.to_owned(),
                 tool: name.to_owned(),
-                prefix: upstream.to_owned(),
+                prefix,
             });
             definitions.insert((upstream.to_owned(), name.to_owned()), tool.clone());
         };
+        // Another gateway's tools: `SERVER/TOOL` there, `TOOL` here.
+        let theirs = |key: &str| -> Vec<Value> {
+            let Some((server, provider)) = fleet::remote(key) else {
+                return Vec::new();
+            };
+            let prefix = format!("{server}/");
+            catalogs
+                .get(&format!("@{provider}"))
+                .map(|catalog| catalog.tools.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|tool| {
+                    let name = tool["name"].as_str()?.strip_prefix(&prefix)?;
+                    let mut tool = tool.clone();
+                    tool["name"] = json!(name);
+                    Some(tool)
+                })
+                .collect()
+        };
         for server in servers {
+            if fleet::remote(server).is_some() {
+                for tool in theirs(server) {
+                    add(server, &tool);
+                }
+                continue;
+            }
             if self.server(server).is_none() {
                 continue;
             }
@@ -418,6 +684,12 @@ impl Gateway {
             let Some((server, name)) = pick.split_once('/') else {
                 continue;
             };
+            if fleet::remote(server).is_some() {
+                if let Some(tool) = theirs(server).into_iter().find(|tool| tool["name"] == name) {
+                    add(server, &tool);
+                }
+                continue;
+            }
             if self.server(server).is_none() {
                 continue;
             }
