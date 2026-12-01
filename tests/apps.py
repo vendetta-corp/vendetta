@@ -180,7 +180,7 @@ def main():
 
             # The agent reads and writes the state through the plugin, keeping the page's keys.
             read = as_agent('state', page)['result']
-            assert read['state'] == json.loads(state_file.read_text()) and read['page_keys'] == ['log'], read
+            assert read['state'] == json.loads(state_file.read_text()) and read['page_keys'] == ['log', 'glance'], read
             state_file.write_text(json.dumps({'version': 1, 'plan': 'old', 'log': ['the owner logged this']}))
             plan = project / 'plan.json'
             plan.write_text(json.dumps({'version': 1, 'plan': 'new', 'log': []}))
