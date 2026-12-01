@@ -10,6 +10,7 @@ import { historyEntries, keep, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
 import { takePageMarks } from "./diff";
 import { progressItemOf } from "./progress";
+import { hold } from "./ledger";
 
 /** Each chat's latest turn; an interrupted turn says nothing more. */
 export const turns: Record<string, number> = {};
@@ -215,6 +216,8 @@ export function handleSend(ws: any, frame: J) {
   }
   out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
   emit({ type: "message", message: owner });
+  // `/lost?hold`: taken, it waits for a router that never takes it.
+  if (hold(owner)) return;
   later(() => emit({ type: "delivered", id: owner.id }), 300);
   if (kind === "voice") {
     const audio: string = atts[0].data;
