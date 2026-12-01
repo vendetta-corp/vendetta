@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ACTIONS, JUMP_FIXED, JUMP_LETTERS, type KeyPress, conflicts, jumpLabels, jumpLetter, navLetters, fromEvent, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, warning } from "./keymap";
+import { ACTIONS, type KeyPress, boundLetters, clash, conflicts, navLetters, fromEvent, rowIndex, rowKey, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, warning } from "./keymap";
 
 const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
 
@@ -69,7 +69,8 @@ describe("the keymap", () => {
       for (const bound of keys.values()) for (const k of bound) expect(reserved(k, mac)?.kind).not.toBe("taken");
     }
     expect(resolve({}, false).get("switcher")).toEqual(["Mod+K"]);
-    expect(resolve({}, false).get("leader")).toEqual(["Alt+G"]);
+    expect(resolve({}, false).get("focusComposer")).toEqual(["Enter"]);
+    expect(resolve({}, false).get("back")).toEqual(["Backspace", "Alt+ArrowLeft"]);
   });
 
   test("matches a press to its action", () => {
@@ -81,11 +82,11 @@ describe("the keymap", () => {
   });
 
   test("finds actions that share a binding", () => {
-    const overrides = rebind({}, "leader", ["Alt+R"], false);
+    const overrides = rebind({}, "switcher", ["Alt+R"], false);
     const found = conflicts(resolve(overrides, false));
-    expect([...found.entries()]).toEqual([["Alt+R", ["leader", "markRead"]]]);
+    expect([...found.entries()]).toEqual([["Alt+R", ["switcher", "markRead"]]]);
     // The first listed takes the key while they share it.
-    expect(match(resolve(overrides, false), "Alt+R")).toBe("leader");
+    expect(match(resolve(overrides, false), "Alt+R")).toBe("switcher");
   });
 
   test("keeps only what differs from the defaults", () => {
@@ -142,165 +143,114 @@ describe("a key hint", () => {
     expect(hint("Escape", false)).toBe("Esc");
   });
 
-  test("screens, chats, and buttons have no keys of their own: jump mode reaches them", () => {
-    const ids = ACTIONS.map((a) => a.id);
-    expect(ids).toEqual(["leader", "switcher", "searchChats", "nextChat", "previousChat", "focusComposer", "markRead", "sendDraft", "closeChat", "cheatSheet"]);
-    const bound = [...resolve({}, false).values()].flat();
-    for (const gone of ["Alt+O", "Alt+J", "Alt+M", "Alt+N", "Alt+Shift+M", "Alt+,", "Alt+\\", "/", "Mod+Shift+F", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Alt+Shift+${n}`)]) expect(bound).not.toContain(gone);
+  test("reads back only actions and plugin screens", () => {
     // Keys kept from before for a removed action read back as nothing.
-    expect(readOverrides({ overview: ["Alt+P"], chat1: ["Alt+1"], switcher: ["Alt+P"] }, false)).toEqual({ switcher: ["Alt+P"] });
+    expect(readOverrides({ leader: ["Alt+P"], chat1: ["Alt+1"], switcher: ["Alt+P"] }, false)).toEqual({ switcher: ["Alt+P"] });
+    // A plugin screen's own keys read back.
+    expect(readOverrides({ "nav:diff/changes": ["J"] }, false)).toEqual({ "nav:diff/changes": ["J"] });
   });
 });
 
-describe("jump mode", () => {
-  const chats = (n: number) => Array.from({ length: n }, () => ({}));
-  const prefixFree = (labels: string[]) => labels.every((a, i) => labels.every((b, j) => i === j || !b.startsWith(a)));
-
-  test("its leader, Alt+G, is no other action's key", () => {
+describe("single keys", () => {
+  test("a screen's letter, Enter, and Backspace act alone, with no leader", () => {
     const keys = resolve({}, false);
-    expect(keys.get("leader")).toEqual(["Alt+G"]);
-    expect(conflicts(keys).has("Alt+G")).toBe(false);
-    expect(reserved("Alt+G", false)).toBeUndefined();
-    expect(reserved("Alt+G", true)).toBeUndefined();
+    expect(match(keys, "O")).toBe("overview");
+    expect(match(keys, "H")).toBe("history");
+    expect(match(keys, "S")).toBe("settings");
+    expect(match(keys, "Enter")).toBe("focusComposer");
+    expect(match(keys, "Backspace")).toBe("back");
+    expect(match(keys, "Alt+ArrowLeft")).toBe("back");
+    expect(match(keys, "/")).toBe("searchChats");
+    expect(match(keys, "Shift+R")).toBe("markAllRead");
+    // The list pages' letters start a row's key: no action of their own.
+    expect(match(keys, "A")).toBeUndefined();
+    expect(match(keys, "Z")).toBeUndefined();
   });
 
-  test("fixed screens keep their letters, wherever they sit and whatever else shows", () => {
-    const one = jumpLabels([{}, { fixed: "calendar" }, {}, { fixed: "tasks" }, { fixed: "history" }]);
-    expect(one[1]).toBe("c");
-    expect(one[3]).toBe("t");
-    expect(one[4]).toBe("h");
-    const other = jumpLabels([{ fixed: "tasks" }, ...chats(40), { fixed: "calendar" }]);
-    expect(other[0]).toBe("t");
-    expect(other.at(-1)).toBe("c");
-    expect(jumpLabels([{ fixed: "overview" }, { fixed: "settings" }])).toEqual(["o", "s"]);
-  });
-
-  test("chats take the letters left, home row first, never a fixed screen's", () => {
-    const labels = jumpLabels([{ fixed: "master" }, ...chats(5)]);
-    expect(labels).toEqual(["m", "d", "f", "g", "j", "q"]);
-    const all = jumpLabels(chats(12)) as string[];
-    for (const letter of Object.values(JUMP_FIXED)) expect(all).not.toContain(letter);
-    expect(new Set(all).size).toBe(12);
-  });
-
-  test("past the letters, two-letter labels that no single letter starts", () => {
-    const labels = jumpLabels([{ fixed: "calendar" }, { fixed: "tasks" }, ...chats(60)]);
-    expect(labels.slice(0, 2)).toEqual(["c", "t"]);
-    const rest = labels.slice(2) as string[];
-    expect(rest.every((l) => !!l)).toBe(true);
-    expect(new Set(rest).size).toBe(60);
-    expect(prefixFree(labels as string[])).toBe(true);
-    // The first chats keep single letters; the least handy free letters lead the pairs.
-    expect(rest[0]).toBe("d");
-    expect(rest.filter((l) => l.length === 1).length).toBeGreaterThan(5);
-    expect(rest.at(-1)!.length).toBe(2);
-    // More than 26 targets of any kind still clash nowhere, up to the pairs the free letters make (11 × 26).
-    for (const n of [11, 12, 13, 26, 27, 200, 280]) {
-      const many = jumpLabels([{ fixed: "settings" }, ...chats(n)]) as string[];
-      expect(many.every((l) => !!l)).toBe(true);
-      expect(new Set(many).size).toBe(n + 1);
-      expect(prefixFree(many)).toBe(true);
-    }
-  });
-
-  test("the open screen's buttons take digits, and never move a chat's letter", () => {
-    const sidebar = [{ fixed: "tasks" }, ...chats(20)];
-    const alone = jumpLabels(sidebar);
-    const withButtons = jumpLabels([...sidebar, ...Array.from({ length: 30 }, () => ({ screen: true }))]);
-    expect(withButtons.slice(0, sidebar.length)).toEqual(alone);
-    const digits = withButtons.slice(sidebar.length) as string[];
-    expect(digits.every((l) => /^[0-9]{1,2}$/.test(l))).toBe(true);
-    expect(digits[0]).toBe("1");
-    expect(new Set(digits).size).toBe(30);
-    expect(prefixFree(withButtons as string[])).toBe(true);
-    expect(jumpLabels(Array.from({ length: 9 }, () => ({ screen: true })))).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
-  });
-
-  test("a fixed screen twice keeps its letter once; targets past every pair get none", () => {
-    expect(jumpLabels([{ fixed: "tasks" }, { fixed: "tasks" }])).toEqual(["t", undefined]);
-    const free = 26 - new Set(Object.values(JUMP_FIXED)).size;
-    const huge = jumpLabels(chats(free * 26 + 5));
-    expect(huge.filter((l) => l === undefined).length).toBe(5);
-  });
-
-  test("reads a letter by where it sits, and nothing with a modifier", () => {
-    expect(jumpLetter(press("C", "KeyC", { shiftKey: true }))).toBe("c");
-    expect(jumpLetter(press("ц", "KeyW"))).toBe("w");
-    expect(jumpLetter(press("c", "KeyC", { ctrlKey: true }))).toBeUndefined();
-    expect(jumpLetter(press("1", "Digit1"))).toBe("1");
-    expect(jumpLetter(press("!", "Digit1", { altKey: true }))).toBeUndefined();
-    expect(jumpLetter(press("/", "Slash"))).toBeUndefined();
+  test("no screen's letter is a list page's", () => {
+    const keys = resolve({}, false);
+    const pages = keys.get("listPages")!;
+    expect(pages).toEqual(["A", "B", "Q", "W", "Y", "Z"]);
+    for (const [id, bound] of keys) if (id !== "listPages") for (const k of bound) expect(pages, `${id} ${k}`).not.toContain(k);
   });
 });
 
-describe("stable jump letters", () => {
-  const rows = (n: number) => Array.from({ length: n }, () => ({}));
-  // The header, the tabs, the layouts, and the screens, as the sidebar lists them, and a plugin's nav entry.
-  const header = [
-    { fixed: "markAllRead" },
-    { fixed: "talkToMaster" },
-    { fixed: "newAgent" },
-    { fixed: "selectAgents" },
-    { fixed: "settings" },
-    { fixed: "overview" },
-    { letter: "g" },
-    { fixed: "tasks" },
-    { fixed: "calendar" },
-    { fixed: "schedules" },
-    { fixed: "chats" },
-    { fixed: "history" },
-    { fixed: "tree" },
-    { fixed: "projects" },
-  ];
+describe("a list's rows", () => {
+  const pages = ["A", "B", "Q"];
 
-  test("whatever is not a list's item keeps one letter, whatever the list holds", () => {
-    const lists: [string, { fixed?: string; letter?: string }[]][] = [
-      ["the Chats list", [...header.slice(0, 10), { fixed: "master" }, ...rows(14), ...header.slice(10)]],
-      ["the History list", [...header.slice(0, 12), ...rows(37), ...header.slice(12)]],
-      ["an empty list", header],
-      ["200 rows", [...header.slice(0, 10), ...rows(200), ...header.slice(10)]],
-    ];
-    const seen = new Map<string, string>();
-    for (const [name, targets] of lists) {
-      const labels = jumpLabels(targets);
-      const mine = new Set<string>();
-      targets.forEach((t, i) => {
-        if (!t.fixed && !t.letter) return;
-        const key = t.fixed ?? `letter:${t.letter}`;
-        const label = labels[i]!;
-        expect(label, `${key} in ${name}`).toHaveLength(1);
-        mine.add(label);
-        if (seen.has(key)) expect(label, `${key} in ${name}`).toBe(seen.get(key));
-        else seen.set(key, label);
-      });
-      // The list's labels never start with one of theirs.
-      const list = labels.filter((_, i) => !targets[i].fixed && !targets[i].letter) as string[];
-      for (const l of list) expect(mine.has(l[0]), `${l} in ${name}`).toBe(false);
-      for (const l of list) expect(Object.values(JUMP_FIXED) as string[]).not.toContain(l[0]);
-    }
-    expect(seen.get("markAllRead")).toBe("a");
-    expect(seen.get("talkToMaster")).toBe("v");
-    expect(seen.get("letter:g")).toBe("g");
+  test("are 1–9, then each page's letter with 1–9", () => {
+    const keys = Array.from({ length: 40 }, (_, i) => rowKey(i, pages));
+    expect(keys.slice(0, 11)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "A1", "A2"]);
+    expect(keys[17]).toBe("A9");
+    expect(keys[18]).toBe("B1");
+    expect(keys[35]).toBe("Q9");
+    // Past the last page, no key.
+    expect(keys[36]).toBeUndefined();
   });
 
-  test("a plugin's nav entry takes the first free letter of its title, else the last free one, and keeps it as more arrive", () => {
-    const first = navLetters([{ id: "nav:diff/changes", title: "Changes" }]);
-    // C, H, and A are kept by Calendar, History, and Mark all as read.
+  test("read back to the row they name", () => {
+    for (let i = 0; i < 36; i++) expect(rowIndex(rowKey(i, pages)!, pages)).toBe(i);
+    expect(rowIndex("a3", pages)).toBe(11);
+    expect(rowIndex("0", pages)).toBeUndefined();
+    expect(rowIndex("C1", pages)).toBeUndefined();
+    expect(rowIndex("A10", pages)).toBeUndefined();
+  });
+
+  test("keep their keys by place alone, whatever list they are in", () => {
+    expect(rowKey(3, pages)).toBe("4");
+    expect(rowKey(3, ["Z"])).toBe("4");
+    expect(rowKey(12, ["Z"])).toBe("Z4");
+  });
+});
+
+describe("refused keys", () => {
+  const name = (id: string) => ACTIONS.find((a) => a.id === id)?.label ?? id;
+
+  test("a key another action has, a digit, or a list page that is no letter", () => {
+    const keys = resolve({}, false);
+    expect(clash(keys, "switcher", "H", false, name)).toBe("H is already History.");
+    expect(clash(keys, "switcher", "A", false, name)).toBe("A is already Rows past the ninth: a letter, then 1–9.");
+    expect(clash(keys, "switcher", "3", false, name)).toBe("3 opens a row of the list.");
+    expect(clash(keys, "listPages", "Shift+A", false, name)).toMatch(/single letter/);
+    expect(clash(keys, "listPages", "O", false, name)).toBe("O is already Overview.");
+    expect(clash(keys, "switcher", "Mod+K", false, name)).toBeUndefined();
+    expect(clash(keys, "switcher", "J", false, name)).toBeUndefined();
+  });
+});
+
+describe("plugin screens' letters", () => {
+  const taken = boundLetters({}, false);
+
+  test("keep clear of every bound letter and every list page", () => {
+    expect([...taken].sort().join("")).toBe("abcehklmnopqrstuvwxyz");
+  });
+
+  test("take the first free letter of the title, else the last free one, and keep it as more arrive", () => {
+    const first = navLetters([{ id: "nav:diff/changes", title: "Changes" }], taken);
+    // C, H, and A are bound: G is free.
     expect(first).toEqual({ "nav:diff/changes": "g" });
     // A new plugin whose id sorts first, with the same first free letter, does not take it.
-    const more = navLetters([{ id: "nav:aaa/graphs", title: "Graphs" }, { id: "nav:diff/changes", title: "Changes" }], first);
+    const more = navLetters([{ id: "nav:aaa/graphs", title: "Graphs" }, { id: "nav:diff/changes", title: "Changes" }], taken, first);
     expect(more["nav:diff/changes"]).toBe("g");
     expect(more["nav:aaa/graphs"]).not.toBe("g");
     // Two new at once: the id first in order wins, wherever they are listed.
-    const both = navLetters([{ id: "nav:z/b", title: "Gb" }, { id: "nav:a/a", title: "Ga" }]);
-    expect(both).toEqual({ "nav:a/a": "g", "nav:z/b": "b" });
-    expect(navLetters([{ id: "nav:a/a", title: "Ga" }, { id: "nav:z/b", title: "Gb" }])).toEqual(both);
-    // A title with no free letter takes the alphabet's last free one, the last a chat would get, so no chat's letter moves.
-    expect(navLetters([{ id: "nav:x/y", title: "Ochstr" }])["nav:x/y"]).toBe([...JUMP_LETTERS].reverse().find((l) => !(Object.values(JUMP_FIXED) as string[]).includes(l)));
-    // As Apps beside Changes and Issues: A, P, and S are kept, so it takes B and the chats' D, F, J… stay.
-    const apps = navLetters([{ id: "nav:diff/changes", title: "Changes" }, { id: "nav:forges/forges", title: "Issues" }, { id: "nav:apps/apps", title: "Apps" }]);
-    expect(apps).toEqual({ "nav:diff/changes": "g", "nav:forges/forges": "i", "nav:apps/apps": "b" });
-    const free = [...JUMP_LETTERS].filter((l) => !(Object.values(JUMP_FIXED) as string[]).includes(l) && !Object.values(apps).includes(l));
-    expect(free.slice(0, 4)).toEqual(["d", "f", "j", "q"]);
+    const both = navLetters([{ id: "nav:z/b", title: "Gi" }, { id: "nav:a/a", title: "Ga" }], taken);
+    expect(both).toEqual({ "nav:a/a": "g", "nav:z/b": "i" });
+    expect(navLetters([{ id: "nav:a/a", title: "Ga" }, { id: "nav:z/b", title: "Gi" }], taken)).toEqual(both);
+    // A title with no free letter takes the alphabet's last free one.
+    expect(navLetters([{ id: "nav:x/y", title: "Ochstr" }], taken)["nav:x/y"]).toBe("j");
+    const apps = navLetters([{ id: "nav:diff/changes", title: "Changes" }, { id: "nav:forges/forges", title: "Issues" }, { id: "nav:apps/apps", title: "Apps" }], taken);
+    expect(apps).toEqual({ "nav:diff/changes": "g", "nav:forges/forges": "i", "nav:apps/apps": "j" });
+  });
+
+  test("a kept letter the owner binds elsewhere moves", () => {
+    const owner = boundLetters(rebind({}, "switcher", ["G"], false), false);
+    expect(navLetters([{ id: "nav:diff/changes", title: "Changes" }], owner, { "nav:diff/changes": "g" })).toEqual({ "nav:diff/changes": "j" });
+  });
+
+  test("resolve as the screen's key, unless the owner set one", () => {
+    const navs = [{ id: "nav:diff/changes" as const, title: "Changes" }];
+    expect(resolve({}, false, navs, { "nav:diff/changes": "g" }).get("nav:diff/changes")).toEqual(["G"]);
+    expect(resolve({ "nav:diff/changes": ["Alt+G"] }, false, navs, { "nav:diff/changes": "g" }).get("nav:diff/changes")).toEqual(["Alt+G"]);
   });
 });

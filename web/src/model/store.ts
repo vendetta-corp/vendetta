@@ -40,7 +40,7 @@ import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { CommandLine } from "./commandLine";
 import { testMs } from "./words";
 import { VadListener } from "./vadListener";
-import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
+import { type BindingId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
@@ -1722,7 +1722,7 @@ export class AppStore {
   }
 
   /** Sets one action's keys, or with none puts back its defaults; remembered. */
-  setShortcut(id: ActionId, keys: string[] | undefined) {
+  setShortcut(id: BindingId, keys: string[] | undefined) {
     this.shortcuts = rebind(this.shortcuts, id, keys, MAC);
     writeLocal("shortcuts", Object.keys(this.shortcuts).length ? this.shortcuts : null);
     this.changed();

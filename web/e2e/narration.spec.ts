@@ -160,11 +160,9 @@ test("talks to Master in voice mode from anywhere, and closes it", async ({ page
   await expect(panel.locator(".orb")).toBeVisible();
   await panel.getByRole("button", { name: "End voice mode" }).click();
   await expect(page.locator(".voice-panel")).toHaveCount(0);
-  // Jump mode reaches it too, by the letter on its button.
-  await page.keyboard.press("Alt+g");
-  const talk = page.locator(".sidebar__head").getByRole("button", { name: "Talk to Master" });
-  await expect(talk).toHaveAttribute("data-jump-label", /^[a-z]{1,2}$/);
-  for (const k of (await talk.getAttribute("data-jump-label"))!) await page.keyboard.press(k);
+  // V, its key, reaches it too.
+  await expect(page.locator('.sidebar__head [data-action="talkToMaster"] .key-hint')).toHaveText("V");
+  await page.keyboard.press("v");
   await expect(page.locator(".voice-panel")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".voice-panel")).toHaveCount(0);

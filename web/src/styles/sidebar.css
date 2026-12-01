@@ -111,6 +111,10 @@
 .nav-item[aria-current="page"] svg {
   color: var(--q-ink-2);
 }
+.nav-item__label {
+  flex: 1;
+  min-width: 0;
+}
 .nav-item__count {
   margin-left: auto;
   color: var(--q-faint);
@@ -976,8 +980,7 @@ a.team-tag--member:hover {
 }
 
 /* MARK: Key hints in the sidebar. The header's are captions beneath their buttons and the counts, so
-   they take no width; the nav's sit at the right; a row's on its second line, which leaves the title
-   its room. A narrow sidebar shortens the rows' to their digit, which the legend by the Chats tab reads. */
+   they take no width; the nav's and the rows' are badges at the line's end (shortcuts.css). */
 .hinted {
   position: relative;
   display: inline-flex;
@@ -1012,19 +1015,6 @@ a.team-tag--member:hover {
 .hinted--views .key-hint--caption {
   top: calc(100% + 1px);
   left: 6px;
-}
-.nav-item__hint {
-  margin-left: auto;
-}
-.nav-item__hint + .nav-item__count {
-  margin-left: 8px;
-}
-.row__hint {
-  margin-left: auto;
-  align-self: center;
-}
-.row__hint + .row__time {
-  margin-left: 0;
 }
 /* Each tab's and layout's letter sits under its own half. */
 :is(.hinted--views, .hinted--layout) :is(.chats-hint, .tree-hint) {
