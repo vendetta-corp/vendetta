@@ -18,14 +18,18 @@ let package = Package(
         .library(name: "ShareQueue", targets: ["ShareQueue"]),
         // Live Activities' content and views, for the widget extension and the app.
         .library(name: "LiveActivity", targets: ["LiveActivity"]),
+        // The Home Screen pins the app hands its widget, without the Rust kit.
+        .library(name: "HomePins", targets: ["HomePins"]),
     ],
     targets: [
         ffi,
         .target(name: "VendettaKit", dependencies: ["VendettaKitFFI"]),
         .target(name: "ShareQueue"),
         .target(name: "LiveActivity"),
+        .target(name: "HomePins"),
         .testTarget(name: "VendettaKitTests", dependencies: ["VendettaKit", "LiveActivity"]),
         .testTarget(name: "ShareQueueTests", dependencies: ["ShareQueue"]),
         .testTarget(name: "LiveActivityTests", dependencies: ["LiveActivity"]),
+        .testTarget(name: "HomePinsTests", dependencies: ["HomePins"]),
     ]
 )

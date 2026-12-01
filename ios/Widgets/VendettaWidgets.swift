@@ -5,11 +5,13 @@ import WidgetKit
 
 /// Vendetta's Live Activities: the status of the owner's agents and an
 /// agent's own, both `VendettaActivity`, started and updated by the server's
-/// pushes. The views are LiveActivity's, which the app draws too.
+/// pushes. The views are LiveActivity's, which the app draws too. Beside them,
+/// the Home Screen pins widget (HomePinsWidget).
 @main
 struct VendettaWidgets: WidgetBundle {
     var body: some Widget {
         VendettaLiveActivity()
+        HomePinsWidget()
     }
 }
 

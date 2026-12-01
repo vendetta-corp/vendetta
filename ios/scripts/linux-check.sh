@@ -109,7 +109,11 @@ step "LiveActivity"
 module LiveActivity -parse-as-library -enable-testing -application-extension \
   -emit-module -emit-module-path "$out/LiveActivity.swiftmodule" -- "$pkg/Sources/LiveActivity/"*.swift || fail "LiveActivity"
 
-step "VendettaWidgets (the Live Activities)"
+step "HomePins"
+module HomePins -parse-as-library -enable-testing -application-extension \
+  -emit-module -emit-module-path "$out/HomePins.swiftmodule" -- "$pkg/Sources/HomePins/"*.swift || fail "HomePins"
+
+step "VendettaWidgets (the Live Activities and Home Screen pins)"
 mapfile -t widgets < <(sources "$ios/Widgets")
 module VendettaWidgets -parse-as-library -D DEBUG -application-extension -I "$out" -- "${widgets[@]}" \
   || fail "the widget extension"
@@ -144,13 +148,13 @@ if [ $status = 0 ] && [ -n "$kit_lib" ]; then
       | grep -v 'auto-linked framework not found'
     return "${PIPESTATUS[0]}"
   }
-  link -execute -dead_strip -o "$out/Vendetta" $(objects Vendetta VendettaKit ShareQueue LiveActivity) \
+  link -execute -dead_strip -o "$out/Vendetta" $(objects Vendetta VendettaKit ShareQueue LiveActivity HomePins) \
     "$kit_lib/libvendetta_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
   # An app extension starts in NSExtensionMain, as Xcode links it.
   link -execute -dead_strip -e _NSExtensionMain -o "$out/VendettaShare" $(objects VendettaShare ShareQueue) \
     -framework Foundation -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the share extension"
   # A widget extension's @main WidgetBundle is its entry point.
-  link -execute -dead_strip -o "$out/VendettaWidgets" $(objects VendettaWidgets LiveActivity) \
+  link -execute -dead_strip -o "$out/VendettaWidgets" $(objects VendettaWidgets LiveActivity HomePins) \
     -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the widget extension"
   link -bundle -bundle_loader "$out/Vendetta" -o "$out/VendettaTests" $(objects VendettaTests) \
     -F "$platform/Library/Frameworks" -framework XCTest -L "$platform/usr/lib" -lXCTestSwiftSupport \
