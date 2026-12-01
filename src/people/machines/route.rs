@@ -608,14 +608,16 @@ fn list_machines(links: &Links) -> Result<Value> {
                 }
                 _ => 0,
             };
-            let current = built
-                .as_ref()
-                .is_some_and(|built| match &link.machine.on_box {
-                    // A box names its copy its own way.
-                    Some((on, _)) => super::boxes::recorded(&context.state, on, &built.tag)
-                        .is_some_and(|id| super::boxes::same_image(&id, &known.image)),
-                    None => built.id == known.image,
-                });
+            // An attached machine's image is its box's business.
+            let current = link.machine.attached
+                || built
+                    .as_ref()
+                    .is_some_and(|built| match &link.machine.on_box {
+                        // A box names its copy its own way.
+                        Some((on, _)) => super::boxes::recorded(&context.state, on, &built.tag)
+                            .is_some_and(|id| super::boxes::same_image(&id, &known.image)),
+                        None => built.id == known.image,
+                    });
             let made = matches!(
                 known.state,
                 Some(MachineState::Running | MachineState::Stopped | MachineState::Unreachable)
@@ -629,6 +631,7 @@ fn list_machines(links: &Links) -> Result<Value> {
                 // Made from another image than this install's: update-all moves it.
                 "outdated": made && !current,
                 "box": link.machine.on_box.as_ref().map(|(on, _)| on),
+                "attached": link.machine.attached,
                 // Every machine image is Linux; its runtime says, once asked.
                 "os": link.platform().map_or_else(|| "linux".to_owned(), |platform| platform.os),
                 "tags": machine_tags(&context.settings, &link.machine),
@@ -741,6 +744,11 @@ fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::hosts::host:
 
 /// Detaches the machine's tmux clients no host pane shows any more.
 fn reap(control: &mut Control, link: &Link) {
+    // An attached machine's tmux clients are its box's too: theirs to reap.
+    // Ours end with their SSH connection.
+    if link.machine.attached {
+        return;
+    }
     let keep = attach_panes(control, link)
         .into_iter()
         .map(|(_, tag)| tag)

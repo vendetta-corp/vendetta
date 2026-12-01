@@ -1,0 +1,224 @@
+//! A box that runs its own Vendetta (`vendetta = true`): its machines are
+//! attached to, never made. Each call asks the box's Vendetta over SSH
+//! (`vendetta machine attached …`, `start`, `stop`), which acts on its own
+//! machines through its own provisioner; the box decides what a name is.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use vendetta_provision::{Argv, Container, Description, Endpoint, Ran, Request, bounded, strings};
+use vendetta_provision_docker::ssh::{self, Ssh};
+
+pub struct Attached {
+    pub ssh: Ssh,
+    pub vendetta: String,
+}
+
+impl Attached {
+    pub fn new(settings: &ssh::Settings) -> Result<Self> {
+        Ok(Self {
+            ssh: Ssh::new(settings)?,
+            vendetta: settings
+                .vendetta_path
+                .clone()
+                .unwrap_or_else(|| "vendetta".into()),
+        })
+    }
+
+    fn argv(&self, arguments: &[String], terminal: bool) -> Vec<String> {
+        self.ssh
+            .argv(Path::new(&self.vendetta), arguments, terminal)
+    }
+
+    fn run(&self, arguments: &[String], deadline: Duration) -> Result<Ran> {
+        let argv = self.argv(arguments, false);
+        let mut command = std::process::Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        let ran = bounded(command, deadline).context("ssh")?;
+        ssh::reached(&self.ssh, &ran)?;
+        Ok(ran)
+    }
+
+    fn checked(&self, arguments: &[String], what: &str, deadline: Duration) -> Result<String> {
+        let ran = self.run(arguments, deadline)?;
+        let said = ran.stderr.trim().lines().last().unwrap_or_default();
+        ensure!(
+            ran.success(),
+            "{what} on the box {}: {}",
+            self.ssh.destination,
+            said.trim_start_matches("Error: ")
+        );
+        Ok(ran.stdout)
+    }
+
+    pub fn call(&self, request: Request, deadline: Duration) -> Result<Value> {
+        Ok(match request {
+            // The box's Vendetta has made what its machines need.
+            Request::Setup { .. } => Value::Null,
+            Request::Describe => {
+                let out = self.checked(
+                    &strings(&["machine", "attached", "describe"]),
+                    "Asking what its machines run",
+                    deadline,
+                )?;
+                json!(serde_json::from_str::<Description>(&out).context("The box's describe")?)
+            }
+            Request::Containers { names } => {
+                let mut arguments = strings(&["machine", "attached", "containers", "--"]);
+                arguments.extend(names);
+                let out = self.checked(&arguments, "Asking for its machines", deadline)?;
+                json!(
+                    serde_json::from_str::<BTreeMap<String, Container>>(&out)
+                        .context("The box's machines")?
+                )
+            }
+            Request::Start { name } => {
+                self.checked(
+                    &strings(&["machine", "start", "--", &name]),
+                    "Starting",
+                    deadline,
+                )?;
+                Value::Null
+            }
+            Request::Stop { name } => {
+                self.checked(
+                    &strings(&["machine", "stop", "--", &name]),
+                    "Stopping",
+                    deadline,
+                )?;
+                Value::Null
+            }
+            Request::Exec {
+                name,
+                user,
+                workdir,
+                command,
+            } => json!(self.run(
+                &exec_arguments(&name, user.as_deref(), workdir.as_deref(), None, &command),
+                deadline
+            )?),
+            Request::ExecCommand {
+                name,
+                user,
+                workdir,
+                command,
+                terminal,
+            } => {
+                let env = terminal.as_ref().map(|terminal| terminal.env.as_slice());
+                let arguments =
+                    exec_arguments(&name, user.as_deref(), workdir.as_deref(), env, &command);
+                json!(Argv {
+                    argv: self.argv(&arguments, terminal.is_some())
+                })
+            }
+            Request::Endpoint => json!(Endpoint { socket: None }),
+            other => bail!(
+                "{}: the box's own Vendetta makes and changes its machines; this computer only attaches to them",
+                other.method()
+            ),
+        })
+    }
+}
+
+/// `vendetta machine attached exec`'s arguments on the box: the machine's
+/// name one argument, and each terminal variable one ending `NAME=VALUE`, as
+/// the core finds an attach pane's.
+pub fn exec_arguments(
+    name: &str,
+    user: Option<&str>,
+    workdir: Option<&Path>,
+    terminal: Option<&[(String, String)]>,
+    command: &[String],
+) -> Vec<String> {
+    let mut arguments = strings(&["machine", "attached", "exec"]);
+    if let Some(env) = terminal {
+        arguments.push("--terminal".into());
+        arguments.extend(
+            env.iter()
+                .map(|(name, value)| format!("--env={name}={value}")),
+        );
+    }
+    if let Some(user) = user {
+        arguments.push(format!("--user={user}"));
+    }
+    if let Some(workdir) = workdir.map(PathBuf::from) {
+        arguments.push(format!("--workdir={}", workdir.display()));
+    }
+    // A machine's name never starts with '-'; the command follows `--`.
+    arguments.extend([name.into(), "--".into()]);
+    arguments.extend(command.iter().cloned());
+    arguments
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lab() -> Attached {
+        Attached {
+            ssh: Ssh {
+                destination: "me@lab".into(),
+                config: None,
+                control: None,
+            },
+            vendetta: "/opt/v/vendetta".into(),
+        }
+    }
+
+    #[test]
+    fn a_pane_on_an_attached_machine_names_it_and_its_tag() {
+        let request = Request::ExecCommand {
+            name: "groceries".into(),
+            user: None,
+            workdir: None,
+            command: strings(&["/usr/bin/tmux", "attach-session"]),
+            terminal: Some(vendetta_provision::Terminal {
+                env: vec![("VENDETTA_ATTACH".into(), "12-34".into())],
+            }),
+        };
+        let argv: Argv =
+            serde_json::from_value(lab().call(request, Duration::from_secs(1)).unwrap()).unwrap();
+        let at = argv.argv.iter().position(|word| word == "me@lab").unwrap();
+        assert_eq!(argv.argv[at - 2], "-t");
+        assert_eq!(
+            argv.argv[at + 1..],
+            [
+                "/opt/v/vendetta",
+                "machine",
+                "attached",
+                "exec",
+                "--terminal",
+                "--env=VENDETTA_ATTACH=12-34",
+                "groceries",
+                "--",
+                "/usr/bin/tmux",
+                "attach-session"
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_is_made_or_removed_on_an_attached_box() {
+        for request in [
+            Request::Remove {
+                name: "groceries".into(),
+                force: true,
+            },
+            Request::VolumeRemove {
+                name: "groceries-state".into(),
+            },
+            Request::Images,
+            Request::LoadCommand,
+        ] {
+            let error = lab()
+                .call(request, Duration::from_secs(1))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("only attaches"), "{error}");
+        }
+    }
+}

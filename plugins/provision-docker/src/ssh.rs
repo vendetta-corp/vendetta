@@ -25,6 +25,12 @@ pub struct Settings {
     /// An SSH config file of the owner's, read in place of `~/.ssh/config`.
     #[serde(default)]
     pub ssh_config: Option<PathBuf>,
+    /// The box runs its own Vendetta, whose machines are attached to.
+    #[serde(default)]
+    pub vendetta: bool,
+    /// Its `vendetta` there, else found on its `PATH`.
+    #[serde(default)]
+    pub vendetta_path: Option<String>,
 }
 
 fn podman() -> String {
@@ -185,6 +191,8 @@ mod tests {
                 runtime: "podman".into(),
                 runtime_path: None,
                 ssh_config: None,
+                vendetta: false,
+                vendetta_path: None,
             })
             .is_err()
         );

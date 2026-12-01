@@ -258,6 +258,7 @@ pub fn resolve(
             memory: memory.clone(),
             on_box: on_box.clone(),
             tags: Vec::new(),
+            attached: None,
         },
     );
     super::validate(&settings)?;
@@ -440,6 +441,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
                         creating: true,
                         on_box: plan.on_box.clone(),
                         tags: Vec::new(),
+                        clone: None,
                     },
                 );
             }
@@ -475,6 +477,7 @@ pub fn recorded_source(name: &str) -> Result<(Source, Option<String>, Option<Str
             })?,
             name: Some(name.to_owned()),
         },
+        Origin::Attached => bail!("{name} is a box's own machine, attached here: its box makes it"),
     };
     Ok((source, entry.memory, entry.on_box))
 }
@@ -565,6 +568,10 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         .get(name)
         .cloned()
         .with_context(|| format!("{name} is not a container project"))?;
+    ensure!(
+        entry.origin != Origin::Attached,
+        "machine_attached: {name} is a box's own machine, attached here: vendetta machine detach {name} forgets it, and its box removes it"
+    );
     let folder_optional = entry.origin == Origin::Existing;
     let delete_folder = delete_folder || !folder_optional;
     let context = Machines::load(config)?;
@@ -872,6 +879,8 @@ pub fn listing(machines: &Value) -> Result<Value> {
             .unwrap_or_default();
     let projects: Vec<Value> = projects::read(&state)?
         .into_iter()
+        // An attached machine is its box's to manage; the apps list its agents.
+        .filter(|(_, entry)| entry.origin != Origin::Attached)
         .map(|(name, entry)| {
             let machine = machines["machines"]
                 .as_array()
@@ -906,6 +915,7 @@ pub fn listing(machines: &Value) -> Result<Value> {
     let boxes: Vec<Value> = settings
         .boxes
         .iter()
+        .filter(|(_, on)| !on.vendetta)
         .map(|(name, on)| json!({"name": name, "tags": on.tags}))
         .collect();
     Ok(json!({ "projects": projects, "boxes": boxes }))
@@ -940,6 +950,7 @@ mod tests {
                 memory: None,
                 on_box: None,
                 tags: Vec::new(),
+                attached: None,
             },
         );
         let machine = super::super::Machine::new(&settings, "groceries", &state).unwrap();

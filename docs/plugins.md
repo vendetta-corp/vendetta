@@ -931,7 +931,11 @@ them, says what each is doing, and gives Vendetta the commands that reach inside
 `[machines] runtime = "NAME"` picks `vendetta-provision-NAME`, found beside `vendetta`
 or on `PATH`; `runtime_path` is passed to it as `program`. Vendetta ships `docker` and
 `podman`, and `ssh` for machines on a [box](machines.md#on-another-computer), each of
-whose calls carries the box's `[machines.boxes.NAME]` table as `settings`.
+whose calls carries the box's `[machines.boxes.NAME]` table as `settings`. With
+`vendetta = true` there, `ssh` answers through the box's own Vendetta
+(`vendetta machine attached …` over SSH): `containers`, `describe`, `exec`, and
+`exec_command` for its machines, `start` and `stop` as `vendetta machine start|stop`,
+and every call that makes, changes, or removes something refused.
 
 A provisioner is a program the core runs once per call, never a supervised process,
 so `vendetta machine` works while the worker is stopped, and a person's machines are
