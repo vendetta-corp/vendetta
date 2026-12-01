@@ -523,6 +523,34 @@ def page_api(client, seen, env, chat, binary):
     client.send({'type': 'press', 'topic': None, 'message': picker['message']['id'], 'data': cancel['data']})
     print('PASS text a page sends reaches the router and shows with the page title')
 
+    # On the Home Screen: the pin carries its chat and the glance its state keeps,
+    # follows a new glance, and its web app's manifest comes from its link.
+    def home(pins):
+        matches = lambda f: f['type'] == 'home' and f['pins'] == pins
+        if not any(matches(f) for f in seen):
+            client.until(lambda f: seen.append(f) or matches(f), f'the home screen did not show {pins}', timeout=10)
+
+    state.write_text(json.dumps({**data, 'glance': 'Smoke: 1 set'}))
+    assert page('home_pin', {'page': 'smoke-tracker'})['ok']
+    pin = {'page': 'smoke-tracker', 'title': 'Smoke tracker v2', 'blob': second, 'glance': 'Smoke: 1 set',
+           'topic': chat}
+    home([pin])
+    assert not page('home_pin', {'page': 'missing'})['ok']
+    state.write_text(json.dumps({**data, 'glance': 'Smoke: 2 sets'}))
+    home([{**pin, 'glance': 'Smoke: 2 sets'}])
+    with socket.create_connection(('127.0.0.1', int(port)), timeout=10) as web:
+        web.sendall(b'GET /pin.webmanifest?page=smoke-tracker&title=Smoke%20tracker HTTP/1.1\r\nHost: x\r\n\r\n')
+        response = b''
+        while chunk := web.recv(65536):
+            response += chunk
+    head, _, body = response.partition(b'\r\n\r\n')
+    assert head.startswith(b'HTTP/1.1 200') and b'application/manifest+json' in head, head
+    manifest = json.loads(body)
+    assert manifest['start_url'] == '/?pin=smoke-tracker' and manifest['name'] == 'Smoke tracker', manifest
+    assert page('home_unpin', {'page': 'smoke-tracker'})['ok']
+    home([])
+    print('PASS a page goes on the Home Screen with its glance and chat, and its web app has a manifest')
+
     reply = page('unpin', {'topic': chat, 'page': 'smoke-tracker'})
     assert reply['ok'], reply
     shown([])
@@ -874,9 +902,12 @@ def main():
         port = free_port()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         tmux = root / 'tmux.sock'
+        # A stand-in web client, so its pins' web apps are served.
+        (root / 'web').mkdir()
+        (root / 'web/index.html').write_text('<title>Vendetta</title>')
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n'
-            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\nweb = "{root / "web"}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']
         log = (root / 'worker.log').open('w')
