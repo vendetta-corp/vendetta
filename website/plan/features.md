@@ -143,7 +143,7 @@ and Notification Center.
 
 **Look.** Light, dark, or system · an app colour · match project colours.
 
-**Web.** Keyboard for everything: jump mode, jump to a chat, step through chats, answer
+**Web.** Keyboard for everything: a letter per screen, numbered list rows, back, jump to a chat, step through chats, answer
 and approve on the overview; every shortcut rebindable; `?` lists them.
 
 **iPad.** Split view with the list beside the chat.

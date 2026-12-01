@@ -53,7 +53,7 @@ grouped. Meanwhile that device makes no sound and gets no notifications for othe
 See [Master: command mode](/using/master/#command-mode).
 
 The headset (**Command**) in the top row of the web client's sidebar, also on a phone's
-chat list (K in jump mode), opens an open line to the Master: you talk, it answers aloud, and between your
+chat list (K), opens an open line to the Master: you talk, it answers aloud, and between your
 turns it tells you what your agents did, from the [command feed](/using/master/#command-mode),
 after a short tone, never over you. Command mode takes the whole screen, like a call: the
 Master's latest reply large, its earlier replies and what you said smaller above. Each
@@ -377,28 +377,28 @@ row left for Resume, Delete, and Keep; a task right for Done or left to snooze i
 tomorrow; swipe the calendar to change the day; pull the lists, Tasks, and Schedules
 down to refresh; and drag pins by their grip to reorder them. A mouse and the
 keyboard keep the menus and buttons.
-With a mouse or trackpad, opening a chat puts the caret in its message box, unless you
-are typing somewhere else; Escape leaves the box. Screens, chats, and buttons have no keys
-of their own: Alt+G starts jump mode, from a text box too, and a letter shows beside every
-screen, project, and chat in the sidebar, and a digit beside the open screen's buttons;
-press it to go there. Escape, or any key without a label, cancels and leaves the caret
-where it was. Everything that is not a list's item keeps one letter, whatever the list or
-tab: Overview (O), Calendar (C), Tasks (T), Schedules (R), Chats (L), History (H), Settings
-(S), Master (M), New agent (N), Mark all as read (A), Talk to Master (V), Command (K), Select agents (X),
-and the Tree (U) and Projects (P) layouts. A plugin's screen takes the first free letter of
-its name, or else the last free letter, and keeps it as more plugins arrive. The list takes the letters left, in order,
-home row first, with two keys each once they run out. With shortcut hints
-on, the sidebar shows those letters all the time. Ctrl+K (Cmd+K on a Mac) jumps to any
+Single keys act whenever no text box has the caret; Escape leaves the message box and Enter
+puts the caret back. Opening a chat with the mouse puts the caret in its box, unless you are
+typing somewhere else; opening one from the keyboard leaves it out, so the next key goes on.
+Each sidebar screen has a letter: Overview (O), Calendar (C), Tasks (T), Schedules (R),
+Sharing (E), Settings (S), Master (M), Chats (L), History (H), the Tree (U) and Projects (P)
+layouts, New agent (N), Select agents (X), Talk to Master (V), Command (K), and Mark all as
+read (Shift+R). A plugin's screen takes the first free letter of its name, or else the last
+free letter, and keeps it as more plugins arrive. Every list numbers its rows the same way:
+1–9 open the first nine, then A and a digit the next nine (A1–A9), then B, Q, W, Y, and Z.
+Those six letters belong to no screen. A letter waits a moment for its digit. Backspace or
+Alt+Left goes back: out of a project in the list, then off the screen. `/` goes to the search.
+With shortcut hints on, each screen and row shows its key in a column at the right. Ctrl+K (Cmd+K on a Mac) jumps to any
 chat or project by a few letters of its name or project's, names holding what you typed first
 and the last used of them first; with nothing typed it lists what
 you opened on this device, last first, with the chat open now second, so Ctrl+K Enter goes
 back to the one before. The chat list keeps the open chat selected and in view, unfolding its
 project and team. Alt+Up and Alt+Down step through the list,
-Alt+I goes to the message box, Alt+R marks the chat read, Shift+Enter outside a text box
+Alt+R marks the chat read, Shift+Enter outside a text box
 sends the open chat's message (in the box it is a new line), and `?` outside a text box shows
 every shortcut. Settings → Shortcuts rebinds,
-clears, or resets each one, and warns of a key another action has or the browser uses;
-this browser keeps them. Keys without Ctrl, Alt, or Cmd wait while you type in a box.
+clears, or resets each one, the list's letters too, and refuses a key another action has;
+this browser keeps them.
 In the composer, Cmd+K links selected text only.
 Its address with `?conversation=HASH&reply=ANCHOR` (`reply` optional) opens that chat
 at that reply; Telegram and Discord link there when they have no message of their own.

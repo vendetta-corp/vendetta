@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as chat from "../kit/chatState";
 import { CHATS } from "../kit/constants";
 import { type AgentState, needsAttention, onWorkers, stateLabel, workerNames } from "../kit/models";
-import type { JumpFixed } from "../kit/keymap";
+import type { BindingId } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, homeTree, inHomeOrder, matchingProjects, projectSummaries } from "../kit/projects";
@@ -31,7 +31,7 @@ import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { highlight, teamProps, TopicRow } from "./TopicRow";
 import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
-import { HintChip, Hinted, JumpHint, useHint, useShortcut } from "./shortcuts";
+import { ActionHint, HintChip, Hinted, navId, revealList, useHint, useShortcut } from "./shortcuts";
 
 type Tab = "chats" | "history";
 
@@ -715,13 +715,14 @@ function StatusSummary() {
   );
 }
 
-/** A screen in the sidebar, with the letter jump mode reaches it by as its hint. */
-function NavItem({ label, icon, count, current, onClick, jump, jumpKey }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void; jump?: JumpFixed; jumpKey?: string }) {
+/** A screen in the sidebar, its key at the line's end, in the column every row's key takes. */
+function NavItem({ label, icon, count, current, onClick, action }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void; action: BindingId }) {
+  const key = useHint(action);
+  useShortcut(action, onClick);
   return (
-    <button type="button" className="nav-item" data-jump={jump} data-jump-key={jumpKey} aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button type="button" className="nav-item" data-action={action} data-key-badge={key} aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
       {icon}
-      <span>{label}</span>
-      <JumpHint jump={jumpKey ?? jump} className="nav-item__hint" />
+      <span className="nav-item__label">{label}</span>
       {!!count && <span className="nav-item__count num">{count}</span>}
     </button>
   );
@@ -754,11 +755,11 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const extra = useDockExtra(personalHub, simple);
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
-  const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
+  const settings = { label: "Settings", icon: <Settings size={20} />, action: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
   // Simple's dock has room for People; Advanced's is full, and its ⋯ menu holds People instead.
   const people = usePeopleShown() && simple ? [{ label: "Sharing", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, ...people, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; action?: BindingId }[] = simple ? [chats, ...nav, ...people, settings] : [
     chats,
     ...nav,
     ...(personalHub
@@ -766,7 +767,7 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
           {
             label: "Tasks",
             icon: <ListChecks size={20} />,
-            jump: "tasks" as const,
+            action: "tasks" as const,
             count: openTasks,
             onClick: () => {
               writeLocal("tasksCalendar", false);
@@ -775,7 +776,7 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
           },
         ]
       : []),
-    { label: "Schedules", icon: <Clock size={20} />, jump: "schedules" as const, onClick: () => store.show({ kind: "schedules" }) },
+    { label: "Schedules", icon: <Clock size={20} />, action: "schedules" as const, onClick: () => store.show({ kind: "schedules" }) },
     settings,
   ];
   const crowded = extra.length > 0;
@@ -784,7 +785,7 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
     <div className="dock">
       <nav className={cx("dock__bar", crowded && "is-crowded")} aria-label="Screens">
         {shown.map((item) => (
-          <button key={item.label} type="button" className="dock__item" data-jump={item.jump} aria-label={item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
+          <button key={item.label} type="button" className="dock__item" data-action={item.action} aria-label={item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
             {item.icon}
             {!!item.count && <span className="dock__count num" aria-hidden>{item.count}</span>}
           </button>
@@ -914,9 +915,42 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", key);
   }, [selecting]);
   useShortcut("searchChats", () => {
-    search.current?.focus();
-    search.current?.select();
+    revealList();
+    // A narrow window draws the list as it comes back.
+    requestAnimationFrame(() => {
+      search.current?.focus();
+      search.current?.select();
+    });
   });
+  // The tabs, the layouts, and the header's buttons: each key does what its control does, the list shown.
+  const showTab = (value: Tab) => {
+    if (simple) return false;
+    revealList();
+    setTab(value);
+  };
+  useShortcut("chats", () => showTab("chats"));
+  useShortcut("history", () => showTab("history"));
+  const showLayout = (value: Layout) => {
+    if (simple) return false;
+    revealList();
+    setTab("chats");
+    setLayout(value);
+  };
+  useShortcut("tree", () => showLayout("tree"));
+  useShortcut("projects", () => showLayout("projects"));
+  useShortcut("newAgent", () => setNewAgent({}));
+  useShortcut(
+    "selectAgents",
+    () => {
+      if (selecting) return store.endSelecting();
+      revealList();
+      setTab("chats");
+      store.startSelecting();
+    },
+    !simple,
+  );
+  useShortcut("talkToMaster", () => store.startVoiceMode(store.masterTopic), !!voiceOn && !simple);
+  useShortcut("command", () => store.enterCommand(), !!voiceOn);
   const nav = useSlot("nav");
   const home = useHome();
   const searchHint = useHint("searchChats");
@@ -935,23 +969,23 @@ export function Sidebar() {
           {!selecting && <MarkAllRead />}
           {/* The open line to the Master: in the corner, so the nav and the dock keep their places. */}
           {voiceOn && (
-            <Hinted jump="command">
+            <Hinted action="command">
               <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />
             </Hinted>
           )}
           {voiceOn && !simple && (
-            <Hinted jump="talkToMaster">
+            <Hinted action="talkToMaster">
               <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
             </Hinted>
           )}
           {/* On a phone the dock starts agents and the menu selects them, as on iOS. */}
           {!phone && (
-            <Hinted jump="newAgent">
+            <Hinted action="newAgent">
               <Button variant="ghost" label="New agent" icon={<SquarePen size={16} />} onClick={() => setNewAgent({})} />
             </Hinted>
           )}
           {(!phone || selecting) && !simple && (
-            <Hinted jump="selectAgents">
+            <Hinted action="selectAgents">
             <Button
               variant="ghost"
               label={selecting ? "Stop selecting" : "Select agents"}
@@ -965,7 +999,7 @@ export function Sidebar() {
             />
             </Hinted>
           )}
-          <Hinted jump="settings">
+          <Hinted action="settings">
             <Button variant="ghost" label="More" icon={<MoreHorizontal size={16} />} onClick={more.fromButton} />
           </Hinted>
         </div>
@@ -1019,13 +1053,13 @@ export function Sidebar() {
       {(!simple || nav.length > 0 || people) && (
       <div className="sidebar__nav">
         {nav.map((c) => (
-          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} jump={c === home ? "overview" : undefined} jumpKey={`nav:${c.plugin}/${c.id}`} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
+          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} action={c === home ? "overview" : navId(c.plugin, c.id)} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
-        {people && <NavItem label="Sharing" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
+        {people && <NavItem label="Sharing" action="sharing" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
         {!simple && personalHub && (
           <NavItem
             label="Tasks"
-            jump="tasks"
+            action="tasks"
             icon={<ListChecks size={15} />}
             count={openTasks}
             current={route.kind === "tasks" && !route.project}
@@ -1038,7 +1072,7 @@ export function Sidebar() {
         {!simple && personalHub && (
           <NavItem
             label="Calendar"
-            jump="calendar"
+            action="calendar"
             icon={<CalendarDays size={15} />}
             onClick={() => {
               writeLocal("tasksCalendar", true);
@@ -1046,7 +1080,7 @@ export function Sidebar() {
             }}
           />
         )}
-        {!simple && <NavItem label="Schedules" jump="schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />}
+        {!simple && <NavItem label="Schedules" action="schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />}
       </div>
       )}
       <div className="sidebar__search">
@@ -1103,9 +1137,9 @@ export function Sidebar() {
               { value: "history", label: "History" },
             ]}
           />
-          {/* The tabs' jump letters: the tabs themselves have no room for them. */}
-          <JumpHint jump="chats" className="key-hint--caption chats-hint" />
-          <JumpHint jump="history" className="key-hint--caption history-hint" />
+          {/* The tabs' keys: the tabs themselves have no room for them. */}
+          <ActionHint action="chats" className="key-hint--caption chats-hint" />
+          <ActionHint action="history" className="key-hint--caption history-hint" />
           </span>
           {tab === "chats" && (
             <span className="hinted hinted--layout">
@@ -1118,8 +1152,8 @@ export function Sidebar() {
                 { value: "projects", label: <Folders size={15} aria-label="Projects" />, title: "Projects: one row each, opening to its agents" },
               ]}
             />
-            <JumpHint jump="tree" className="key-hint--caption tree-hint" />
-            <JumpHint jump="projects" className="key-hint--caption projects-hint" />
+            <ActionHint action="tree" className="key-hint--caption tree-hint" />
+            <ActionHint action="projects" className="key-hint--caption projects-hint" />
             </span>
           )}
         </div>

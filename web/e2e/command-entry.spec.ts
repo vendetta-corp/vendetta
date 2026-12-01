@@ -1,6 +1,6 @@
 // Command mode's entry takes nothing away: the sidebar's nav and a phone's dock
 // are as they were before command mode, Overview first, and Command is a headset
-// in the chat list's corner, with its own jump letter.
+// in the chat list's corner, with its own key.
 import { type Page, expect } from "@playwright/test";
 import { open, test } from "./helpers";
 
@@ -18,8 +18,7 @@ test("the sidebar's nav is as before command mode, and Command is in its top row
   await expect(actions.getByRole("button", { name: "Command" })).toBeVisible();
   for (const name of ["Talk to Master", "New agent", "Select agents", "More"]) await expect(actions.getByRole("button", { name, exact: true })).toBeVisible();
   // K, as before.
-  await page.keyboard.press("Alt+g");
-  await expect(actions.locator('[data-jump-key="command"] .key-hint--jump')).toHaveText("K");
+  await expect(actions.locator('[data-action="command"] .key-hint')).toHaveText("K");
 });
 
 test("a phone's dock is as before command mode, and Command is in the chat list's corner", async ({ page }) => {

@@ -12,7 +12,6 @@ import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, Ma
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
-import { HintChip, useJumpHint } from "./shortcuts";
 
 export function highlight(text: string, query: string) {
   const q = query.trim();
@@ -174,10 +173,6 @@ export const TopicRow = memo(function TopicRow({
   const awayOn = useApp((s) => unreachableWorker(topic, s.endpoints, s.savedWorker(topic)));
   const away = !!awayOn;
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
-  // Each row its own key: a chat listed twice, beneath a manager and at the top of its own
-  // project or beneath two managers, has a letter on each row.
-  const jumpKey = `topic:${above ? `${above.replaceAll("\n", "/")}/` : ""}${topic.id}`;
-  const letter = useJumpHint(jumpKey);
   // A draft of only attachments says what they are.
   const draft = useApp((s) => s.drafts[topic.id] ?? s.draftMedia[topic.id]);
   const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) || s.forceStopping.has(topic.id) || topic.stoppingMs !== undefined ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
@@ -266,7 +261,6 @@ export const TopicRow = memo(function TopicRow({
           <StaleFor staleMs={topic.staleMs} className="row__stale" />
           {/* Simple says it in words, where the countdown would be. */}
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
-          {letter && !selecting && <HintChip keys={letter} className="row__hint key-hint--jump" jumpFor={jumpKey} />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
         <RowWhere checkout={topic.checkout} />
@@ -319,8 +313,6 @@ export const TopicRow = memo(function TopicRow({
       ) : (
         <a
           className="row__link"
-          data-jump={topic.master ? "master" : undefined}
-          data-jump-key={jumpKey}
           href={`#/topic/${encodeURIComponent(topic.id)}`}
           aria-current={selected ? "page" : undefined}
           onClick={
