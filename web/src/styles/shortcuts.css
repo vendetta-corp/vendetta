@@ -130,11 +130,12 @@
   }
 }
 
-/* Key badges: a list row's key, or a sidebar screen's, at its line's end, all in one column of one
-   width, so "1" and "A1" line up; counts and times sit left of it. A list page typed lights its
-   rows' keys and dims the rest. */
-.shows-keys [data-key-badge]::after,
-[data-list-page] .sidebar__list [data-key-badge]::after {
+/* Key badges: a sidebar screen's key at its line's end, and a list row's at the end of its second
+   line, after the time, so the title keeps its line's width. All share one column of one width, so
+   "1" and "A1" line up; counts and times sit left of it. A list page typed lights its rows' keys
+   and dims the rest. */
+.shows-keys .nav-item[data-key-badge]::after,
+:is(.shows-keys, [data-list-page]) .sidebar__list [data-key-line]::after {
   content: attr(data-key-badge);
   flex: none;
   order: 99;
@@ -151,30 +152,36 @@
   white-space: nowrap;
   pointer-events: none;
 }
-/* A list row's key sits on its title's line, beside the unread count, in the nav's column: the
-   row's inset is the nav's padding less its own margin. */
-.sidebar__list .row__link[data-key-badge]::after {
-  align-self: flex-start;
-  margin-top: 1px;
+/* In the nav's column: the row's inset is the nav's padding less its own margin. */
+:is(.shows-keys, [data-list-page]) .sidebar__list [data-key-line]::after {
+  content: attr(data-key-line);
+  margin-left: auto;
   margin-right: calc(var(--space-xs) - var(--space-2xs));
 }
+/* What follows the time keeps its gap. */
+:is(.shows-keys, [data-list-page]) .sidebar__list .row__bottom[data-key-line] > :last-child {
+  margin-right: 0;
+}
+:is(.shows-keys, [data-list-page]) .sidebar__list .row__bottom[data-key-line]::after {
+  margin-left: 8px;
+}
 /* A message hit is a block of lines: its key sits at its right, centred. */
-.shows-keys .hit[data-key-badge],
-[data-list-page] .hit[data-key-badge] {
+:is(.shows-keys, [data-list-page]) .hit[data-key-line] {
   position: relative;
   padding-right: 40px;
 }
-.shows-keys .hit[data-key-badge]::after,
-[data-list-page] .hit[data-key-badge]::after {
+:is(.shows-keys, [data-list-page]) .hit[data-key-line]::after {
   position: absolute;
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
 }
-[data-list-page] .sidebar__list [data-key-badge]:not(.is-paged)::after {
+[data-list-page] .sidebar__list [data-key-badge]:not(.is-paged) [data-key-line]::after,
+[data-list-page] .sidebar__list [data-key-line]:not([data-key-badge] *):not(.is-paged)::after {
   opacity: 0.3;
 }
-[data-list-page] .sidebar__list .is-paged[data-key-badge]::after {
+[data-list-page] .sidebar__list .is-paged [data-key-line]::after,
+[data-list-page] .sidebar__list .is-paged[data-key-line]::after {
   color: var(--q-ink);
   background: var(--q-paper);
   box-shadow: inset 0 0 0 1px var(--q-ink-2);

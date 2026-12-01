@@ -146,11 +146,11 @@ test.describe("on a computer", () => {
   test("the badges stand in one right-aligned column, counts to their left", async ({ page }) => {
     await open(page, "#/");
     await expect(badges(page).first()).toBeVisible();
-    const columns = await page.locator(".sidebar .nav-item, .sidebar__list .row__link[data-key-badge]").evaluateAll((els) =>
+    const columns = await page.locator(".sidebar .nav-item, .sidebar__list [data-key-line]").evaluateAll((els) =>
       els.map((el) => {
         const after = getComputedStyle(el, "::after");
         const right = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight) - parseFloat(after.marginRight);
-        const count = el.querySelector(".nav-item__count, .badge");
+        const count = el.querySelector(".nav-item__count, .row__time");
         return { right, width: parseFloat(after.width), content: after.content, countRight: count?.getBoundingClientRect().right };
       }),
     );
