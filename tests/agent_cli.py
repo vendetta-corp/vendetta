@@ -170,14 +170,16 @@ def main():
                     {'id': 'extras', 'selected_options': ['Alpha', 'Gamma'], 'note': 'Owned note'}]
             answered = len(requests)
             stale = 'f' * 32 if question['id'] != 'f' * 32 else 'e' * 32
-            rejected = {'submitted': False, 'rejected': True}
             for question_id, answers in (
                 (stale, good),
                 (question['id'], good[:1]),
                 (question['id'], [{'id': 'choice', 'selected_options': ['Third']}, good[1]]),
                 (question['id'], [{'id': 'choice', 'selected_options': ['First', 'Second']}, good[1]]),
             ):
-                assert cli('answer', key, question_id, json.dumps(answers), code=1) == rejected, answers
+                refused = cli('answer', key, question_id, json.dumps(answers), code=1)
+                assert set(refused) == {'submitted', 'rejected', 'reason'}, (answers, refused)
+                assert refused['submitted'] is False and refused['rejected'] is True, (answers, refused)
+                assert isinstance(refused['reason'], str) and refused['reason'], (answers, refused)
             assert 'cannot be used with' in cli('answer', key, question['id'], json.dumps(good),
                                                 '--cancel', code=2)
             time.sleep(.5)
@@ -194,7 +196,10 @@ def main():
             wait_for(lambda: f'OWNED_QUESTION_REPLY_{answered + 1}' in screen(),
                      'OMP did not finish the answered turn')
             assert len(requests) == answered + 1, 'The answer was replayed'
-            assert cli('answer', key, question['id'], json.dumps(good), code=1) == rejected
+            refused = cli('answer', key, question['id'], json.dumps(good), code=1)
+            assert set(refused) == {'submitted', 'rejected', 'reason'}, refused
+            assert refused['submitted'] is False and refused['rejected'] is True, refused
+            assert isinstance(refused['reason'], str) and refused['reason'], refused
             assert len(requests) == answered + 1, 'A repeated answer reached the model'
             print('PASS answer answers the exact question once; the model gets it')
 
