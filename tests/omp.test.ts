@@ -696,6 +696,47 @@ test("omp reads committed branch todos, never attempted or failed operations, an
   } finally { await f.close(); }
 });
 
+test("omp lists its task sub-agents and async task jobs for the apps, live and display only", async () => {
+  const f = await interactiveFixture();
+  let running: Array<Record<string, unknown>> = [];
+  (f.ctx as Record<string, unknown>).getAsyncJobSnapshot = () => ({ running, recent: [], delivery: {} });
+  const progress = (items: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({ details: { progress: items, ...extra } });
+  const explore = { id: "Explore-1", agent: "explore", status: "running", task: "PRIVATE full assignment\nmore", description: "Find the rounding",
+    resolvedModel: "anthropic/claude-sonnet-5-5", lastIntent: "Reading totals", durationMs: 60_000,
+    currentTool: "read", currentToolArgs: "src/totals.ts", recentTools: [{ tool: "grep", args: "roundTotal", endMs: 1 }] };
+  try {
+    expect(await f.request({ op: "tools" })).toMatchObject({ ok: true, tools: [], subagents: [] });
+    const before = Date.now();
+    await f.emit("tool_execution_start", { toolName: "task", toolCallId: "call-1", args: {} });
+    await f.emit("tool_execution_update", { toolName: "task", toolCallId: "call-1", args: {}, partialResult: progress([explore,
+      { id: "Plan-2", agent: "plan", status: "pending", task: "Plan it", durationMs: 0, recentTools: [] },
+      { id: "Done-3", agent: "explore", status: "completed", task: "Old", durationMs: 0, recentTools: [] }]) });
+    const listed = (await f.request({ op: "tools" })).subagents;
+    expect(listed).toHaveLength(2);
+    expect(listed[0]).toMatchObject({ id: "Explore-1", description: "Find the rounding", status: "running", kind: "explore",
+      model: "anthropic/claude-sonnet-5-5", activity: "Reading totals", tools: [{ name: "read", detail: "src/totals.ts" }] });
+    expect(listed[0].started_ms).toBeGreaterThanOrEqual(before - 60_000 - 1000);
+    expect(listed[1]).toMatchObject({ id: "Plan-2", description: "Plan it", status: "pending", kind: "plan" });
+    expect(readFileSync(f.stateFile, "utf8")).not.toContain("PRIVATE");
+    // A blocking call that ends takes its sub-agents with it.
+    await f.emit("tool_execution_end", { toolName: "task", toolCallId: "call-1", result: progress([{ ...explore, status: "completed" }]), isError: false });
+    expect((await f.request({ op: "tools" })).subagents).toEqual([]);
+    // An async call leaves its sub-agent working as a job: shown, without a stale call, until omp lists it no more.
+    await f.emit("tool_execution_update", { toolName: "task", toolCallId: "call-2", args: {}, partialResult: progress([explore], { async: { state: "running", jobId: "job-1", type: "task" } }) });
+    await f.emit("tool_execution_end", { toolName: "task", toolCallId: "call-2", result: progress([explore], { async: { state: "running", jobId: "job-1", type: "task" } }), isError: false });
+    running = [{ id: "job-1", type: "task", status: "running", label: "Find the rounding", startTime: 5, agentId: "Explore-1" },
+      { id: "job-2", type: "task", status: "running", label: "Review the diff\nmore", startTime: 7 },
+      { id: "bash-1", type: "bash", status: "running", label: "dev server", startTime: 1 }];
+    const jobs = (await f.request({ op: "tools" })).subagents;
+    expect(jobs.map((row: { id: string }) => row.id)).toEqual(["job-2", "Explore-1"]);
+    expect(jobs[1].tools).toBeUndefined();
+    expect(jobs[1].activity).toBeUndefined();
+    expect(jobs[0]).toEqual({ id: "job-2", description: "Review the diff", status: "running", started_ms: 7 });
+    running = [];
+    expect((await f.request({ op: "tools" })).subagents).toEqual([]);
+  } finally { await f.close(); }
+});
+
 test("omp rejects malformed and oversized latest native plans without falling back or truncating", async () => {
   const f = await interactiveFixture();
   try {

@@ -202,20 +202,24 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         control.transcript_paths.insert(args.id.clone(), path);
     }
     let mut tools = result.tools;
-    let mut subagents = Vec::new();
-    // A Mod-bridged session's subagents run apart from its transcript; its
-    // Mod tells them and their calls. Progress never waits on them.
-    if crate::agents::harness::capabilities(&provider).has_mod
+    // Codex's sub-agents are in its own records, which its harness reads.
+    let mut subagents = result.subagents;
+    // A native bridge's live sub-agents run apart from its transcript: Claude's
+    // Mod tells them and their calls, omp's extension its task jobs. Progress
+    // never waits on them.
+    let capabilities = crate::agents::harness::capabilities(&provider);
+    if (capabilities.has_mod || capabilities.native_reports)
         && let Ok((_, agent)) = control.resolve(&args.id)
         && let Some(identity) = control.agents.get(&args.id)
     {
         let (calls, listed) =
             crate::agents::interactive::read_tools(&agent, &identity.start).unwrap_or_default();
-        tools = transcripts::with_subagent_tools(tools, calls);
-        subagents = listed;
+        if capabilities.has_mod {
+            tools = transcripts::with_subagent_tools(tools, calls);
+        }
+        subagents.extend(listed);
     }
-    // TODO(#25): Codex and omp start subagents of their own; list them here
-    // once their harnesses report them live.
+    subagents.truncate(vendetta_harness::native::MAX_SUBAGENTS);
     Ok(json!({
         "id": args.id,
         "supported": result.supported,

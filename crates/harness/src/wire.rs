@@ -103,6 +103,10 @@ pub struct Progress {
     /// none open its newest call, done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
+    /// The sub-agents the session runs now, whatever its state, as its
+    /// harness lists them from its own records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<crate::native::Subagent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
