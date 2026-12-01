@@ -278,6 +278,11 @@ chat. Without a worker or an app endpoint it prints a `file://` link. `vendetta 
 keep a page from working: a file outside the pages folder or over 1 MiB, network loads,
 browser storage, or a missing viewport, title, or dark colours.
 
+On an iPhone, Add to Home Screen in a page's or an app's menu adds it to your Home Screen
+pins, listed in Settings → Home Screen. The Vendetta Pins widget, on the Home Screen or the
+Lock Screen, shows them with each page's glance line; a tap opens the page full screen
+without its chat, live, sending to its chat. Edit the widget to pick which pins it shows.
+
 Agents can sound an alert, such as "back to work in 20 minutes", with
 `vendetta alert TEXT [--in 90s | --at 14:30] [--sound ping|chime|bell|alarm]`,
 or start a timer, such as a break between tasks, with `vendetta timer 90s

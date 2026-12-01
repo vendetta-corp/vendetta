@@ -660,6 +660,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "One isim process at a time under MemoryMax=6G (ISIM_MEMORY_MAX); ISIM_DARK=1 for dark; SHOTS=DIR keeps the screenshots. Pages draw only where isim has its web engine (WebKitGTK 6.0)."
 
 [[test]]
+run = "ios/scripts/isim-home-pins.sh --build"
+paths = ["ios/App/Sources/Views/HomePinViews.swift", "ios/App/Sources/Model/HomePinsModel.swift", "ios/App/Sources/Views/AppPageView.swift", "ios/App/Sources/Views/PageViews.swift", "ios/App/Sources/Views/PinnedPages.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/RootView.swift", "ios/App/Sources/Model/MockApps.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/Packages/VendettaKit/Sources/HomePins/**", "ios/scripts/isim-home-pins.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "Home Screen pins in isim, one case at a time under MemoryMax=6G (ISIM_MEMORY_MAX); CASES picks some; SHOTS=DIR keeps the screenshots. isim draws no widgets: their data is HomePinsTests."
+
+[[test]]
 run = "ios/scripts/isim-apps-page.sh --build"
 paths = ["ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Model/MockApps.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/PluginUI.swift", "ios/scripts/isim-apps-page.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"

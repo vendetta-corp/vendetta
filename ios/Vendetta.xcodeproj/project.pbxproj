@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		944E3067F8DB55B44930E9F5 /* HomePinsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E3EAE8CEEEEFD33115F91D9 /* HomePinsTests.swift */; };
 		1675296CF8FCC3DF32B8FA90 /* HomePinViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 071F32476F547D569E20FECD /* HomePinViews.swift */; };
 		DDF6915FB9846BFD3F600E62 /* HomePinsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCCABE62F39D41F12C5EB2E5 /* HomePinsModel.swift */; };
 		CC43D9EBBD9DE2062441A7EA /* HomePinsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F5ACFC01C4891EA70796BF6 /* HomePinsWidget.swift */; };
@@ -224,6 +225,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		3E3EAE8CEEEEFD33115F91D9 /* HomePinsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePinsTests.swift; sourceTree = "<group>"; };
 		071F32476F547D569E20FECD /* HomePinViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePinViews.swift; sourceTree = "<group>"; };
 		BCCABE62F39D41F12C5EB2E5 /* HomePinsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePinsModel.swift; sourceTree = "<group>"; };
 		8F5ACFC01C4891EA70796BF6 /* HomePinsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePinsWidget.swift; sourceTree = "<group>"; };
@@ -627,6 +629,7 @@
 				DE5765FF4FD8D85D45C7BFED /* PlayerMarksTests.swift */,
 				8C2B2E44CF70D9BFABB203E3 /* PluginPageModelTests.swift */,
 				0C83D9FC84D3B788CC2097AC /* AppPageViewTests.swift */,
+				3E3EAE8CEEEEFD33115F91D9 /* HomePinsTests.swift */,
 				28A7CCD49D368A27CA51706C /* SecretCardTests.swift */,
 				2656BCC8B915A18FA3382A21 /* RepeaterTests.swift */,
 				A7B571565301ECD1DDF4DA32 /* ShareTests.swift */,
@@ -1051,6 +1054,7 @@
 				A6C9314A7D3E11F3887870E5 /* PlayerMarksTests.swift in Sources */,
 				159A9592934CA4099EB5FF62 /* PluginPageModelTests.swift in Sources */,
 				93BD65220AED17DD931A63C0 /* AppPageViewTests.swift in Sources */,
+				944E3067F8DB55B44930E9F5 /* HomePinsTests.swift in Sources */,
 				7ECB5C608054DD928BA3C88C /* SecretCardTests.swift in Sources */,
 				17C7004D483F8AEDE94035C6 /* RepeaterTests.swift in Sources */,
 				CB7968D9AADFAF0F4D87F028 /* ShareTests.swift in Sources */,

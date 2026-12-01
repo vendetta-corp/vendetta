@@ -986,6 +986,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 context.cgContext.fillEllipse(in: CGRect(x: 1000, y: 500, width: 1000, height: 1000))
             }
             push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(png.base64EncodedString())])
+        case "page" where ["home_pin", "home_unpin"].contains(frame["action"].string ?? ""):
+            // As the server: the answer, then every device's `home` event with the whole list.
+            let (reply, changed) = MockApps.changeHome(frame)
+            push(reply)
+            if changed { event(["type": "home", "pins": MockApps.homeList]) }
         case "page" where ["open", "watch", "unwatch"].contains(frame["action"].string ?? ""):
             // open, watch, and unwatch (MockApps).
             push(MockApps.page(frame) ?? ["type": "page_result", "request": frame["request"], "ok": false, "message": "That page is no longer available"])
@@ -1020,6 +1025,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             push(.object(reply))
             if let changed { event(["type": "topic", "topic": snapshot()["topics"].array?.first { $0["id"].string == changed } ?? .null]) }
+            // A pinned page's glance, or the chat it is pinned in, reaches its Home Screen pin.
+            if ["save", "pin", "unpin"].contains(frame["action"].string ?? ""), MockApps.home.contains(name) {
+                event(["type": "home", "pins": MockApps.homeList])
+            }
         case "timer":
             // As the server: a cancel answers, then the timer's edit says so.
             if frame["id"].string == "timer-rest", Self.timerState == "running" {

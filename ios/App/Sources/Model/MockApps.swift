@@ -47,6 +47,8 @@ enum MockApps {
 
     static func reset() {
         MockAppsPlugin.shared.reset()
+        seeded = true
+        home = startingHome
         watched = []
         watches = []
         fetches = [:]
@@ -60,6 +62,8 @@ enum MockApps {
     static func startingState(logged: Bool) -> JSON {
         guard case .object(var state) = (try? JSON.parse(MockAppPages.gymLogState)) ?? .null else { return .null }
         if logged {
+            // What the page saved with it, for its Home Screen pin.
+            state["glance"] = "Full body · 2/11 sets"
             state["log"] = [
                 "sets": ["squat-0": ["kg": "60", "reps": "8", "done": true, "sent": true], "squat-1": ["kg": "60", "reps": "8", "done": true]],
                 "warm": ["w0": true, "w1": true],
@@ -126,6 +130,53 @@ enum MockApps {
             return nil
         }
         return .object(reply)
+    }
+
+    // MARK: Home Screen pins
+
+    /// The owner's Home Screen pins by page name, in the order pinned, as messaging keeps them;
+    /// `MUX_HOME` names those the mock starts with, a comma between them.
+    nonisolated(unsafe) static var home: [String] = startingHome
+    static var startingHome: [String] {
+        (ProcessInfo.processInfo.environment["MUX_HOME"] ?? "").split(separator: ",").map(String.init)
+    }
+
+    /// A pin as the `home` list carries it: an app's instance with its app, icon, and glance.
+    static func homePin(_ name: String) -> JSON? {
+        guard let found = pages[name] ?? chatPage(name) else { return nil }
+        var pin: [String: JSON] = ["page": .string(name), "title": .string(found.title), "blob": .string(found.blob)]
+        if let id = app(ofPage: name) {
+            pin["app"] = .string("vendetta/\(id)")
+            if let icon = MockAppPages.apps[id]?.icon { pin["icon"] = .string(icon) }
+        }
+        if let glance = MockSocket.pageState[name]?["glance"].string { pin["glance"] = .string(glance) }
+        if let topic = pinnedIn(name) { pin["topic"] = .string(topic) }
+        return .object(pin)
+    }
+
+    /// The whole list, for the snapshot's `home` and each `home` event.
+    static var homeList: JSON { .array(home.compactMap(homePin)) }
+
+    /// `page` `home_pin` and `home_unpin` as messaging answers them, and whether the list changed.
+    static func changeHome(_ frame: JSON) -> (reply: JSON, changed: Bool) {
+        seed()
+        let name = frame["args"]["page"].string ?? ""
+        func refuse(_ message: String) -> (JSON, Bool) {
+            (["type": "page_result", "request": frame["request"], "ok": false, "message": .string(message)], false)
+        }
+        let ok: JSON = ["type": "page_result", "request": frame["request"], "ok": true]
+        switch frame["action"].string {
+        case "home_pin":
+            guard homePin(name) != nil else { return refuse("That page is no longer in the pages folder") }
+            if home.contains(name) { return (ok, false) }
+            guard home.count < 24 else { return refuse("The Home Screen holds at most 24 pins") }
+            home.append(name)
+            return (ok, true)
+        default:
+            let had = home.count
+            home.removeAll { $0 == name }
+            return (ok, home.count != had)
+        }
     }
 
     /// The agent rewrote a page's state file: a device following it hears `page_state`.
