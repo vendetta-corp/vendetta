@@ -303,6 +303,12 @@ paths = ["src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**"
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/omp_subagents.py"
+paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "src/agents/interactive.rs", "src/control/methods/conversation.rs"]
+before = ["itest"]
+needs = "omp"
+
+[[test]]
 run = "python3 tests/tmux_native.py"
 paths = ["src/agents/launch.rs", "crates/tmux/src/managed.rs", "src/agents/session_profiles.rs"]
 before = ["itest"]
