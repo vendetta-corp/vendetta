@@ -465,6 +465,27 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.path, [.topic(nil)])
     }
 
+    /// A push tapped at launch, before its chat is listed, opens it once the snapshot lists it.
+    func testAPushTappedBeforeItsChatIsListedOpensItOnceListed() async throws {
+        let model = model()
+        model.openPush(["aps": ["alert": ["title": "Coach", "body": "Rest is over"]], "topic": "t-coach", "message": "1"])
+        XCTAssertEqual(model.path, [])
+        model.start()
+        let opened = await wait { model.path == [.topic("t-coach")] }
+        XCTAssertTrue(opened)
+    }
+
+    /// The owner went elsewhere while a tapped push waited for its chat: they stay there.
+    func testAPushWaitingForItsChatLeavesAScreenTheOwnerOpenedMeanwhile() async throws {
+        let model = model()
+        model.openPush(["topic": "t-coach", "message": "1"])
+        model.path = [.settings]
+        model.start()
+        _ = await wait { model.isOnline && model.synced && model.state.topics["t-coach"] != nil }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(model.path, [.settings])
+    }
+
     /// Prompts the owner did not send arrive with their sender, are never the
     /// owner's to track, and start their own run.
     func testPromptsSomeoneElseSentCarryTheirSender() async throws {
@@ -2350,6 +2371,23 @@ extension AppModelTests {
         model.start()
         _ = await wait { model.isOnline && model.synced && model.state.topics["t-running"]?.worker?.name == "vm" }
         return model
+    }
+
+    /// The coordinator pushes with its own ids, which a worker's chats don't share: the push's
+    /// `fleet_key` finds its chat, tapped or shown in the app.
+    func testAPushFromAnotherEndpointOpensItsChatByItsFleetKey() async throws {
+        let model = await fleetModel()
+        let coach = try XCTUnwrap(model.state.topics["t-coach"]?.fleetKey)
+        model.openPush(["topic": "t-other-endpoint-7", "fleet_key": coach, "message": "1"])
+        XCTAssertEqual(model.path, [.topic("t-coach")])
+        model.path = []
+        XCTAssertEqual(
+            model.presentPush(topic: "t-other-endpoint-7", fleetKey: coach, title: "Coach", body: "Rest is over", alert: false), [])
+        XCTAssertEqual(model.pushNotice?.topic, "t-coach")
+        XCTAssertEqual(model.pushNotice?.chat, model.state.topics["t-coach"]?.title)
+        // Its id here naming another chat does not open that one.
+        model.openPush(["topic": "t-lead", "fleet_key": coach, "message": "1"])
+        XCTAssertEqual(model.path, [.topic("t-coach")])
     }
 
     /// Direct to desk, whose app names no other worker's chat, vm's chat is still vm's: out of

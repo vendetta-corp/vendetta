@@ -31,6 +31,8 @@ struct AlertNotice: Identifiable, Equatable {
 struct PushNotice: Identifiable, Equatable {
     let id = UUID()
     var topic: String?
+    /// What the push named, which a tap opens.
+    var target: PushTarget
     var chat: String
     var text: String
 }

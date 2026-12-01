@@ -1152,8 +1152,10 @@ final class AppModel {
         applySuppression(events)
         if events.contains(where: { $0["type"] == "snapshot" }) {
             carryOver()
+            openPendingPush()
         } else if !changes.topics.isEmpty {
             carryNamed()
+            openPendingPush()
         }
         // The Overview's counts, for the home screen's bar.
         if let counts = events.last(where: { $0["type"] == "lanes" }) {
@@ -2304,7 +2306,12 @@ final class AppModel {
     /// as a banner. A push for another chat shows in the app; an agent's alert
     /// already sounded and showed through the live connection, or, offline,
     /// shows in the app and plays its sound.
-    func presentPush(topic: String?, title: String, body: String, alert: Bool) -> UNNotificationPresentationOptions {
+    func presentPush(
+        topic: String?, fleetKey: String? = nil, title: String, body: String, alert: Bool
+    ) -> UNNotificationPresentationOptions {
+        let target = PushTarget(topic: topic, fleetKey: fleetKey)
+        // Its chat as listed here, when it is.
+        let topic: String? = if case .open(let id) = target.resolve(state.topics.values) { id } else { topic }
         if isViewing(topic) { return [] }
         if alert && isOnline { return [] }
         if !alert, let topic, state.topics[topic]?.muted == true { return [] }
@@ -2312,7 +2319,7 @@ final class AppModel {
         guard !text.isEmpty else { return alert ? [.sound] : [] }
         let chat = topic.flatMap { state.topics[$0]?.title } ?? (title.isEmpty ? "Vendetta" : title)
         if !alert { Haptics.send() }
-        withAnimation(.quietMotion) { pushNotice = PushNotice(topic: topic, chat: chat, text: text) }
+        withAnimation(.quietMotion) { pushNotice = PushNotice(topic: topic, target: target, chat: chat, text: text) }
         return alert ? [.sound] : []
     }
 
@@ -2492,10 +2499,46 @@ final class AppModel {
         show(.topic(topic))
     }
 
-    /// A tapped push: the chat its `topic` names, an agent's alert its
-    /// agent's; a root-chat push, without one, opens the root chat.
+    /// A tapped push: the chat it names, an agent's alert its agent's; a
+    /// root-chat push, without one, opens the root chat.
     func openPush(_ info: [AnyHashable: Any]) {
-        open(topic: info["topic"] as? String)
+        openPush(PushTarget(info))
+    }
+
+    /// Opens a push's chat, by its `fleet_key` first, since the push may come from
+    /// another endpoint of the fleet. A chat not listed yet, as at launch or for a chat
+    /// just started, opens once it is, unless the owner went elsewhere meanwhile.
+    func openPush(_ target: PushTarget) {
+        pendingPush?.expiry.cancel()
+        pendingPush = nil
+        if case .open(let topic) = target.resolve(state.topics.values) {
+            show(.topic(topic))
+            return
+        }
+        let from = current
+        let expiry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.pushWaitLimit)
+            guard !Task.isCancelled, let self, self.pendingPush?.target == target else { return }
+            self.pendingPush = nil
+            guard self.current == from else { return }
+            self.toast = Toast(
+                text: self.isOnline ? "That chat is no longer in Vendetta" : "Couldn’t reach Vendetta to open that chat",
+                isError: true)
+        }
+        pendingPush = (target, from, expiry)
+    }
+
+    /// How long a tapped push waits for its chat to be listed.
+    static let pushWaitLimit: UInt64 = 30_000_000_000
+
+    @ObservationIgnored private var pendingPush: (target: PushTarget, from: Route?, expiry: Task<Void, Never>)?
+
+    /// A waiting push's chat is listed now.
+    private func openPendingPush() {
+        guard let pending = pendingPush, case .open(let topic) = pending.target.resolve(state.topics.values) else { return }
+        pending.expiry.cancel()
+        pendingPush = nil
+        if current == pending.from { show(.topic(topic)) }
     }
 
     /// Opens a route in whichever layout is active; unknown topics are ignored.

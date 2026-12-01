@@ -124,8 +124,9 @@ struct AlertBannerView: View {
             Button {
                 Haptics.select()
                 leave?()
+                let push = model.pushNotice?.id == shown.id ? model.pushNotice?.target : nil
                 clear(shown.id)
-                model.show(.topic(shown.topic))
+                if let push { model.openPush(push) } else { model.show(.topic(shown.topic)) }
             } label: {
                 HStack(spacing: 12) {
                     if let sound = shown.sound {
