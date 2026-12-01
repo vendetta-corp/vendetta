@@ -1261,3 +1261,62 @@ fn a_row_s_text_takes_two_lines_at_most_ending_in_an_ellipsis() {
     assert!(lines[at + 2].trim_end().ends_with('…'), "{shown}");
     assert!(!lines[at + 3].contains("fourteen"), "{shown}");
 }
+
+/// The worker's MCP gateway pages as its builder wrote them (src/tools/page.rs, the
+/// apps' mocks' samples): the chooser draws them with its own pieces, every state's words.
+#[test]
+fn the_mcp_gateway_pages_draw_in_a_terminal() {
+    let sample: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../web/mock/fixtures/tools/ready.json"
+    ))
+    .unwrap();
+    let page = |id: &str| {
+        let raw = &sample["pages"][id];
+        Page {
+            rev: 1,
+            title: raw["title"].as_str().unwrap().into(),
+            root: raw["root"].as_str().unwrap().into(),
+            nodes: serde_json::from_value(raw["nodes"].clone()).unwrap(),
+        }
+    };
+    let gateway = screen(&View::new(page("mcp-gateway"), Filter::default()), 120, 70);
+    for expected in [
+        "MCP gateway",
+        "7 servers · 11 tools",
+        "github",
+        "Ready",
+        "Needs sign-in",
+        "Waiting for its token",
+        "Add a server",
+        "Other workers",
+        "Offline",
+        "Who gets what",
+    ] {
+        assert!(gateway.contains(expected), "{expected}\n{gateway}");
+    }
+    let picker = screen(&View::new(page("tools-ana"), Filter::default()), 120, 60);
+    for expected in [
+        "Tools for Ana",
+        "7 of 15 tools",
+        "All tools of github",
+        "plane_workitem",
+        "With all of github",
+    ] {
+        assert!(picker.contains(expected), "{expected}\n{picker}");
+    }
+    let searched = screen(
+        &View::new(
+            page("tools-ana"),
+            Filter {
+                query: "plane".into(),
+                ..Filter::default()
+            },
+        ),
+        120,
+        60,
+    );
+    assert!(
+        searched.contains("plane_cycle") && !searched.contains("create_issue"),
+        "{searched}"
+    );
+}

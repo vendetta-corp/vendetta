@@ -145,6 +145,10 @@ device, and who does what between the plugin, the worker, messaging, and the app
 
 [Plugin UI: providers](plugin-ui-providers.md): Connections, New project, and People.
 
+## The MCP gateway
+
+[Plugin UI: the MCP gateway](plugin-ui-tools.md): its Settings page and the tool pickers.
+
 ## Validation
 
 Changes here run `cargo test -p vendetta-kit ui::`, the worker's `plugin_ui`,

@@ -3,7 +3,7 @@
 // opening a picker to search and tick (docs/dev/plans/sharing.md).
 import { Check, ChevronRight, GitBranch, KeyRound, Mic, Plug, ScrollText, Search, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Item,  type Overview, type PickerKind, type SourceEntry, type Target, ofKind } from "../kit/people";
+import { type Item,  type Overview, type PickerKind, type SourceEntry, type Target, ofKind, toolsPage } from "../kit/people";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, SectionLabel, SkeletonRows, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
@@ -78,6 +78,9 @@ export function SharingList({
   const shownBasics = basics.filter((b) => available?.[b] !== false);
   // Skills and servers come from the Claude proxy's report; no proxy, no rows.
   const pickers = (["skill", "mcp", "pass"] as const).filter((k) => (k === "pass" ? available?.passwords : available?.skills) !== false);
+  // With the worker's MCP gateway, MCP tools are picked one by one on its page for this target.
+  const gateway = useApp((s) => s.uiContributions().some((c) => c.plugin === "vendetta" && c.id === "mcp-gateway"));
+  const tools = gateway ? toolsPage(target) : undefined;
   return (
     <section className="people-sharing" aria-label="Sharing">
       <SectionLabel title="Sharing" />
@@ -87,7 +90,13 @@ export function SharingList({
           <BasicRow key={k} kind={k} target={target} items={items} owner={owner} disabled={!editable} />
         ))}
         {pickers.map((k) => (
-          <PickerRow key={k} kind={k} items={items} onOpen={editable ? () => setPicker(k) : undefined} />
+          <PickerRow
+            key={k}
+            kind={k}
+            items={items}
+            title={k === "mcp" && tools ? "MCP tools" : undefined}
+            onOpen={!editable ? undefined : k === "mcp" && tools ? () => store.show({ kind: "plugin", plugin: "vendetta", page: tools }) : () => setPicker(k)}
+          />
         ))}
       </div>
       {picker && <PickerDialog kind={picker} target={target} who={who} owner={owner} onClose={() => setPicker(undefined)} />}
@@ -112,7 +121,7 @@ export function BasicRow({ kind, target, items, owner, disabled }: { kind: Basic
   );
 }
 
-export function PickerRow({ kind, items, onOpen }: { kind: PickerKind; items: Item[]; onOpen?: () => void }) {
+export function PickerRow({ kind, items, onOpen, title }: { kind: PickerKind; items: Item[]; onOpen?: () => void; title?: string }) {
   const of = ofKind(items, kind);
   const here = of.filter((i) => i.here);
   const from = of.filter((i) => !i.here);
@@ -121,10 +130,10 @@ export function PickerRow({ kind, items, onOpen }: { kind: PickerKind; items: It
   const sub = [names, from.length ? `${from.length} from ${from.every((i) => i.sources[0] === "everyone") ? "Everyone" : "elsewhere"}` : ""].filter(Boolean).join(" · ") || (kind === "mcp" ? "None · a server acts as you" : "None");
   const Tag = onOpen ? "button" : "div";
   return (
-    <Tag type={onOpen ? "button" : undefined} className="q-grow" onClick={onOpen} aria-label={`${p.title}: ${of.length || "none"}`}>
+    <Tag type={onOpen ? "button" : undefined} className="q-grow" onClick={onOpen} aria-label={`${title ?? p.title}: ${of.length || "none"}`}>
       <span className="q-grow__icon">{p.icon}</span>
       <span className="q-grow__main">
-        <span className="q-grow__title">{p.title}</span>
+        <span className="q-grow__title">{title ?? p.title}</span>
         <span className="q-grow__sub">{sub}</span>
       </span>
       <span className="q-grow__value num">{of.length || ""}</span>

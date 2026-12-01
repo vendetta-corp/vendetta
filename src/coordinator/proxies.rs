@@ -62,6 +62,7 @@ pub fn offered(plugins: &toml::Table) -> Proxies {
     };
     Proxies {
         claude: on(CLAUDE),
+        tools: on(TOOLS),
         git: if on(GIT) {
             plugins[GIT]
                 .get("hosts")
@@ -644,7 +645,8 @@ mod tests {
             offered(&plugins),
             Proxies {
                 claude: true,
-                git: vec!["git.example.dev".into()]
+                git: vec!["git.example.dev".into()],
+                tools: false,
             }
         );
         let off: toml::Table =

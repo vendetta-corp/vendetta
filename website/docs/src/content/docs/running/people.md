@@ -137,7 +137,9 @@ order; the first refusal stops the rest and says what was done.
   subscription is for one person: serving another person's Claude from yours is account
   sharing under Anthropic's terms. It is your call.
 - **Git**, **Voice**, skills, and passwords apply at once.
-- **MCP tools** reach running chats at once. A chat that gets its first shared tool, or
+- **MCP tools**: the row opens a picker of every tool, grouped by worker and server, with
+  search and an All switch per server ([MCP gateway](/running/plugins/#skills-and-mcp-tools-you-share)).
+  They reach running chats at once. A chat that gets its first shared tool, or
   loses its last, reloads once it is idle, and its chat says so. A person whose Vendetta is
   unreachable reloads when it is back.
 - **Passwords**: a shared vault or item shows in their agents' search; every read is a

@@ -1754,10 +1754,11 @@ URL, and headers never leave the plugin, nor does the admin's sign-in to an HTTP
 
 | Method | Callers | Result |
 |---|---|---|
-| `tools_targets {}` | the plugin that shares tools | `{targets}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks. |
+| `tools_targets {}` | the plugin that shares tools | `{targets, browse, providers}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks, and the worker's `agents` (its own Claude agents, `tools/host`); `browse` while one of the [MCP gateway's pages](dev/plugin-ui-tools.md) was opened in the last 10 minutes, with `providers` the other gateways to show (linked workers whose `tools_offered` says so, and `coordinator` when it runs one). |
+| `tools_offered {}` | any (the fleet's listing) | `{offered}`: this worker's tools plugin runs and offers its gateway. |
 | `tools_report {targets}` | the plugin that shares tools | Each target's `{id, kind, instance, machine, state: "ready"\|"error", error, mcp_in_use}`, `mcp_in_use` `{SERVER: count}` the Claude sessions using each server now; kept until the next report or its connection ends. |
 | `tools_status {}` | any | The latest `tools_report` with `plugin: "running"`, or `plugin: "unavailable"`. |
-| `share_items_report {skills, mcp}` | the plugin that shares tools | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", tools?, source, state: "ok"\|"refused"\|"failed", reason}]`, `tools` the names its last listing gave, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. Its tools stay listed on the target's gateway as last listed, and a call is answered "NAME couldn't start on ADMIN's side", never the cause. Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
+| `share_items_report {skills, mcp}` | the plugin that shares tools | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", tools?, source, state: "ok"\|"refused"\|"failed", reason}]`, `tools` the names its last listing gave, and `fleet: [{provider, online, servers: [{name, tools}], skills: [{name, description}]}]`, the other gateways it reached, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. Its tools stay listed on the target's gateway as last listed, and a call is answered "NAME couldn't start on ADMIN's side", never the cause. Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
 | `share_clash_names {}` | the plugin that shares tools | `{people: {NAME: {skills, mcp}}, machines: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's container projects, which they are asked whether they have of their own. |
 | `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` | the plugin that shares tools | Which of those names each has of its own: a person (`machine` null), one of their machines, or one of the admin's machines (`person` null). Theirs win: those names are left out of that target. Entries not named keep what they last said; a malformed report changes nothing. Publishes `proxy` and `sharing` on a change. |
 
@@ -1871,7 +1872,7 @@ first line is the worker's:
 
 | First line | Answer |
 |---|---|
-| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git}}}`, and the link stays open. |
+| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}}}`, and the link stays open. |
 | `{"join": {code, name, …}}` (`join`) | `{"joined": {worker_id, token}}`, then the connection closes. |
 | `{"leave": {worker_id, token}}` (`leave`) | `"left"`, then the connection closes. |
 
@@ -1981,7 +1982,7 @@ its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER` fo
 targets go back to their worker unwrapped. `claude_sync` is
 `{synced: false}`.
 
-The `welcome` carries `proxies: {claude, git}`, whether the Claude proxy runs and the git
+The `welcome` carries `proxies: {claude, git, tools?}`, whether the Claude proxy runs, `tools` whether its own tools plugin offers a gateway (`@coordinator`), and the git
 proxy's hosts. A joined worker keeps it, holds its own proxy plugins in standby, and
 mirrors each of its targets' folders, which the coordinator sends once it knows the
 worker's targets and whenever one changes as `{"proxy_folders": {"folders": [{target, sockets, files?}]}}`:

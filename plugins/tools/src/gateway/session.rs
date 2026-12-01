@@ -194,7 +194,8 @@ pub fn serve(
                 .filter_map(|name| name.as_str().map(str::to_owned))
                 .take(4096)
                 .collect();
-            gateway.peer_wants(peer, Some(servers));
+            let browse = message["params"]["browse"] == true;
+            gateway.peer_wants(peer, Some((servers, browse)));
             continue;
         }
         let (Some(method), Some(id)) = (method, message.get("id")) else {

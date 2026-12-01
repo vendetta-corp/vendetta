@@ -41,6 +41,17 @@ enum ShareTarget: Hashable, Sendable {
     /// A project, by its owner (nil: mine) and name.
     case project(owner: String?, name: String)
 
+    /// The worker's tool picker for it (`src/tools/page.rs`): Everyone, a person, or one of my
+    /// projects; a person's project has none.
+    var toolsPage: String? {
+        switch self {
+        case .everyone: "tools-_everyone"
+        case .person(let name): "tools-\(name)"
+        case .project(nil, let name): "tools-_project-\(name)"
+        case .project: nil
+        }
+    }
+
     var to: String {
         switch self {
         case .everyone: "everyone"
@@ -88,7 +99,7 @@ enum ShareRow: String, CaseIterable, Identifiable, Sendable {
         case .git: [.git]
         case .voice: [.voice]
         case .skills: [.skill]
-        case .mcp: [.mcp]
+        case .mcp: [.mcp, .tool]
         case .passwords: [.vault, .item]
         }
     }

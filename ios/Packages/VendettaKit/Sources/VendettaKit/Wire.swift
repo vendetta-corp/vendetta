@@ -1412,7 +1412,10 @@ public enum WireSharingKind: String, Codable, Equatable, Sendable {
 	case git
 	case voice
 	case skill
+	/// Every tool of an MCP server.
 	case mcp
+	/// One tool of an MCP server (`tool:SERVER/TOOL`).
+	case tool
 	case vault
 	case item
 }

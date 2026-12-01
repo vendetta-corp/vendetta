@@ -1015,6 +1015,17 @@ fn serve_connection(
                             .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
                         vendetta_secrets::page::may_read(crate::secrets::worker(), &who)?;
                     }
+                    // The MCP gateway's: the owner's, built now.
+                    if plugin == vendetta_plugins::ui::WORKER && crate::tools::page::ours(page) {
+                        crate::people::admin::require_admin("ui_page")?;
+                        control.require_owner("ui_page")?;
+                        crate::tools::page::opened(page);
+                        if crate::people::connections::republish()? {
+                            hub.lock().unwrap().publish(&Event::Ui {
+                                plugin: vendetta_plugins::ui::WORKER.to_owned(),
+                            });
+                        }
+                    }
                     // A page built again on each whole read: ask, and wait for
                     // the plugin to set it once more.
                     if params["since"].is_null()
@@ -1038,6 +1049,15 @@ fn serve_connection(
                     let caller = control.call("caller_identity", json!({}))?;
                     // The worker's own nodes: it answers them itself.
                     if params["plugin"] == vendetta_plugins::ui::WORKER {
+                        // The MCP gateway's pages are the owner's alone: refused
+                        // before anything of the page is looked up.
+                        if params["page"]
+                            .as_str()
+                            .is_some_and(crate::tools::page::ours)
+                        {
+                            crate::people::admin::require_admin("ui_call")?;
+                            control.require_owner("ui_call")?;
+                        }
                         let (page, action, args) = vendetta_plugins::ui::worker_action(&params)?;
                         let answer = if page == vendetta_secrets::page::PAGE {
                             // As the caller the secret_* methods find, never the worker.
@@ -1054,6 +1074,9 @@ fn serve_connection(
                             )?;
                             vendetta_secrets::page::refresh(secrets);
                             answer
+                        } else if crate::tools::page::ours(&page) {
+                            let fields = params["context"]["fields"].clone();
+                            crate::tools::page::act(&mut control, &action, &args, &fields)?
                         } else {
                             anyhow::bail!("ui_unknown: no page {page}");
                         };
@@ -1386,6 +1409,8 @@ fn serve_connection(
                 })(),
                 // Names, states, and counts only; never a definition.
                 "tools_status" => Ok(crate::tools::status()),
+                // Another worker's picker asks whether this one offers its gateway.
+                "tools_offered" => Ok(json!({"offered": crate::tools::offered()})),
                 "share_items_report" => (|| -> Result<Value> {
                     tools_role(&peer, "share_items_report")?;
                     let changed = crate::tools::shared::report(params)?;

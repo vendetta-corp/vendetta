@@ -1550,7 +1550,10 @@ pub enum SharingKind {
     Git,
     Voice,
     Skill,
+    /// Every tool of an MCP server.
     Mcp,
+    /// One tool of an MCP server (`tool:SERVER/TOOL`).
+    Tool,
     Vault,
     Item,
 }

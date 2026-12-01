@@ -43,6 +43,8 @@ const openingAs = (plugin: string, on: UiOn | undefined, label: string) => {
 
 /** The page of the same plugin each page was opened from, for its way back: iOS has its navigation stack, the web draws one. */
 const cameFrom = new Map<string, string>();
+/** The page `page` was opened from, of the same plugin. */
+export const cameFromPage = (plugin: string, page: string): string | undefined => cameFrom.get(`${plugin}/${page}`);
 
 /** Opens a web link outside the app. */
 const openUrl = (url: string) => void window.open(url, "_blank", "noopener,noreferrer");

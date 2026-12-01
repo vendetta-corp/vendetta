@@ -65,6 +65,7 @@ struct ShareSwitchRow: View {
 
 /// Skills, MCP servers, or Passwords: what is ticked, how many, and the picker.
 struct SharePickerRow: View {
+    @Environment(AppModel.self) private var model
     var target: ShareTarget
     var row: ShareRow
     var items: [SharingItem]
@@ -74,9 +75,14 @@ struct SharePickerRow: View {
 
     var body: some View {
         let shown = row.items(items)
-        Button { picking = true } label: {
+        // With the worker's MCP gateway, MCP tools are picked one by one on its page for this target.
+        let tools = row == .mcp && model.uiContributions.contains { $0.plugin == "vendetta" && $0.name == "mcp-gateway" }
+            ? target.toolsPage : nil
+        Button {
+            if let tools { model.push(.plugin(plugin: "vendetta", page: tools)) } else { picking = true }
+        } label: {
             HStack(spacing: 8) {
-                ShareRowLabel(row: row, subtitle: subtitle(shown))
+                ShareRowLabel(row: row, subtitle: subtitle(shown), title: tools == nil ? nil : "MCP tools")
                 Spacer(minLength: 8)
                 Text(shown.isEmpty ? "None" : "\(shown.count)")
                     .font(Quiet.Fonts.figure)
@@ -108,6 +114,8 @@ struct SharePickerRow: View {
 struct ShareRowLabel: View {
     var row: ShareRow
     var subtitle: String
+    /// In place of the row's own, such as "MCP tools" with the worker's gateway.
+    var title: String? = nil
     var dimmed = false
     @ScaledMetric(relativeTo: .body) private var column: CGFloat = 24
 
@@ -118,7 +126,7 @@ struct ShareRowLabel: View {
                 .foregroundStyle(Quiet.ink2)
                 .frame(width: column)
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                Text(title ?? row.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
                 Text(subtitle).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted).lineLimit(2)
             }
         }

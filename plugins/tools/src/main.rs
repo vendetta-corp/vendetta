@@ -60,6 +60,8 @@ struct Settings {
     claude_json: Option<PathBuf>,
     /// Files the admin cleared after the scan flagged them.
     reviewed: Vec<String>,
+    /// Servers added by hand: `[plugins.tools.upstreams.NAME]`.
+    upstreams: BTreeMap<String, share::added::Added>,
     /// Whether this gateway's own servers and skills are offered to the
     /// fleet's other gateways (nothing reaches a target there until picked).
     offer: Option<bool>,
@@ -181,6 +183,8 @@ fn run() -> Result<()> {
         &vendetta_protocol::state_directory(),
         &credentials,
     );
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    sharing.add(settings.upstreams, stop.clone());
     if let Some(name) = admin_name(&client) {
         *sharing.gateway.admin.write().unwrap() = name;
     }
@@ -193,6 +197,9 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let reloads = share::reload::Reloads::start(client.clone())?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
+    // While a picker is open: the other gateways to show, everything listed.
+    let mut browse: Option<Vec<String>> = None;
+    let offered = settings.offer != Some(false);
     let mut synced = Instant::now() - RESYNC;
     let mut reported = String::new();
     let report_every = vendetta_tools::timer("TOOLS_REPORT", REPORT);
@@ -207,6 +214,15 @@ fn run() -> Result<()> {
         if event.is_some() || synced.elapsed() >= RESYNC {
             synced = Instant::now();
             let answer = client.call("tools_targets", json!({}))?;
+            browse = (answer["browse"] == true).then(|| {
+                answer["providers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|provider| provider.as_str().map(str::to_owned))
+                    .filter(|provider| vendetta_tools::gateway::fleet::valid_provider(provider))
+                    .collect()
+            });
             let wanted: Vec<Target> = serde_json::from_value(answer["targets"].clone())
                 .context("The worker's targets")?;
             let wanted: BTreeMap<String, Target> = wanted
@@ -244,7 +260,7 @@ fn run() -> Result<()> {
             client.call("share_items_report", items)?;
         }
         let picks: Vec<&Picked> = targets.values().map(|live| &live.target.shared).collect();
-        sharing.upkeep(&picks);
+        sharing.upkeep(&picks, browse.as_deref());
         let mut reload = BTreeSet::new();
         for live in targets.values_mut() {
             let before = live.share.error.clone();
@@ -263,7 +279,8 @@ fn run() -> Result<()> {
         reloads.ask(reload);
         if report_at.elapsed() >= report_every {
             report_at = Instant::now();
-            let value = report(&targets);
+            let mut value = report(&targets);
+            value["offered"] = json!(offered);
             let text = value.to_string();
             if text != reported {
                 client.call("tools_report", value)?;
@@ -275,6 +292,7 @@ fn run() -> Result<()> {
         Sharing::stop(live.share);
     }
     sharing.stop_providing();
+    stop.store(true, std::sync::atomic::Ordering::Release);
     sharing.gateway.stop();
     Ok(())
 }

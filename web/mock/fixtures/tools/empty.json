@@ -1,0 +1,222 @@
+{
+  "contributions": [
+    {
+      "icon": {
+        "symbol": "server"
+      },
+      "id": "mcp-gateway",
+      "label": "MCP gateway",
+      "on": {
+        "page": "mcp-gateway"
+      },
+      "order": 20,
+      "slot": "settings"
+    },
+    {
+      "icon": {
+        "symbol": "server"
+      },
+      "id": "tools",
+      "label": "Tools",
+      "on": {
+        "page": "tools"
+      },
+      "order": 20,
+      "slot": "people"
+    }
+  ],
+  "pages": {
+    "mcp-gateway": {
+      "nodes": {
+        "head": {
+          "kind": "header",
+          "subtitle": "No MCP servers yet",
+          "title": "MCP gateway"
+        },
+        "servers": {
+          "children": [
+            "servers:empty",
+            "servers:add",
+            "servers:note"
+          ],
+          "kind": "section",
+          "title": "On this worker"
+        },
+        "servers:add": {
+          "ask": {
+            "choices": [
+              {
+                "label": "Add",
+                "on": {
+                  "action": "add_server",
+                  "args": {}
+                },
+                "style": "primary"
+              }
+            ],
+            "fields": [
+              {
+                "id": "name",
+                "label": "Name",
+                "placeholder": "homelab"
+              },
+              {
+                "id": "url",
+                "label": "URL",
+                "placeholder": "https://gateway.example/mcp"
+              },
+              {
+                "id": "token",
+                "label": "Token in your password manager",
+                "placeholder": "pass://Vault/Item"
+              }
+            ],
+            "note": "Confirm the token's item in Settings → Secrets, then the server is ready.",
+            "text": "An HTTP server, such as another MCP gateway. Its token stays in your password manager.",
+            "title": "Add an MCP server"
+          },
+          "icon": "plus",
+          "kind": "button",
+          "label": "Add a server",
+          "on": {
+            "action": "add_server",
+            "args": {}
+          },
+          "style": "secondary"
+        },
+        "servers:empty": {
+          "kind": "empty",
+          "text": "Servers in your Claude's config show here, and those you add.",
+          "title": "No MCP servers yet"
+        },
+        "servers:note": {
+          "kind": "text",
+          "style": "caption",
+          "text": "Each project and person sees one MCP server, vendetta, with only the tools you pick for them. Servers run here, as you."
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "servers",
+            "who"
+          ],
+          "kind": "stack"
+        },
+        "who": {
+          "children": [
+            "who:tools-_everyone",
+            "who:tools-_host"
+          ],
+          "kind": "section",
+          "title": "Who gets what"
+        },
+        "who:tools-_everyone": {
+          "icon": {
+            "symbol": "team"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-_everyone"
+          },
+          "text": "Nothing picked",
+          "title": "Everyone"
+        },
+        "who:tools-_host": {
+          "icon": {
+            "symbol": "server"
+          },
+          "kind": "row",
+          "on": {
+            "page": "tools-_host"
+          },
+          "text": "Nothing picked",
+          "title": "This worker's agents"
+        }
+      },
+      "root": "top",
+      "title": "MCP gateway"
+    },
+    "tools-_everyone": {
+      "nodes": {
+        "empty": {
+          "kind": "empty",
+          "text": "Add one on the MCP gateway page in Settings.",
+          "title": "No MCP servers yet"
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "No tools listed yet",
+          "title": "Tools for Everyone"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "empty"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for Everyone"
+    },
+    "tools-_host": {
+      "nodes": {
+        "empty": {
+          "kind": "empty",
+          "text": "Add one on the MCP gateway page in Settings.",
+          "title": "No MCP servers yet"
+        },
+        "head": {
+          "kind": "header",
+          "search": true,
+          "search_label": "Search tools",
+          "subtitle": "No tools listed yet",
+          "title": "Tools for This worker's agents"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "empty"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools for This worker's agents"
+    },
+    "tools-_machines": {
+      "nodes": {
+        "head": {
+          "kind": "header",
+          "title": "Tools for your projects"
+        },
+        "projects": {
+          "children": [
+            "projects:empty"
+          ],
+          "kind": "section",
+          "title": "Container projects"
+        },
+        "projects:empty": {
+          "kind": "empty",
+          "title": "No container projects"
+        },
+        "top": {
+          "axis": "column",
+          "children": [
+            "head",
+            "projects"
+          ],
+          "kind": "stack"
+        }
+      },
+      "root": "top",
+      "title": "Tools"
+    }
+  }
+}

@@ -4,6 +4,7 @@
 //! (`deliver`), and the picked servers' tools reached through the target's
 //! own gateway socket (`crate::gateway`), each server run as the admin
 //! (`bridge`).
+pub mod added;
 pub mod bridge;
 pub mod deliver;
 pub mod inventory;
@@ -112,6 +113,9 @@ impl Served {
 }
 
 pub struct Sharing {
+    /// Servers added by hand, and their tokens as last read.
+    added: BTreeMap<String, added::Added>,
+    pub tokens: added::Tokens,
     /// What the fleet reaches of this gateway, and its socket.
     peers: Arc<Gate>,
     provide: Option<Listener>,
@@ -129,6 +133,8 @@ impl Sharing {
     pub fn new(settings: &Settings, home: &Path, state: &Path, credentials: &Path) -> Self {
         let inventory: Arc<RwLock<Inventory>> = Arc::default();
         Self {
+            added: BTreeMap::new(),
+            tokens: added::Tokens::default(),
             peers: Gate::new("fleet"),
             provide: None,
             paths: settings.paths(home),
@@ -146,13 +152,27 @@ impl Sharing {
         }
     }
 
+    /// Serves the servers added by hand, their tokens read in the background.
+    pub fn add(
+        &mut self,
+        added: BTreeMap<String, added::Added>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        self.tokens = added::Tokens::start(&added, stop);
+        self.added = added;
+    }
+
     /// Reads the admin's skills and servers again when due; returns the
     /// report for the worker when what it shows changed.
     pub fn refresh(&mut self) -> Option<Value> {
         let due = self.read_at.is_none_or(|at| at.elapsed() >= self.reread);
         if due {
             self.read_at = Some(Instant::now());
-            let inventory = self.reader.read(&self.paths);
+            let mut inventory = self.reader.read(&self.paths);
+            // Those added by hand win over a server of the same name in Claude's config.
+            for server in added::servers(&self.added, &self.tokens) {
+                inventory.servers.insert(server.name.clone(), server);
+            }
             *self.gateway.inventory.write().unwrap() = inventory;
         }
         let inventory = self.gateway.inventory.read().unwrap();
@@ -193,6 +213,8 @@ impl Sharing {
             }
         }
         drop(inventory);
+        // Other gateways' tools and skills, for the pickers.
+        report["fleet"] = self.gateway.fleet_report();
         let text = report.to_string();
         (text != self.reported).then(|| {
             self.reported = text;
@@ -202,7 +224,7 @@ impl Sharing {
 
     /// Keeps every server any target's picks need listed, and the skills
     /// they take from other gateways copied.
-    pub fn upkeep(&self, picks: &[&Picked]) {
+    pub fn upkeep(&self, picks: &[&Picked], browse: Option<&[String]>) {
         let wanted: BTreeSet<String> = picks.iter().flat_map(|picked| picked.servers()).collect();
         let skills: BTreeSet<String> = picks
             .iter()
@@ -210,7 +232,7 @@ impl Sharing {
             .filter(|key| crate::gateway::fleet::remote(key).is_some())
             .cloned()
             .collect();
-        self.gateway.upkeep(&wanted, &skills);
+        self.gateway.upkeep(&wanted, &skills, browse);
         if self.provide.is_some() {
             self.peers.set_view(self.gateway.peer_view());
         }

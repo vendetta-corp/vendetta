@@ -183,6 +183,9 @@ pub struct Proxies {
     pub claude: bool,
     #[serde(default)]
     pub git: Vec<String>,
+    /// Its own tools plugin offers its gateway to the fleet (`@coordinator`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tools: bool,
 }
 
 impl Proxies {
@@ -622,6 +625,7 @@ mod tests {
             proxies: Some(Proxies {
                 claude: true,
                 git: vec!["git.example.dev".into()],
+                tools: true,
             }),
         });
     }

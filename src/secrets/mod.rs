@@ -23,7 +23,7 @@ use vendetta_protocol::{
 use vendetta_secrets::{Asker, Given, Providers, Secrets, coded, policy};
 
 /// The config file the worker runs with.
-fn config_path() -> PathBuf {
+pub(crate) fn config_path() -> PathBuf {
     crate::agents::master_start::config_path()
         .map(ToOwned::to_owned)
         .unwrap_or_else(crate::config::default_path)

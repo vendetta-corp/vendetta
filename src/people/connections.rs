@@ -430,7 +430,16 @@ pub(crate) fn republish() -> Result<bool> {
         contributions.push(contribution);
         pages.push(page);
     }
-    vendetta_plugins::ui::publish_worker(&Value::Array(contributions), &Value::Null, &pages)
+    // The MCP gateway's pages, while the tools plugin has reported.
+    let tools = crate::tools::page::contributions();
+    let on_demand = if tools.is_empty() {
+        Value::Null
+    } else {
+        json!([crate::tools::page::PREFIX])
+    };
+    contributions.extend(tools);
+    pages.extend(crate::tools::page::pages());
+    vendetta_plugins::ui::publish_worker(&Value::Array(contributions), &on_demand, &pages)
 }
 
 /// Keeps the worker's own UI current: built again every couple of seconds,

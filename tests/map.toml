@@ -731,6 +731,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Each case is its own isim process under MemoryMax=8G, all at once; SHOTS=DIR keeps the screenshots."
 
 [[test]]
+run = "ios/scripts/isim-tools.sh --build"
+paths = ["ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/People/**", "ios/App/Sources/Model/MockTools.swift", "ios/App/Sources/Model/MockPluginUI.swift", "web/mock/fixtures/tools/**", "src/tools/page.rs", "ios/scripts/isim-tools.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "One isim process per case under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
+
+[[test]]
 run = "ios/scripts/isim-secrets.sh --build"
 paths = ["ios/App/Sources/Views/SecretCardView.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/scripts/isim-secrets.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
@@ -1134,6 +1140,11 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/fleet_tools.py"
 paths = ["plugins/tools/**", "src/tools/**", "src/coordinator/tools.rs", "src/coordinator/link.rs", "src/coordinator/serve.rs", "src/coordinator/proxies.rs", "src/worker/coordinator.rs", "src/people/sharing/**", "crates/link/**", "crates/protocol/src/rpc/coordinator.rs", "tests/fleet_tools.py"]
+before = ["itest"]
+
+[[test]]
+run = "python3 tests/tools_pages.py"
+paths = ["src/tools/page.rs", "src/tools/mod.rs", "src/control/server.rs", "src/people/connections.rs", "crates/plugins/src/ui.rs", "plugins/tools/**", "tests/tools_pages.py"]
 before = ["itest"]
 
 [[test]]
