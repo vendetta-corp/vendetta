@@ -68,8 +68,13 @@ export default defineConfig({
     port: 5180,
     // Recording what each end-to-end test ran (e2e/impact.ts) counts a module once its own code runs; Fast Refresh's registration would run in every one.
     ...(process.env.E2E_IMPACT ? { hmr: false } : {}),
-    // Media streams on the same port as the socket, as the plugin serves it.
-    proxy: { "/v1": { target: backend, ws: true }, "/media": { target: backend.replace(/^ws/, "http") } },
+    // Media streams on the same port as the socket, as the plugin serves it, and so do a Home Screen pin's manifest and icon.
+    proxy: {
+      "/v1": { target: backend, ws: true },
+      "/media": { target: backend.replace(/^ws/, "http") },
+      "/pin.webmanifest": { target: backend.replace(/^ws/, "http") },
+      "/pin-icon.svg": { target: backend.replace(/^ws/, "http") },
+    },
   },
   // Icons inline. Fonts are files the browser fetches only for the scripts and weights a page
   // shows, cached for good under their hashed names (assets/), and swapped in when they arrive;

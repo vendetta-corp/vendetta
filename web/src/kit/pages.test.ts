@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ALERT_SOUNDS, alertNotes, soundFor } from "./alerts";
 import * as chat from "./chatState";
 import { type Message, fromWire } from "./models";
-import { PAGE_STATE_LIMIT, exchange, linkedPageName, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem, withoutPageLink } from "./pages";
+import { PAGE_STATE_LIMIT, exchange, linkedPageName, linkedPinName, parseHomePins, pinHeadTags, pinHref, pinIconHref, pinLetter, pinManifestHref, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem, withoutPageLink } from "./pages";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 
@@ -188,5 +188,46 @@ describe("page links", () => {
     expect(parseOpened("2026-10-31-stretches", { blob: "b2", title: "", topic: null })).toEqual({ name: "2026-10-31-stretches", blob: "b2", title: "Stretches", topic: null });
     expect(parseOpened("x", { title: "No blob" })).toBeUndefined();
     expect(parseOpened("x", null)).toBeUndefined();
+  });
+});
+
+describe("Home Screen pins", () => {
+  it("reads the list a snapshot or home event carries, leaving out what it cannot read", () => {
+    const pins = parseHomePins([
+      { page: "gym-log-1a2b3c", title: "Gym log", blob: "b1", app: "vendetta/gym-log", icon: "columns", glance: "Today: 12 sets", topic: "t7" },
+      { page: "2026-10-31-plan", title: "", blob: "b2" },
+      { page: "no-blob", title: "Lost" },
+      "junk",
+    ]);
+    expect(pins).toEqual([
+      { page: "gym-log-1a2b3c", title: "Gym log", blob: "b1", app: "vendetta/gym-log", icon: "columns", glance: "Today: 12 sets", topic: "t7" },
+      { page: "2026-10-31-plan", title: "Plan", blob: "b2" },
+    ]);
+    expect(parseHomePins(undefined)).toEqual([]);
+  });
+
+  it("opens from its own address and names its web app's manifest and icon from the link alone", () => {
+    expect(linkedPinName("?pin=gym-log-1a2b3c")).toBe("gym-log-1a2b3c");
+    expect(linkedPinName("?page=x")).toBeUndefined();
+    expect(pinHref("a b&c")).toBe("/?pin=a%20b%26c");
+    expect(pinManifestHref("gym-log-1a2b3c", "Gym log \"A\"")).toBe("/pin.webmanifest?page=gym-log-1a2b3c&title=Gym%20log%20%22A%22");
+    expect(pinIconHref("Gym log")).toBe("/pin-icon.svg?title=Gym%20log");
+    // As the server draws it: the first letter or digit, else V.
+    expect(pinLetter("gym")).toBe("G");
+    expect(pinLetter("  3×8")).toBe("3");
+    expect(pinLetter("<>&")).toBe("V");
+  });
+
+  it("gives the document its manifest, Home Screen metas, and a touch icon when drawn", () => {
+    const tags = pinHeadTags("gym-log-1a2b3c", "Gym log", "data:image/png;base64,AAAA");
+    expect(tags.find((t) => t.attrs.rel === "manifest")?.attrs.href).toBe("/pin.webmanifest?page=gym-log-1a2b3c&title=Gym%20log");
+    expect(tags.filter((t) => t.tag === "meta").map((t) => [t.attrs.name, t.attrs.content])).toEqual([
+      ["apple-mobile-web-app-capable", "yes"],
+      ["mobile-web-app-capable", "yes"],
+      ["apple-mobile-web-app-title", "Gym log"],
+      ["apple-mobile-web-app-status-bar-style", "black-translucent"],
+    ]);
+    expect(tags.find((t) => t.attrs.rel === "apple-touch-icon")?.attrs.href).toBe("data:image/png;base64,AAAA");
+    expect(pinHeadTags("p", "P").some((t) => t.attrs.rel === "apple-touch-icon")).toBe(false);
   });
 });

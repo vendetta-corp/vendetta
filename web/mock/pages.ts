@@ -2,11 +2,14 @@
 
 import { type J, sockets } from "./base";
 import { emit, later, out } from "./engine";
+import { homeAction, watchHome } from "./home";
 import { messages, pageBlobId, pageNameOf, pageStates, pageTitleOf, topics } from "./world";
 
 export function handlePage(ws: any, frame: J) {
   const args = frame.args ?? {};
   const result = (fields: J) => later(() => out(ws, JSON.stringify({ type: "page_result", request: frame.request, ...fields })), 150);
+  const home = homeAction(frame.action, args.page);
+  if (home) return result(home);
   switch (frame.action) {
     case "pin": {
       const topic = topics[args.topic];
@@ -48,6 +51,7 @@ export function handlePage(ws: any, frame: J) {
       pageStates[name] = args.data ?? null;
       // Every other connection following it hears the save; this one does not.
       tellFollowers(name, ws);
+      watchHome();
       return result({ ok: true });
     }
     case "watch": {
@@ -98,5 +102,6 @@ export async function pageStateRoute(request: Request, url: URL): Promise<Respon
   const page = url.searchParams.get("page") ?? "";
   pageStates[page] = await request.json();
   tellFollowers(page);
+  watchHome();
   return new Response("ok");
 }
