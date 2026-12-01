@@ -1738,8 +1738,14 @@ counts still count its agent.
 One rule makes them agree:
 
 - A notice is titled as the apps title the chat, its project beneath (APNs
-  `alert.subtitle`), and names its chat and message (`topic`, `message`); a root-chat
+  `alert.subtitle`), and names its chat and message (`topic`, `message`), and the chat's
+  `fleet_key` when its topic has one; a root-chat
   alert or timer is titled "From NAME", `NAME` its `origin`'s `name`, instead.
+- A tapped notice opens its chat: the chat with its `fleet_key` first, since a coordinator
+  pushes for the whole fleet with its own `topic` ids, else the chat with its `topic` when
+  that chat names no other `fleet_key`, else the root chat when it names neither. A chat
+  not listed yet opens once a snapshot or `topic` event lists it, within 30 s, unless the
+  owner opened something else meanwhile.
 - `badge` is what the apps count as unread: an agent's messages past a chat's read
   marker, not history copies, in agent chats that are not muted (a timer from its
   start); never the root chat.
