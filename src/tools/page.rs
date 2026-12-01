@@ -7,8 +7,7 @@
 //!   those added here, Add and Remove), the other workers' gateways, and who
 //!   gets what;
 //! - `tools-TARGET`, a picker per target (`tools-_everyone`, `tools-_host`,
-//!   `tools-PERSON`, `tools-_project-NAME`, and `tools-_machines` listing the
-//!   container projects): every tool of every server, grouped by worker and
+//!   `tools-PERSON`, `tools-_project-NAME`): every tool of every server, grouped by worker and
 //!   server, with search and an All switch per server.
 //!
 //! Opening any of them has the tools plugin list every server once, and ask
@@ -69,7 +68,8 @@ fn plugin_running() -> bool {
     super::status()["plugin"] == "running"
 }
 
-/// The contributions: Settings' MCP gateway, and a Tools row per person in People.
+/// The contribution: Settings' MCP gateway. The apps open a target's picker
+/// from its MCP tools row on its Sharing list.
 pub fn contributions() -> Vec<Value> {
     if crate::people::person::is_person() {
         return Vec::new();
@@ -77,8 +77,6 @@ pub fn contributions() -> Vec<Value> {
     vec![
         json!({"id": PAGE, "slot": "settings", "label": "MCP gateway",
                "icon": {"symbol": "server"}, "order": 20, "on": {"page": PAGE}}),
-        json!({"id": "tools", "slot": "people", "label": "Tools",
-               "icon": {"symbol": "server"}, "order": 20, "on": {"page": "tools"}}),
     ]
 }
 
@@ -222,7 +220,6 @@ pub(crate) struct Input {
     pub remotes: Vec<Remote>,
     /// Each target's page, title, and `To`.
     pub targets: Vec<(String, String, To)>,
-    pub projects: Vec<String>,
     /// This worker's skills as the plugin reported them.
     pub skills: Vec<Value>,
     pub store: Store,
@@ -237,7 +234,6 @@ impl Input {
             locals: locals(),
             remotes: remotes(),
             targets: targets(),
-            projects: crate::people::sharing::admin_projects(),
             skills: super::shared::reported("skills").unwrap_or_default(),
             store: store::read(&crate::people::sharing::admin_state()).unwrap_or_default(),
         }
@@ -549,38 +545,9 @@ pub(crate) fn gateway(input: &Input) -> Value {
 /// its title, whether it answers, and its servers' tools.
 type Group = (String, String, bool, Vec<(String, Vec<String>)>);
 
-/// A target's picker, or the container projects' list.
+/// A target's picker.
 pub(crate) fn picker(input: &Input, page_id: &str) -> Result<Value> {
     let mut page = Builder::default();
-    if page_id == format!("{PREFIX}_machines") {
-        let mut rows = Vec::new();
-        for project in &input.projects {
-            rows.push(page.add(
-                &key("project", project),
-                json!({"kind": "row", "icon": {"symbol": "box"}, "title": project,
-                       "on": {"page": format!("{PREFIX}_project-{project}")}}),
-            ));
-        }
-        if rows.is_empty() {
-            rows.push(page.add(
-                "projects:empty",
-                json!({"kind": "empty", "title": "No container projects"}),
-            ));
-        }
-        page.add(
-            "head",
-            json!({"kind": "header", "title": "Tools for your projects"}),
-        );
-        page.add(
-            "projects",
-            json!({"kind": "section", "title": "Container projects", "children": rows}),
-        );
-        page.add(
-            "top",
-            json!({"kind": "stack", "axis": "column", "children": ["head", "projects"]}),
-        );
-        return Ok(json!({"title": "Tools", "root": "top", "nodes": page.nodes}));
-    }
     let (_, title, to) = input
         .targets
         .iter()
@@ -1037,7 +1004,6 @@ pub(crate) fn samples() -> Vec<(&'static str, Value)> {
             },
         ],
         targets: targets.clone(),
-        projects: vec!["pinebox".into(), "vendetta".into()],
         skills: vec![
             json!({"name": "notes", "description": "Take notes well", "state": "ok"}),
             json!({"name": "deploy", "description": "Holds a token", "state": "refused", "reason": "deploy/setup.md looks like it holds a secret"}),
@@ -1050,7 +1016,6 @@ pub(crate) fn samples() -> Vec<(&'static str, Value)> {
         locals: Vec::new(),
         remotes: Vec::new(),
         targets: targets[..2].to_vec(),
-        projects: Vec::new(),
         skills: Vec::new(),
         store: Store::default(),
     };
@@ -1068,13 +1033,8 @@ pub(crate) fn samples() -> Vec<(&'static str, Value)> {
         for (id, _, _) in &input.targets {
             pages.insert(id.clone(), picker(&input, id).unwrap());
         }
-        pages.insert(
-            format!("{PREFIX}_machines"),
-            picker(&input, &format!("{PREFIX}_machines")).unwrap(),
-        );
         out.push((name, json!({"contributions": [
-            {"id": PAGE, "slot": "settings", "label": "MCP gateway", "icon": {"symbol": "server"}, "order": 20, "on": {"page": PAGE}},
-            {"id": "tools", "slot": "people", "label": "Tools", "icon": {"symbol": "server"}, "order": 20, "on": {"page": "tools"}}],
+            {"id": PAGE, "slot": "settings", "label": "MCP gateway", "icon": {"symbol": "server"}, "order": 20, "on": {"page": PAGE}}],
             "pages": pages})));
     }
     out
@@ -1088,7 +1048,6 @@ fn empty_like(input: &Input) -> Input {
         locals: Vec::new(),
         remotes: Vec::new(),
         targets: input.targets.clone(),
-        projects: Vec::new(),
         skills: Vec::new(),
         store: Store::default(),
     }

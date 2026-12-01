@@ -2,9 +2,9 @@
 // read from the samples its builder writes (fixtures/tools/STATE.json), so the web draws exactly what
 // the worker sends. Off until a state is picked. A switch flips as the worker's `toggle` would: a
 // server's All locks its tools on; Add and Remove answer with the worker's notice.
-//   /tools?state=ready|empty|off   that sample, its switches as they started
-//   /tools?off                     no MCP gateway
-//   /tools-actions                 the actions taken, in order
+//   /mcp-gateway?state=ready|empty|off   that sample, its switches as they started
+//   /mcp-gateway?off                     no MCP gateway
+//   /mcp-gateway-actions                 the actions taken, in order
 import ready from "./fixtures/tools/ready.json";
 import empty from "./fixtures/tools/empty.json";
 import off from "./fixtures/tools/off.json";
@@ -23,12 +23,11 @@ function pick(picked?: string) {
   sample = picked ? samples[picked] : undefined;
   pages = sample ? structuredClone(sample.pages) : {};
   toolsActions.length = 0;
-  toolsHooks.changed();
 }
 
 pick(process.env.MOCK_TOOLS || undefined);
 
-/** The world's reset: the sample picked stays, its switches as they started. */
+/** The world's reset: the sample picked stays, its switches as they started; the reset tells the devices itself. */
 export const resetTools = () => pick(state);
 
 export const toolsContributions = (): J[] => (sample?.contributions ?? []).map((contribution: J) => ({ plugin: "vendetta", ...contribution }));
@@ -74,8 +73,9 @@ export function toolsAct(page: string, action: string, args: J, context: J): J {
 }
 
 export function toolsRoute(url: URL): Response | undefined {
-  if (url.pathname === "/tools-actions") return Response.json(toolsActions);
-  if (url.pathname !== "/tools") return undefined;
+  if (url.pathname === "/mcp-gateway-actions") return Response.json(toolsActions);
+  if (url.pathname !== "/mcp-gateway") return undefined;
   pick(url.searchParams.has("off") ? undefined : (url.searchParams.get("state") ?? "ready"));
+  toolsHooks.changed();
   return Response.json({ ok: true });
 }

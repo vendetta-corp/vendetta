@@ -11,18 +11,6 @@
       },
       "order": 20,
       "slot": "settings"
-    },
-    {
-      "icon": {
-        "symbol": "server"
-      },
-      "id": "tools",
-      "label": "Tools",
-      "on": {
-        "page": "tools"
-      },
-      "order": 20,
-      "slot": "people"
     }
   ],
   "pages": {
@@ -108,35 +96,6 @@
       },
       "root": "top",
       "title": "Tools for This worker's agents"
-    },
-    "tools-_machines": {
-      "nodes": {
-        "head": {
-          "kind": "header",
-          "title": "Tools for your projects"
-        },
-        "projects": {
-          "children": [
-            "projects:empty"
-          ],
-          "kind": "section",
-          "title": "Container projects"
-        },
-        "projects:empty": {
-          "kind": "empty",
-          "title": "No container projects"
-        },
-        "top": {
-          "axis": "column",
-          "children": [
-            "head",
-            "projects"
-          ],
-          "kind": "stack"
-        }
-      },
-      "root": "top",
-      "title": "Tools"
     }
   }
 }
