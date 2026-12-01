@@ -2,7 +2,7 @@
 title: "Project machines"
 description: "A project can run its agents in a machine: one container per project, on a private clone of the project, never your checkout."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/machines.md"
-lastUpdated: 2026-11-29
+lastUpdated: 2026-12-01
 lead: false
 ---
 
