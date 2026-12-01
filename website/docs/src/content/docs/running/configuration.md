@@ -82,24 +82,6 @@ computers may run the same harness through different programs.
 `[launch] host` chooses where agents go, and each host's `keys` table which keys open
 things in your [terminals](/running/terminals/). `[plugins.<name>]` tables turn on [plugins](/running/plugins/), whose guides list their settings.
 
-On Linux with a systemd user session, each agent Vendetta starts runs in its own scope,
-`vendetta-agent-*.scope`, so one runaway agent or test hits its own limits rather than
-the machine's. The worker stops an agent's scope once the agent exits, ending whatever
-it left running, `setsid` daemons included. `[launch.scope]` sets the limits:
-
-```toml
-[launch.scope]
-enabled = true
-cpu_weight = 50       # the desktop's apps have 100
-io_weight = 50
-tasks_max = 4096      # processes and threads
-memory_high = "20%"   # of the machine's memory, or bytes such as "8G"
-memory_max = "30%"    # the kernel kills inside the scope past this
-```
-
-Without systemd's user manager, and on macOS, agents start without a scope; the worker
-logs why. Agents you start yourself are left alone.
-
 ### Custom shortcuts
 
 Every action can be rebound under `[tui.keys]`. A binding replaces that action's whole

@@ -984,7 +984,7 @@ pub(crate) fn ensure_master_panes_absent<'a>(
 
 /// Place a checked launch, its harness readying the workspace first:
 /// Vendetta launches are explicit, so a new project does not stop at a
-/// harness's trust dialog. It runs in its own scope (`scopes`).
+/// harness's trust dialog.
 fn place<H: Host + ?Sized>(
     host: &H,
     cwd: &str,
@@ -994,9 +994,7 @@ fn place<H: Host + ?Sized>(
     if let Some(provider) = launches(command) {
         crate::agents::harnesses::prepare(&provider, cwd)?;
     }
-    let command = crate::agents::scopes::wrap(command);
-    let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    host.place(cwd, destination, &command)
+    host.place(cwd, destination, command)
 }
 
 /// The harness `command` starts: the one whose executable it runs, past any

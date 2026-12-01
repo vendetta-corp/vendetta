@@ -6,7 +6,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 
 - `src/agents/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `src/agents/discovery.rs`: discovery from `/proc`, placement into panes, logical projects, live ranking; `live.rs` asks harnesses off the scan. Its process table persists across scans (`process::Table`); authorization reads it whole.
-- `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux; `scopes.rs`: each launch's systemd scope.
+- `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/agents/harness/`: the registry and what the worker reads through it, by harness id: `info` and `sessions.rs` ask the harness for usage and transcripts, and `sessions.rs` finds its executable; `detect` tells harness processes apart by the rules each declares; `models` reads model pickers. Every harness is `plugins/harness-*`. The worker's tests use `fixture.rs`, a harness that launches, keeps transcripts, and has native reports and profiles, and `registry.rs`'s `bridged` and `strict`. Code asks `harness::capabilities(id)`, never naming a harness.
 - `src/agents/declared.rs` and `src/agents/logos.rs`: the harnesses as the worker serves them (`harnesses`, `harness_logo`, docs/protocol.md "Harnesses"), in registry order, then those plugins declared (`harness_plugins.rs`) in their plugins' order (`SHIPPED`, then the config's), with whether each is running; a logo taken only as a square, static SVG of at most 32 KiB and drawn once as a 96×96 PNG; a refused logo leaves the harness with none. Generic: neither names a harness.
 - `src/agents/harness_plugins.rs`: what plugins declare (`set_harness`), checked against every other harness, kept in `$STATE/harnesses/ID.json` for enabled harness plugins, starting or down with the plugin. The worker configures it, never the supervisor, so unit tests keep off real state. Tests: unit; `tests/plugin_supervision.py`.
@@ -14,8 +14,8 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/harness_link.rs`: each harness as the worker calls it, a plugin's over its socket; in tests, the fixtures over loopback sockets of the test process. Scan and notification loops call none; `later`/`within` use the `harness-calls` thread. Launches wait 10 s for a starting plugin (`held`).
 - `src/control/methods.rs` and `src/agents/transcripts.rs`: exact agent control and completed replies, via `harness_link`. Each worker method's handler sits in `src/control/methods/<area>.rs` (agents, conversation, launch, deletions, overview, projects, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
 - `src/agents/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
-- `src/agents/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI agents (the Master too) control others with,
-  over the worker's control socket, by process or conversation key.
+- `src/agents/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
+  with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/agents/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/control/methods.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
   `src/agents/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/agents/relay.rs` tells a manager of its muted
