@@ -205,6 +205,7 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
         stale_ms: None,
         master,
         limit_resets_ms: None,
+        auth_failed: None,
         stopping_ms: None,
     };
     crate::Transport::set_chats(

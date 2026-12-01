@@ -112,6 +112,7 @@ impl Reader {
             stale: false,
             background: Vec::new(),
             limit_resets_ms: status.limit_resets_ms,
+            auth_failed: None,
         };
         if record.write(directory).is_ok() {
             self.written = Some(status);
@@ -219,6 +220,7 @@ mod tests {
                 detail: String::new(),
                 updated_ms: 0,
                 limit_resets_ms: None,
+                auth_failed: None,
             })
         }
     }

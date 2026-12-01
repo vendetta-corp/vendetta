@@ -270,6 +270,7 @@ impl Router {
                     reload_pending: false,
                     stale_ms: None,
                     limit_resets_ms: None,
+                    auth_failed: None,
                     stopping_ms: None,
                 };
                 (key.clone(), flags)

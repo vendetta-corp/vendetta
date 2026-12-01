@@ -92,6 +92,7 @@ pub(super) struct Signal {
     pub(super) detail: String,
     pub(super) updated_ms: i64,
     pub(super) limit_resets_ms: Option<i64>,
+    pub(super) auth_failed: Option<vendetta_protocol::AuthFailed>,
 }
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
@@ -500,6 +501,7 @@ impl Monitor {
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
                 signal.limit_resets_ms = hook.limit_resets_ms;
+                signal.auth_failed = hook.auth_failed;
                 source = &harness.declaration.status_source;
             }
             let signal = limit_shown(signal, chrono::Utc::now().timestamp_millis());
@@ -548,6 +550,7 @@ impl Monitor {
                     cwd,
                     bridge_stale_ms,
                     limit_resets_ms: signal.limit_resets_ms,
+                    auth_failed: signal.auth_failed,
                 },
                 ancestry,
                 terminal,

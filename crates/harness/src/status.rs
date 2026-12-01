@@ -43,6 +43,10 @@ pub struct HookRecord {
     /// resets, where the harness knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<i64>,
+    /// Its last turn ended on its provider refusing the login, until another
+    /// starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_failed: Option<vendetta_protocol::AuthFailed>,
 }
 
 /// The most background items a record carries.
@@ -226,6 +230,7 @@ mod tests {
             stale: false,
             background: vec![work(BackgroundKind::Task)],
             limit_resets_ms: None,
+            auth_failed: None,
         };
         let shown = record("Turn complete · ready for you").background_shown();
         assert_eq!(

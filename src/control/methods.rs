@@ -2487,6 +2487,14 @@ impl Control {
         if let Some(at) = agent.limit_resets_ms {
             described["limit_resets_ms"] = json!(at);
         }
+        if let Some(failed) = agent.auth_failed {
+            described["auth_failed"] = json!(failed);
+        }
+        if let Some(stale) =
+            crate::agents::builds::stale(agent.provider.as_str(), &agent.cwd, &identity.executable)
+        {
+            described["stale_build"] = json!(stale);
+        }
         if let Some(at) = crate::agents::stopping::since(&process_key) {
             described["stopping_ms"] = json!(at);
         }

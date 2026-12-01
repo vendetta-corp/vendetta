@@ -28,6 +28,7 @@ fn messages_into_a_muted_agents_channel_suppress_notifications() {
         stale_ms: None,
         master: false,
         limit_resets_ms: None,
+        auth_failed: None,
         stopping_ms: None,
     }]);
     client.send(&destination(), &text).unwrap();
@@ -103,6 +104,7 @@ fn an_approval_into_a_muted_agents_channel_sounds_unless_its_turn_is_quiet() {
         stale_ms: None,
         master: false,
         limit_resets_ms: None,
+        auth_failed: None,
         stopping_ms: None,
     }]);
     client.set_alerting(true);

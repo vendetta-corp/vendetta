@@ -58,6 +58,31 @@ pub struct Agent {
     /// While [`State::Limited`]: when its usage limit resets, where known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<i64>,
+    /// Its last turn ended on its provider refusing its login, until another
+    /// turn starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_failed: Option<AuthFailed>,
+}
+
+/// A turn that ended on the provider refusing the login, as its harness
+/// reports it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AuthFailed {
+    /// The login its harness keeps changed after the process started: a new
+    /// process of the same build would read it.
+    #[serde(default)]
+    pub login_renewed: bool,
+}
+
+/// An agent running another build of its harness than the one a launch
+/// starts now: what a restart moves it to. A version is shown where the
+/// build's file names one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StaleBuild {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<String>,
 }
 
 /// Where a linked window shows an agent's pane. One entry per tmux session
@@ -195,6 +220,21 @@ pub struct AgentInfo {
     /// harness knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<i64>,
+    /// Its last turn ended on its provider refusing its login.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auth_failed: Option<AuthFailed>,
+    /// It runs an older build of its harness than a launch starts now:
+    /// surfaces offer Restart (`restart_agent`).
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stale_build: Option<StaleBuild>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,
