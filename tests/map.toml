@@ -599,6 +599,12 @@ needs = "Chrome"
 note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it too."
 
 [[test]]
+run = "cd web && bun run e2e e2e/chat-perf.spec.ts --project=chrome"
+paths = []  # by hand: `cd web && bun run e2e` runs it with every spec
+before = ["web"]
+needs = "Chrome"
+
+[[test]]
 run = "cd web && bun run e2e e2e/diff-perf.spec.ts --project=chrome"
 paths = []  # by hand: `cd web && bun run e2e` runs it with every spec
 before = ["web"]
