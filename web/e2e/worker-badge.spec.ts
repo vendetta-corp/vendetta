@@ -1,5 +1,6 @@
-// Chats on a coordinator's workers: while they run on more than one, each chat on another
-// worker and its project's header name that worker quietly; on one alone, none does. Two
+// Chats on a coordinator's workers: while they run on more than one, a project's header names
+// the workers its chats run on, and a chat's row names its own only where its project spans
+// workers, as on iOS; on one worker alone, none does. Two
 // projects of one name, one on each worker, fold apart (docs/app-protocol.md, "Workers").
 import { expect } from "@playwright/test";
 import { MOCK, online, open, projectGroup, row, test } from "./helpers";
@@ -11,7 +12,9 @@ test("a chat on another worker, and its project, name the worker while chats run
   await fetch(`${MOCK}/on-workers`);
   await page.reload();
   await online(page);
-  await expect(row(page, "Checkout copy").first().getByRole("img", { name: "On vm" })).toBeVisible();
+  // vm's project runs on vm alone: its header says so, its rows do not.
+  await expect(row(page, "Checkout copy").first()).toBeVisible();
+  await expect(row(page, "Checkout copy").first().locator(".worker-mark")).toHaveCount(0);
   await expect(row(page, "Release notes").first().locator(".worker-mark")).toHaveCount(0);
   // Two acme-art.shop projects: vm's says so, this worker's does not.
   const shops = projectGroup(page, "acme-art.shop");

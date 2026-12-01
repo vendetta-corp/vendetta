@@ -125,7 +125,9 @@ test("while direct to desk, another worker's chat reads unreachable, its row and
   await page.reload();
   await online(page);
   const away = row(page, "Checkout copy").first();
-  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+  // Its project runs on vm alone: the header names vm, the row nothing while it is reachable.
+  await expect(away).toBeVisible();
+  await expect(away.locator(".worker-mark")).toHaveCount(0);
 
   await fleet("down");
   const direct = page.getByRole("status").filter({ hasText: "Direct to desk" });
@@ -150,7 +152,9 @@ test("while direct to desk, another worker's chat reads unreachable, its row and
   await expect(note).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(1);
   await expect(page.locator(".inspector__actions").getByRole("button", { name: "Stop" })).toBeVisible();
-  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+  // Its project runs on vm alone: the header names vm, the row nothing while it is reachable.
+  await expect(away).toBeVisible();
+  await expect(away.locator(".worker-mark")).toHaveCount(0);
 });
 
 test("an open chat and its draft survive a switch to the worker and back, though each endpoint numbers its chats itself", async ({ page }) => {
@@ -254,7 +258,9 @@ test("on the coordinator, a worker that drops off reads unreachable on its chats
   await page.reload();
   await online(page);
   const away = row(page, "Checkout copy").first();
-  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+  // Its project runs on vm alone: the header names vm, the row nothing while it is reachable.
+  await expect(away).toBeVisible();
+  await expect(away.locator(".worker-mark")).toHaveCount(0);
   await away.click();
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 
@@ -275,5 +281,7 @@ test("on the coordinator, a worker that drops off reads unreachable on its chats
   await fleet("vm=linked");
   await expect(note).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
-  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+  // Its project runs on vm alone: the header names vm, the row nothing while it is reachable.
+  await expect(away).toBeVisible();
+  await expect(away.locator(".worker-mark")).toHaveCount(0);
 });
