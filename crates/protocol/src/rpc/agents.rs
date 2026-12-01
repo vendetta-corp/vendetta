@@ -155,6 +155,20 @@ pub struct KillAgent {
 
 request!(KillAgent = "kill_agent");
 
+/// Restart: the owner's alone. Stops the exact process and resumes its
+/// conversation in its place on the harness build a launch starts now,
+/// declared agents too; prompts its bridge still held are sent again once.
+/// Refused while a turn runs, a question or approval is open, unless `force`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartAgent {
+    pub id: String,
+    #[serde(default)]
+    pub force: bool,
+}
+
+request!(RestartAgent = "restart_agent");
+
 /// Binds a session profile to the agent a launch started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

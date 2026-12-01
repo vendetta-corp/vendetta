@@ -3,6 +3,8 @@
 //! read it; and who sent it. Ids, states, and origins with no text: a hash
 //! stands in for a prompt a transcript must show. Deliveries are kept in
 //! memory; who sent the newest prompts others sent is saved across restarts.
+//! A prompt a bridge still holds keeps its text, in memory only, until it
+//! settles: a restart (`restart_agent`) withdraws it and sends it again.
 
 use crate::agents::discovery::Agent;
 use anyhow::Result;
@@ -161,6 +163,8 @@ struct Prompt {
     watch: Option<Watch>,
     origin: Origin,
     text_hash: String,
+    /// Its text while its bridge holds it; never saved.
+    held: Option<String>,
 }
 
 impl Prompt {
@@ -172,6 +176,15 @@ impl Prompt {
     fn cancellable(&self) -> bool {
         self.waiting() && matches!(self.watch, Some(Watch::Bridge { .. }))
     }
+}
+
+/// A prompt a bridge holds, as [`Prompts::held`] gives it.
+#[derive(Clone, Debug)]
+pub(crate) struct Held {
+    pub(crate) id: String,
+    pub(crate) command: String,
+    pub(crate) text: String,
+    pub(crate) origin: Origin,
 }
 
 /// Why a prompt cannot be withdrawn now.
@@ -238,17 +251,20 @@ impl Prompts {
         text: &str,
         now: i64,
     ) -> String {
+        let watch = (delivery == Some(Delivery::Waiting))
+            .then_some(watch)
+            .flatten();
+        let held = matches!(watch, Some(Watch::Bridge { .. })).then(|| text.to_owned());
         let id = self.add(Prompt {
             id: String::new(),
             conversation_key: target.conversation_key.clone(),
             target: Some(target),
             delivery,
             changed_ms: now,
-            watch: (delivery == Some(Delivery::Waiting))
-                .then_some(watch)
-                .flatten(),
+            watch,
             origin,
             text_hash: vendetta_protocol::reference::prompt_hash(text),
+            held,
         });
         self.trim();
         id
@@ -272,6 +288,7 @@ impl Prompts {
             watch: None,
             origin,
             text_hash,
+            held: None,
         });
         self.trim();
         id
@@ -455,9 +472,28 @@ impl Prompts {
         prompt.delivery = Some(Delivery::Cancelled);
         prompt.changed_ms = now;
         prompt.watch = None;
+        prompt.held = None;
         self.cancelled += 1;
         self.trim();
         true
+    }
+
+    /// The prompts `process`'s bridge still holds, oldest first: each id, its
+    /// bridge command, text, and origin, for a restart to withdraw and send again.
+    pub(crate) fn held(&self, process: &Target) -> Vec<Held> {
+        self.prompts
+            .iter()
+            .filter(|p| p.waiting() && p.target.as_ref() == Some(process))
+            .filter_map(|p| match (&p.watch, &p.held) {
+                (Some(Watch::Bridge { command }), Some(text)) => Some(Held {
+                    id: p.id.clone(),
+                    command: command.clone(),
+                    text: text.clone(),
+                    origin: p.origin.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     fn waiting(&self) -> Vec<(String, Target, Option<Watch>)> {
@@ -495,6 +531,7 @@ impl Prompts {
                 prompt.delivery = Some(delivery);
                 prompt.changed_ms = now;
                 prompt.watch = None;
+                prompt.held = None;
                 changed = true;
             }
         }
@@ -603,6 +640,7 @@ fn bridged(target: &Target) -> Agent {
         cwd: String::new(),
         bridge_stale_ms: None,
         limit_resets_ms: None,
+        auth_failed: None,
     }
 }
 

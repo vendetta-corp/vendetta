@@ -164,6 +164,7 @@ mod tests {
             quiet: false,
             declared: None,
             limit_resets_ms: None,
+            auth_failed: None,
             stopping_ms: None,
         }
     }

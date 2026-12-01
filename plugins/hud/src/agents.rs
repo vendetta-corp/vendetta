@@ -239,6 +239,7 @@ mod tests {
             starting: false,
             bridge_stale_ms: None,
             limit_resets_ms: None,
+            auth_failed: None,
             launch_token: None,
             server_key: None,
             kept: false,

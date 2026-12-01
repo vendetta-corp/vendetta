@@ -28,6 +28,7 @@ fn agent() -> Agent {
         cwd: String::new(),
         bridge_stale_ms: None,
         limit_resets_ms: None,
+        auth_failed: None,
     }
 }
 

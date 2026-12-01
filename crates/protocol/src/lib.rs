@@ -38,8 +38,8 @@ mod watchdog;
 mod wire;
 
 pub use agent::{
-    AgentInfo, AgentWorker, Declared, FORCE_STOP_AFTER_MS, Machine, MachineState, Placement,
-    RELOAD_PENDING, ShareGiven, Shared, SharedState, State,
+    AgentInfo, AgentWorker, AuthFailed, Declared, FORCE_STOP_AFTER_MS, Machine, MachineState,
+    Placement, RELOAD_PENDING, ShareGiven, Shared, SharedState, StaleBuild, State,
 };
 
 /// Marks a provider process Vendetta itself runs for a utility task, such as
