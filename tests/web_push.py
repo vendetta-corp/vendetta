@@ -165,8 +165,10 @@ def main():
             # The chat's name, as the APNs notice titles it.
             # Titled as the apps title the chat, its project beneath, naming its message.
             assert notice == {'title': 'Shopping', 'subtitle': 'groceries', 'body': 'Here is the list.',
-                              'topic': chat['id'], 'message': notice['message'], 'question': False,
-                              'alert': None, 'badge': notice['badge']}, notice
+                              'topic': chat['id'], 'fleet_key': notice['fleet_key'], 'message': notice['message'],
+                              'question': False, 'alert': None, 'badge': notice['badge']}, notice
+            # The chat's conversation as every endpoint names it, which a click opens it by.
+            assert notice['fleet_key'] and notice['fleet_key'] == chat.get('fleet_key', notice['fleet_key']), notice
             assert notice['badge'] >= 1, notice
             print('PASS an agent reply arrives as a signed push the browser decrypts, worded as APNs words it')
 
