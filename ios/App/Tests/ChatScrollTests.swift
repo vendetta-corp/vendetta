@@ -233,4 +233,196 @@ final class ChatScrollTests: XCTestCase {
             }
         }
     }
+
+    /// A chat's rows as a lazy stack lays them out: only rows near the screen are
+    /// laid out and report themselves; one never laid out takes an estimated
+    /// height until it first shows, and keeps its real one after.
+    @MainActor final class LazyChat {
+        let scroll = PixelScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let tracker = PullTracker()
+        var rows: [(id: String, height: CGFloat)]
+        /// Rows laid out once, at their real height.
+        var measured: Set<String> = []
+        var reported: [String: CGRect] = [:]
+        static let estimate: CGFloat = 100
+        /// How far past the screen rows are laid out.
+        static let margin: CGFloat = 350
+
+        init(rows count: Int) {
+            rows = (0..<count).map { ("m\($0)", 90.4 + CGFloat($0 % 7) * 61.25) }
+            tracker.attach(scroll)
+            settle()
+            tracker.follow(settling: 0)
+            settle()
+        }
+
+        func height(_ row: (id: String, height: CGFloat)) -> CGFloat {
+            measured.contains(row.id) ? row.height : Self.estimate
+        }
+
+        /// One layout pass: the rows near what shows are laid out at their real
+        /// height, the content's size follows, and the rows laid out report.
+        func layOut(sizeFirst: Bool = true) {
+            var y: CGFloat = 8
+            var frames: [String: CGRect] = [:]
+            let top = scroll.contentOffset.y - Self.margin
+            let bottom = scroll.contentOffset.y + scroll.bounds.height + Self.margin
+            for row in rows {
+                let h = height(row)
+                if y + h > top && y < bottom {
+                    measured.insert(row.id)
+                    frames[row.id] = CGRect(x: 12, y: y, width: 366, height: row.height)
+                }
+                y += height(row) + 2
+            }
+            // A row first laid out above changes what follows: lay them out again.
+            y = 8
+            for row in rows {
+                if frames[row.id] != nil { frames[row.id] = CGRect(x: 12, y: y, width: 366, height: row.height) }
+                y += height(row) + 2
+            }
+            let gone = reported.keys.filter { frames[$0] == nil }
+            if sizeFirst { scroll.contentSize = CGSize(width: 390, height: y + 8) }
+            for id in gone { tracker.removed(id) }
+            for (id, frame) in frames.sorted(by: { $0.value.minY < $1.value.minY }) where reported[id] != frame {
+                tracker.placed(id, frame)
+            }
+            if !sizeFirst { scroll.contentSize = CGSize(width: 390, height: y + 8) }
+            reported = frames
+        }
+
+        /// Layout passes until nothing new is laid out.
+        func settle() {
+            for _ in 0..<12 {
+                let before = measured.count
+                layOut()
+                if measured.count == before { break }
+            }
+        }
+
+        /// Where a row is on screen.
+        func onScreen(_ id: String) -> CGFloat {
+            // Not laid out: far from where it showed, which fails the check.
+            reported[id].map { $0.minY - scroll.contentOffset.y } ?? .greatestFiniteMagnitude
+        }
+
+        var end: CGFloat { scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height }
+
+        /// The row at the middle of the screen.
+        var middle: String {
+            let y = scroll.contentOffset.y + scroll.bounds.height / 2
+            return rows.first { (reported[$0.id]?.maxY ?? 0) > y && reported[$0.id] != nil }!.id
+        }
+
+        /// The reader drags up by `distance` a step at a time, rows above laid out
+        /// as they near the screen; each step, what was under the finger moves only by the step.
+        func drag(up distance: CGFloat, check: (String, CGFloat, CGFloat) -> Void) {
+            scroll.touching = true
+            var left = distance
+            // A drag stops at the top, as the chat holds no more above.
+            while left > 0, scroll.contentOffset.y > -scroll.adjustedContentInset.top {
+                let step = min(left, 137.7, scroll.contentOffset.y + scroll.adjustedContentInset.top)
+                left -= step
+                let id = middle, before = onScreen(id)
+                scroll.contentOffset.y -= step
+                layOut()
+                check(id, before + step, onScreen(id))
+            }
+            scroll.touching = false
+            settle()
+        }
+    }
+
+    /// A lazy chat opens at its very end, its last rows at their real heights.
+    func testALazyChatOpensAtItsEnd() {
+        let chat = LazyChat(rows: 300)
+        XCTAssertEqual(chat.scroll.contentOffset.y, chat.end, accuracy: 1)
+        XCTAssertTrue(chat.tracker.following)
+        XCTAssertNotNil(chat.reported["m299"])
+        XCTAssertNil(chat.reported["m0"], "rows far above are not laid out")
+    }
+
+    /// Scrolling up a lazy chat, rows above settle from their estimated heights,
+    /// and what the reader reads stays under their finger, then in place at rest.
+    func testScrollingUpALazyChatKeepsWhatShowsUnderTheFinger() {
+        let chat = LazyChat(rows: 300)
+        chat.drag(up: 6000) { id, expected, actual in
+            XCTAssertEqual(actual, expected, accuracy: 1, "\(id) moved while rows above settled")
+        }
+        XCTAssertFalse(chat.tracker.following)
+        let id = chat.middle, before = chat.onScreen(id)
+        chat.settle()
+        XCTAssertEqual(chat.onScreen(id), before, accuracy: 1)
+    }
+
+    /// The keyboard and the message box growing change the chat's height:
+    /// following, it stays at its end; scrolled up, what shows stays put.
+    func testTheKeyboardAndTheComposerKeepTheEndOrWhatShows() {
+        let chat = LazyChat(rows: 300)
+        // The keyboard shortens the scroll view; the message box below is the
+        // chat's bottom inset, and ChatView follows when the bars change height.
+        let keyboard = { (up: Bool) in
+            chat.scroll.bounds = CGRect(origin: chat.scroll.bounds.origin, size: CGSize(width: 390, height: up ? 363.6 : 700))
+            chat.settle()
+        }
+        let composer = { (inset: CGFloat) in
+            chat.scroll.contentInset.bottom = inset
+            if chat.tracker.following { chat.tracker.follow() }
+            chat.settle()
+        }
+        for (step, change) in [("keyboard up", { keyboard(true) }), ("grew a line", { composer(22.3) }),
+            ("grew more", { composer(66.9) }), ("sent", { composer(0) }), ("keyboard down", { keyboard(false) })] {
+            change()
+            XCTAssertEqual(chat.scroll.contentOffset.y, chat.end, accuracy: 1, step)
+            XCTAssertTrue(chat.tracker.following, step)
+        }
+        chat.drag(up: 2500) { _, _, _ in }
+        let id = chat.middle, before = chat.onScreen(id)
+        keyboard(true)
+        XCTAssertEqual(chat.onScreen(id), before, accuracy: 1, "keyboard up while scrolled up")
+        composer(44.6)
+        XCTAssertEqual(chat.onScreen(id), before, accuracy: 1, "composer grew while scrolled up")
+        keyboard(false)
+        XCTAssertEqual(chat.onScreen(id), before, accuracy: 1, "keyboard down while scrolled up")
+        XCTAssertFalse(chat.tracker.following)
+    }
+
+    /// At its end, a lazy chat follows a new message, a growing one, and the
+    /// keyboard coming up for a reply.
+    func testALazyChatAtItsEndFollowsNewMessages() {
+        let chat = LazyChat(rows: 300)
+        chat.rows.append(("new", 240.6))
+        chat.settle()
+        XCTAssertEqual(chat.scroll.contentOffset.y, chat.end, accuracy: 1)
+        chat.rows[chat.rows.count - 1].height += 180.4
+        chat.layOut(sizeFirst: false)
+        chat.settle()
+        XCTAssertEqual(chat.scroll.contentOffset.y, chat.end, accuracy: 1)
+        chat.scroll.contentInset.bottom = 336.4
+        chat.rows.append(("reply", 120.2))
+        chat.settle()
+        XCTAssertEqual(chat.scroll.contentOffset.y, chat.end, accuracy: 1)
+        XCTAssertTrue(chat.tracker.following)
+    }
+
+    /// Scrolled to a lazy chat's top, a page of older messages lays out above at
+    /// estimated heights and what shows stays put, then as the reader scrolls on.
+    func testOlderMessagesAboveALazyChatLeaveWhatShowsInPlace() {
+        for sizeFirst in [true, false] {
+            let chat = LazyChat(rows: 60)
+            chat.drag(up: 20000) { _, _, _ in }
+            XCTAssertTrue(chat.tracker.nearTop)
+            let id = chat.middle, before = chat.onScreen(id)
+            chat.tracker.growingAbove = true
+            chat.rows.insert(contentsOf: (0..<50).map { ("older\($0)", 96.3 + CGFloat($0 % 3) * 140.1) }, at: 0)
+            chat.layOut(sizeFirst: sizeFirst)
+            chat.settle()
+            chat.tracker.growingAbove = false
+            XCTAssertEqual(chat.onScreen(id), before, accuracy: 1, "size first: \(sizeFirst)")
+            XCTAssertFalse(chat.tracker.following)
+            chat.drag(up: 3000) { id, expected, actual in
+                XCTAssertEqual(actual, expected, accuracy: 1, "\(id) moved while older rows settled")
+            }
+        }
+    }
 }
