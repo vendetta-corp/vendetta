@@ -6,6 +6,7 @@ import type { Pin } from "../kit/models";
 import { newestFirst } from "../kit/pages";
 import { store } from "../model/store";
 import { Button, cx } from "./common";
+import { HomePinButton } from "./Pages";
 
 export function PinnedStrip({ topic, pins, onOpen }: { topic: string; pins: Pin[]; onOpen: (pin: Pin) => void }) {
   const [open, setOpen] = useState(false);
@@ -50,6 +51,7 @@ export function PinnedStrip({ topic, pins, onOpen }: { topic: string; pins: Pin[
           </span>
           {several && <ChevronDown size={16} className={cx("page-pins__chevron", open && "is-open")} aria-hidden />}
         </button>
+        {!several && <HomePinButton name={newest.page} title={newest.title} size={15} />}
         {!several && <Button variant="ghost" size="sm" label={`Unpin ${newest.title}`} icon={<PinOff size={15} />} onClick={() => void store.unpinPage(topic, newest.page)} />}
       </div>
       {open && several && (
@@ -67,6 +69,7 @@ export function PinnedStrip({ topic, pins, onOpen }: { topic: string; pins: Pin[
                 <AppWindow size={15} aria-hidden />
                 <span>{pin.title}</span>
               </button>
+              <HomePinButton name={pin.page} title={pin.title} size={15} />
               <Button variant="ghost" size="sm" label={`Unpin ${pin.title}`} icon={<PinOff size={15} />} onClick={() => void store.unpinPage(topic, pin.page)} />
             </li>
           ))}

@@ -8,17 +8,17 @@ import { type OpenedPage, parseOpened, pageTitle } from "../kit/pages";
 import { store, useApp } from "../model/store";
 import { Chat } from "./Chat";
 import { Button, Spinner, cx } from "./common";
-import { PageFrame, SaveAsApp, download, useMode, usePage, usePin } from "./Pages";
+import { HomePinButton, PageFrame, SaveAsApp, download, useMode, usePage, usePin } from "./Pages";
 
-type Opening = { kind: "loading" } | { kind: "open"; page: OpenedPage } | { kind: "failed"; message: string };
+export type Opening = { kind: "loading" } | { kind: "open"; page: OpenedPage } | { kind: "failed"; message: string };
 
-/** What `open` answers for the page, asked again whenever the link comes back before it opened. */
-function useOpened(name: string): Opening {
+/** What `open` answers for the page, asked again whenever the link comes back before it opened; never while not `wanted`. */
+export function useOpened(name: string, wanted = true): Opening {
   const online = useApp((s) => s.link.kind === "online");
   const [opening, setOpening] = useState<Opening>({ kind: "loading" });
   const opened = opening.kind === "open";
   useEffect(() => {
-    if (!online || opened) return;
+    if (!online || opened || !wanted) return;
     let alive = true;
     void store.call("page", "open", { page: name }, 20).then((outcome) => {
       if (!alive || outcome.kind === "uncertain") return;
@@ -28,7 +28,7 @@ function useOpened(name: string): Opening {
     return () => {
       alive = false;
     };
-  }, [name, online, opened]);
+  }, [name, online, opened, wanted]);
   return opening;
 }
 
@@ -67,7 +67,7 @@ export function PageScreen({ name, preview = false, chatHint, narrow }: { name: 
   );
 }
 
-function Opening({ opening }: { opening: Opening }) {
+export function Opening({ opening }: { opening: Opening }) {
   return (
     <div className="page-view__main">
       {opening.kind === "failed" ? (
@@ -101,6 +101,7 @@ function ViewedPage({ page, topic, chat, preview, onDrafted }: { page: OpenedPag
           {pin.canPin && (
             <Button variant="ghost" size="sm" label={pin.pinned ? "Unpin from chat" : "Pin to chat"} icon={pin.pinned ? <PinOff size={16} /> : <PinIcon size={16} />} onClick={pin.toggle} busy={pin.busy} pressed={pin.pinned} />
           )}
+          {!preview && <HomePinButton name={page.name} />}
           {url && <Button variant="ghost" size="sm" label="Download page" icon={<Download size={16} />} onClick={() => download(url, ref.fileName)} />}
           {chat && !preview && <SaveAsApp name={page.name} title={title} topic={chat} onSaved={onDrafted} />}
         </div>

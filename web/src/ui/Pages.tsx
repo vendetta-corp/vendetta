@@ -1,7 +1,7 @@
 // Agents' interactive pages: the card in the chat, the full-size viewer, the
 // host side of the page API, and what a page sent with the agent's answer.
 import { KIT } from "../kit/constants";
-import { ArrowUpRight, Download, Maximize2, MoreHorizontal, PackagePlus, Pin as PinIcon, PinOff, X } from "lucide-react";
+import { ArrowUpRight, Download, House, HousePlus, Maximize2, MoreHorizontal, PackagePlus, Pin as PinIcon, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { type Blob, inFlight, toolText } from "../kit/models";
@@ -65,6 +65,28 @@ export function usePin(topic: string | null | undefined, page: PageRef) {
     setBusy(false);
   }, [topic, pin, page.id]);
   return { pinned: !!pin, busy, toggle, canPin: typeof topic === "string" };
+}
+
+/** Whether a page by its name is on the Home Screen, and adding or removing it. */
+export function useHomePin(name: string | undefined) {
+  const pinned = useApp((s) => !!name && s.homePins.some((pin) => pin.page === name));
+  const [busy, setBusy] = useState(false);
+  const toggle = useCallback(async () => {
+    if (!name) return;
+    setBusy(true);
+    if (pinned) await store.homeUnpin(name);
+    else await store.homePin(name);
+    setBusy(false);
+  }, [name, pinned]);
+  return { pinned, busy, toggle, canPin: !!name, label: pinned ? "Remove from Home Screen" : "Add to Home Screen" };
+}
+
+/** A button that adds a page to the Home Screen or removes it; `title` names the page in its label, where several show. */
+export function HomePinButton({ name, title, size = 16 }: { name: string | undefined; title?: string; size?: number }) {
+  const home = useHomePin(name);
+  if (!home.canPin) return null;
+  const label = title ? (home.pinned ? `Remove ${title} from Home Screen` : `Add ${title} to Home Screen`) : home.label;
+  return <Button variant="ghost" size="sm" label={label} icon={home.pinned ? <House size={size} /> : <HousePlus size={size} />} onClick={home.toggle} busy={home.busy} pressed={home.pinned} />;
 }
 
 export function download(url: string, name: string) {
@@ -175,7 +197,7 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
 }
 
 /** What the page sent and the agent's answer as it comes, from the chat itself. */
-function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string; clientId: string; onOpenChat: () => void; onDismiss: () => void }) {
+export function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string; clientId: string; onOpenChat: () => void; onDismiss: () => void }) {
   const list = useApp((s) => s.state.messages[topic ?? ""]);
   const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   const agent = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
@@ -283,6 +305,7 @@ export function PageViewer({ page, topic, title: known, onClose }: { page: PageR
       {pin.canPin && (
         <Button variant="ghost" size="sm" label={pin.pinned ? "Unpin from chat" : "Pin to chat"} icon={pin.pinned ? <PinOff size={16} /> : <PinIcon size={16} />} onClick={pin.toggle} busy={pin.busy} pressed={pin.pinned} />
       )}
+      <HomePinButton name={name} />
       {url && <Button variant="ghost" size="sm" label="Download page" icon={<Download size={16} />} onClick={() => download(url, page.fileName ?? "page.html")} />}
       {typeof topic === "string" && name && (
         <SaveAsApp
@@ -332,6 +355,7 @@ export function PageCard({ blob, topic }: { blob: Blob; topic?: string }) {
   const [full, setFull] = useState(false);
   const mode = useMode();
   const pin = usePin(topic, blob);
+  const home = useHomePin(pageName(blob));
   const menu = useMenu();
   useEffect(() => {
     // A link to this page in the reply opens it full size.
@@ -342,6 +366,7 @@ export function PageCard({ blob, topic }: { blob: Blob; topic?: string }) {
   const title = pageTitle(html ?? "", blob.fileName);
   const items: MenuItem[] = [
     ...(pin.canPin ? [{ label: pin.pinned ? "Unpin from chat" : "Pin to chat", icon: pin.pinned ? <PinOff size={15} /> : <PinIcon size={15} />, disabled: pin.busy, onSelect: pin.toggle }] : []),
+    ...(home.canPin ? [{ label: home.label, icon: home.pinned ? <House size={15} /> : <HousePlus size={15} />, disabled: home.busy, onSelect: home.toggle }] : []),
     { label: "Open full size", icon: <Maximize2 size={15} />, disabled: !html, onSelect: () => setFull(true) },
     { label: "Download page", icon: <Download size={15} />, disabled: !url, onSelect: () => url && download(url, blob.fileName ?? "page.html") },
   ];
