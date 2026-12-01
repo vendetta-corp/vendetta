@@ -162,6 +162,7 @@ pub(super) fn subject(event: &Value) -> Option<String> {
         "read" => ("read", &event["topic"]),
         "tasks" => return Some("tasks".into()),
         "project_files" => return Some("project_files".into()),
+        "home" => return Some("home".into()),
         _ => return None,
     };
     Some(format!("{family} {id}"))
@@ -324,6 +325,7 @@ impl State {
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
             workers: self.workers.clone(),
+            home: self.home_pins(),
         }
     }
 
@@ -355,6 +357,8 @@ impl State {
             older: Vec<String>,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             workers: &'a [wire::WorkerAddress],
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            home: Vec<wire::HomePin>,
         }
         let frame = Frame {
             kind: "snapshot",
@@ -390,6 +394,7 @@ impl State {
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
             workers: &self.workers,
+            home: self.home_pins(),
         };
         serde_json::to_string(&frame).expect("wire types serialize")
     }

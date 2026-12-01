@@ -528,3 +528,127 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     }
     Hub::open(directory.path().to_path_buf()).unwrap();
 }
+
+fn last_home(hub: &Hub) -> Value {
+    let state = hub.lock();
+    let (_, event) = state.recorded().pop().unwrap();
+    let event: Value = serde_json::from_str(&event).unwrap();
+    assert_eq!(event["type"], "home", "{event}");
+    event["pins"].clone()
+}
+
+#[test]
+fn home_pins_persist_carry_app_icon_glance_and_chat_and_follow_their_files() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app.with_pages(pages.clone());
+    let chat = topic(&mut app).thread.unwrap();
+    let gym = write_page(
+        &pages,
+        "gym-log-1a2b3c",
+        "<head><title>Gym log</title>\
+         <meta name=\"vendetta-app\" content=\"vendetta/gym-log\">\
+         <META content='list' NAME=vendetta-icon></head>",
+    );
+    hub.lock().pin_page(&chat, &gym).unwrap();
+    let plain = write_page(&pages, "2026-12-01-plan", "<title>Plan</title>");
+    fs::write(
+        pages.join("gym-log-1a2b3c.state.json"),
+        r#"{"log": [], "glance": "Today:\n 12 sets"}"#,
+    )
+    .unwrap();
+
+    hub.lock().pin_home("gym-log-1a2b3c").unwrap();
+    hub.lock().pin_home("2026-12-01-plan").unwrap();
+    // Pinning again keeps the order, and still answers with the list.
+    hub.lock().pin_home("gym-log-1a2b3c").unwrap();
+    let gym_pin = json!({"page": "gym-log-1a2b3c", "title": "Gym log", "blob": gym,
+        "app": "vendetta/gym-log", "icon": "list", "glance": "Today: 12 sets", "topic": chat});
+    let plain_pin = json!({"page": "2026-12-01-plan", "title": "Plan", "blob": plain});
+    assert_eq!(last_home(&hub), json!([gym_pin, plain_pin]));
+    assert!(hub.lock().pin_home("missing").is_err());
+    assert!(hub.lock().pin_home("../escape").is_err());
+
+    // Kept across restarts, and in the snapshot.
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    reopened.lock().pages = pages.clone();
+    assert_eq!(
+        reopened.lock().snapshot_json()["home"],
+        json!([gym_pin, plain_pin])
+    );
+
+    // A new glance, a rewritten page, and a page gone are each announced once.
+    let seq = hub.lock().seq;
+    app.poll(None, &[], &[]).unwrap();
+    assert_eq!(hub.lock().seq, seq, "nothing changed");
+    std::thread::sleep(Duration::from_millis(10));
+    fs::write(
+        pages.join("gym-log-1a2b3c.state.json"),
+        format!(r#"{{"glance": "{}"}}"#, "x".repeat(200)),
+    )
+    .unwrap();
+    app.poll(None, &[], &[]).unwrap();
+    assert_eq!(hub.lock().seq, seq + 1);
+    let glance = last_home(&hub)[0]["glance"].as_str().unwrap().to_owned();
+    assert_eq!(glance.chars().count(), wire::MAX_GLANCE_CHARS);
+    assert!(glance.ends_with('…'));
+    fs::remove_file(pages.join("2026-12-01-plan.html")).unwrap();
+    app.poll(None, &[], &[]).unwrap();
+    assert_eq!(hub.lock().seq, seq + 2);
+    assert_eq!(last_home(&hub).as_array().unwrap().len(), 1);
+    let back = write_page(&pages, "2026-12-01-plan", "<title>Plan, again</title>");
+    app.poll(None, &[], &[]).unwrap();
+    assert_eq!(last_home(&hub)[1]["blob"], back);
+
+    // Removing by name, and removing one that is not pinned.
+    hub.lock().unpin_home("gym-log-1a2b3c").unwrap();
+    assert_eq!(last_home(&hub)[0]["page"], "2026-12-01-plan");
+    hub.lock().unpin_home("not-pinned").unwrap();
+    let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
+    assert!(raw.contains("\"home\":[\"2026-12-01-plan\"]"), "{raw}");
+
+    // At most MAX_HOME_PINS; a page whose file is gone makes room.
+    for index in 1..wire::MAX_HOME_PINS {
+        write_page(&pages, &format!("p-{index}"), "<title>x</title>");
+        hub.lock().pin_home(&format!("p-{index}")).unwrap();
+    }
+    write_page(&pages, "one-more", "<title>x</title>");
+    let full = hub.lock().pin_home("one-more").unwrap_err();
+    assert!(full.to_string().contains("at most"), "{full}");
+    fs::remove_file(pages.join("p-3.html")).unwrap();
+    hub.lock().pin_home("one-more").unwrap();
+    let shown = last_home(&hub);
+    assert_eq!(shown.as_array().unwrap().len(), wire::MAX_HOME_PINS);
+    assert!(
+        shown
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|pin| pin["page"] != "p-3")
+    );
+}
+
+#[test]
+fn page_meta_reads_short_ids_from_the_head_only() {
+    let meta = |html: &str| page_meta(html.as_bytes(), "vendetta-icon");
+    assert_eq!(
+        meta(r#"<meta name="vendetta-icon" content="list">"#).as_deref(),
+        Some("list")
+    );
+    assert_eq!(
+        meta(r#"<meta content=grid name='vendetta-icon'/>"#).as_deref(),
+        Some("grid")
+    );
+    assert_eq!(
+        meta(r#"<meta name="vendetta-icon" content="Bad Icon">"#),
+        None
+    );
+    assert_eq!(meta(r#"<meta name="other" content="list">"#), None);
+    assert_eq!(meta(r#"<meta name="xvendetta-icon" content="list">"#), None);
+    assert_eq!(
+        meta(r#"</head><meta name="vendetta-icon" content="list">"#),
+        None
+    );
+    assert_eq!(meta(r#"<meta name="vendetta-icon" content="a/b/c">"#), None);
+    assert_eq!(meta(r#"<meta name="vendetta-icon">"#), None);
+}

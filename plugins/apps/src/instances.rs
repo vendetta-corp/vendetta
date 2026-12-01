@@ -98,6 +98,30 @@ pub fn assembled(files: &Files) -> Result<String> {
     Ok(html)
 }
 
+/// The page with `vendetta-app` and `vendetta-icon` meta tags first in its
+/// head, which Home Screen pins show (docs/app-protocol.md, Pages).
+pub fn with_app_meta(html: &str, full: &str, icon: Option<&str>) -> String {
+    let mut meta = format!("<meta name=\"vendetta-app\" content=\"{full}\">");
+    if let Some(icon) = icon {
+        meta.push_str(&format!("<meta name=\"vendetta-icon\" content=\"{icon}\">"));
+    }
+    let lower = html.to_ascii_lowercase();
+    // After the opening `<head>`, else `<html>`, else the doctype.
+    let tag_end = |name: &str| {
+        lower.match_indices(name).find_map(|(at, _)| {
+            let next = lower[at + name.len()..].chars().next()?;
+            (next == '>' || next.is_ascii_whitespace())
+                .then(|| lower[at..].find('>').map(|end| at + end + 1))
+                .flatten()
+        })
+    };
+    let at = tag_end("<head")
+        .or_else(|| tag_end("<html"))
+        .or_else(|| tag_end("<!doctype"))
+        .unwrap_or(0);
+    format!("{}{meta}{}", &html[..at], &html[at..])
+}
+
 /// The starting state, which must be JSON within the page API's bound.
 pub fn starting_state(files: &Files) -> Result<Option<Vec<u8>>> {
     state_named(files, files.app.state.as_deref())
@@ -229,7 +253,7 @@ impl Instances {
             "An app whose id starts with preview- cannot be used: its pages would be taken for previews"
         );
         let files = store.files(full)?;
-        let html = assembled(&files)?;
+        let html = with_app_meta(&assembled(&files)?, full, files.app.icon.as_deref());
         let state = starting_state(&files)?;
         let pages = &store.paths.pages;
         std::fs::create_dir_all(pages)?;
@@ -318,6 +342,27 @@ mod tests {
     use crate::store::tests::{Fake, sources};
 
     #[test]
+    fn app_meta_goes_first_in_the_head() {
+        let meta = r#"<meta name="vendetta-app" content="s/a">"#;
+        assert_eq!(
+            with_app_meta(
+                "<!doctype html><html lang=en><head><title>T</title>",
+                "s/a",
+                None
+            ),
+            format!("<!doctype html><html lang=en><head>{meta}<title>T</title>")
+        );
+        assert_eq!(
+            with_app_meta("<html><header>x</header>", "s/a", None),
+            format!("<html>{meta}<header>x</header>")
+        );
+        assert_eq!(
+            with_app_meta("<p>x</p>", "s/a", None),
+            format!("{meta}<p>x</p>")
+        );
+    }
+
+    #[test]
     fn use_assembles_the_page_keeps_its_state_and_names_it_by_chat() {
         let root = tempfile::tempdir().unwrap();
         let store = sources(root.path(), &Fake::default());
@@ -333,6 +378,11 @@ mod tests {
         let pages = &store.paths.pages;
         let html = std::fs::read_to_string(page_file(pages, &page)).unwrap();
         assert!(html.contains("<script>window.x = 1;</script>"), "{html}");
+        // Home Screen pins read the app and its icon from the head.
+        assert!(
+            html.contains(r#"<meta name="vendetta-app" content="vendetta/gym"><meta name="vendetta-icon" content="list">"#),
+            "{html}"
+        );
         assert_eq!(
             std::fs::read_to_string(state_file(pages, &page)).unwrap(),
             "{\"version\":1}"

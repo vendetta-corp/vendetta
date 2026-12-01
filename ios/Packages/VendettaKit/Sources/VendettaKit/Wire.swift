@@ -2324,6 +2324,49 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	}
 }
 
+/// A page or app the owner put on their phone's or browser's Home Screen, as
+/// its file now is. Every device of the owner sees the same list.
+public struct WireHomePin: Codable, Equatable, Sendable {
+	/// The page's file name without `.html`, as [`Pin::page`].
+	public let page: String
+	/// Its `<title>`, or its file name made readable.
+	public let title: String
+	/// The blob ID `fetch` returns its current content for.
+	public let blob: String
+	/// `SOURCE/ID` of the app the page is an instance of; absent for a page an
+	/// agent wrote.
+	public let app: String?
+	/// A plugin-UI icon name, as an app's manifest names it; absent when the
+	/// page names none.
+	public let icon: String?
+	/// A line the page keeps in its saved state as `glance`, such as today's
+	/// sets; at most [`MAX_GLANCE_CHARS`] characters.
+	public let glance: String?
+	/// The chat its sends go to: where it was last delivered or pinned;
+	/// absent for the root chat.
+	public let topic: String?
+
+	public init(page: String, title: String, blob: String, app: String?, icon: String?, glance: String?, topic: String?) {
+		self.page = page
+		self.title = title
+		self.blob = blob
+		self.app = app
+		self.icon = icon
+		self.glance = glance
+		self.topic = topic
+	}
+}
+
+/// The `home` event: every Home Screen pin, in the order they were pinned,
+/// replacing the last list.
+public struct WireHome: Codable, Equatable, Sendable {
+	public let pins: [WireHomePin]
+
+	public init(pins: [WireHomePin]) {
+		self.pins = pins
+	}
+}
+
 public struct WireQueueItem: Codable, Equatable, Sendable {
 	public let id: String
 	public let text: String
@@ -2487,8 +2530,10 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// directly, with the same token, while the coordinator does not answer.
 	/// Empty from a worker with no coordinator.
 	public let workers: [WireWorkerAddress]?
+	/// The owner's Home Screen pins, as the `home` event carries them.
+	public let home: [WireHomePin]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, workers: [WireWorkerAddress]?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, workers: [WireWorkerAddress]?, home: [WireHomePin]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2502,6 +2547,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.progress = progress
 		self.older = older
 		self.workers = workers
+		self.home = home
 	}
 }
 

@@ -48,7 +48,8 @@ together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people)), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
-absent when none has one), and `workers` (below); `welcome` carries the same `epoch`,
+absent when none has one), `workers` (below), and `home` (the [Home Screen pins](#home-screen-pins),
+absent when there are none); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, and `workers`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
@@ -89,6 +90,8 @@ Events (`type`):
 - `group_removed` `{id}`: a group merged into its project's, or one whose every chat moved to
   one other project's; its chats follow as `topic` events.
 - `workers` `{workers}`: the coordinator's workers changed; see [Workers](#workers).
+- `home` `{pins}`: the owner's [Home Screen pins](#home-screen-pins), the whole list, replacing
+  the last.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
 - `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
@@ -1631,6 +1634,37 @@ each page this script API:
   topic}`: its current content's blob ID, its title, and the chat it was last
   delivered or pinned in, or `null` for the root chat or none. The server
   remembers that chat for the newest 500 pages, across restarts.
+
+#### Home Screen pins
+
+The owner puts a page or an app in use on their phone's or browser's Home Screen. Pins are
+the owner's, kept by the server across restarts, the same on every device; at most 24, in the
+order pinned. Each is `{page, title, blob, app?, icon?, glance?, topic?}`:
+
+- `page`, `title`, `blob`: as a chat's pins.
+- `app`: `SOURCE/ID` when the page is an [app](marketplace.md) in use, from the page's
+  `<meta name="vendetta-app" content="SOURCE/ID">`; `icon`: a plugin-UI icon name from
+  `<meta name="vendetta-icon" content="NAME">`. `vendetta apps use` writes both from the app's
+  manifest; any page may name its own icon. Each is at most 64 of `a-z`, `0-9`, `-`, `_`, `.`,
+  and one `/`, else absent.
+- `glance`: a short line the page keeps in its saved state as the string `glance` (the page
+  saves it, or the agent writes it), such as "Today: 12 sets · Bench 3×8"; one line, at most 120
+  characters, absent when the state has none.
+- `topic`: the chat the page was last delivered or pinned in, where its `vendetta.send` goes;
+  absent for the root chat.
+
+`page {action: "home_pin", args: {page}}` adds a page by its name after the others (pinning
+again does nothing) and `home_unpin {page}` removes it; a page whose file is gone is left out of
+the list until it comes back, and makes room when the list is full. Every device gets a `home`
+event after each change, and when a pinned page is rewritten, its glance changes, or its file
+goes or comes back (checked every two seconds).
+
+Opening a pin shows its page full screen, without the chat around it: live as in a chat (state,
+`onchange`, `vendetta.send` to `topic`), with a control that closes it. The iOS app opens
+`vendetta://pin/PAGE` so; its widgets link there. The web client opens `/?pin=PAGE` so, and
+each pin installs as its own web app: `/pin.webmanifest?page=PAGE&title=TITLE` is its
+manifest (`start_url` and `id` `/?pin=PAGE`, `display: standalone`) and
+`/pin-icon.svg?title=TITLE` its icon, both made from the link alone and served without pairing.
 
 ### Alerts
 
