@@ -170,7 +170,7 @@ impl Store {
             REFRESH_WAIT,
         )
         .map_err(|error| {
-            eprintln!("vendetta-claude-proxy: {}: {error:#}", server_name(key));
+            eprintln!("vendetta-tools: {}: {error:#}", server_name(key));
             SignIn
         })?;
         // Claude, or another bridge, may have refreshed it meanwhile.
@@ -207,7 +207,7 @@ impl Store {
                 .unwrap_or_else(|error| error.into_inner())
                 .insert(key.to_owned(), (tried.clone(), Instant::now()));
             eprintln!(
-                "vendetta-claude-proxy: {}: refresh the sign-in: {error:#}",
+                "vendetta-tools: {}: refresh the sign-in: {error:#}",
                 server_name(key)
             );
             SignIn
@@ -215,7 +215,7 @@ impl Store {
         let access = granted.access.clone();
         self.save(key, granted).map_err(|error| {
             eprintln!(
-                "vendetta-claude-proxy: {}: save the refreshed sign-in: {error:#}",
+                "vendetta-tools: {}: save the refreshed sign-in: {error:#}",
                 server_name(key)
             );
             SignIn

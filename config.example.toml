@@ -430,9 +430,13 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
 # claude = "~/.local/bin/claude" # Runs `claude auth status` near expiry; default: on PATH, else this.
 # upstream = "https://api.anthropic.com" # The API it forwards to; http:// only to loopback.
-# Your skills and MCP servers, shared one by one from People or `vendetta share`
-# (docs/plugins.md#skills-and-mcp-servers-you-share). These are the defaults.
-# [plugins.claude-proxy.share]
+
+# Your skills and MCP tools, shared one by one from People or `vendetta share`: each
+# project gets one MCP server, its gateway, listing the tools picked for it
+# (docs/plugins.md#skills-and-mcp-tools-you-share). It runs on each worker, joined to a
+# coordinator or not. These are the defaults.
+# [plugins.tools]
+# credentials = "~/.claude/.credentials.json" # Your Claude's sign-ins to HTTP servers.
 # claude_dir = "~/.claude"
 # agents_dir = "~/.agents"
 # claude_json = "~/.claude.json"
@@ -617,8 +621,8 @@ ephemeral_after = "30m" # 1m to 6d
 # lease; your own plugin opts in with `lease = "chat"` (and its `owner_id`),
 # "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
 # Claude and git proxies, this worker's agents, machines, and people's machines use its
-# logins and the skills and MCP servers it shares, and this worker runs no proxy of its
-# own: [plugins.claude-proxy] and [plugins.git-proxy] here wait unused until it leaves
+# logins, and this worker runs no proxy of its own: [plugins.claude-proxy] and
+# [plugins.git-proxy] here wait unused until it leaves; [plugins.tools] keeps running
 # (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"

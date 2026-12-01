@@ -1,7 +1,7 @@
 [workspace]
 members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/desktop-alerts", "plugins/scopes", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp", "plugins/provision-docker", "plugins/provision-podman", "plugins/provision-ssh"]
+default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/desktop-alerts", "plugins/scopes", "plugins/claude-proxy", "plugins/tools", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp", "plugins/provision-docker", "plugins/provision-podman", "plugins/provision-ssh"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -49,7 +49,7 @@ repository = "https://github.com/vendetta-corp/vendetta"
 license = "AGPL-3.0-only"
 
 [dependencies]
-vendetta-claude-proxy = { path = "plugins/claude-proxy" }
+vendetta-tools = { path = "plugins/tools" }
 vendetta-git-proxy = { path = "crates/git-proxy" }
 anyhow.workspace = true
 base64.workspace = true

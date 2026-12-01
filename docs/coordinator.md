@@ -150,10 +150,10 @@ on the coordinator.
 
 Run the Claude proxy and the git proxy beside the coordinator, on the computer that has
 your logins, and every worker uses them: no worker needs a Claude or git login of its
-own, only the coordinator's computer refreshes the Claude login, and the skills and MCP
-servers you share are read and run there. Add them to `coordinator.toml` as on a worker
-([Your Claude login](machines.md#your-claude-login), [git proxy](plugins.md#git-proxy),
-[what you share](plugins.md#skills-and-mcp-servers-you-share)), then restart the
+own, and only the coordinator's computer refreshes the Claude login. The skills and MCP
+tools you share stay each worker's own ([tools plugin](plugins.md#skills-and-mcp-tools-you-share)).
+Add the proxies to `coordinator.toml` as on a worker
+([Your Claude login](machines.md#your-claude-login), [git proxy](plugins.md#git-proxy)), then restart the
 coordinator (`systemctl --user restart vendetta-coordinator.service`):
 
 ```toml
@@ -176,8 +176,8 @@ worker runs no Claude or git proxy of its own, even with their tables in its con
 - **A worker's machines and its people's machines** reach the coordinator's proxies at the
   sockets they always used (`/run/vendetta-link/claude/claude.sock`,
   `/run/vendetta-link/git/git.sock`), with no recreate. Each gets what that worker's
-  sharing gives it: a person with Git off gets no git socket, and the skills and MCP
-  servers you share with them come from the coordinator.
+  sharing gives it: a person with Git off gets no git socket. The skills and MCP tools
+  you share with them come from that worker's own tools plugin, which keeps running.
 - **While the coordinator is down**, a new connection to any of these sockets ends at once;
   the sockets stay, and connections go through again once the worker relinks.
 

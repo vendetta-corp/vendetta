@@ -116,12 +116,12 @@ project shared with someone keeps its own list: Ana working in your `vendetta` g
 | Git | Everyone, a person, a person's project | Your git login for your [git hosts](#git). Your own projects always have it. |
 | Voice | Everyone, a person | [Transcription and reading aloud](/using/voice/#for-people) for their apps, through your worker. |
 | Skills | anywhere | Your skills, one by one. |
-| MCP servers | anywhere | Your servers, one by one. **A shared server runs on your side, as you**: whoever has it can do with it what you can. |
+| MCP tools | anywhere | A server's tools, all of them (new ones too) or one by one, through one MCP server, `vendetta`. **A shared tool runs on your side, as you**: whoever has it can do with it what you can. |
 | Passwords | anywhere | A whole vault or one item of your password manager. |
 
 ```sh
 vendetta share TARGET                     # its list, with where each item comes from
-vendetta share TARGET --claude --git --voice --skill NAME --mcp NAME \
+vendetta share TARGET --claude --git --voice --skill NAME --mcp NAME --tool SERVER/TOOL \
                       --vault pass://Team --item "pass://Team/GitHub PAT" [--off]
 ```
 
@@ -135,8 +135,9 @@ order; the first refusal stops the rest and says what was done.
   subscription is for one person: serving another person's Claude from yours is account
   sharing under Anthropic's terms. It is your call.
 - **Git**, **Voice**, skills, and passwords apply at once.
-- **MCP servers**: each running chat that gets a new one reloads once it is idle, and its
-  chat says so. A person whose Vendetta is unreachable reloads when it is back.
+- **MCP tools** reach running chats at once. A chat that gets its first shared tool, or
+  loses its last, reloads once it is idle, and its chat says so. A person whose Vendetta is
+  unreachable reloads when it is back.
 - **Passwords**: a shared vault or item shows in their agents' search; every read is a
   request the project's owner approves, as yours are. In Ana's projects Ana approves; in
   yours, you do, whoever started the agent. A save goes only into a shared vault, each one

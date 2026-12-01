@@ -79,8 +79,8 @@ within = "tests/rust-tests"
 note = "The link envelope's framing, windows and backpressure, and both ends opening channels and pipes; the machine tests run the link end to end."
 
 [[test]]
-run = "cargo nextest run -p vendetta --bin vendetta machines::link machines::sockets && cargo nextest run -p vendetta-claude-proxy mcp_bridge"
-paths = ["src/people/machines/link.rs", "src/people/machines/report.rs", "src/people/machines/sockets.rs", "crates/link/src/writer.rs", "plugins/claude-proxy/src/mcp_bridge.rs"]
+run = "cargo nextest run -p vendetta --bin vendetta machines::link machines::sockets && cargo nextest run -p vendetta-tools mcp_bridge"
+paths = ["src/people/machines/link.rs", "src/people/machines/report.rs", "src/people/machines/sockets.rs", "crates/link/src/writer.rs", "plugins/tools/src/mcp_bridge.rs"]
 within = "tests/rust-tests"
 note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's range) against the host: refused at once with protocol mismatch naming machine update-all, its reporter ended, no relink before BACKOFF_MOST; a hello alone never resets the backoff; a bridge whose server ends every connection at once reconnects a handful of times, not thousands."
 
@@ -212,7 +212,7 @@ note = "The coordinator's Claude and git proxies on an owned coordinator and an 
 
 [[test]]
 run = "python3 tests/shared_tools.py --coordinator"
-paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "src/claude_proxy.rs", "src/claude_proxy/shared_tools.rs", "src/control/server.rs", "src/people/sharing/**", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "tests/shared_tools.py"]
+paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "src/claude_proxy.rs", "src/tools/**", "src/control/server.rs", "src/people/sharing/**", "plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/share/**", "plugins/tools/src/gateway/**", "plugins/tools/src/main.rs", "tests/shared_tools.py"]
 before = ["itest"]
 note = "tests/shared_tools.py with the proxy on an owned coordinator: the admin's worker joined, its own proxy in standby, every shared skill and MCP server check through the folders it mirrors."
 
@@ -1013,7 +1013,7 @@ exclusive = "port-8743"  # port 8743
 
 [[test]]
 run = "python3 tests/sharing_store.py"
-paths = ["src/people/sharing/**", "src/claude_proxy/shared_tools.rs", "src/git_proxy.rs", "src/people/shared_services.rs", "tests/sharing_store.py"]
+paths = ["src/people/sharing/**", "src/tools/**", "src/git_proxy.rs", "src/people/shared_services.rs", "tests/sharing_store.py"]
 before = ["itest"]
 
 [[test]]
@@ -1030,7 +1030,7 @@ dirs = "real"  # rootless Podman
 
 [[test]]
 run = "python3 tests/machines.py"
-paths = ["plugins/apps/**", "plugins/harness-claude/src/install.rs", "integrations/skills/**", "src/agents/harnesses.rs", "src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/projects/file.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/claude_proxy/shared_tools.rs", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
+paths = ["plugins/apps/**", "plugins/harness-claude/src/install.rs", "integrations/skills/**", "src/agents/harnesses.rs", "src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/projects/file.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/machine/**", "plugins/claude-proxy/**", "plugins/tools/**", "src/claude_proxy.rs", "src/tools/**", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
 
@@ -1122,17 +1122,17 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/shared_tools.py"
-paths = ["src/claude_proxy/shared_tools.rs", "src/people/sharing/**", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
+paths = ["src/tools/**", "src/people/sharing/**", "plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/share/**", "plugins/tools/src/gateway/**", "plugins/tools/src/main.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/shared_mcp_oauth.py"
-paths = ["plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "plugins/claude-proxy/src/main.rs", "tests/stand_in_mcp.py"]
+paths = ["plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/share/**", "plugins/tools/src/gateway/**", "plugins/tools/src/main.rs", "plugins/claude-proxy/src/main.rs", "tests/stand_in_mcp.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_shared.py"
-paths = ["src/claude_proxy/shared_tools.rs", "plugins/harness-claude/src/shared.rs", "plugins/harness-claude/src/shared/**", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "plugins/harness-claude/integrations/hooks/bridge.js"]
+paths = ["src/tools/**", "plugins/harness-claude/src/shared.rs", "plugins/harness-claude/src/shared/**", "plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/share/**", "plugins/tools/src/gateway/**", "plugins/tools/src/main.rs", "plugins/harness-claude/integrations/hooks/bridge.js"]
 before = ["itest"]
 needs = "claude"
 

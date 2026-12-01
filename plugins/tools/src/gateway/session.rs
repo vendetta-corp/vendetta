@@ -1,0 +1,227 @@
+//! One session on a target's gateway: a Claude session's `vendetta
+//! mcp-bridge`, speaking MCP. It lists the target's tools, and calls each on
+//! its upstream through a session of its own, started at its first call and
+//! ended with it, so an upstream that keeps state keeps it per session.
+use super::{Gate, Gateway, upstream::Upstream};
+use crate::share::bridge::MAX_LINE;
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+/// How long one call may run.
+const CALL: Duration = Duration::from_secs(30 * 60);
+/// Calls one session runs at once; more are refused until one ends.
+const CALLS: usize = 32;
+
+type Slot = Arc<Mutex<Option<Arc<Upstream>>>>;
+
+pub struct Session {
+    writer: Mutex<UnixStream>,
+    upstreams: Mutex<HashMap<String, Slot>>,
+    calls: AtomicUsize,
+}
+
+impl Session {
+    fn send(&self, message: &Value) {
+        let mut line = serde_json::to_vec(message).unwrap_or_default();
+        line.push(b'\n');
+        let _ = self.writer.lock().unwrap().write_all(&line);
+    }
+
+    pub fn list_changed(&self) {
+        self.send(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
+    }
+
+    /// The upstreams it holds a live session to.
+    pub fn upstreams(&self) -> Vec<String> {
+        self.upstreams
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, slot)| {
+                slot.lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|upstream| !upstream.closed())
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    pub fn end(&self) {
+        let _ = self
+            .writer
+            .lock()
+            .unwrap()
+            .shutdown(std::net::Shutdown::Both);
+    }
+
+    fn close_upstreams(&self) {
+        for slot in self.upstreams.lock().unwrap().values() {
+            if let Some(upstream) = slot.lock().unwrap().take() {
+                upstream.close();
+            }
+        }
+    }
+
+    /// Its session to `name`, started now if it has none or the definition changed.
+    fn upstream(&self, gateway: &Gateway, name: &str) -> Result<Arc<Upstream>, String> {
+        let server = gateway
+            .server(name)
+            .ok_or_else(|| format!("{name} is no longer shared"))?;
+        let slot = self
+            .upstreams
+            .lock()
+            .unwrap()
+            .entry(name.to_owned())
+            .or_default()
+            .clone();
+        let mut slot = slot.lock().unwrap();
+        if let Some(live) = slot.as_ref() {
+            if !live.closed() && live.hash == server.hash {
+                return Ok(live.clone());
+            }
+            live.close();
+        }
+        let notify: super::upstream::Notify = Arc::new(|_: &str| {});
+        let started = Upstream::connect(
+            &server,
+            &gateway.cwd,
+            &gateway.store,
+            gateway.started_for(&server),
+            notify,
+        );
+        match started {
+            Ok(live) => {
+                *slot = Some(live.clone());
+                Ok(live)
+            }
+            Err(error) => {
+                eprintln!("vendetta-tools: start {name}: {error:#}");
+                Err(format!(
+                    "{name} couldn't start on {}'s side",
+                    gateway.admin.read().unwrap()
+                ))
+            }
+        }
+    }
+}
+
+fn answer(id: &Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn refusal(id: &Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// A call's failure as the model reads it.
+fn failure(text: &str) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": true})
+}
+
+/// Serves one connection until it ends; its upstream sessions end with it.
+pub fn serve(stream: UnixStream, gate: Arc<Gate>, gateway: Arc<Gateway>) -> Result<()> {
+    let session = Arc::new(Session {
+        writer: Mutex::new(stream.try_clone()?),
+        upstreams: Mutex::default(),
+        calls: AtomicUsize::new(0),
+    });
+    gate.register(&session);
+    let mut reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match (&mut reader)
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut line)
+        {
+            Ok(0) | Err(_) => break,
+            Ok(_) if line.len() > MAX_LINE => break,
+            Ok(_) => {}
+        }
+        let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let (Some(method), Some(id)) = (message["method"].as_str(), message.get("id")) else {
+            // Notifications, and answers to nothing it asked.
+            continue;
+        };
+        let params = &message["params"];
+        let reply = match method {
+            "initialize" => answer(
+                id,
+                json!({
+                    "protocolVersion": params["protocolVersion"].as_str()
+                        .unwrap_or(super::upstream::PROTOCOL),
+                    "capabilities": {"tools": {"listChanged": true}},
+                    "serverInfo": {"name": super::SERVER, "version": env!("CARGO_PKG_VERSION")},
+                }),
+            ),
+            "ping" => answer(id, json!({})),
+            "tools/list" => answer(id, json!({"tools": gate.view().listed()})),
+            "resources/list" => answer(id, json!({"resources": []})),
+            "resources/templates/list" => answer(id, json!({"resourceTemplates": []})),
+            "prompts/list" => answer(id, json!({"prompts": []})),
+            "tools/call" => {
+                if session.calls.fetch_add(1, Ordering::AcqRel) >= CALLS {
+                    session.calls.fetch_sub(1, Ordering::AcqRel);
+                    refusal(id, -32000, "Too many calls at once; try again")
+                } else {
+                    let (caller, gate, gateway) = (session.clone(), gate.clone(), gateway.clone());
+                    let (call_id, call_params) = (id.clone(), params.clone());
+                    let spawned =
+                        thread::Builder::new()
+                            .name("gateway call".into())
+                            .spawn(move || {
+                                let reply = call(&caller, &gate, &gateway, &call_id, &call_params);
+                                caller.send(&reply);
+                                caller.calls.fetch_sub(1, Ordering::AcqRel);
+                            });
+                    match spawned {
+                        Ok(_) => continue,
+                        Err(_) => {
+                            session.calls.fetch_sub(1, Ordering::AcqRel);
+                            refusal(id, -32000, "Could not run the call")
+                        }
+                    }
+                }
+            }
+            _ => refusal(id, -32601, "Not offered through Vendetta"),
+        };
+        session.send(&reply);
+    }
+    session.close_upstreams();
+    Ok(())
+}
+
+fn call(session: &Session, gate: &Gate, gateway: &Gateway, id: &Value, params: &Value) -> Value {
+    let name = params["name"].as_str().unwrap_or_default();
+    let view = gate.view();
+    let Some(tool) = view.find(name) else {
+        return refusal(id, -32602, &format!("Unknown tool: {name}"));
+    };
+    let upstream = match session.upstream(gateway, &tool.upstream) {
+        Ok(upstream) => upstream,
+        Err(text) => return answer(id, failure(&text)),
+    };
+    let mut forwarded = json!({"name": tool.tool, "arguments": params["arguments"]});
+    if params["arguments"].is_null() {
+        forwarded["arguments"] = json!({});
+    }
+    match upstream.ask("tools/call", forwarded, CALL) {
+        Ok(Ok(result)) => answer(id, result),
+        Ok(Err(error)) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+        Err(error) => answer(id, failure(&format!("{name}: {error:#}"))),
+    }
+}

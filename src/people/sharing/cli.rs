@@ -25,9 +25,12 @@ pub struct Share {
     /// One of your skills, by name.
     #[arg(long, value_name = "NAME")]
     pub skill: Vec<String>,
-    /// One of your MCP servers, by name.
+    /// One of your MCP servers, by name: every tool it lists, later ones too.
     #[arg(long, value_name = "NAME")]
     pub mcp: Vec<String>,
+    /// One tool of one of your MCP servers: SERVER/TOOL.
+    #[arg(long, value_name = "SERVER/TOOL")]
+    pub tool: Vec<String>,
     /// A whole vault: SCHEME://VAULT, by name or id.
     #[arg(long, value_name = "REF")]
     pub vault: Vec<String>,
@@ -66,6 +69,7 @@ impl Share {
         }
         items.extend(self.skill.iter().map(|name| format!("skill:{name}")));
         items.extend(self.mcp.iter().map(|name| format!("mcp:{name}")));
+        items.extend(self.tool.iter().map(|tool| format!("tool:{tool}")));
         items.extend(self.vault.iter().map(|vault| format!("vault:{vault}")));
         items.extend(self.item.iter().map(|item| format!("item:{item}")));
         items
@@ -465,9 +469,13 @@ mod tests {
         let share = Share {
             claude: true,
             skill: vec!["a".into()],
+            tool: vec!["web/search".into()],
             vault: vec!["pass://Team".into()],
             ..Default::default()
         };
-        assert_eq!(share.items(), ["claude", "skill:a", "vault:pass://Team"]);
+        assert_eq!(
+            share.items(),
+            ["claude", "skill:a", "tool:web/search", "vault:pass://Team"]
+        );
     }
 }

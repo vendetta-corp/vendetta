@@ -1,8 +1,9 @@
 # Coordinator: proxies
 
 The Claude proxy and the git proxy beside the coordinator (Forgejo #53, #54): the owner's
-logins and shared MCP servers live on the coordinator's computer, and every enrolled
-worker's agents, machines, and people's machines reach them over its link. The
+logins live on the coordinator's computer, and every enrolled worker's agents, machines,
+and people's machines reach them over its link. Shared skills and MCP tools are each
+worker's own tools plugin's (`plugins/tools/AGENTS.md`), which runs joined or not. The
 coordinator itself, its link, and its routing: `coordinator.md`, read first. The
 proxies themselves: `plugins/claude-proxy/AGENTS.md`, `plugins/git-proxy/AGENTS.md`.
 
@@ -10,8 +11,8 @@ proxies themselves: `plugins/claude-proxy/AGENTS.md`, `plugins/git-proxy/AGENTS.
 
 These rules are the owner's (2026-11-29): change them only when asked.
 
-- The proxies run beside the coordinator, which holds the logins and runs the shared MCP
-  servers; no worker needs a login of its own, and only the coordinator's proxy refreshes
+- The proxies run beside the coordinator, which holds the logins; no worker needs a login of
+  its own, and only the coordinator's proxy refreshes
   the Claude login. A worker joined to a coordinator that runs a proxy runs none of its
   own (its plugin waits in `standby`, whatever its config says); joined to no
   coordinator, or to one that runs no proxy, it keeps its own as before.
@@ -23,13 +24,12 @@ These rules are the owner's (2026-11-29): change them only when asked.
 - Each worker's target is one on the coordinator (`worker:ID` for its host,
   `worker:ID/INNER` for each machine and person's machine; person `worker:ID` or
   `worker:ID/NAME`, limited on its own), its folder `p/KEY`. A pipe a worker opens names
-  one of its own targets and a socket of it (`claude.sock`, `git.sock`,
-  `shared/mcp/NAME.sock`), and joins that folder's socket only, never another worker's or
+  one of its own targets and a socket of it (`claude.sock`, `git.sock`), and joins that folder's socket only, never another worker's or
   a path the worker names.
 - A worker mirrors each of its targets' folders into the one its own proxy would use
-  (host: `coordinator/proxies/`; machines and people's machines as before): files and
-  folders under `shared/` and the `gitconfig` copied whole, links only within `shared/`,
-  sockets bound 0600 in 0700 folders, this account only. Across link drops and restarts
+  (host: `coordinator/proxies/`; machines and people's machines as before): the
+  `gitconfig` copied whole, sockets bound 0600 in 0700 folders, this account only; the
+  tools plugin's `shared/` there is never the mirror's. Across link drops and restarts
   the sockets stay (`coordinator/proxy-sockets.json`), and a connection while unlinked
   ends at once. Leaving removes them.
 - A worker keeps a proxy's reports only from the side that runs it for it now, and forgets
@@ -66,4 +66,5 @@ through the `gitconfig`, two people's machines taking Claude and git as its shar
 them, many connections past a pipe's window, the coordinator down and back, leaving (its
 own proxies serve its people's machines again), and no token on the worker or in a log.
 It prints CPU and memory. `python3 tests/shared_tools.py --coordinator`: every shared
-skill and MCP server check with the proxy on an owned coordinator.
+skill and MCP tool check on a worker joined to an owned coordinator that runs the Claude
+proxy, its own tools plugin serving them.
