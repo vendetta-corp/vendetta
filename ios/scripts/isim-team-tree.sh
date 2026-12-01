@@ -3,7 +3,8 @@
 # (-UITestScenario paired): All agents lists every card, members included; Top level keeps
 # the managers and those with no manager, and Storefront lead's tree opens two levels, its
 # disclosure counting members and those working; the chat list shows the idle managers whose
-# teams work as Team working. One isim process per case, all at once, each capped.
+# teams work as Team working; Tax rules, at its usage limit, says so and when it resets in its
+# project's list and its chat. One isim process per case, all at once, each capped.
 # With SHOTS set, the cases' screenshots are copied there.
 #
 # Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] ios/scripts/isim-team-tree.sh [--build]
@@ -23,6 +24,8 @@ run top "wait 8; openurl $overview; wait 12; tapid filter-level-top; wait 3; tap
 # Narrowed to shop in the Filter sheet, Storefront lead's tree opened two levels.
 run tree "wait 8; openurl $overview; wait 12; tapid filter-level-top; wait 3; tapid ui-filter; wait 3; tapid filter-shop; wait 2; taptext Done; wait 3; tapid lane-tab-working; wait 3; tapid tree-$store; wait 3; tapid tree-$checkout; wait 3; dump views $out/tree.txt; shot $out/tree.png; quit"
 run list "wait 8; dump views $out/list.txt; shot $out/list.png; quit"
+run limited-list "wait 8; openurl vendetta://project/shop; wait 6; drag 200 700 200 250 1; wait 2; dump views $out/limited-list.txt; shot $out/limited-list.png; quit"
+run limited-chat "wait 8; openurl vendetta://topic/t-tax; wait 6; dump views $out/limited-chat.txt; shot $out/limited-chat.png; quit"
 cases_done
 
 # All agents: members have their own cards, no tree is offered.
@@ -45,6 +48,10 @@ check has tree card-conv-t-tax
 check has tree card-conv-t-banner
 # The chat list: Release lead and Storefront lead are idle while their teams work.
 check says list "Team working"
+# Tax rules hit its usage limit: neither failed nor idle, and when it resets.
+check says limited-list "Usage limit · Resets in 2h"
+# Its chat's bar above the message box says it too.
+check has limited-chat limit-bar
 
 if [ -n "${SHOTS:-}" ]; then
   mkdir -p "$SHOTS"
@@ -52,6 +59,8 @@ if [ -n "${SHOTS:-}" ]; then
   cp "$out/top.png" "$SHOTS/ios-overview-top-level.png"
   cp "$out/tree.png" "$SHOTS/ios-overview-tree-open.png"
   cp "$out/list.png" "$SHOTS/ios-chat-list-team-working.png"
+  cp "$out/limited-list.png" "$SHOTS/ios-chat-list-limited.png"
+  cp "$out/limited-chat.png" "$SHOTS/ios-chat-limited.png"
 fi
 
 [ $failed = 0 ] && echo "isim team tree passed" || echo "isim team tree FAILED"

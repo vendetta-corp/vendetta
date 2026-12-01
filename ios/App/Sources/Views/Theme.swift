@@ -165,6 +165,7 @@ extension AgentState {
         case .approval: return "exclamationmark"
         case .exited: return "stop.fill"
         case .teamWorking: return "person.3.fill"
+        case .limited: return "hourglass"
         default: return nil
         }
     }

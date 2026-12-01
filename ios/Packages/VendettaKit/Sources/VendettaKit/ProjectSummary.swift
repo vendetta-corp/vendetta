@@ -19,7 +19,7 @@ public struct ProjectSummary: Equatable, Sendable, Identifiable {
     public var id: String { name }
 
     /// The order the counts go in: what needs the owner first.
-    public static let order: [AgentState] = [.approval, .question, .running, .starting, .teamWorking, .idle, .unknown]
+    public static let order: [AgentState] = [.approval, .question, .running, .starting, .teamWorking, .limited, .idle, .unknown]
 
     /// The most urgent state an agent here waits on the owner in, if any.
     public var attention: AgentState? { counts.first { $0.state.needsAttention }?.state }
