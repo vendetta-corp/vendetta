@@ -125,6 +125,8 @@ more at once than the sockets hold.
 - `src/coordinator/route.rs`: the coordinator's sessions, `fleet_list` (the others'
   listings, wrapped), `fleet_call` (one worker's agent, its handle that worker's own
   again: `people::remote::inner_handle`), `fleet_create`, and events passed on.
+- `src/coordinator/tools.rs`: a worker's pipe to another worker's gateway or the
+  coordinator's own (`plugins/tools/AGENTS.md`), the consumer's name written first.
 - `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.

@@ -23,6 +23,7 @@ pub mod serve;
 pub mod setup;
 pub mod shared;
 pub mod status;
+pub mod tools;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -163,7 +164,7 @@ pub fn config_path() -> PathBuf {
 }
 
 /// The plugins a coordinator may run.
-const PLUGINS: &[&str] = &["app", "ntfy", "claude-proxy", "git-proxy"];
+const PLUGINS: &[&str] = &["app", "ntfy", "claude-proxy", "git-proxy", "tools"];
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]

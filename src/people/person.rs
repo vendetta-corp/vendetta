@@ -164,7 +164,7 @@ pub(super) fn config_home(root: &Path) -> PathBuf {
     root.join("config")
 }
 
-pub(super) fn config_file(root: &Path) -> PathBuf {
+pub(crate) fn config_file(root: &Path) -> PathBuf {
     config_home(root).join("vendetta/config.toml")
 }
 

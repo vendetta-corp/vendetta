@@ -159,7 +159,9 @@ on the coordinator.
 Run the Claude proxy and the git proxy beside the coordinator, on the computer that has
 your logins, and every worker uses them: no worker needs a Claude or git login of its
 own, and only the coordinator's computer refreshes the Claude login. The skills and MCP
-tools you share stay each worker's own ([tools plugin](/running/plugins/#skills-and-mcp-tools-you-share)).
+tools you share stay each worker's own ([tools plugin](/running/plugins/#skills-and-mcp-tools-you-share)),
+and each worker's reach the others through the coordinator: `[plugins.tools]` in
+`coordinator.toml` offers the coordinator's own as `@coordinator`.
 Add the proxies to `coordinator.toml` as on a worker
 ([Your Claude login](/running/machines/#your-claude-login), [git proxy](/running/plugins/#git-proxy)), then restart the
 coordinator (`systemctl --user restart vendetta-coordinator.service`):

@@ -112,6 +112,9 @@ impl Served {
 }
 
 pub struct Sharing {
+    /// What the fleet reaches of this gateway, and its socket.
+    peers: Arc<Gate>,
+    provide: Option<Listener>,
     paths: Paths,
     reader: Reader,
     pub gateway: Arc<Gateway>,
@@ -126,6 +129,8 @@ impl Sharing {
     pub fn new(settings: &Settings, home: &Path, state: &Path, credentials: &Path) -> Self {
         let inventory: Arc<RwLock<Inventory>> = Arc::default();
         Self {
+            peers: Gate::new("fleet"),
+            provide: None,
             paths: settings.paths(home),
             reader: Reader::default(),
             gateway: Gateway::new(
@@ -195,10 +200,62 @@ impl Sharing {
         })
     }
 
-    /// Keeps every server any target's picks need listed.
+    /// Keeps every server any target's picks need listed, and the skills
+    /// they take from other gateways copied.
     pub fn upkeep(&self, picks: &[&Picked]) {
         let wanted: BTreeSet<String> = picks.iter().flat_map(|picked| picked.servers()).collect();
-        self.gateway.upkeep(&wanted);
+        let skills: BTreeSet<String> = picks
+            .iter()
+            .flat_map(|picked| picked.skills.iter())
+            .filter(|key| crate::gateway::fleet::remote(key).is_some())
+            .cloned()
+            .collect();
+        self.gateway.upkeep(&wanted, &skills);
+        if self.provide.is_some() {
+            self.peers.set_view(self.gateway.peer_view());
+        }
+    }
+
+    /// Offers this gateway's own servers and skills to the fleet, on
+    /// `tools/provide.sock`, which only this worker joins pipes to: the
+    /// first line, `{"from": NAME}`, is the coordinator's.
+    pub fn provide(&mut self, state: &Path) -> Result<()> {
+        let path = crate::gateway::fleet::provide_socket(state);
+        let dir = path.parent().unwrap_or(state).to_path_buf();
+        let spot = Spot {
+            id: "fleet".into(),
+            dir: dir.clone(),
+            inside: dir,
+            // SAFETY: getuid has no failure mode.
+            uid: unsafe { libc::getuid() },
+            owner: String::new(),
+        };
+        let (gate, gateway) = (self.peers.clone(), self.gateway.clone());
+        let handler: Handler = Arc::new(move |mut stream| {
+            let from = match crate::gateway::fleet::read_header(&mut stream) {
+                Ok(header) => header["from"].as_str().unwrap_or("?").to_owned(),
+                Err(error) => {
+                    crate::listen::quiet_error("fleet", &error);
+                    return;
+                }
+            };
+            let peer = gateway.next_peer();
+            if let Err(error) =
+                crate::gateway::session::serve(stream, gate.clone(), gateway.clone(), Some(peer))
+            {
+                crate::listen::quiet_error(&format!("fleet {from}"), &error);
+            }
+        });
+        self.provide = Some(listen(&spot, "provide.sock", &self.slots, None, handler)?);
+        Ok(())
+    }
+
+    /// The plugin ends: the fleet's connections end.
+    pub fn stop_providing(&mut self) {
+        if let Some(listener) = self.provide.take() {
+            self.peers.stop();
+            stop_listener(listener);
+        }
     }
 
     /// Brings one target's folder and gateway to what is picked for it.
@@ -215,18 +272,34 @@ impl Sharing {
     ) -> bool {
         let mut changed = false;
         let inventory = self.gateway.inventory.read().unwrap();
+        // Another gateway's skill keeps its name, unless one of this
+        // gateway's of that name is picked too: then `NAME-PROVIDER`.
+        let remote: Vec<inventory::Skill> = picked
+            .skills
+            .iter()
+            .filter_map(|key| {
+                let (name, provider) = crate::gateway::fleet::remote(key)?;
+                let mut skill = self.gateway.remote_skill(key)?;
+                if picked.skills.iter().any(|other| other == name) {
+                    skill.name = format!("{name}-{provider}");
+                }
+                Some(skill)
+            })
+            .collect();
         let skills: Vec<&inventory::Skill> = picked
             .skills
             .iter()
             .filter_map(|name| inventory.skills.get(name))
             .filter(|skill| skill.state == State::Ok)
+            .chain(remote.iter())
             .collect();
         // The gateway is there while anything of an MCP server is picked.
         let gateway = picked.servers().iter().any(|name| {
-            inventory
-                .servers
-                .get(name)
-                .is_some_and(|server| server.state == State::Ok)
+            crate::gateway::fleet::remote(name).is_some()
+                || inventory
+                    .servers
+                    .get(name)
+                    .is_some_and(|server| server.state == State::Ok)
         });
         let servers: Vec<&str> = if gateway {
             vec![crate::gateway::SERVER]
@@ -288,7 +361,7 @@ impl Sharing {
         let (gate, gateway, id) = (gate.clone(), self.gateway.clone(), spot.id.clone());
         let handler: Handler = Arc::new(move |stream| {
             if let Err(error) =
-                crate::gateway::session::serve(stream, gate.clone(), gateway.clone())
+                crate::gateway::session::serve(stream, gate.clone(), gateway.clone(), None)
             {
                 crate::listen::quiet_error(&format!("{id} gateway"), &error);
             }

@@ -231,8 +231,10 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
     let mut last: Option<(String, Enrollment)> = None;
     loop {
         heartbeat.beat();
-        // The coordinator's proxies served while joined, gone once not.
+        // The coordinator's proxies served while joined, gone once not;
+        // and other workers' gateways reached through it.
         super::proxies::sync();
+        crate::tools::fleet::sync();
         let Some((url, enrolled)) = target(path) else {
             super::leases::enrolled(None);
             set(publish, LinkState::Off, None, None);
@@ -474,6 +476,13 @@ fn linked(
                 }
                 Own::Schedules { version, records } => schedules_told(version, records),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
+                // The coordinator's pipe from another gateway to this one's.
+                Own::Connect { s, target, socket } => link.join_pipe(
+                    s,
+                    (target == crate::tools::fleet::TARGET
+                        && socket == crate::tools::fleet::SOCKET)
+                        .then(crate::tools::fleet::provide_socket),
+                ),
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
@@ -519,6 +528,7 @@ fn linked(
                 // Claims made while the coordinator could not hear them.
                 sync_claims();
                 super::proxies::sync();
+                crate::tools::fleet::sync();
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }

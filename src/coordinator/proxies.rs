@@ -40,6 +40,7 @@ use vendetta_protocol::{Event, Frame, Welcome, rpc::coordinator::Proxies};
 
 pub const CLAUDE: &str = "claude-proxy";
 pub const GIT: &str = "git-proxy";
+pub const TOOLS: &str = "tools";
 /// A worker's own target for its host's agents: the folder it serves them in.
 pub const HOST: &str = "host";
 
@@ -73,9 +74,11 @@ pub fn offered(plugins: &toml::Table) -> Proxies {
     }
 }
 
-/// Whether `plugin` is one of the coordinator's proxies.
+/// Whether `plugin` is one of the coordinator's proxies, or its tools
+/// plugin, which has no targets of its own and offers its gateway to the
+/// fleet (`super::tools`).
 pub fn is_proxy(plugin: &str) -> bool {
-    plugin == CLAUDE || plugin == GIT
+    plugin == CLAUDE || plugin == GIT || plugin == TOOLS
 }
 
 // What a target's folder holds, as both sides name it.
@@ -427,6 +430,14 @@ fn answer(coordinator: &Coordinator, plugin: &str, method: &str, params: Value) 
             json!({})
         }
         "people" => people(coordinator),
+        // The coordinator's gateway serves the fleet only: no targets here.
+        "tools_targets" if plugin == TOOLS => json!({"targets": []}),
+        "share_clash_names" if plugin == TOOLS => {
+            json!({"people": {}, "machines": {"skills": [], "mcp": []}})
+        }
+        "tools_report" | "share_items_report" | "share_clashes_report" if plugin == TOOLS => {
+            json!({})
+        }
         // The coordinator's proxy refreshes its own login; nothing is synced to it.
         "claude_sync" if plugin == CLAUDE => json!({"synced": false}),
         // Its own pages: each worker shows its part of the reports.

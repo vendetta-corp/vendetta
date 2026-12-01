@@ -153,13 +153,23 @@ fn shareable(kind: Kind) -> BTreeSet<String> {
 /// start stays, to start once it can; anything gone or refused goes.
 pub(crate) fn shareable_now(mut set: Set) -> Set {
     let (skills, servers) = (shareable(Kind::Skill), shareable(Kind::Mcp));
-    set.skills.retain(|name| skills.contains(name));
-    set.mcp.retain(|name| servers.contains(name));
+    // Another gateway's (`NAME@PROVIDER`) is that gateway's to say.
+    set.skills
+        .retain(|name| remote(name).is_some() || skills.contains(name));
+    set.mcp
+        .retain(|name| remote(name).is_some() || servers.contains(name));
     set.tools.retain(|pick| {
         pick.split_once('/')
-            .is_some_and(|(server, _)| servers.contains(server))
+            .is_some_and(|(server, _)| remote(server).is_some() || servers.contains(server))
     });
     set
+}
+
+/// `NAME@PROVIDER`: another gateway's skill or server, as `(NAME, PROVIDER)`.
+pub(crate) fn remote(key: &str) -> Option<(&str, &str)> {
+    key.rsplit_once('@').filter(|(name, provider)| {
+        !name.is_empty() && crate::tools::fleet::valid_provider(provider)
+    })
 }
 
 /// Names a person's or machine's own skills or servers already use, as

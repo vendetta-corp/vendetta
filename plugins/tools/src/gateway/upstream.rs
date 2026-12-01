@@ -69,15 +69,6 @@ impl Upstream {
             .create(&cwd)?;
         std::fs::set_permissions(&cwd, std::fs::Permissions::from_mode(0o700))?;
         let (near, far) = UnixStream::pair()?;
-        let upstream = Arc::new(Self {
-            name: server.name.clone(),
-            hash: server.hash.clone(),
-            writer: Mutex::new(near.try_clone()?),
-            pending: Mutex::default(),
-            next: AtomicU64::new(1),
-            closed: AtomicBool::new(false),
-            failed: AtomicBool::new(false),
-        });
         {
             let (server, cwd, store) = (server.clone(), cwd.to_path_buf(), store.clone());
             thread::Builder::new()
@@ -89,17 +80,38 @@ impl Upstream {
                     }
                 })?;
         }
+        Self::over(near, &server.name, &server.hash, notify, INITIALIZE)
+    }
+
+    /// An MCP session over `stream`, said `initialize` to within `within`:
+    /// a server run here, or another worker's gateway through the fleet.
+    pub fn over(
+        stream: UnixStream,
+        name: &str,
+        hash: &str,
+        notify: Notify,
+        within: Duration,
+    ) -> Result<Arc<Self>> {
+        let upstream = Arc::new(Self {
+            name: name.to_owned(),
+            hash: hash.to_owned(),
+            writer: Mutex::new(stream.try_clone()?),
+            pending: Mutex::default(),
+            next: AtomicU64::new(1),
+            closed: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+        });
         {
             let upstream = upstream.clone();
             thread::Builder::new()
                 .name("gateway reader".into())
-                .spawn(move || upstream.read(near, &notify))?;
+                .spawn(move || upstream.read(stream, &notify))?;
         }
         let answer = upstream.request(
             "initialize",
             json!({"protocolVersion": PROTOCOL, "capabilities": {},
                    "clientInfo": {"name": "vendetta", "version": env!("CARGO_PKG_VERSION")}}),
-            INITIALIZE,
+            within,
         );
         match answer {
             Ok(_) => {

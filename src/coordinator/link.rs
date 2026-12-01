@@ -244,6 +244,45 @@ impl Link {
         }
     }
 
+    /// The peer's pipe `s`, accepted at once, then joined to the local
+    /// socket at `path` once `header` is written to it: what the socket's
+    /// server reads first is this side's.
+    pub fn join_pipe_with(self: &Arc<Self>, s: u32, path: PathBuf, header: Vec<u8>) {
+        if let Err(error) = self.pipes.accept(s) {
+            return self.refuse_pipe(s, &format!("{error:#}"));
+        }
+        let pipes = self.pipes.clone();
+        let spawned = thread::Builder::new()
+            .name("pipe connect".into())
+            .spawn(move || match UnixStream::connect(&path) {
+                Ok(mut stream) => match stream.write_all(&header) {
+                    Ok(()) => pipes.start(s, stream),
+                    Err(error) => pipes.shut(s, Some(error.to_string()), true),
+                },
+                Err(error) => pipes.shut(s, Some(error.to_string()), true),
+            });
+        if spawned.is_err() {
+            self.pipes.shut(s, Some("Could not connect".into()), true);
+        }
+    }
+
+    /// The peer's pipe `s`, joined to `stream`, a local end this side made.
+    pub fn join_stream(self: &Arc<Self>, s: u32, stream: UnixStream) {
+        if let Err(error) = self.pipes.accept(s) {
+            self.refuse_pipe(s, &format!("{error:#}"));
+            return;
+        }
+        self.pipes.start(s, stream);
+    }
+
+    /// Shuts the peer's pipe `s` with `error`, never joined.
+    pub fn refuse_pipe(&self, s: u32, error: &str) {
+        let _ = self.send(&Line::Pipe(Pipe::Shut {
+            s,
+            error: Some(error.to_owned()),
+        }));
+    }
+
     /// Pipes open now, either end's.
     #[cfg(test)]
     pub fn pipes(&self) -> usize {

@@ -58,6 +58,22 @@ struct Cli {
     command: Option<Action>,
 }
 
+/// `vendetta tools`.
+#[derive(Subcommand)]
+enum ToolsCommand {
+    /// Move this install onto the tools plugin: [plugins.tools] in each config
+    /// that ran the Claude proxy (yours, each person's), the share table moved,
+    /// old bridge sockets removed. Runs once at the worker's start; again changes nothing.
+    Migrate {
+        /// Print what it would change, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// The coordinator's: coordinator.toml and its old shared folders.
+        #[arg(long)]
+        coordinator: bool,
+    },
+}
+
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Action {
@@ -160,6 +176,11 @@ enum Action {
     Providers {
         #[command(subcommand)]
         command: Option<people::connections::Command>,
+    },
+    /// Your skills and MCP tools for projects and people (the tools plugin).
+    Tools {
+        #[command(subcommand)]
+        command: ToolsCommand,
     },
     /// Inside a machine in token mode: relay a loopback port to the Claude proxy's socket.
     #[command(hide = true)]
@@ -445,6 +466,15 @@ fn main() -> Result<()> {
     }
     if let Some(Action::ClaudeForward { listen, socket }) = &cli.command {
         return claude_proxy::forward(listen, socket);
+    }
+    if let Some(Action::Tools {
+        command: ToolsCommand::Migrate {
+            dry_run,
+            coordinator,
+        },
+    }) = &cli.command
+    {
+        return tools::migrate::command(cli.config.as_deref(), *dry_run, *coordinator);
     }
     if let Some(Action::McpBridge { socket }) = &cli.command {
         return vendetta_tools::mcp_bridge::run(socket, claude_proxy::admin_name());

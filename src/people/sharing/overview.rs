@@ -114,7 +114,7 @@ fn own_source(to: &To) -> Source {
     match to {
         To::Everyone => Source::Everyone,
         To::Person(_) => Source::Person,
-        To::Project { .. } => Source::Project,
+        To::Project { .. } | To::Host => Source::Project,
     }
 }
 
@@ -470,6 +470,8 @@ fn overview(control: &mut Control) -> Result<Value> {
         "me": {"name": me.name, "display_name": me.display_name, "admin": me.admin,
                "line": me_line(&my_projects), "projects": my_projects},
         "everyone": {"line": line(&everyone, 0), "sharing": everyone},
+        // The agents this worker starts on its own computer.
+        "host": {"sharing": list(&store, &To::Host, &[])},
         "people": people,
         "projects": projects,
         "available": {"claude": available.claude, "git": available.git,

@@ -60,6 +60,9 @@ struct Settings {
     claude_json: Option<PathBuf>,
     /// Files the admin cleared after the scan flagged them.
     reviewed: Vec<String>,
+    /// Whether this gateway's own servers and skills are offered to the
+    /// fleet's other gateways (nothing reaches a target there until picked).
+    offer: Option<bool>,
 }
 
 /// One target as the worker names it.
@@ -181,6 +184,11 @@ fn run() -> Result<()> {
     if let Some(name) = admin_name(&client) {
         *sharing.gateway.admin.write().unwrap() = name;
     }
+    if settings.offer != Some(false)
+        && let Err(error) = sharing.provide(&vendetta_protocol::state_directory())
+    {
+        eprintln!("vendetta-tools: offering to the fleet: {error:#}");
+    }
     client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let reloads = share::reload::Reloads::start(client.clone())?;
@@ -266,6 +274,7 @@ fn run() -> Result<()> {
     for (_, live) in std::mem::take(&mut targets) {
         Sharing::stop(live.share);
     }
+    sharing.stop_providing();
     sharing.gateway.stop();
     Ok(())
 }

@@ -8,7 +8,9 @@ not a coordinator runs the login.
 ## Files
 
 - `src/tools/mod.rs`: the plugin's targets (`tools_targets`, the Claude proxy's targets from
-  `src/claude_proxy.rs` that take tools) and its report (`tools_report`, `tools_status`: each
+  `src/claude_proxy.rs` that take tools, and `agents`, the worker's own agents', in
+  `tools/host`, which `worker::proxies::launch_environment` gives the Claude agents it
+  starts) and its report (`tools_report`, `tools_status`: each
   target's state and each server's sessions, counts only).
 - `src/tools/shared.rs`: the plugin's report of the admin's skills and MCP servers (names,
   states, each server's tool names), and what of them each target may take; who gets which is
@@ -34,6 +36,14 @@ not a coordinator runs the login.
   `tools/call` on a session of its own to the upstream, started at its first call;
   `upstream.rs` is the MCP client to an upstream. `plugins/tools/src/mcp_bridge.rs` is
   what `vendetta mcp-bridge` runs on the target's side, since machines carry only `vendetta`.
+- Gateways chained across the fleet: `plugins/tools/src/gateway/fleet.rs` (the consumer's
+  connection through `coordinator/tools.sock`, the provider's `tools/provide.sock`, skills
+  handed over and kept in `tools/fleet/PROVIDER/`); `src/tools/fleet.rs` (the worker's
+  `coordinator/tools.sock` and the coordinator's pipes joined to `tools/provide.sock`);
+  `src/coordinator/tools.rs` (the coordinator joining a worker's pipe to another worker's,
+  or to its own tools plugin's socket).
+- `src/tools/migrate.rs`: `vendetta tools migrate`, the move onto this plugin, run once at a
+  worker's or coordinator's start on an earlier install, and by the deploy.
 
 ## Behavior to preserve
 
@@ -50,6 +60,17 @@ These rules are the owner's: change them only when asked, and add new ones here,
   prompts are not passed through.
 - Each Claude session's gateway connection starts its own session to an upstream at its first
   call to it and ends it with itself, so a server that keeps state keeps it per session.
+- Gateways chain across the fleet (owner, 2026-12-01): another worker's gateway, or the
+  coordinator's, is an upstream: `mcp:SERVER@WORKER` (`@coordinator`),
+  `tool:SERVER@WORKER/TOOL`, `skill:NAME@WORKER`, picked on the consumer's side, which alone
+  decides what each of its targets gets. A gateway offers the fleet its own servers and skills
+  (all of them unless `offer = false`), never what it chains from others. A server runs on the
+  side that holds its definition and sign-in; another gateway sees only tool lists, arguments,
+  results, and a skill's files. The coordinator joins a worker's pipe only to another enrolled
+  worker's gateway or its own, writing the consumer's name first. A provider out of reach keeps
+  its tools listed as last listed, a call answered "TOOL: WORKER is offline", and its skills'
+  last copies. On a clash another gateway's tool takes `WORKER__SERVER__TOOL`. A worker's own
+  agents (`host`) take only their own entries, never Everyone's.
 - The admin's skills and MCP servers are shared one by one: none is shared until the sharing
   store gives it to Everyone, a person, or a container project. A shared MCP server runs as the
   admin, on the admin's side, reached only through the target's gateway socket;
@@ -98,5 +119,11 @@ reaching a running session with no reload, and leave another's alone.
 expired admin sign-in: renewed, sent, written back in Claude's format, reused, a failed renewal told
 as couldn't start, and no token on the person's side or in a log.
 `tests/machines.py` checks a machine gets what is shared with it through its gateway.
+`python3 tests/fleet_tools.py` has an owned coordinator and two owned workers: a worker's own
+agents take one tool of the other's, every tool of the coordinator's, and the other's skill;
+calls run on each provider's side, a new tool travels the chain, a provider stopped stays
+listed and is told offline, and no provider's mark reaches the consumer.
+`python3 tests/tools_migrate.py` runs the migration on owned copies of a real install's
+configs: dry run, the run, a second run, the coordinator's, and a coordinator's start.
 The gateway's unit tests (`cargo nextest run -p vendetta-tools`) run it against
 `tests/stand_in_mcp.py`.
