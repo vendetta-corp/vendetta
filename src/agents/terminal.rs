@@ -15,8 +15,6 @@ pub(crate) struct Settings {
     pub(super) terminal: Vec<String>,
     /// The host a launch goes to when nothing says where: `tmux`, `kitty`, ...
     pub(super) host: String,
-    /// Each agent's own systemd scope and its limits.
-    pub(crate) scope: crate::agents::scopes::Settings,
 }
 
 static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
@@ -24,7 +22,6 @@ static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
 /// Set at startup, and again when the worker reloads its config.
 pub(crate) fn configure(settings: &Settings) {
-    crate::agents::scopes::configure(&settings.scope);
     CONFIGURATION.set(settings.clone());
 }
 
@@ -39,7 +36,7 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
                 && settings.terminal.iter().all(|arg| !arg.contains('\0'))),
         "launch.terminal must be a nonempty argv without NUL bytes"
     );
-    crate::agents::scopes::validate(&settings.scope)
+    Ok(())
 }
 
 /// The host launches go to when nothing says where.
@@ -96,7 +93,6 @@ pub(crate) fn launch(
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
     crate::agents::harnesses::prepare(provider, cwd)?;
-    let command = crate::agents::scopes::wrap(&command);
     let mut process = Command::new(&terminal[0]);
     process
         .args(terminal[1..].iter().map(|arg| arg.replace("{cwd}", cwd)))

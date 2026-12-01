@@ -30,7 +30,6 @@ pub(crate) mod pages;
 pub(crate) mod plans;
 pub(crate) mod prompts;
 pub(crate) mod relay;
-pub(crate) mod scopes;
 pub(crate) mod session_profiles;
 pub(crate) mod stopping;
 pub(crate) mod teams;
