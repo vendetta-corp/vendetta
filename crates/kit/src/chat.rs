@@ -1432,7 +1432,7 @@ impl Chat {
         self.changes.chat(&k).reordered = true;
     }
 
-    /// A failed message is only ever resent by the owner, never automatically.
+    /// Removes a failed message, as the owner discarded it or it goes again under its ID.
     pub fn discard(&mut self, client_id: &str) {
         let keys: Vec<String> = self.state.messages.keys().cloned().collect();
         for k in keys {

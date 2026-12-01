@@ -362,8 +362,77 @@ struct UploadSend: Codable, Equatable {
     var at: Date
 }
 
+/// A command handed to the connection and not yet answered: sent once more,
+/// under the same ID, when the app reconnects; unanswered again, it waits
+/// for the owner.
+struct Unanswered {
+    var frame: JSON
+    /// Its files that go in pieces, uploaded again first: Vendetta answers
+    /// at once for one it holds whole.
+    var files: [OutgoingAttachment] = []
+    /// When it was made, to go again in the same order.
+    var order: Int
+    /// Sent once more already.
+    var resent = false
+    /// Its connection dropped: it goes once more on the next.
+    var due = false
+}
+
+/// A send Vendetta took whose attachments this device keeps (`local-CLIENT-N`)
+/// until Vendetta passes it on, by client ID, kept across launches.
+struct HeldSend: Codable, Equatable {
+    var topic: String?
+    var count: Int
+    var at: Date
+}
+
 extension AppModel {
     static let uploadSendsKey = "uploadSends"
+    static let heldSendsKey = "heldSends"
+
+    /// An upload's ID, named by its send and its place in it: the same on every
+    /// send of it again, so Vendetta resumes, or answers at once for, one it holds.
+    static func uploadId(_ client: String, _ index: Int) -> String { "\(client.prefix(56))-u\(index)" }
+
+    static func loadHeldSends() -> [String: HeldSend] {
+        guard let data = UserDefaults.standard.object(forKey: heldSendsKey) as? Data,
+            let sends = try? JSONDecoder().decode([String: HeldSend].self, from: data)
+        else { return [:] }
+        return sends
+    }
+
+    func saveHeldSends() {
+        if heldSends.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.heldSendsKey)
+        } else if let data = try? JSONEncoder().encode(heldSends) {
+            UserDefaults.standard.set(data, forKey: Self.heldSendsKey)
+        }
+    }
+
+    /// Keeps a send's attachments under its client ID until Vendetta passes it on.
+    func hold(_ client: String, topic: String?, count: Int) {
+        guard count > 0, heldSends[client] == nil else { return }
+        heldSends[client] = HeldSend(topic: topic, count: count, at: Date())
+        saveHeldSends()
+        settleHeldSends()
+    }
+
+    /// Lets go of the attachments of sends Vendetta passed on (delivered,
+    /// accepted, or refused by the agent), and of those kept past the day it
+    /// keeps a send's ID.
+    func settleHeldSends(now: Date = Date()) {
+        let done = heldSends.filter { client, held in
+            let delivery = state.sent(clientId: client, in: held.topic)?.delivery
+            return [.delivered, .accepted, .rejected].contains(delivery) || now.timeIntervalSince(held.at) > 86_400
+        }
+        for client in done.keys { releaseHeld(client) }
+    }
+
+    func releaseHeld(_ client: String) {
+        guard let held = heldSends.removeValue(forKey: client) else { return }
+        for index in 0..<held.count { blobs.release("local-\(client)-\(index)") }
+        saveHeldSends()
+    }
     /// How long one piece's answer may take.
     static let uploadTimeout: UInt64 = 120_000_000_000
     /// The most a piece may carry.
@@ -406,7 +475,7 @@ extension AppModel {
                 self.toast = Toast(text: failure, isError: true)
                 self.failLocal(clientId: clientId, message: failure)
             } else {
-                self.sendOwned(frame, clientId: clientId)
+                self.sendOwned(frame, clientId: clientId, files: files)
             }
         }
     }
@@ -553,15 +622,18 @@ extension AppModel {
         if changed { saveUploadSends() }
     }
 
-    /// An uploaded file's copy kept until Vendetta had it, taken as the copy
-    /// of the blob Vendetta named it: a video's for playing, a document's to open.
+    /// An uploaded file's copy kept until Vendetta had it, copied (a clone on
+    /// APFS) as the copy of the blob Vendetta named it: a video's for playing,
+    /// a document's to open. The kept one stays until Vendetta passes it on.
     func adoptUploaded(_ local: String, as blob: Blob, video: Bool) {
         guard let url = blobs.url(local) else { return }
         if video {
-            videoCache.adopt(blob, moving: url)
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("adopt-\(UUID().uuidString).\(url.pathExtension)")
+            guard (try? FileManager.default.copyItem(at: url, to: copy)) != nil else { return }
+            if videoCache.adopt(blob, moving: copy) == nil { try? FileManager.default.removeItem(at: copy) }
         } else {
             let ext = blob.fileName.map { ($0 as NSString).pathExtension }
-            blobs.store(id: blob.id, file: url, mime: blob.mime, ext: ext, moving: true)
+            blobs.store(id: blob.id, file: url, mime: blob.mime, ext: ext)
         }
     }
 

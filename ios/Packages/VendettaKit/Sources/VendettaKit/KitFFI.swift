@@ -581,7 +581,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      */
     func everything()  -> KitReport
     
-    func failUnconfirmed()  -> KitFailed
+    /**
+     * Sends still unconfirmed fail, but for those `keep` names: the ones
+     * the app sends once more when it reconnects.
+     */
+    func failUnconfirmed(keep: [String])  -> KitFailed
     
     func forgetDropped(topic: String)  -> KitReport
     
@@ -775,9 +779,14 @@ open func everything() -> KitReport  {
 })
 }
     
-open func failUnconfirmed() -> KitFailed  {
+    /**
+     * Sends still unconfirmed fail, but for those `keep` names: the ones
+     * the app sends once more when it reconnects.
+     */
+open func failUnconfirmed(keep: [String]) -> KitFailed  {
     return try!  FfiConverterTypeKitFailed_lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(self.uniffiClonePointer(),$0
+    uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(self.uniffiClonePointer(),
+        FfiConverterSequenceString.lower(keep),$0
     )
 })
 }
@@ -11786,7 +11795,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_everything() != 37144) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_chatengine_fail_unconfirmed() != 16005) {
+    if (uniffi_vendetta_kit_checksum_method_chatengine_fail_unconfirmed() != 20766) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped() != 455) {

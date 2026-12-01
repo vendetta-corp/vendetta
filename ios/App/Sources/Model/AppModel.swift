@@ -546,6 +546,18 @@ final class AppModel {
     @ObservationIgnored private var busyRefused: Set<String> = []
     /// Messages sent from pages, by client ID, waiting to hear whether Vendetta took them.
     @ObservationIgnored private var sendWaiters: [String: CheckedContinuation<SendOutcome, Never>] = [:]
+    /// Sends handed to the connection and not yet answered, by client ID:
+    /// one whose connection drops goes once more on the next.
+    @ObservationIgnored var unanswered: [String: Unanswered] = [:]
+    @ObservationIgnored private var unansweredCount = 0
+    /// Stops and interrupts not yet answered, by request ID, sent once more the same way.
+    @ObservationIgnored var unansweredRequests: [String: Unanswered] = [:]
+    /// Sends whose attachments this device keeps until Vendetta passes them
+    /// on, by client ID, kept across launches: one a restart lost goes again.
+    @ObservationIgnored var heldSends: [String: HeldSend] = AppModel.loadHeldSends()
+    /// Lost sends this device could not send again, said once: the server
+    /// lists them on every connection until they arrive.
+    @ObservationIgnored private var lostUnsendable: Set<String> = []
     /// Sends whose outcome someone will ask for, and outcomes that came before they did.
     @ObservationIgnored private var awaitedSends: Set<String> = []
     @ObservationIgnored private var sendOutcomes: [String: SendOutcome] = [:]
@@ -1038,15 +1050,20 @@ final class AppModel {
     private func linkChanged(_ state: LinkState) {
         link = state
         if state != .online {
-            // Sends the old connection carried will hear nothing more: each
-            // waits as failed for the owner, cleared if Vendetta had it after all.
-            // A link that changes and leaves nothing unconfirmed redraws no view.
+            // Sends the old connection carried will hear nothing more. One not
+            // yet sent again stays on its way, to go once more under its ID when
+            // the app reconnects; any other waits as failed for the owner,
+            // cleared if Vendetta had it after all. A link that changes and
+            // leaves nothing unconfirmed redraws no view.
+            let again = Set(unanswered.filter { !$0.value.resent }.keys)
             var unconfirmed: [String] = []
             change { state in
-                let failed = state.failingUnconfirmed()
+                let failed = state.failingUnconfirmed(except: Array(again))
                 unconfirmed = failed.clients
                 return failed.changes
             }
+            unanswered = unanswered.filter { again.contains($0.key) }
+            for client in again { unanswered[client]?.due = true }
             if !unconfirmed.isEmpty {
                 unconfirmed.forEach(letSleep)
                 updateBadge()
@@ -1057,9 +1074,13 @@ final class AppModel {
             failMedia()
             failUploads()
             for id in Array(requests.keys) {
-                settle(id, .uncertain("The connection dropped before Vendetta replied."))
+                if unansweredRequests[id]?.resent == false {
+                    unansweredRequests[id]?.due = true
+                    continue
+                }
+                settle(id, .uncertain(Self.droppedReply))
             }
-            for id in Array(sendWaiters.keys) {
+            for id in Array(sendWaiters.keys) where !again.contains(id) {
                 settleSend(id, .uncertain("The connection dropped before Vendetta confirmed it. Check the chat before sending again."))
             }
         }
@@ -1165,22 +1186,25 @@ final class AppModel {
         if opening != nil && !changes.topics.isEmpty { openCreated() }
         if !markSends.isEmpty, !changes.isEmpty { settleAcceptedMarks() }
         if !uploadSends.isEmpty, !changes.isEmpty { settleAcceptedUploads() }
+        if !heldSends.isEmpty, !changes.isEmpty { settleHeldSends() }
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string,
                 let sent = event["message"]["blobs"].array, !sent.isEmpty
             else { continue }
             // Our own uploads are cached under their server IDs without a
-            // download; the copies kept until Vendetta had them go. A voice
+            // download. The copies kept under the client ID stay until
+            // Vendetta passes it on, so one a restart lost goes again. A voice
             // note stays kept until Vendetta accepts it, so Send again finds it.
             let voice = event["message"]["kind"] == "voice"
+            let topic = event["message"]["topic"].string
             let uploads = localUploads.removeValue(forKey: client)
             for (index, blob) in sent.enumerated() {
                 guard let id = blob["id"].string else { continue }
                 let local = "local-\(client)-\(index)"
                 if id.hasPrefix("m-") || (uploads?.indices.contains(index) == true && uploads?[index].uploads == true) {
                     // An uploaded file: this device's copy becomes the blob's, never downloaded.
-                    let message = state.sent(clientId: client, in: event["message"]["topic"].string)
+                    let message = state.sent(clientId: client, in: topic)
                     if let message, let named = message.blobs.first(where: { $0.id == id }) {
                         adoptUploaded(local, as: named, video: named.isVideo && message.kind != .document)
                     }
@@ -1189,8 +1213,8 @@ final class AppModel {
                 } else if !blobs.has(id), let url = blobs.url(local), let data = try? Data(contentsOf: url) {
                     blobs.store(id: id, data: data, mime: blob["mime"].string ?? "application/octet-stream", keep: voice)
                 }
-                blobs.release(local)
             }
+            hold(client, topic: topic, count: sent.count)
             if voice { keepVoiceNotesBounded() }
         }
         // Voice notes Vendetta accepted or transcribed need not be kept.
@@ -1208,14 +1232,17 @@ final class AppModel {
                 toast = Toast(text: text, isWarning: warning)
             // Refused because its chat's agent is still starting: queued instead.
             case .sendFailed(let client, _, "starting") where queueStarting(client):
+                unanswered[client] = nil
                 letSleep(client)
                 settleSend(client, .accepted(client))
             case .sendFailed(let client, let message, _):
+                unanswered[client] = nil
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
                 letSleep(client)
                 settleSend(client, .failed(message))
             case .sent(let client, let id):
+                unanswered[client] = nil
                 letSleep(client)
                 settleSend(client, .accepted(id))
             case .alerted(let message):
@@ -1260,6 +1287,8 @@ final class AppModel {
             case .narrationPart(let request, _, let data, let length):
                 narrations[request]?(data, length)
             case .connected:
+                // What the last connection carried unanswered goes once more, under its own ID.
+                sendUnansweredAgain()
                 // Changes made while away are not replayed: a new connection,
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
@@ -1306,6 +1335,8 @@ final class AppModel {
                 askOlder(topic, before: before)
             }
         }
+        // Sends a restart lost, after this connection's own sent again.
+        takeLost(events)
         // Voice mode reads the chat as this frame left it.
         voiceMode?.update()
         command?.update()
@@ -1361,19 +1392,72 @@ final class AppModel {
         return Task { await session?.send(frame) ?? false }
     }
 
-    /// Sends a message the owner wrote, checking a silent link first, and
-    /// fails it at once when it could not go: offline, it was not sent; a
-    /// failed write may have reached Vendetta. Never sent again on its own.
-    func sendOwned(_ frame: JSON, clientId: String) {
+    /// Sends a message the owner wrote, checking a silent link first.
+    /// Offline, it fails at once as not sent. Written, it waits for
+    /// Vendetta's answer; if its connection drops first, it goes once more
+    /// under its own ID on the next (`sendUnansweredAgain`), with `files`
+    /// uploaded again first, and fails as unconfirmed only if that too goes
+    /// unanswered.
+    func sendOwned(_ frame: JSON, clientId: String, files: [OutgoingAttachment] = []) {
+        if unanswered[clientId] == nil {
+            unansweredCount += 1
+            unanswered[clientId] = Unanswered(frame: frame, files: files, order: unansweredCount)
+        }
+        write(clientId)
+    }
+
+    private func write(_ clientId: String) {
+        guard let frame = unanswered[clientId]?.frame else { return }
         let session = session
         Task { [weak self] in
             let delivery = await session?.sendChecked(frame) ?? .notSent
+            guard let self, let entry = unanswered[clientId] else { return }
             switch delivery {
-            case .written: return
-            case .notSent: self?.failLocal(clientId: clientId, message: "Offline. Not sent.")
-            case .unconfirmed: self?.failLocal(clientId: clientId, message: ChatState.unconfirmed)
+            case .written:
+                return
+            case .notSent where entry.resent, .unconfirmed where entry.resent:
+                // Its first time may have reached Vendetta.
+                failLocal(clientId: clientId, message: ChatState.unconfirmed)
+            case .notSent:
+                failLocal(clientId: clientId, message: "Offline. Not sent.")
+            case .unconfirmed:
+                // Its connection is gone: it goes once more on the next.
+                unanswered[clientId]?.due = true
             }
         }
+    }
+
+    /// Sends once more, under the same IDs, what the last connection carried
+    /// and never heard answered: sends in the order they were made (their
+    /// files uploaded again first, resumed when Vendetta holds them whole),
+    /// then stops and interrupts. Each goes again once.
+    private func sendUnansweredAgain() {
+        for (client, entry) in unanswered.filter({ $0.value.due }).sorted(by: { $0.value.order < $1.value.order }) {
+            unanswered[client]?.due = false
+            unanswered[client]?.resent = true
+            if sendsOut[client] == nil { holdAwake(client) }
+            if entry.files.isEmpty {
+                write(client)
+            } else {
+                sendAfterUploading(entry.frame, clientId: client, files: entry.files, topic: entry.frame["topic"].string)
+            }
+        }
+        for (id, entry) in unansweredRequests where entry.due {
+            unansweredRequests[id]?.due = false
+            unansweredRequests[id]?.resent = true
+            let sent = send(entry.frame)
+            Task { [weak self] in
+                if await sent.value == false { self?.settle(id, .uncertain(Self.droppedReply)) }
+            }
+        }
+    }
+
+    static let droppedReply = "The connection dropped before Vendetta replied."
+
+    /// Requests sent once more after a dropped link, under the same ID:
+    /// Vendetta runs each at most once.
+    static func resentOnReconnect(_ frame: [String: JSON]) -> Bool {
+        frame["type"] == "agents" && ["stop", "interrupt"].contains(frame["action"]?.string ?? "")
     }
 
     // MARK: Sending
@@ -1494,6 +1578,8 @@ final class AppModel {
         var local: [Blob] = []
         for (index, attachment) in attachments.enumerated() {
             let id = "local-\(clientId)-\(index)"
+            // Named by the send, so a send again resumes, or skips, an upload Vendetta holds.
+            if attachment.uploads { attachments[index].upload = Self.uploadId(clientId, index) }
             let size = attachment.size
             // Kept outside the caches until Vendetta has it or the owner discards it.
             if let file = attachment.file {
@@ -1599,7 +1685,8 @@ final class AppModel {
         return true
     }
 
-    /// A marked send that went before, sent again whole: marks, pictures, recordings, and words.
+    /// A marked send the agent turned down, sent again whole as a new send:
+    /// marks, pictures, recordings, and words.
     private func resendMarks(_ message: Message) -> Bool {
         guard let client = message.clientId, let send = markSends[client],
             let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic, audio: send.marked.filter(\.isAudioFile).map(\.id))
@@ -1669,6 +1756,7 @@ final class AppModel {
     }
 
     func failLocal(clientId: String, message: String) {
+        unanswered[clientId] = nil
         change { $0.applying(.object(["type": "send_failed", "client_id": .string(clientId), "message": .string(message)])).changes }
         Haptics.error()
         letSleep(clientId)
@@ -1701,49 +1789,21 @@ final class AppModel {
         UIApplication.shared.endBackgroundTask(task)
     }
 
-    /// Send a failed or refused message again as a new message. A failed one
-    /// is replaced, but only once its copy is on its way: one whose
-    /// attachments are gone stays as it was, never dropped. A refused one
-    /// stays as it was.
+    /// Sends a failed or refused message again. A failed one goes under its
+    /// own client ID, as it first went, so Vendetta runs it at most once,
+    /// replacing it only once its copy is on its way: one whose attachments
+    /// are gone stays as it was, never dropped. A refused one stays as it
+    /// was and goes as a new message.
     func resend(_ message: Message) {
         // One refused for its project machine says why instead.
         guard message.offersSendAgain else { return }
         switch message.delivery {
-        case .failed where message.marks != nil:
-            guard let client = message.clientId, resendMarks(message) else { return }
-            change { $0.discard(clientId: client) }
+        case .failed:
+            guard let client = message.clientId else { return }
+            if let why = sendAgain(message, client: client) { toast = Toast(text: why, isError: true) }
         case .rejected where message.marks != nil:
             // The rejected message stays as the server keeps it; the send goes again whole.
             _ = resendMarks(message)
-        case .failed where message.blobs.isEmpty:
-            // Text alone goes again under its own ID: if Vendetta got it before
-            // the link dropped, it answers with that message and runs nothing twice.
-            guard let client = message.clientId,
-                !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                !refusedUnreachable(message.topic)
-            else { return }
-            change { $0.discard(clientId: client) }
-            post(
-                text: message.text, topic: message.topic, replyTo: message.replyTo,
-                mentions: Self.photoMentions(message.text, []), clientId: client)
-        case .failed:
-            guard let client = message.clientId else { return }
-            // Kept on this device until sent or discarded, across launches.
-            guard let attachments = localUploads[client] ?? savedAttachments(message) else {
-                toast = Toast(text: "Its attachments are no longer on this iPhone.", isError: true)
-                return
-            }
-            guard post(
-                text: message.text, topic: message.topic, replyTo: message.replyTo, attachments: attachments,
-                mentions: Self.photoMentions(message.text, attachments))
-            else {
-                return
-            }
-            change { $0.discard(clientId: client) }
-            localUploads[client] = nil
-            // The new send names the same uploads.
-            if uploadSends.removeValue(forKey: client) != nil { saveUploadSends() }
-            release(message)
         case .rejected:
             guard let attachments = savedAttachments(message) else {
                 toast = Toast(text: "Its attachments are no longer on this iPhone.", isError: true)
@@ -1757,29 +1817,110 @@ final class AppModel {
         }
     }
 
+    /// Sends one of the owner's messages again under its own client ID, as it
+    /// first went: its words, reply, marks, and attachments as this device
+    /// kept them, with its uploads under the same IDs. Its old copy goes once
+    /// the new one is ready. Nil once it is on its way, else why not.
+    private func sendAgain(_ message: Message, client: String) -> String? {
+        let topic = message.topic
+        if message.pageMarks != nil { return "Send the marks again from their page." }
+        if message.marks != nil {
+            guard let send = markSends[client],
+                let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic, audio: send.marked.filter(\.isAudioFile).map(\.id)),
+                send.voices.allSatisfy({ blobs.url($0.clip.id) != nil })
+            else { return "Its marked pictures or recordings are no longer on this iPhone." }
+            guard !refusedUnreachable(send.topic) else { return toast?.text }
+            forget(client)
+            postMarks(send, pictures: pictures, clientId: client)
+            return nil
+        }
+        if message.blobs.isEmpty {
+            guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Nothing to send." }
+            guard !refusedUnreachable(topic) else { return toast?.text }
+            forget(client)
+            post(
+                text: message.text, topic: topic, replyTo: message.replyTo, progressItem: Self.progressReply(message),
+                mentions: Self.photoMentions(message.text, []), clientId: client)
+            return nil
+        }
+        // Kept on this device until Vendetta passes it on or it is discarded, across launches.
+        guard let attachments = localUploads[client] ?? savedAttachments(message) else {
+            return "Its attachments are no longer on this iPhone."
+        }
+        guard !refusedUnreachable(topic) else { return toast?.text }
+        forget(client)
+        post(
+            text: message.text, topic: topic, replyTo: message.replyTo, progressItem: Self.progressReply(message),
+            attachments: attachments, mentions: Self.photoMentions(message.text, attachments), clientId: client)
+        return nil
+    }
+
+    /// The Progress item a message replied to, to reply to again.
+    static func progressReply(_ message: Message) -> ProgressReply? {
+        message.progressItem.map { ProgressReply(plan: $0.plan, item: $0.item, text: $0.text) }
+    }
+
+    /// Takes a message out of its chat before it goes again under its client
+    /// ID: a failed one is discarded, a sent one first failed here.
+    private func forget(_ client: String) {
+        change { state in
+            var changes = Changes()
+            if let message = state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first,
+                message.delivery != .failed
+            {
+                changes = state.applying(.object(["type": "send_failed", "client_id": .string(client), "message": "Not sent"])).changes
+            }
+            changes.formUnion(state.discard(clientId: client))
+            return changes
+        }
+    }
+
+    /// The sends a restart lost (`lost`), each sent again once under its own
+    /// client ID with its attachments; one this device can no longer send
+    /// shows as not sent, with why. One already on its way here is left to go.
+    private func takeLost(_ events: [JSON]) {
+        var seen: Set<String> = []
+        for event in events where event["type"] == "lost" {
+            for lost in event["sends"].array ?? [] {
+                guard let client = lost["client_id"].string, seen.insert(client).inserted,
+                    unanswered[client] == nil, uploadTasks[client] == nil, !lostUnsendable.contains(client),
+                    let message = state.sent(clientId: client, in: lost["topic"].string)
+                        ?? state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first
+                else { continue }
+                guard let why = sendAgain(message, client: client) else { continue }
+                lostUnsendable.insert(client)
+                change {
+                    $0.applying(.object(["type": "send_failed", "client_id": .string(client), "message": "Not sent"])).changes
+                }
+                toast = Toast(text: "Vendetta restarted before your message reached its agent. \(why)", isError: true)
+                scheduleSave()
+            }
+        }
+    }
+
     /// What a message sent again names of its photos, as it did the first time.
     static func photoMentions(_ text: String, _ attachments: [OutgoingAttachment]) -> JSON {
         Mention.photoReferences(
             text, photos: attachments.enumerated().filter { $0.element.kind == .photo }.map { $0.offset + 1 })
     }
 
-    /// A sent message's attachments, as this device cached them.
+    /// A sent message's attachments, as this device kept them under its
+    /// client ID until Vendetta passed it on, or else cached them.
     private func savedAttachments(_ message: Message) -> [OutgoingAttachment]? {
         var attachments: [OutgoingAttachment] = []
-        var uploads = message.clientId.flatMap { uploadSends[$0]?.uploads } ?? []
-        for blob in message.blobs {
-            // One sent in pieces goes again from its file, as the same upload.
+        for (index, blob) in message.blobs.enumerated() {
+            let kept = message.clientId.flatMap { blobs.url("local-\($0)-\(index)") }
+            // One sent in pieces goes again from its file; `post` names its upload by the send.
             // A video that couldn't be made one went as a document, and goes so again.
             let video = blob.isVideo && message.kind != .document
             if video || blob.id.hasPrefix("m-") || blob.size > DocumentPreparation.maxBytes {
-                guard let file = blobs.url(blob.id) ?? (video ? videoCache.file(blob) : nil) else { return nil }
-                let upload = uploads.isEmpty ? UUID().uuidString : uploads.removeFirst()
+                guard let file = kept ?? blobs.url(blob.id) ?? (video ? videoCache.file(blob) : nil) else { return nil }
                 attachments.append(.uploaded(
                     kind: video ? .video : .document, file: file, mime: blob.mime, fileName: blob.fileName,
-                    upload: upload, width: blob.width, height: blob.height, durationMs: blob.durationMs))
+                    width: blob.width, height: blob.height, durationMs: blob.durationMs))
                 continue
             }
-            guard let url = blobs.url(blob.id), let data = try? Data(contentsOf: url) else { return nil }
+            guard let url = kept ?? blobs.url(blob.id), let data = try? Data(contentsOf: url) else { return nil }
             let kind: OutgoingAttachment.Kind =
                 message.kind == .voice ? .voice : blob.mime.hasPrefix("image/") ? .photo : .document
             attachments.append(
@@ -1861,8 +2002,10 @@ final class AppModel {
             saveUploadSends()
         }
         change { $0.discard(clientId: client) }
+        unanswered[client] = nil
         localUploads[client] = nil
         release(message)
+        releaseHeld(client)
         for blob in message.blobs where !blob.id.hasPrefix("local-") { blobs.unkeep(blob.id) }
         scheduleSave()
     }
@@ -1887,9 +2030,10 @@ final class AppModel {
     /// A message's button; `vault` with a secret request's choice, the save's vault the owner saw picked.
     func press(_ button: Choice, on message: Message, vault: String? = nil) {
         Haptics.select()
+        // Its own ID, so Vendetta runs it once however often it arrives.
         var frame: [String: JSON] = [
             "type": "press", "topic": message.topic.map(JSON.string) ?? .null,
-            "message": .string(message.id), "data": .string(button.data),
+            "message": .string(message.id), "data": .string(button.data), "request": .string(UUID().uuidString),
         ]
         if let vault { frame["vault"] = .string(vault) }
         let task = send(.object(frame))
@@ -2228,6 +2372,7 @@ final class AppModel {
         frame["request"] = .string(id)
         return await withCheckedContinuation { continuation in
             requests[id] = continuation
+            if Self.resentOnReconnect(frame) { unansweredRequests[id] = Unanswered(frame: .object(frame), order: 0) }
             let sent = send(.object(frame))
             Task { [weak self] in
                 guard await sent.value else {
@@ -2241,6 +2386,7 @@ final class AppModel {
     }
 
     func settle(_ id: String, _ outcome: RequestOutcome) {
+        unansweredRequests[id] = nil
         requests.removeValue(forKey: id)?.resume(returning: outcome)
     }
 

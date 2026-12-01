@@ -127,8 +127,11 @@ final class MarkSendFlowTests: XCTestCase {
         XCTAssertTrue(model.blobs.has(clip.id))
         MockSocket.failsMarks = false
         model.resend(try XCTUnwrap(sent(model, client)))
-        XCTAssertNil(sent(model, client), "the failed copy gives way to the new send")
+        // The failed copy gives way to the send again, under its own ID.
+        XCTAssertEqual(model.state.messages["t-media"]?.filter { $0.clientId == client }.count, 1)
+        XCTAssertEqual(sent(model, client)?.delivery, .sending)
         let settled = await wait { model.markSends.isEmpty }
+        XCTAssertEqual(MockSocket.markedSends.last?["client_id"].string, client)
         XCTAssertTrue(settled)
         XCTAssertFalse(model.blobs.has(clip.id))
     }
