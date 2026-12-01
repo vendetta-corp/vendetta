@@ -29,6 +29,8 @@ targets:
         product: ShareQueue
       - package: VendettaKit
         product: LiveActivity
+      - package: VendettaKit
+        product: HomePins
       - target: VendettaShare
       - target: VendettaWidgets
     info:
@@ -123,8 +125,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         APPLICATION_EXTENSION_API_ONLY: YES
-  # The Live Activities: agent status and agents' own. No entitlements; the app's
-  # push serves its pushes. scripts/sign-ipa.sh signs it with its own profile.
+  # The Live Activities (agent status and agents' own; the app's push serves their pushes)
+  # and the Home Screen pins widget, which reads the pins the app writes into the App Group.
+  # scripts/sign-ipa.sh signs it with its own profile.
   VendettaWidgets:
     type: app-extension
     platform: iOS
@@ -133,6 +136,8 @@ targets:
     dependencies:
       - package: VendettaKit
         product: LiveActivity
+      - package: VendettaKit
+        product: HomePins
     info:
       path: Widgets/Info.plist
       properties:
@@ -141,6 +146,11 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widgets/VendettaWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.gngeorgiev.vendetta
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.vendetta.widgets

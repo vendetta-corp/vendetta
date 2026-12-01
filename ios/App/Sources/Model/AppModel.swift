@@ -1,4 +1,5 @@
 import Foundation
+import HomePins
 import VendettaKit
 import Network
 import Observation
@@ -31,6 +32,8 @@ enum Route: Hashable {
     case projectSharing(owner: String?, name: String)
     /// What this person can connect or is given.
     case connections
+    /// The owner's Home Screen pins.
+    case homePins
     /// A `provider` element's read-only rows, on its plugin's page.
     case providerItems(plugin: String, page: String, node: String)
     /// A plugin's page, such as the dashboard plugin's Overview.
@@ -55,6 +58,7 @@ enum Route: Hashable {
         case .projectSharing(nil, let name): return "project/\(name)/sharing"
         case .projectSharing(let owner?, let name): return "project/\(owner)/\(name)/sharing"
         case .connections: return "connections"
+        case .homePins: return "home-pins"
         case .providerItems(let plugin, let page, let node): return "items/\(plugin)/\(page)/\(node)"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
         }
@@ -82,6 +86,7 @@ enum Route: Hashable {
         case "people": self = .people
         case "everyone": self = .everyone
         case "connections": self = .connections
+        case "home-pins": self = .homePins
         case "items" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
             guard rest.count == 3, !rest.contains(where: \.isEmpty) else { return nil }
@@ -533,6 +538,16 @@ final class AppModel {
     @ObservationIgnored var pageViewChat: String?
     /// Pages followed for their saved state, by name (PageViewModel).
     @ObservationIgnored var pageWatches: [String: PageWatching] = [:]
+    /// The owner's Home Screen pins, as the server's `home` list has them (HomePinsModel).
+    var homePins: [WireHomePin] = []
+    /// Pages being put on or taken off the Home Screen, by name, until the server answers.
+    var homePinning: Set<String> = []
+    /// A Home Screen pin open full screen, without its chat.
+    var homePinOpen: HomePinAsk?
+    /// Where the widget reads the pins: the App Group's, nil without one.
+    @ObservationIgnored var homeStore: HomePinStore? = HomePinStore.shared()
+    /// What the widget's file holds, so it is written only when the pins change.
+    @ObservationIgnored var homeWritten: [HomePin]?
     /// Timers being cancelled, by ID, until the server answers.
     var cancellingTimers: Set<String> = []
     var inspection: Inspection?
@@ -570,6 +585,7 @@ final class AppModel {
         }
         projectAll()
         prerenderRecent()
+        homeWritten = homeStore?.read()?.pins
     }
 
     /// Keeps what a `people` or `shares` reply said, as their events would.
@@ -830,6 +846,7 @@ final class AppModel {
         markSends = [:]
         UserDefaults.standard.removeObject(forKey: Self.markSendsKey)
         mediaGrants = [:]
+        takeHome(.null)
         Posters.clear()
         videoCache.clear()
         subtitles.clear()
@@ -1116,6 +1133,10 @@ final class AppModel {
                 launchOptions = launchOptions?.with(harnesses: harnesses)
             }
             logos.list(harnesses)
+        }
+        // A snapshot holds the whole list, absent when none; each `home` event replaces it.
+        if let latest = events.last(where: { ["snapshot", "home"].contains($0["type"].string ?? "") }) {
+            takeHome(latest["type"] == "snapshot" ? latest["home"] : latest["pins"])
         }
         if let latest = events.last(where: { ["snapshot", "welcome", "workers"].contains($0["type"].string ?? "") }) {
             // An empty list keeps the workers known, as the session's endpoints do.

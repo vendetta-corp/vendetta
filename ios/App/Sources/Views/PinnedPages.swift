@@ -49,6 +49,7 @@ struct PinnedPagesBar: View {
                     Label(pins.count == 1 ? "Unpin" : "Unpin \(pin.title)", systemImage: "pin.slash")
                 }
             }
+            if pins.count == 1 { HomeScreenButton(page: newest.page) }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(pins.count == 1 ? "Pinned page, \(newest.title)" : "\(pins.count) pinned pages, newest \(newest.title)")
@@ -114,6 +115,7 @@ struct PinnedPagesList: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu { HomeScreenButton(page: pin.page) }
                         .accessibilityIdentifier("pinned-page")
                         Group {
                             if model.pinning.contains(pin.blob) {
