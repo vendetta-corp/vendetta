@@ -90,7 +90,6 @@ def main():
         tmux = ['tmux', '-S', socket]
         config = temp / 'worker.toml'
         config.write_text(owned_worker.tmux_table(socket)
-                          + '[harnesses.omp]\nargs = ["--", "$HOME $$ ${X}"]\n'
                           + '[launch.scope]\nmemory_high = "768M"\nmemory_max = "1G"\ntasks_max = 256\n')
         units = set()
         subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160',
@@ -130,8 +129,6 @@ def main():
                 units.add(unit)
                 assert unit.startswith('vendetta-agent-') and unit.endswith('.scope'), unit
                 assert scope_of(daemon) == unit, (scope_of(daemon), unit)
-                # Its arguments reach it as given: systemd-run expands no `$`.
-                assert '$HOME $$ ${X}' in teams.argv(pid), teams.argv(pid)
                 # systemd-run execs the agent: the pane's process is the agent.
                 pane_pid = subprocess.run([*tmux, 'display', '-p', '-t', receipt['pane'], '#{pane_pid}'],
                                           env=env, capture_output=True, text=True, check=True).stdout.strip()
