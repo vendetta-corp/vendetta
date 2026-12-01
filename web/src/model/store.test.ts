@@ -44,7 +44,7 @@ vi.mock("./storage", () => ({
 }));
 
 import { writeLocal } from "./storage";
-import { AppStore, LOST, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
+import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
 import { uiBusyKey } from "./slices/ui";
 import { parseProviderItems } from "../kit/providers";
 
@@ -842,17 +842,43 @@ describe("the owner's sends", () => {
     expect(sends(checked)).toHaveLength(3);
   });
 
-  it("lost in a restart with attachments no longer held, read as not sent", async () => {
+  it("lost in a restart with attachments no longer held, read as not sent, said once per page load", async () => {
     const { store, checked } = sending("written");
+    const toasts: string[] = [];
+    store.showToast = (text: string) => void toasts.push(text);
     const clientId = store.send("Hi", "t1", undefined, [photo()])!;
     await settled();
     took(store, clientId, "m1", [{ id: "b1", mime: "image/png", size: 1 }]);
     receive(store, { type: "delivered", seq: 3, id: "m1" });
-    receive(store, { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }] });
+    const lost = { type: "lost", sends: [{ client_id: clientId, id: "m1", topic: "t1" }] };
+    receive(store, lost);
     await settled();
     await settled();
     expect(sends(checked)).toHaveLength(1);
-    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: LOST });
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: "Not sent" });
+    expect(toasts).toEqual(["Vendetta restarted before your message reached its agent. Its attachments are no longer in this browser."]);
+    // Vendetta says it again on the next connection: nothing more is said or sent.
+    receive(store, lost);
+    await settled();
+    await settled();
+    expect(toasts).toHaveLength(1);
+    expect(sends(checked)).toHaveLength(1);
+  });
+
+  it("send a failed page-marks send again only from its page", async () => {
+    const { store, checked } = sending("written");
+    const toasts: string[] = [];
+    store.showToast = (text: string) => void toasts.push(text);
+    void store.sendPageMarks("t1", "Look", [], [{ number: 1, plugin: "diff", page: "p", item: "i", note: "Here" }]);
+    await settled();
+    // Unanswered twice, it reads Not confirmed.
+    for (const kind of ["connecting", "online", "connecting"] as const) link(store, kind);
+    await settled();
+    const failed = store.state.messages.t1.find((m) => m.pageMarks?.length)!;
+    expect(failed.delivery).toBe("failed");
+    await store.resend(failed);
+    expect(toasts).toEqual(["Send the marks again from their page."]);
+    expect(sends(checked)).toHaveLength(2);
   });
 
   it("read as not sent without a session", async () => {
