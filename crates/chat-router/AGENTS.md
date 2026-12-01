@@ -4,9 +4,9 @@ Rules for `crates/chat-router`: routing between agents and one chat platform, it
 
 ## Files
 
-- `src/transport.rs` (re-exported at the root): the `Transport` trait, owner input, rendered messages, `StatusDrawing`, and the settings and limits all platforms share. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
+- `src/transport.rs`: the `Transport` trait, owner input, rendered messages, `StatusDrawing`, and the settings and limits all platforms share. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
 - `src/run.rs`: each platform's router thread: connect, subscribe, event pump, heartbeat ticks, reconnect anew.
-- `src/router.rs`: the router's state and loop; owner input runs `src/input.rs`'s stages in order (callbacks, slash commands, target conversation, exact agent, its guards, guarded submission); areas in `#[path]` files beside it: `targets.rs` (discovery, Master, exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress, replies), `progress.rs` (Progress), `status.rs` (status cards, dashboard), `voice.rs` (voice notes, marked sends), `topics.rs` (adopting, renaming, archiving, history), `reset.rs` (/new, /delete, /stop, deletions).
+- `src/router.rs`: the router's state and loop; owner input runs `src/input.rs`'s stages in order, guards before submission; areas in `#[path]` files beside it: `targets.rs` (discovery, Master, exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress, replies), `progress.rs` (Progress), `status.rs` (status cards, dashboard), `voice.rs` (voice notes, marked sends), `topics.rs` (adopting, renaming, archiving, history), `reset.rs` (/new, /delete, /stop, deletions).
 - `src/router/harness.rs`: the scripted worker (`Harness`) and fake transport. With `testing`, each plugin's `src/router_tests/` use it over their transport, reaching internals only via `src/testing.rs`. Tests: `src/router/tests/`.
 
 ## Behavior to preserve
@@ -85,11 +85,8 @@ agent unlisted deletes its chats as a ready one does.
 An accepted prompt's receipt (waiting, read, dropped) marks the owner's message;
 a dropped one is told, never resent: only the owner's Resend sends it again.
 Never replay uncertain mutations, or approve a provider dialog but on the owner's
-press of its exact app buttons, forgotten before the answer goes out. The one
-exception: a state-changing command lost with its control connection is asked once
-more, on a fresh connection, under the same `request_id` (`src/backend.rs`); the
-worker runs it at most once and answers with its first result. Never a second re-ask,
-a new ID, or a re-ask after anything but a lost link; an error to the re-ask stays uncertain. Test with owned
+press of its exact app buttons, forgotten before the answer goes out; a command lost with its link is asked once more
+under its `request_id`: the worker runs it once. Test with owned
 agents and synthetic Bot API credentials; never send test inputs to user agents.
 
 ### Voice, replies, and images in
