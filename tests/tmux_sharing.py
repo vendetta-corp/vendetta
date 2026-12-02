@@ -80,10 +80,10 @@ class Sharer:
         self.subscribers = {}
         self.writing = threading.Lock()
         inner = key('process', 'boot', 'claude', '170', '1')
-        self.process_key = key('sandbox', self.SANDBOX, inner)
-        self.conversation_key = key('sandbox', self.SANDBOX, key('conversation', 'claude', 'live'))
-        self.ended_key = key('sandbox', self.SANDBOX, key('conversation', 'claude', 'ended'))
-        self.ended_process = key('sandbox', self.SANDBOX, key('process', 'boot', 'claude', '160', '1'))
+        self.process_key = key('machine', self.SANDBOX, inner)
+        self.conversation_key = key('machine', self.SANDBOX, key('conversation', 'claude', 'live'))
+        self.ended_key = key('machine', self.SANDBOX, key('conversation', 'claude', 'ended'))
+        self.ended_process = key('machine', self.SANDBOX, key('process', 'boot', 'claude', '160', '1'))
 
     def share(self):
         # A whole project, in full: a share has no kind or role.

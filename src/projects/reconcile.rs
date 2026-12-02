@@ -771,7 +771,7 @@ impl Reconciler {
                     (self.alert)(
                         "Vendetta",
                         &format!(
-                            "{} in {project} waits for a sandbox: none matches on = {{ {} }}",
+                            "{} in {project} waits for a place: none matches on = {{ {} }}",
                             spec.name.as_deref().unwrap_or(&spec.id),
                             on.describe()
                         ),
@@ -2070,7 +2070,7 @@ impl Reconciler {
                     Some(binding) if binding.place.is_none() && declared.on.is_some() => (
                         "waiting_place",
                         declared.on.as_ref().map(|on| {
-                            format!("no sandbox matches on = {{ {} }}; it starts once one does", on.describe())
+                            format!("no place matches on = {{ {} }}; it starts once one does", on.describe())
                         }),
                     ),
                     _ => ("waiting", run.and_then(|run| run.note.clone())),

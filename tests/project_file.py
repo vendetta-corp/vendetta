@@ -631,7 +631,7 @@ brief = "NEWBIE BRIEF"
     owned_worker.Committed(shop).write_text(current_file)
     print('PASS a start that may have launched fails as uncertain and is never repeated')
 
-    # An agent whose `on` no place matches waits for a sandbox, the owner told once;
+    # An agent whose `on` no place matches waits for a place, the owner told once;
     # one that matches this host runs here, and stays here.
     listener = owned_worker.Control(env)
     listener.call('subscribe', {'topics': ['notifications']})
@@ -641,14 +641,14 @@ brief = "NEWBIE BRIEF"
     wait_for(lambda: agent_states().get('picky', {}).get('state') == 'awaiting_approval', 'picky was not seen')
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'picky', 'hash': ours()['hash']})
     wait_for(lambda: agent_states().get('picky', {}).get('state') == 'waiting_place',
-             lambda: f'An unmatched on did not wait for a sandbox: {agent_states()}', timeout=60)
-    assert 'sandbox = "nowhere"' in agent_states()['picky']['reason'], agent_states()['picky']
+             lambda: f'An unmatched on did not wait for a place: {agent_states()}', timeout=60)
+    assert 'place = "nowhere"' in agent_states()['picky']['reason'], agent_states()['picky']
     assert 'place' not in agent_states()['picky'], agent_states()['picky']
     passes(backoff=2.5)
-    told = [alert for alert in owner.call('alerts')['alerts'] if 'waits for a sandbox' in alert['text']]
+    told = [alert for alert in owner.call('alerts')['alerts'] if 'waits for a place' in alert['text']]
     assert len(told) == 1 and 'picky' in told[0]['text'], told
     assert not declared('picky'), 'An agent no place matches was started'
-    owned_worker.Committed(shop).write_text(current_file + picky.replace('sandbox = "nowhere"', f'os = "{here}"'))
+    owned_worker.Committed(shop).write_text(current_file + picky.replace('place = "nowhere"', f'os = "{here}"'))
     wait_for(lambda: agent_states().get('picky', {}).get('state') == 'running',
              lambda: f'A matching on did not run it: {agent_states()}', timeout=90)
     assert agent_states()['picky']['place'] == 'host', agent_states()['picky']
@@ -657,7 +657,7 @@ brief = "NEWBIE BRIEF"
     assert declared('picky')['conversation_key'] == placed, 'A placed agent moved'
     owned_worker.Committed(shop).write_text(current_file)
     listener.close()
-    print('PASS an on no place matches waits for a sandbox, the owner told once; a matching one runs here '
+    print('PASS an on no place matches waits for a place, the owner told once; a matching one runs here '
           'and stays')
 
     # Deleting its conversation pauses it; its next start is fresh.
