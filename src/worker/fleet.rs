@@ -460,22 +460,23 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
 /// What a launch takes, with every place it can name: this worker's own
 /// (`host` and its machines), then each other linked worker and its machines.
 fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
-    let mut options = control.call_inner("launch_options", args.clone())?;
-    let mut places = vec![json!(vendetta_protocol::rpc::projects::HOST)];
+    let mut options: vendetta_protocol::rpc::agents::LaunchChoices =
+        serde_json::from_value(control.call_inner("launch_options", args.clone())?)?;
+    let mut places = vec![vendetta_protocol::rpc::projects::HOST.to_owned()];
     let own = control
         .call_inner("list_machines", json!({}))
         .unwrap_or_default();
-    places.extend(machine_names(&own).into_iter().map(|name| json!(name)));
+    places.extend(machine_names(&own));
     for (_, name, result) in fleet(link, "list_machines", &json!({})) {
-        places.push(json!(name));
-        places.extend(
-            machine_names(&result)
-                .into_iter()
-                .map(|machine| json!(format!("{name}/{machine}"))),
-        );
+        let machines: Vec<String> = machine_names(&result)
+            .into_iter()
+            .map(|machine| format!("{name}/{machine}"))
+            .collect();
+        places.push(name);
+        places.extend(machines);
     }
-    options["places"] = json!(places);
-    Ok(options)
+    options.places = places;
+    Ok(serde_json::to_value(options)?)
 }
 
 fn machine_names(listing: &Value) -> Vec<String> {

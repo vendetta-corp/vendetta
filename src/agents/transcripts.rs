@@ -68,6 +68,22 @@ pub(crate) struct HistoryEntry {
     pub(super) origin: Option<crate::agents::prompts::Origin>,
 }
 
+impl HistoryEntry {
+    /// As `read_agent_history` answers it.
+    pub(crate) fn shown(self) -> vendetta_protocol::rpc::conversation::HistoryMessage {
+        vendetta_protocol::rpc::conversation::HistoryMessage {
+            owner: self.owner,
+            text: self.text,
+            ts_ms: self.ts_ms,
+            key: self.key,
+            response: self.response,
+            thinking: self.thinking,
+            anchor: self.anchor,
+            origin: self.origin,
+        }
+    }
+}
+
 impl From<wire::HistoryEntry> for HistoryEntry {
     fn from(entry: wire::HistoryEntry) -> Self {
         let origin = (entry.owner && !entry.response && !entry.thinking)

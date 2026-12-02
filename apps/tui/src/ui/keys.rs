@@ -1945,13 +1945,13 @@ fn restart_agent(hosts: &Hosts, target: StopTarget, force: bool) -> mpsc::Receiv
 /// What `restart_agent`'s reply means for `target`: a busy refusal asks to
 /// force it; another says why, without its code.
 pub(super) fn restart_outcome(
-    reply: &serde_json::Value,
+    reply: &vendetta_protocol::rpc::agents::Restarted,
     target: StopTarget,
     force: bool,
 ) -> Restarted {
     let name = target_name(&target);
-    if reply["restarted"] == true {
-        let resending = reply["resending"].as_u64().unwrap_or(0);
+    if reply.restarted {
+        let resending = reply.resending.unwrap_or(0);
         return Restarted::Done(match resending {
             0 => format!("Restarted {name} on the installed build."),
             1 => format!(
@@ -1962,7 +1962,7 @@ pub(super) fn restart_outcome(
             ),
         });
     }
-    let reason = reply["reason"].as_str().unwrap_or_default();
+    let reason = reply.reason.as_deref().unwrap_or_default();
     if !force && vendetta_kit::restart::offers_force(reason) {
         return Restarted::Busy(target);
     }

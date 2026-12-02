@@ -384,15 +384,24 @@ fn declared_guard(
     }
     const KEPT: &str =
         "declared: its project's vendetta.toml keeps it running; only the owner stops it";
-    let id = args["id"].clone();
+    let id = text(args, "id").to_owned();
     let owner = control.require_owner(method).is_ok();
     match method {
-        "close_idle_agent" => Ok(Some(
-            json!({"id": id, "terminated": false, "rejected": true}),
-        )),
-        "close_agent" if !owner => Ok(Some(
-            json!({"id": id, "terminated": false, "rejected": true, "reason": KEPT}),
-        )),
+        "close_idle_agent" => Ok(Some(serde_json::to_value(
+            vendetta_protocol::rpc::agents::ClosedIdle {
+                id,
+                terminated: false,
+                rejected: true,
+            },
+        )?)),
+        "close_agent" if !owner => Ok(Some(serde_json::to_value(
+            vendetta_protocol::rpc::agents::Closed {
+                id,
+                rejected: true,
+                reason: Some(KEPT.into()),
+                ..Default::default()
+            },
+        )?)),
         "close_agent" => {
             let paused = crate::projects::file::pause(&refs)?;
             let result = forward(links, target, method, args.clone());
@@ -406,9 +415,13 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message" if !owner && crate::control::methods::quits(text(args, "text")) => Ok(Some(
-            json!({"id": id, "submitted": false, "rejected": true, "reason": KEPT}),
-        )),
+        "send_message" if !owner && crate::control::methods::quits(text(args, "text")) => {
+            use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
+            Ok(Some(serde_json::to_value(Sent {
+                reason: Some(SendRefusal::Other(KEPT.into())),
+                ..Sent::refused(&id)
+            })?))
+        }
         "rename_agent" => {
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
