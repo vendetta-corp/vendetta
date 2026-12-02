@@ -52,6 +52,7 @@ import owned_worker  # noqa: E402
 from fixtures import anthropic_model as model, build, git_env, waiting  # noqa: E402
 from machines_vm import base_image, free_port  # noqa: E402
 import claude_proxy as proxy  # noqa: E402
+import coordinator as fleet  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
@@ -483,8 +484,8 @@ credentials = "{home / 'no-credentials.json'}"
             return done.returncode == 0 and json.loads(done.stdout).get('state') == 'linked'
         waiting.wait(linked, lambda: 'the VM never linked:\n' + vt('coordinator status', check=False).stdout,
                      timeout=60)
-        waiting.wait(lambda: {worker['name']: worker['state'] for worker in arch_control.call('list_workers')
-                              ['workers']}.get('vm') == 'linked', 'arch does not see vm linked', timeout=60)
+        waiting.wait(lambda: {worker['name']: worker['state'] for worker in fleet.Coordinator(coordinator_env, 'fleet-vm-test').call('list_workers')
+                              ['workers']}.get('vm') == 'linked', 'the coordinator does not list vm linked', timeout=60)
         print('PASS vm joined the coordinator and links; arch lists it')
 
         # Agents on vm, into a new tmux session and into the one it made.
