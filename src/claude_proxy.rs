@@ -7,8 +7,9 @@
 //! The same targets, with what the admin shares besides the login, are the
 //! tools plugin's (`crate::tools`).
 
+pub(crate) use crate::people::sharing::Login;
 use anyhow::{Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -77,6 +78,56 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `[claude]`: where this worker's targets' Claude login comes from when
+/// their entry names no source.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub login: Default,
+}
+
+/// `[claude] login`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Default {
+    /// The coordinator's proxy while joined to one that runs it, else this worker's.
+    #[default]
+    Auto,
+    Own,
+    Coordinator,
+}
+
+static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
+
+/// Configure from the config the worker runs with, and again on each reload.
+pub fn configure(settings: &Settings) {
+    CONFIGURATION.set(settings.clone());
+}
+
+fn settings() -> Settings {
+    match CONFIGURATION.get() {
+        Some(settings) => settings.clone(),
+        // A command outside the worker reads the config itself.
+        None => crate::config::load_current()
+            .map(|config| config.claude)
+            .unwrap_or_default(),
+    }
+}
+
+/// `[claude] login` as written.
+pub fn default_setting() -> Default {
+    settings().login
+}
+
+/// The source a target whose entry names none takes now.
+pub fn default_login() -> Login {
+    match default_setting() {
+        Default::Auto if crate::worker::proxies::claude() => Login::Coordinator,
+        Default::Auto | Default::Own => Login::Own,
+        Default::Coordinator => Login::Coordinator,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Target {
     pub id: String,
@@ -89,6 +140,8 @@ pub struct Target {
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
+    /// Where its Claude login comes from: this worker's proxy, or the coordinator's.
+    pub login: Login,
     /// The admin's skills, MCP servers, and tools it gets, as the resolver says.
     pub shared: crate::tools::shared::Set,
     /// The `vendetta` its processes run, for the MCP bridge; none for a
@@ -136,18 +189,27 @@ pub fn prepare_machine(dir: &Path, admin: bool) -> Result<()> {
     Ok(())
 }
 
-/// What a target gets from the resolver: the admin's Claude login, and the
-/// skills and servers shared with it.
+/// What a target gets from the resolver: the admin's Claude login and its
+/// source, and the skills and servers shared with it.
 fn given(
     store: &crate::people::sharing::Store,
     target: &crate::people::sharing::To,
-) -> (bool, crate::tools::shared::Set) {
+    default: Login,
+) -> (bool, Login, crate::tools::shared::Set) {
     use crate::people::sharing::What;
     let mut shared = crate::tools::shared::Set::default();
-    let mut claude = false;
+    let (mut claude, mut login) = (false, default);
     for item in crate::people::sharing::resolve::resolve_in(store, target) {
         match item.what {
-            What::Claude => claude = true,
+            What::Claude(source) => {
+                // Your own projects and agents name only a source: they always have it.
+                claude = !matches!(
+                    target,
+                    crate::people::sharing::To::Project { owner: None, .. }
+                        | crate::people::sharing::To::Host
+                ) || claude;
+                login = source.unwrap_or(default);
+            }
             What::Skill(name) => {
                 shared.skills.insert(name);
             }
@@ -160,7 +222,7 @@ fn given(
             _ => {}
         }
     }
-    (claude, crate::tools::shared::shareable_now(shared))
+    (claude, login, crate::tools::shared::shareable_now(shared))
 }
 
 /// Every target: the admin's machines (always the admin's Claude), and each
@@ -170,16 +232,18 @@ pub fn targets(
     people: &[String],
     reported: &crate::proxies::Reported,
     store: &crate::people::sharing::Store,
+    default: Login,
 ) -> Vec<Target> {
     use crate::people::sharing::To;
     let mut targets = Vec::new();
     for (name, directory) in machines {
-        let (_, shared) = given(
+        let (_, login, shared) = given(
             store,
             &To::Project {
                 owner: None,
                 name: name.clone(),
             },
+            default,
         );
         targets.push(Target {
             id: format!("machine:{name}"),
@@ -189,18 +253,20 @@ pub fn targets(
             dir: machine_dir(directory),
             inside: LINK.into(),
             claude: true,
+            login,
             shared,
             bridge: Some(MACHINE_BRIDGE.into()),
         });
     }
     for person in people {
         for machine in reported.get(person).into_iter().flatten() {
-            let (claude, shared) = given(
+            let (claude, login, shared) = given(
                 store,
                 &To::Project {
                     owner: Some(person.clone()),
                     name: machine.clone(),
                 },
+                default,
             );
             targets.push(Target {
                 id: format!("instance:{person}/machine:{machine}"),
@@ -210,6 +276,7 @@ pub fn targets(
                 dir: person_machine_dir(person, machine),
                 inside: LINK.into(),
                 claude,
+                login,
                 shared,
                 bridge: Some(MACHINE_BRIDGE.into()),
             });
@@ -242,10 +309,13 @@ pub fn current_targets() -> Result<Vec<Target>> {
     let people = served_people(&state)?;
     let reported = crate::proxies::reported_machines();
     let store = crate::people::sharing::store::read(&state)?;
-    let mut targets = targets(&machines, &people, &reported, &store);
-    // A joined worker's coordinator runs the proxy for all of them, and for
-    // its host's agents (`worker::proxies`).
-    if crate::worker::proxies::claude() {
+    let default = default_login();
+    let mut targets = targets(&machines, &people, &reported, &store, default);
+    let (_, host_login, host_shared) = given(&store, &crate::people::sharing::To::Host, default);
+    // The agents this worker starts on its own computer take the
+    // coordinator's login through a socket of their own (`worker::proxies`);
+    // with this worker's, their own Claude's login as it is.
+    if host_login == Login::Coordinator {
         let dir = crate::worker::proxies::dir();
         targets.push(Target {
             id: crate::coordinator::proxies::HOST.into(),
@@ -255,16 +325,16 @@ pub fn current_targets() -> Result<Vec<Target>> {
             inside: dir.clone(),
             dir,
             claude: true,
-            shared: Default::default(),
+            login: Login::Coordinator,
+            shared: std::default::Default::default(),
             bridge: None,
         });
     }
     // The agents this worker starts on its own computer: what the owner
-    // picked for `host`, from the tools plugin alone (their Claude login is
-    // their own, or the coordinator's above).
+    // picked for `host`, from the tools plugin alone.
     {
         let dir = host_tools_dir();
-        let (_, shared) = given(&store, &crate::people::sharing::To::Host);
+        let shared = host_shared;
         targets.push(Target {
             id: HOST_TOOLS.into(),
             kind: "host",
@@ -273,6 +343,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
             inside: dir.clone(),
             dir,
             claude: false,
+            login: host_login,
             shared,
             bridge: std::env::current_exe().ok(),
         });
@@ -301,15 +372,36 @@ pub(crate) fn served_people(state: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The Claude proxy's targets: it serves the login to those that get it,
-/// and makes every one's folder, which a machine mounts. The host's agents'
-/// tools target is the tools plugin's alone.
-pub fn targets_value() -> Result<Value> {
+/// The Claude proxy's targets from `login`: this worker's own plugin's, or
+/// those the coordinator's serves for it. It serves the login to those that
+/// get it, and makes every one's folder, which a machine mounts. The host's
+/// agents' tools target is the tools plugin's alone.
+pub fn targets_value(login: Login) -> Result<Value> {
     let targets: Vec<Target> = current_targets()?
         .into_iter()
-        .filter(|target| target.kind != "host")
+        .filter(|target| target.kind != "host" && target.login == login)
         .collect();
     Ok(json!({ "targets": targets }))
+}
+
+/// Whether any target takes this worker's own proxy: else, joined, its
+/// plugin waits while the coordinator's serves them all. Read at most every
+/// couple of seconds, as the supervisor asks often.
+pub fn own_targets() -> bool {
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if let Some((at, own)) = *last
+        && at.elapsed() < std::time::Duration::from_secs(2)
+    {
+        return own;
+    }
+    let own = current_targets().is_ok_and(|targets| {
+        targets
+            .iter()
+            .any(|target| target.kind != "host" && target.login == Login::Own)
+    });
+    *last = Some((std::time::Instant::now(), own));
+    own
 }
 
 /// The tools target of the agents this worker starts on its own computer.
@@ -320,7 +412,9 @@ pub fn host_tools_dir() -> PathBuf {
     vendetta_protocol::state_directory().join("tools/host")
 }
 
+/// This worker's own proxy's report, and the coordinator's for the targets it serves.
 static REPORT: crate::proxies::Report = crate::proxies::Report::new();
+static COORDINATOR: crate::proxies::Report = crate::proxies::Report::new();
 
 /// A report's shape, checked before it is kept: the source and the targets,
 /// with nothing beside the fields the status shows.
@@ -360,20 +454,141 @@ fn valid(report: &Value) -> bool {
     object.len() == 2 && source_ok && targets_ok
 }
 
-/// The plugin's report, kept until the next. Returns whether it changed.
-pub fn report(report: Value) -> Result<bool> {
+/// A proxy's report, this worker's own or the coordinator's, kept until
+/// the next. Returns whether it changed.
+pub fn report(report: Value, coordinator: bool) -> Result<bool> {
     anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
-    Ok(REPORT.keep(report))
+    Ok(if coordinator { &COORDINATOR } else { &REPORT }.keep(report))
 }
 
-/// The plugin ended: its report goes with it.
+/// This worker's own plugin ended: its report goes with it.
 pub fn forget() {
     REPORT.forget();
 }
 
-/// `claude_login`: the latest report, or that the plugin is not running.
+/// The coordinator no longer runs the Claude proxy for this worker.
+pub fn forget_coordinator() {
+    COORDINATOR.forget();
+}
+
+/// The coordinator's side now: `serving`, `unreachable` (joined, its link
+/// down), `no_proxy` (it runs none), or `off` (not joined).
+fn coordinator_state() -> &'static str {
+    if !crate::worker::proxies::joined() {
+        "off"
+    } else if crate::worker::fleet::link().is_none_or(|link| link.closed()) {
+        "unreachable"
+    } else if !crate::worker::proxies::claude() {
+        "no_proxy"
+    } else {
+        "serving"
+    }
+}
+
+/// Whether a target with `login` gets served now: this worker's proxy
+/// running, or the coordinator's serving.
+pub fn available(login: Login) -> bool {
+    match login {
+        Login::Own => REPORT.get().is_some(),
+        Login::Coordinator => coordinator_state() == "serving" && COORDINATOR.get().is_some(),
+    }
+}
+
+/// Whether either side's proxy serves a Claude login for this worker.
+pub fn running() -> bool {
+    available(Login::Own) || available(Login::Coordinator)
+}
+
+/// Why a target with `login` is not served now, if it is not.
+fn unserved(login: Login, coordinator: &str) -> Option<&'static str> {
+    match login {
+        Login::Own if REPORT.get().is_none() => {
+            Some("This worker's Claude proxy is not running: add [plugins.claude-proxy]")
+        }
+        Login::Coordinator => match coordinator {
+            "off" => Some("Not joined to a coordinator"),
+            "unreachable" => Some("The coordinator is unreachable"),
+            "no_proxy" => Some("The coordinator runs no Claude proxy"),
+            _ => None,
+        },
+        Login::Own => None,
+    }
+}
+
+/// `claude_login`: the worker's default source, each side's login, and
+/// every target that takes Claude with where its login comes from and its
+/// state and use, from that side's report. Never a token.
 pub fn status() -> Value {
-    REPORT.status()
+    let own = REPORT.get();
+    let coordinator_state = coordinator_state();
+    let coordinator = COORDINATOR
+        .get()
+        .filter(|_| crate::worker::proxies::claude());
+    let mut targets: Vec<Value> = Vec::new();
+    let listed = current_targets().unwrap_or_default();
+    // Joined, this worker's own agents on their own login: no proxy, but a row.
+    if coordinator_state != "off"
+        && !listed
+            .iter()
+            .any(|target| target.id == crate::coordinator::proxies::HOST)
+        && !crate::people::person::is_person()
+    {
+        targets.push(
+            json!({"id": crate::coordinator::proxies::HOST, "kind": "worker",
+            "instance": null, "machine": null, "login": Login::Own, "state": "ready",
+            "last_used_ms": null, "requests": 0, "input_tokens": 0, "output_tokens": 0,
+            "error": null, "detail": "Their own Claude login on this computer"}),
+        );
+    }
+    for target in listed
+        .iter()
+        .filter(|target| target.claude && target.kind != "host")
+    {
+        let report = match target.login {
+            Login::Own => own.as_ref(),
+            Login::Coordinator => coordinator.as_ref(),
+        };
+        let reported = report.and_then(|report| {
+            report["targets"]
+                .as_array()?
+                .iter()
+                .find(|row| row["id"] == target.id.as_str())
+                .cloned()
+        });
+        let why = unserved(target.login, coordinator_state);
+        // One its side serves comes once that side reports it.
+        let mut row = match (reported, why) {
+            (Some(row), _) => row,
+            (None, Some(_)) => json!({"id": target.id, "kind": target.kind,
+                "instance": target.instance, "machine": target.machine, "last_used_ms": null,
+                "requests": 0, "input_tokens": 0, "output_tokens": 0}),
+            (None, None) => continue,
+        };
+        row["login"] = json!(target.login);
+        if let Some(why) = why {
+            row["state"] = json!("unavailable");
+            row["error"] = json!(why);
+        }
+        targets.push(row);
+    }
+    let plugin = if own.is_some() || coordinator.is_some() {
+        "running"
+    } else {
+        "unavailable"
+    };
+    let source = |report: &Option<Value>| {
+        report
+            .as_ref()
+            .map_or(Value::Null, |report| report["source"].clone())
+    };
+    json!({
+        "plugin": plugin,
+        "default": {"setting": default_setting(), "login": default_login()},
+        "coordinator": coordinator_state,
+        "source": if own.is_some() { source(&own) } else { source(&coordinator) },
+        "sources": {"own": source(&own), "coordinator": source(&coordinator)},
+        "targets": targets,
+    })
 }
 
 #[cfg(test)]
@@ -396,7 +611,7 @@ mod tests {
         reported.insert("eve".to_owned(), vec!["x".to_owned(), "y".to_owned()]);
         // Not in this registry: none.
         reported.insert("bo".to_owned(), vec!["lab".to_owned()]);
-        let targets = targets(&machines, &people, &reported, &store);
+        let targets = targets(&machines, &people, &reported, &store, Login::Own);
         let ids: Vec<_> = targets
             .iter()
             .map(|t| (t.id.as_str(), t.inside.display().to_string(), t.claude))
@@ -418,6 +633,50 @@ mod tests {
                 .ends_with("vendetta/people/ana/targets/machines/shop"),
             "{}",
             targets[1].dir.display()
+        );
+    }
+
+    #[test]
+    fn each_target_takes_its_named_source_else_the_default() {
+        let machines = vec![
+            (
+                "groceries".to_owned(),
+                PathBuf::from("/s/machines/groceries"),
+            ),
+            ("garden".to_owned(), PathBuf::from("/s/machines/garden")),
+        ];
+        let mut store = crate::people::sharing::Store::default();
+        for (to, what) in [
+            ("project:groceries", "claude@coordinator"),
+            ("person:ana", "claude@own"),
+            ("person:eve", "claude"),
+        ] {
+            store.add(crate::people::sharing::Entry::parse(to, what).unwrap());
+        }
+        let people = vec!["ana".to_owned(), "eve".to_owned()];
+        let mut reported = std::collections::BTreeMap::new();
+        reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
+        reported.insert("eve".to_owned(), vec!["x".to_owned()]);
+        let sources: Vec<_> = targets(&machines, &people, &reported, &store, Login::Coordinator)
+            .into_iter()
+            .map(|target| (target.id, target.claude, target.login))
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                ("machine:groceries".into(), true, Login::Coordinator),
+                ("machine:garden".into(), true, Login::Coordinator),
+                ("instance:ana/machine:shop".into(), true, Login::Own),
+                ("instance:eve/machine:x".into(), true, Login::Coordinator),
+            ]
+        );
+        let own: Vec<_> = targets(&machines, &people, &reported, &store, Login::Own)
+            .into_iter()
+            .map(|target| target.login)
+            .collect();
+        assert_eq!(
+            own,
+            [Login::Coordinator, Login::Own, Login::Own, Login::Own]
         );
     }
 

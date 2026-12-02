@@ -25,7 +25,7 @@ use std::{
 use vendetta_protocol::{
     CallerKind, Client, Event, Heartbeat, MethodDeclaration, ServiceCall, ServiceDeclaration,
     Topic,
-    secrets::{DESCRIBE, ErrorCode, REVEAL, SAVE, SEARCH, STATUS, service_for},
+    secrets::{DESCRIBE, ErrorCode, REVEAL, SAVE, SEARCH, STATUS, URLS, service_for},
 };
 use vendetta_ui_common::plugin::{control_socket, plugin_table, terminating};
 
@@ -158,7 +158,7 @@ fn declaration() -> ServiceDeclaration {
     };
     ServiceDeclaration {
         name: service_for(pass::SCHEME),
-        methods: [STATUS, SEARCH, DESCRIBE, REVEAL, SAVE]
+        methods: [STATUS, SEARCH, DESCRIBE, REVEAL, URLS, SAVE]
             .map(method)
             .to_vec(),
         events: Vec::new(),

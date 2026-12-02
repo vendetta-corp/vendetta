@@ -624,6 +624,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         cwd: String::new(),
         bridge_stale_ms: None,
         limit_resets_ms: None,
+        background: None,
     };
     let mut recorded = crate::agents::harness::sessions::tests::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();

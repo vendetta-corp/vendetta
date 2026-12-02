@@ -264,6 +264,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     if (running) setSeen(Date.now());
   }, [running, topic]);
   const since = running ? turnStart(windowed, seen) : undefined;
+  // Running only for background work its ended turn left: no turn's timer, the worker's time since it ended.
+  const background = running && info?.backgroundJobs !== undefined ? { jobs: info.backgroundJobs, sinceMs: info.backgroundSinceMs } : undefined;
   // Simple's working line: a message sent to a conversation that is not running starts it, quietly.
   const [now, setNow] = useState(() => Date.now());
   const resumable = simple && info?.state === "exited";
@@ -869,7 +871,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         {topic && info?.start && <StartCard topic={topic} start={info.start} />}
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
-        {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !away && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} background={simple ? undefined : background} accessory={!voiceHere && !blocked && !away && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {topic && info?.subagents?.length ? <SubagentStrip subagents={info.subagents} /> : null}
         {away ? (
           <div className="shared-line" role="status">

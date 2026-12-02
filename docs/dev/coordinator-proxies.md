@@ -13,9 +13,12 @@ These rules are the owner's (2026-11-29): change them only when asked.
 
 - The proxies run beside the coordinator, which holds the logins; no worker needs a login of
   its own, and only the coordinator's proxy refreshes
-  the Claude login. A worker joined to a coordinator that runs a proxy runs none of its
-  own (its plugin waits in `standby`, whatever its config says); joined to no
-  coordinator, or to one that runs no proxy, it keeps its own as before.
+  the coordinator's Claude login. A worker joined to a coordinator that runs a proxy runs
+  none of its own (its plugin waits in `standby`, whatever its config says), except the
+  Claude proxy while any of its targets takes this worker's own login (owner, 2026-12-01:
+  `[claude] login`, `claude@own`; `plugins/claude-proxy/AGENTS.md`), which then serves
+  those alone; joined to no coordinator, or to one that runs no proxy, it keeps its own as
+  before.
 - Code that runs on both is one copy (owner, 2026-11-29). Who gets what is each worker's:
   its people, sharing store, resolver, and machines never move. The coordinator asks each
   linked worker what its own proxy would ask (`proxy_call`), answered by the same
@@ -30,12 +33,20 @@ These rules are the owner's (2026-11-29): change them only when asked.
   (host: `coordinator/proxies/`; machines and people's machines as before): the
   `gitconfig` copied whole, sockets bound 0600 in 0700 folders, this account only; the
   tools plugin's `shared/` there is never the mirror's. Across link drops and restarts
-  the sockets stay (`coordinator/proxy-sockets.json`), and a connection while unlinked
-  ends at once. Leaving removes them.
+  the git sockets stay (`coordinator/proxy-sockets.json`), and a connection while unlinked
+  ends at once. Leaving removes them. `claude.sock` is bound only for targets whose login
+  is the coordinator's, from the worker's own targets every 2 s (`watch`): while linked to
+  a coordinator that runs the proxy, once its folder there has the socket, and each
+  connection is piped there; while it cannot serve (not joined, unlinked, no proxy), at
+  once, each connection answered with an API error saying why. A socket is removed only if it is
+  still the one bound (by inode), so the worker's own proxy taking a target over keeps its
+  own.
 - A worker keeps a proxy's reports only from the side that runs it for it now, and forgets
-  them when it moves either way.
-- Agents it starts on its host get Claude's socket mode and an include of the `gitconfig`
-  in their launch environment, added at launch and never kept in the saved launch.
+  them when it moves either way; the Claude proxy's two sides' reports are kept apart, each
+  for its own targets.
+- Agents it starts on its host get Claude's socket mode (while `host` takes the
+  coordinator's login) and an include of the `gitconfig` in their launch environment, added
+  at launch and never kept in the saved launch.
 - Only bytes and the proxies' own files cross: a worker never holds a token or a shared
   server's definition; the coordinator's proxy adds them.
 
@@ -65,6 +76,10 @@ sockets and their modes, a request with the coordinator's token, git clone and p
 through the `gitconfig`, two people's machines taking Claude and git as its sharing gives
 them, many connections past a pipe's window, the coordinator down and back, leaving (its
 own proxies serve its people's machines again), and no token on the worker or in a log.
-It prints CPU and memory. `python3 tests/shared_tools.py --coordinator`: every shared
+Each target's source: ana's on the worker's own login while joined (its own Claude proxy
+running for her alone, bo's and the host's on the coordinator's, `claude-proxy status`
+naming each), the coordinator down answering its targets with an API error while ana's
+keeps working, back on the default, and, left, the host set to the coordinator's refused
+as not joined. It prints CPU and memory. `python3 tests/shared_tools.py --coordinator`: every shared
 skill and MCP tool check on a worker joined to an owned coordinator that runs the Claude
 proxy, its own tools plugin serving them.

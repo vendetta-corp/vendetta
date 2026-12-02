@@ -2,7 +2,7 @@
 title: "Coordinator"
 description: "A coordinator links your workers: one per computer, each running its own agents."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/coordinator.md"
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-02
 lead: false
 ---
 
@@ -177,7 +177,8 @@ token = { command = ["/home/you/bin/forge-token"] }  # prints the token
 At its next link each worker serves them in `~/.local/state/vendetta/coordinator/proxies/`:
 `claude.sock`, `git.sock`, and a `gitconfig` naming it. Each connection is carried over
 the worker's link to the coordinator's proxy, which adds the token there. A joined
-worker runs no Claude or git proxy of its own, even with their tables in its config.
+worker runs no git proxy of its own, and no Claude proxy unless some of its targets take
+its own login ([below](#where-each-claude-login-comes-from)).
 
 - **Agents started on a worker** run Claude in its socket mode on `claude.sock`
   (`ANTHROPIC_UNIX_SOCKET`, with a placeholder token), and git to the proxy's hosts
@@ -193,9 +194,37 @@ worker runs no Claude or git proxy of its own, even with their tables in its con
 
 `vendetta coordinator status` on a worker says `proxies    Claude, git (git.example.dev)
 from the coordinator`, and `vendetta claude-proxy status` and `vendetta git-proxy status`
-show the coordinator's login and this worker's targets. Leaving the coordinator takes the
+show the logins and this worker's targets. Leaving the coordinator takes the
 sockets away; the worker's own proxies start again if its config has them, and agents
 started after that use its own login.
+
+### Where each Claude login comes from
+
+Each target can take its Claude login from the worker it runs under or from the
+coordinator: the worker's own agents, each container project, each person, and
+Everyone. The worker's default is `[claude] login` in its config:
+
+```toml
+[claude]
+login = "auto"  # the coordinator's while joined to one that runs it, else this worker's
+                # "own": always this worker's; "coordinator": always the coordinator's
+```
+
+Choose per target in the apps (People: the source under each Claude switch, This worker or
+Coordinator; Your agents here for this worker's own agents) or with
+`vendetta share TARGET --claude-login own|coordinator|default`. A project takes its own
+choice, else its person's, else Everyone's, else the default; your own projects and agents
+take only their own. A worker can serve some targets itself and send the rest to the
+coordinator: while any target takes its own login, its Claude proxy keeps running, for
+those targets alone. A worker's agents on its own login use that computer's `claude` login
+directly. Only this worker or the coordinator can be a source, so one place refreshes each
+login, and nothing is copied into machines: they reach a login only through a proxy.
+
+While the coordinator is down, or this worker is not joined, or the coordinator runs no
+Claude proxy, a target that takes the coordinator's login gets an error from Claude saying
+which, and Claude retries; targets on this worker's login keep working. Settings, Claude
+Login shows the default, both logins, and each target with where its login comes from;
+`vendetta claude-proxy status` prints the same.
 
 Without proxies on the coordinator, each worker's agents use that worker's own `claude`
 and login (run `claude` there once and `/login`), and its machines use its own Claude

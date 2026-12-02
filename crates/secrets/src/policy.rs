@@ -166,6 +166,12 @@ pub(crate) fn tightened(current: &Policy, confirmed: &Policy) -> Policy {
         save_vaults: vaults_in_both(&current.save_vaults, &confirmed.save_vaults),
         allow,
         approvals,
+        fillers: current
+            .fillers
+            .iter()
+            .filter(|unit| confirmed.fillers.contains(unit))
+            .cloned()
+            .collect(),
     }
 }
 
@@ -247,6 +253,12 @@ pub(crate) fn normalized(policy: &Policy) -> Policy {
         save_vaults: vaults(&policy.save_vaults),
         allow,
         approvals: policy.approvals.clone(),
+        fillers: {
+            let mut units = policy.fillers.clone();
+            units.sort();
+            units.dedup();
+            units
+        },
     }
 }
 
@@ -346,6 +358,13 @@ pub(crate) fn merged(config: &Policy, app: &Policy) -> Policy {
                 all
             },
         ),
+        fillers: {
+            let mut units: Vec<String> =
+                config.fillers.iter().chain(&app.fillers).cloned().collect();
+            units.sort();
+            units.dedup();
+            units
+        },
     }
 }
 

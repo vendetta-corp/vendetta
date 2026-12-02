@@ -441,7 +441,7 @@ def main():
             assert 'Claude · Git · Voice' in row, row
             print('PASS U opens People: Everyone, then Georgi online with what they have')
             press('Down')
-            shown(lambda s: 'SHARING' in s and 'Your login, through you' in s and 'groceries' in s,
+            shown(lambda s: 'SHARING' in s and 'Your login, from this worker' in s and 'groceries' in s,
                   "Georgi's Sharing list and project")
             press('Down')
             shown(lambda s: any(line.startswith('│ ›') and 'groceries' in line for line in s.splitlines())

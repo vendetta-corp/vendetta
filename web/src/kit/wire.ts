@@ -840,6 +840,21 @@ export type SharingSource = "everyone" | "person" | "project";
 
 export type SharingState = "ok" | "own" | "unavailable" | "gone";
 
+/** Where a Claude login comes from: this worker's own, or the coordinator's. */
+export type LoginSource = "own" | "coordinator";
+
+/** A Claude item's source: `sharing` `login` changes it on the list's own target. */
+export interface SharingLogin {
+	/** The source it uses now. */
+	uses: LoginSource;
+	/** The source named on this list's own target; none: the worker's default. */
+	here?: LoginSource;
+	/** The worker's default (`[claude] login`) now. */
+	default: LoginSource;
+	/** Whether to offer the choice: joined to a coordinator, or a source named. */
+	choose: boolean;
+}
+
 /** One resolved entry of a Sharing list. */
 export interface SharingItem {
 	/** As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`. */
@@ -856,12 +871,27 @@ export interface SharingItem {
 	state: SharingState;
 	/** Running machines that take it when next restarted. */
 	restart?: string[];
+	/**
+	 * Your own agents' or project's Claude, which they always have: no
+	 * switch, only its source.
+	 */
+	always?: boolean;
+	/** Claude's: where its login comes from. */
+	login?: SharingLogin;
 }
 
 /** The Everyone row: what every person and container project gets. */
 export interface EveryoneSharing {
 	sharing: SharingItem[];
 	line: string;
+}
+
+/**
+ * This worker's own agents' list: skills and tools picked for them, and
+ * their Claude's source while there is a choice.
+ */
+export interface HostSharing {
+	sharing: SharingItem[];
 }
 
 export type PersonStatus = "online" | "offline" | "setting_up" | "removing";
@@ -968,6 +998,8 @@ export interface AdminSharing {
 export interface PeopleOverview {
 	me: OverviewMe;
 	everyone?: EveryoneSharing;
+	/** The agents this worker starts on its own computer. */
+	host?: HostSharing;
 	people: OverviewPerson[];
 	/** Each of the admin's container projects' resolved list. */
 	projects?: Record<string, SharingItem[]>;
@@ -986,6 +1018,13 @@ export interface SharingEntry {
 export interface SharingSetResult {
 	entry: SharingEntry;
 	on: boolean;
+}
+
+/** `sharing` `login`'s answer. */
+export interface SharingLoginResult {
+	entry: SharingEntry;
+	/** `own`, `coordinator`, or `default`. */
+	login: string;
 }
 
 export type SourcesPlugin = "running" | "unavailable";
@@ -1261,6 +1300,14 @@ export interface Pin {
 	blob: string;
 }
 
+/** Background work that keeps a chat's ended turn running. */
+export interface TopicBackground {
+	/** The jobs left running, servers not counted. */
+	jobs: number;
+	/** When the turn ended. */
+	since_ms: number;
+}
+
 /**
  * The checkout a chat's agent works in: its project's chats are grouped
  * by it.
@@ -1355,6 +1402,12 @@ export interface Topic {
 	 * harness knows; live state, never history.
 	 */
 	limit_resets_ms?: number;
+	/**
+	 * While `running` only for background work its ended turn left (sub-agents,
+	 * shells, tasks; not servers): clients show it as background work since the
+	 * turn ended, never as a running turn; live state, never history.
+	 */
+	background?: TopicBackground;
 	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once

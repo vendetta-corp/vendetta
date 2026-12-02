@@ -310,3 +310,21 @@ test("a long plan and many updates, opened on a phone, keep the chat its width",
   expect(await fits()).toBe(true);
   await shot(page, "phone-long-plan-open");
 });
+
+test("an agent running only for background work its turn left says so, with the time since its turn ended, the same on every open", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  const strip = chat.locator(".working");
+  await fetch(`${MOCK}/state?topic=t4&state=running&jobs=2&ended=${12 * 60_000}`);
+  await expect(strip.locator(".working__label")).toHaveText("Background · 2 jobs · 12m");
+  await expect(strip.locator(".dots")).toBeVisible();
+  // Never a turn's timer.
+  await expect(strip.locator(".working__elapsed")).toHaveCount(0);
+  // Opened again, it reads the same: the worker's time, not this device's.
+  await page.reload();
+  await expect(page.getByRole("main", { name: "Checkout copy" }).locator(".working__label")).toHaveText("Background · 2 jobs · 12m");
+  // A real turn: Working, with its timer.
+  await fetch(`${MOCK}/state?topic=t4&state=running`);
+  await expect(strip.locator(".working__label")).toHaveText("Working");
+  await expect(strip.locator(".working__elapsed")).toBeVisible();
+});

@@ -1,11 +1,11 @@
 // One Sharing list, as a person, Everyone, and each project show it: Claude,
 // Git, Voice as switches, then Skills, MCP servers, and Passwords, each
 // opening a picker to search and tick (docs/dev/plans/sharing.md).
-import { Check, ChevronRight, GitBranch, KeyRound, Mic, Plug, ScrollText, Search, Sparkles } from "lucide-react";
+import { Check, ChevronRight, ChevronsUpDown, GitBranch, KeyRound, Mic, Plug, ScrollText, Search, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Item,  type Overview, type PickerKind, type SourceEntry, type Target, ofKind, toolsPage } from "../kit/people";
+import { type Item, type Login, type LoginSource, type Overview, type PickerKind, type SourceEntry, type Target, basicItem, loginChoice, loginDefaultTitle, loginShown, loginTitle, ofKind, toolsPage } from "../kit/people";
 import { store, useApp } from "../model/store";
-import { Button, Dialog, SectionLabel, SkeletonRows, Switch, cx } from "./common";
+import { Button, Dialog, Menu, SectionLabel, SkeletonRows, Spinner, Switch, cx, useMenu } from "./common";
 import { finePointer } from "./viewport";
 
 export const BASIC = {
@@ -38,6 +38,7 @@ export function useItems(target: Target): Item[] | undefined {
 export function itemsOf(o: Overview | undefined, target: Target): Item[] | undefined {
   if (!o) return undefined;
   if (target === "everyone") return o.everyone?.sharing;
+  if (target === "host") return o.host?.sharing;
   if (target.startsWith("person:")) return o.people.find((p) => p.name === target.slice(7))?.sharing;
   const project = target.slice(8);
   const slash = project.indexOf("/");
@@ -75,7 +76,9 @@ export function SharingList({
 }) {
   const [picker, setPicker] = useState<PickerKind>();
   const available = useApp((s) => s.overview?.available);
-  const shownBasics = basics.filter((b) => available?.[b] !== false);
+  // A list that always has Claude (my own project's) shows it first, with only its source.
+  const always = items.some((i) => i.kind === "claude" && i.always);
+  const shownBasics = (always && !basics.includes("claude") ? ["claude" as const, ...basics] : basics).filter((b) => available?.[b] !== false);
   // Skills and servers come from the Claude proxy's report; no proxy, no rows.
   const pickers = (["skill", "mcp", "pass"] as const).filter((k) => (k === "pass" ? available?.passwords : available?.skills) !== false);
   // With the worker's MCP gateway, MCP tools are picked one by one on its page for this target.
@@ -104,20 +107,97 @@ export function SharingList({
   );
 }
 
+/**
+ * Claude, Git, or Voice: on or off here, or on from elsewhere. Claude, while
+ * there is a choice, also says where its login comes from; where it is always
+ * on (my own agents and projects), only that.
+ */
 export function BasicRow({ kind, target, items, owner, disabled }: { kind: Basic; target: Target; items: Item[]; owner?: string; disabled?: boolean }) {
-  const item = items.find((i) => i.what === kind);
+  const item = basicItem(items, kind);
   const busy = useApp((s) => s.sharingBusy.has(`set:${target}:${kind}`));
   const b = BASIC[kind];
-  const inherited = !!item && !item.here;
-  return (
-    <div className={cx("q-grow", inherited && "is-inherited")}>
+  const inherited = !!item && !item.here && !item.always;
+  const login = loginChoice(item);
+  const from = inherited ? (item.sources[0] === "everyone" ? "From Everyone" : `From ${owner ?? "their list"}`) : undefined;
+  // A state line (gone, a restart to wait for) says more than where it comes from.
+  const note = item && !item.always ? itemNote(item, owner) : (item?.detail ?? "");
+  const sub = item && from && note === from ? [from, item.detail ?? BASIC_SUB[kind]].join(" · ") : note || BASIC_SUB[kind];
+  const head = (
+    <>
       <span className="q-grow__icon">{b.icon}</span>
       <span className="q-grow__main">
         <span className="q-grow__title">{b.label}</span>
-        <span className={cx("q-grow__sub", item && item.state !== "ok" && "tone-ask-text")}>{item ? itemNote(item, owner) || BASIC_SUB[kind] : BASIC_SUB[kind]}</span>
+        <span className={cx("q-grow__sub", item && item.state !== "ok" && "tone-ask-text")}>{sub}</span>
       </span>
-      <Switch checked={!!item} label={b.label} disabled={disabled || busy || inherited} onChange={(on) => void store.sharingSet(target, kind, on)} />
+    </>
+  );
+  if (item?.always) {
+    return (
+      <div className="q-grow" data-testid={`share-${kind}`}>
+        {head}
+        {login && <ClaudeLoginMenu target={target} login={login} disabled={disabled} />}
+      </div>
+    );
+  }
+  // Off names the item as it is kept (`claude@own`); on asks for plain Claude.
+  const off = item?.what ?? kind;
+  const toggle = <Switch checked={!!item} label={b.label} disabled={disabled || busy || inherited} onChange={(on) => void store.sharingSet(target, on ? kind : off, on)} />;
+  if (!login) {
+    return (
+      <div className={cx("q-grow", inherited && "is-inherited")} data-testid={`share-${kind}`}>
+        {head}
+        {toggle}
+      </div>
+    );
+  }
+  // A second line under the title: "Login from" and the menu.
+  return (
+    <div className={cx("q-grow has-login", inherited && "is-inherited")} data-testid={`share-${kind}`}>
+      <div className="q-grow__line">
+        {head}
+        {toggle}
+      </div>
+      <div className="q-grow__login">
+        <span className="q-grow__sub">Login from</span>
+        <ClaudeLoginMenu target={target} login={login} disabled={disabled} />
+      </div>
     </div>
+  );
+}
+
+/**
+ * Where a target's Claude login comes from: this worker, the coordinator, or the
+ * worker's default, the current one checked. Picking one asks the worker at once.
+ */
+export function ClaudeLoginMenu({ target, login, disabled }: { target: Target; login: Login; disabled?: boolean }) {
+  const busy = useApp((s) => s.sharingBusy.has(`login:${target}`));
+  const menu = useMenu();
+  const shown = loginShown(login);
+  const choice = (label: string, source: LoginSource | undefined) => ({
+    label,
+    checked: login.here === source,
+    // The chosen one asks nothing.
+    onSelect: () => {
+      if (login.here !== source) void store.sharingLogin(target, source);
+    },
+  });
+  return (
+    <>
+      <button
+        type="button"
+        className="login-menu"
+        data-testid="share-claude-login"
+        aria-label={`Claude login: ${shown}`}
+        aria-haspopup="menu"
+        aria-expanded={menu.open}
+        disabled={disabled || busy}
+        onClick={menu.fromButton}
+      >
+        <span className="login-menu__label">{shown}</span>
+        {busy ? <Spinner size={12} label="Changing" /> : <ChevronsUpDown size={12} aria-hidden />}
+      </button>
+      {menu.at && <Menu title="Claude login" items={[choice(loginTitle("own"), "own"), choice(loginTitle("coordinator"), "coordinator"), choice(loginDefaultTitle(login), undefined)]} at={menu.at} onClose={menu.close} />}
+    </>
   );
 }
 

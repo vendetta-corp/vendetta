@@ -1437,6 +1437,31 @@ public enum WireSharingState: String, Codable, Equatable, Sendable {
 	case gone
 }
 
+/// Where a Claude login comes from: this worker's own, or the coordinator's.
+public enum WireLoginSource: String, Codable, Equatable, Sendable {
+	case own
+	case coordinator
+}
+
+/// A Claude item's source: `sharing` `login` changes it on the list's own target.
+public struct WireSharingLogin: Codable, Equatable, Sendable {
+	/// The source it uses now.
+	public let uses: WireLoginSource
+	/// The source named on this list's own target; none: the worker's default.
+	public let here: WireLoginSource?
+	/// The worker's default (`[claude] login`) now.
+	public let `default`: WireLoginSource
+	/// Whether to offer the choice: joined to a coordinator, or a source named.
+	public let choose: Bool
+
+	public init(uses: WireLoginSource, here: WireLoginSource?, default: WireLoginSource, choose: Bool) {
+		self.uses = uses
+		self.here = here
+		self.default = `default`
+		self.choose = choose
+	}
+}
+
 /// One resolved entry of a Sharing list.
 public struct WireSharingItem: Codable, Equatable, Sendable {
 	/// As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`.
@@ -1451,8 +1476,13 @@ public struct WireSharingItem: Codable, Equatable, Sendable {
 	public let state: WireSharingState
 	/// Running machines that take it when next restarted.
 	public let restart: [String]?
+	/// Your own agents' or project's Claude, which they always have: no
+	/// switch, only its source.
+	public let always: Bool?
+	/// Claude's: where its login comes from.
+	public let login: WireSharingLogin?
 
-	public init(what: String, kind: WireSharingKind, title: String, detail: String?, sources: [WireSharingSource], here: Bool, state: WireSharingState, restart: [String]?) {
+	public init(what: String, kind: WireSharingKind, title: String, detail: String?, sources: [WireSharingSource], here: Bool, state: WireSharingState, restart: [String]?, always: Bool?, login: WireSharingLogin?) {
 		self.what = what
 		self.kind = kind
 		self.title = title
@@ -1461,6 +1491,8 @@ public struct WireSharingItem: Codable, Equatable, Sendable {
 		self.here = here
 		self.state = state
 		self.restart = restart
+		self.always = always
+		self.login = login
 	}
 }
 
@@ -1472,6 +1504,16 @@ public struct WireEveryoneSharing: Codable, Equatable, Sendable {
 	public init(sharing: [WireSharingItem], line: String) {
 		self.sharing = sharing
 		self.line = line
+	}
+}
+
+/// This worker's own agents' list: skills and tools picked for them, and
+/// their Claude's source while there is a choice.
+public struct WireHostSharing: Codable, Equatable, Sendable {
+	public let sharing: [WireSharingItem]
+
+	public init(sharing: [WireSharingItem]) {
+		self.sharing = sharing
 	}
 }
 
@@ -1651,6 +1693,8 @@ public struct WireAdminSharing: Codable, Equatable, Sendable {
 public struct WirePeopleOverview: Codable, Equatable, Sendable {
 	public let me: WireOverviewMe
 	public let everyone: WireEveryoneSharing?
+	/// The agents this worker starts on its own computer.
+	public let host: WireHostSharing?
 	public let people: [WireOverviewPerson]
 	/// Each of the admin's container projects' resolved list.
 	public let projects: [String: [WireSharingItem]]?
@@ -1658,9 +1702,10 @@ public struct WirePeopleOverview: Codable, Equatable, Sendable {
 	public let jobs: [WireJob]?
 	public let admin: WireAdminSharing?
 
-	public init(me: WireOverviewMe, everyone: WireEveryoneSharing?, people: [WireOverviewPerson], projects: [String: [WireSharingItem]]?, available: WireSharingAvailable?, jobs: [WireJob]?, admin: WireAdminSharing?) {
+	public init(me: WireOverviewMe, everyone: WireEveryoneSharing?, host: WireHostSharing?, people: [WireOverviewPerson], projects: [String: [WireSharingItem]]?, available: WireSharingAvailable?, jobs: [WireJob]?, admin: WireAdminSharing?) {
 		self.me = me
 		self.everyone = everyone
+		self.host = host
 		self.people = people
 		self.projects = projects
 		self.available = available
@@ -1688,6 +1733,18 @@ public struct WireSharingSetResult: Codable, Equatable, Sendable {
 	public init(entry: WireSharingEntry, on: Bool) {
 		self.entry = entry
 		self.on = on
+	}
+}
+
+/// `sharing` `login`'s answer.
+public struct WireSharingLoginResult: Codable, Equatable, Sendable {
+	public let entry: WireSharingEntry
+	/// `own`, `coordinator`, or `default`.
+	public let login: String
+
+	public init(entry: WireSharingEntry, login: String) {
+		self.entry = entry
+		self.login = login
 	}
 }
 
@@ -2164,6 +2221,19 @@ public struct WirePin: Codable, Equatable, Sendable {
 	}
 }
 
+/// Background work that keeps a chat's ended turn running.
+public struct WireTopicBackground: Codable, Equatable, Sendable {
+	/// The jobs left running, servers not counted.
+	public let jobs: UInt32
+	/// When the turn ended.
+	public let since_ms: Int64
+
+	public init(jobs: UInt32, since_ms: Int64) {
+		self.jobs = jobs
+		self.since_ms = since_ms
+	}
+}
+
 /// The checkout a chat's agent works in: its project's chats are grouped
 /// by it.
 public struct WireTopicCheckout: Codable, Equatable, Sendable {
@@ -2266,6 +2336,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// While `limited`: when its provider's usage limit resets, where its
 	/// harness knows; live state, never history.
 	public let limit_resets_ms: Int64?
+	/// While `running` only for background work its ended turn left (sub-agents,
+	/// shells, tasks; not servers): clients show it as background work since the
+	/// turn ended, never as a running turn; live state, never history.
+	public let background: WireTopicBackground?
 	/// When the owner's Stop reached its agent, while it has not exited: clients
 	/// show it stopping, and Force stop (`agents force_stop`) once
 	/// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -2300,7 +2374,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, stopping_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, stopping_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2320,6 +2394,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.reload_pending = reload_pending
 		self.stale_ms = stale_ms
 		self.limit_resets_ms = limit_resets_ms
+		self.background = background
 		self.stopping_ms = stopping_ms
 		self.deletes_ms = deletes_ms
 		self.machine = machine

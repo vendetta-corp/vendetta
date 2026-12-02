@@ -60,6 +60,11 @@ These rules are the owner's: change them only when asked, and add new ones here.
   release, or deletion of it from that manager, and no owner prompt) brings that
   manager one reminder team update `[teams] remind_after` later (default 15m, `off`
   never), a newer event replacing it; kept in memory only.
+- A member's turn that ends while its background work runs reads running, yet its
+  managers hear it finished at once, the update naming the jobs still running; the
+  worker sees it in the listing's `background` (`Transitions`) or, for omp, in its
+  journal. A finished turn is relayed once: when that work ends, the same reply is not
+  told again (`relay::first_telling`); the owner hears of it only then (owner, 2026-12-02).
 - A manager that is idle while any agent beneath it, at any depth, runs, asks, needs
   approval, or starts is "Team working" (owner, 2026-11-22): the worker derives it once,
   in `list_agents` (`team_working`, docs/protocol.md), and every surface that shows an

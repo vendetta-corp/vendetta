@@ -2,16 +2,17 @@
 //! call each, their arguments, and their answers; [`Secrets`] does the
 //! work. The control server finds the caller ([`Who`]) from the kernel's peer.
 
-use crate::{Ask, SaveAsk, Secrets, Who, requests::Held};
+use crate::{Ask, Fill, SaveAsk, Secrets, Who, requests::Held};
 use anyhow::{Result, anyhow, bail};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Duration};
 use vendetta_protocol::secrets::{
-    self as wire, AuditAnswer, AuditArgs, ConfigSecretAnswer, ConfigSecretArgs, DecideAnswer,
-    DecideArgs, GrantsAnswer, PolicyConfirmArgs, PolicySetArgs, RevokeArgs, SecretRequestAnswer,
-    SecretRequestArgs, SecretRevealAnswer, SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs,
-    SecretSearchAnswer, SecretSearchArgs,
+    self as wire, AgentRef, AuditAnswer, AuditArgs, CallerAnswer, ConfigSecretAnswer,
+    ConfigSecretArgs, DecideAnswer, DecideArgs, GrantsAnswer, PolicyConfirmArgs, PolicySetArgs,
+    RevokeArgs, SecretFillAnswer, SecretFillArgs, SecretRequestAnswer, SecretRequestArgs,
+    SecretRevealAnswer, SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs, SecretSearchAnswer,
+    SecretSearchArgs,
 };
 
 /// Whether `method` is one of these.
@@ -255,9 +256,51 @@ pub fn serve_as(
                 granted,
             })?
         }
+        wire::SECRET_CALLER | wire::SECRET_FILL => {
+            return Err(refuse(
+                method,
+                "agents of this worker and its fillers, on its own socket",
+            ));
+        }
         _ => bail!("Unknown tool: {method}"),
     };
     Ok(value)
+}
+
+/// `secret_caller {}` for the agent whose process key the control server
+/// found among the caller and its ancestors.
+pub fn serve_caller(secrets: &Secrets, params: &Value, process_key: &str) -> Result<Value> {
+    empty(params)?;
+    Ok(serde_json::to_value(CallerAnswer {
+        token: secrets.caller_token(process_key)?,
+    })?)
+}
+
+/// `secret_fill {caller, reference, origin, ...}` from a filler the control
+/// server let through, for the live agent its `caller` token named.
+pub fn serve_fill(
+    secrets: &Secrets,
+    agent: &AgentRef,
+    args: SecretFillArgs,
+    stop: &AtomicBool,
+) -> Result<Value> {
+    let (value, granted) = secrets.fill(
+        agent,
+        &Fill {
+            reference: args.reference,
+            origin: args.origin,
+            reason: args.reason,
+            wait_ms: args.wait_ms,
+            request: args.request,
+        },
+        stop,
+    )?;
+    Ok(serde_json::to_value(SecretFillAnswer { value, granted })?)
+}
+
+/// `secret_fill`'s arguments.
+pub fn fill_args(params: Value) -> Result<SecretFillArgs> {
+    args(params)
 }
 
 /// The caller check alone of a method the owner and approving plugins call,

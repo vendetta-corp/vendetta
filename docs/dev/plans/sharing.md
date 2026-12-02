@@ -49,7 +49,7 @@ A host project is no target (`not_container`).
 
 | Kind | On | Means |
 |---|---|---|
-| `claude` | everyone, person, a person's project | The admin's Claude login, through the Claude proxy. |
+| `claude` | everyone, person, a person's project | The admin's Claude login, through the Claude proxy. `claude@own` / `claude@coordinator`: from that source (also on `host` and the admin's projects, which always have Claude); one Claude entry per target. |
 | `git` | everyone, person, a person's project | The admin's git login for `[plugins.git-proxy.hosts]`. |
 | `voice` | everyone, person | Transcription and reading aloud for that person's apps, through the admin's worker (every service method that declares `people`). |
 | `skill:NAME` | any | One of the admin's skills, as the Claude proxy reports it. |

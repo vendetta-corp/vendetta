@@ -647,6 +647,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Each case is its own isim process under MemoryMax=8G, all at once."
 
 [[test]]
+run = "ios/scripts/isim-background.sh --build"
+paths = ["ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Agents.swift", "ios/scripts/isim-background.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "One driven isim process under MemoryMax=8G (ISIM_MEMORY_MAX)."
+
+[[test]]
 run = "ios/scripts/isim-force-stop.sh --build"
 paths = ["ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Views/TopicListView.swift", "ios/App/Sources/Model/AgentsModel.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ProjectFiles.swift", "ios/scripts/isim-force-stop.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
@@ -704,7 +710,7 @@ note = "The marketplace's previews in isim, one case at a time under MemoryMax=6
 run = "ios/scripts/isim-people.sh --build"
 paths = ["ios/App/Sources/Views/PeopleViews.swift", "ios/App/Sources/Views/People/**", "ios/App/Sources/Model/SharingModel.swift", "ios/App/Sources/Model/MockSharing.swift", "ios/App/Sources/Model/MockPeopleFixture.swift", "fixtures/kit/people_overview.json", "ios/scripts/isim-people.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
-note = "Two batches of six isim processes, each under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
+note = "Two batches of isim processes (six, then seven), each under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
 
 [[test]]
 run = "ios/scripts/isim-chats.sh --build"
@@ -1238,6 +1244,12 @@ run = "python3 tests/secrets_exec.py"
 paths = ["src/secrets/**", "crates/secrets/**", "crates/secret-exec/**", "tests/secrets_exec.py"]
 before = ["itest"]
 note = "vendetta secret exec and save as agents run them, with the stand-in password manager (tests/stand_in_secrets.py). A check the worker does not serve is PENDING, which fails unless SECRETS_ALLOW_PENDING=1."
+
+[[test]]
+run = "python3 tests/secrets_fill.py"
+paths = ["src/secrets/**", "crates/secrets/**", "crates/protocol/src/secrets.rs", "src/control/server.rs", "tests/stand_in_secrets.py", "tests/secrets_fill.py"]
+before = ["itest"]
+note = "secret_caller and secret_fill, as brave-mcp's type_secret uses them, with a filler in a transient systemd user unit of the test's own."
 
 [[test]]
 run = "python3 tests/secrets_roles.py"
