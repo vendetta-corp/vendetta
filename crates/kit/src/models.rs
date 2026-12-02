@@ -178,6 +178,10 @@ pub struct Topic {
     pub background_jobs: Option<u32>,
     #[serde(default)]
     pub background_since_ms: Option<i64>,
+    /// While running a turn: when it began, by the worker, for its elapsed
+    /// time. Live state, never saved.
+    #[serde(default)]
+    pub turn_started_ms: Option<i64>,
     /// When the owner's Stop reached its agent, while it runs on. Live
     /// state, never saved.
     #[serde(default)]
@@ -250,6 +254,9 @@ impl Topic {
                 .background
                 .filter(|_| state == AgentState::Running)
                 .map(|work| work.since_ms),
+            turn_started_ms: topic
+                .turn_started_ms
+                .filter(|_| state == AgentState::Running && topic.background.is_none()),
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
             deletes_ms: topic

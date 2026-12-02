@@ -65,6 +65,8 @@ pub(super) struct Flags {
     pub(crate) limit_resets_ms: Option<i64>,
     /// While it reads running only for background work its ended turn left.
     pub(crate) background: Option<vendetta_protocol::agent::BackgroundWork>,
+    /// While it runs a turn: when the turn began.
+    pub(crate) turn_started_ms: Option<i64>,
     /// When a Stop reached its agent, which has not exited since.
     pub(crate) stopping_ms: Option<i64>,
     /// Its agent runs an older build of its harness than a launch starts now.
@@ -243,6 +245,7 @@ impl Router {
                     stale_ms: agent.bridge_stale_ms,
                     limit_resets_ms: agent.limit_resets_ms,
                     background: agent.background,
+                    turn_started_ms: agent.turn_started_ms,
                     stopping_ms: agent.stopping_ms,
                     stale_build: agent.stale_build.clone(),
                     master: self.is_master(agent),
@@ -271,6 +274,7 @@ impl Router {
                 stale_ms: listed.stale_ms,
                 limit_resets_ms: listed.limit_resets_ms,
                 background: listed.background,
+                turn_started_ms: listed.turn_started_ms,
                 stopping_ms: listed.stopping_ms,
                 stale_build: listed.stale_build,
                 master: listed.master,

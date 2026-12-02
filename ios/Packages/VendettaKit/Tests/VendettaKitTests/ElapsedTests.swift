@@ -31,5 +31,10 @@ final class ElapsedTests: XCTestCase {
         XCTAssertEqual(Elapsed.turnStart([], seen: seen), seen)
         // Never later than first seen running.
         XCTAssertEqual(Elapsed.turnStart([try message("4", "owner", 200_000)], seen: seen), seen)
+        // The worker says when the turn began: that, whatever the messages, so a turn
+        // a manager or background work started counts from its start on every open.
+        let started = Date(timeIntervalSince1970: 70)
+        XCTAssertEqual(Elapsed.turnStart([prompt, reply], seen: seen, started: 70_000), started)
+        XCTAssertEqual(Elapsed.turnStart([], seen: seen, started: 70_000), started)
     }
 }

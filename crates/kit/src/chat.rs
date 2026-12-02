@@ -1540,6 +1540,7 @@ impl Chat {
             topic.limit_resets_ms = None;
             topic.background_jobs = None;
             topic.background_since_ms = None;
+            topic.turn_started_ms = None;
             topic.stopping_ms = None;
             topic.stale_build = None;
         }

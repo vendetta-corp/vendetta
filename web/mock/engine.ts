@@ -169,16 +169,18 @@ export function snapshot(known: Set<string> = new Set()): J {
   };
 }
 
-export function setState(topic: string, state: string, limitResetsMs?: number, background?: { jobs: number; since_ms: number }) {
+export function setState(topic: string, state: string, limitResetsMs?: number, background?: { jobs: number; since_ms: number }, turnStartedMs?: number) {
   if (state === "exited") stoppedMs[topic] ??= Date.now();
   else delete stoppedMs[topic];
   activeMs[topic] = Date.now();
   // Tool calls are in flight only while the agent runs; a reset time only while it is limited; background work only while it runs.
-  const { tools, stopping_ms, limit_resets_ms: _, background: __, ...rest } = topics[topic];
+  const { tools, stopping_ms, limit_resets_ms: _, background: __, turn_started_ms: ___, ...rest } = topics[topic];
   // An exit ends a Stop it outlived.
   const kept = { ...rest, ...(state !== "exited" && stopping_ms !== undefined ? { stopping_ms } : {}) };
   const resets = state === "limited" && limitResetsMs !== undefined ? { limit_resets_ms: limitResetsMs } : state === "running" && background ? { background } : {};
-  topics[topic] = state === "running" && tools?.length ? { ...kept, state, tools } : { ...kept, state, ...resets };
+  // A running turn's start, as the worker says it, only while it runs one.
+  const turn = state === "running" && !background && turnStartedMs !== undefined ? { turn_started_ms: turnStartedMs } : {};
+  topics[topic] = state === "running" && tools?.length ? { ...kept, state, tools, ...turn } : { ...kept, state, ...resets, ...turn };
   emit({ type: "topic", topic: topics[topic] });
 }
 

@@ -665,6 +665,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "One driven isim process under MemoryMax=8G (ISIM_MEMORY_MAX)."
 
 [[test]]
+run = "ios/scripts/isim-turn-start.sh --build"
+paths = ["ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Elapsed.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Models.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ChatEngine.swift", "ios/scripts/isim-turn-start.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "One driven isim process under MemoryMax=8G (ISIM_MEMORY_MAX)."
+
+[[test]]
 run = "ios/scripts/isim-force-stop.sh --build"
 paths = ["ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Views/TopicListView.swift", "ios/App/Sources/Model/AgentsModel.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ProjectFiles.swift", "ios/scripts/isim-force-stop.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"

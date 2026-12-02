@@ -407,7 +407,8 @@ struct ChatView: View {
                             working: running || resuming, progress: feed.progress, width: chatWidth,
                             queued: feed.queued && (running || resuming) ? topic : nil, turn: { feed.messages },
                             label: running ? "Working" : AgentState.starting.label,
-                            background: running ? info?.background : nil
+                            background: running ? info?.background : nil,
+                            started: running ? info?.turnStartedMs : nil
                         ) {
                             if (running || resuming) && model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, compact: true)
@@ -1911,6 +1912,9 @@ struct WorkingBar<Accessory: View>: View {
     /// Running only for background work its ended turn left: the line says so,
     /// with the worker's time since the turn ended, never a turn's timer.
     var background: WireTopicBackground? = nil
+    /// When the running turn began, by the worker: the elapsed time counts
+    /// from it, the same on every open, reconnect, and device.
+    var started: Int64? = nil
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("progressExpanded") private var expanded = false
@@ -1986,7 +1990,7 @@ struct WorkingBar<Accessory: View>: View {
                                 separator
                                 // How long the turn has taken, each second.
                                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                                    Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
+                                    Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen, started: started))))
                                         .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
                                         .fixedSize()
                                 }

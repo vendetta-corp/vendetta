@@ -2352,6 +2352,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// shells, tasks; not servers): clients show it as background work since the
 	/// turn ended, never as a running turn; live state, never history.
 	public let background: WireTopicBackground?
+	/// While `running` a turn (not `background`): when the turn began, by the
+	/// worker, so its elapsed time reads the same on every client and open;
+	/// live state, never history.
+	public let turn_started_ms: Int64?
 	/// When the owner's Stop reached its agent, while it has not exited: clients
 	/// show it stopping, and Force stop (`agents force_stop`) once
 	/// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -2390,7 +2394,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2411,6 +2415,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stale_ms = stale_ms
 		self.limit_resets_ms = limit_resets_ms
 		self.background = background
+		self.turn_started_ms = turn_started_ms
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
 		self.deletes_ms = deletes_ms

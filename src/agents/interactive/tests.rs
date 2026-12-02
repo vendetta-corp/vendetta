@@ -30,6 +30,7 @@ fn agent() -> Agent {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        turn_started_ms: None,
     }
 }
 

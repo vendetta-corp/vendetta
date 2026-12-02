@@ -1723,3 +1723,17 @@ fn up_and_down_in_a_document_keep_the_column() {
     step(&mut view, Direction::Up);
     assert_eq!(view.focus.as_deref(), Some("allow"));
 }
+
+#[test]
+fn a_running_agents_card_counts_from_its_turn_start() {
+    // Republished mid-turn with a later state time: the worker's turn start still.
+    let running = json!({"state": "running", "updated_ms": 9_000, "turn_started_ms": 4_000});
+    assert_eq!(agent_since(&running), 4_000);
+    // From an older worker, or in any other state: its state's last change.
+    assert_eq!(
+        agent_since(&json!({"state": "running", "updated_ms": 9_000})),
+        9_000
+    );
+    let idle = json!({"state": "idle", "updated_ms": 9_000, "turn_started_ms": 4_000});
+    assert_eq!(agent_since(&idle), 9_000);
+}

@@ -149,6 +149,8 @@ export interface Topic {
   backgroundJobs?: number;
   /** While running only for background work: when its turn ended, by the worker. Live state, never saved. */
   backgroundSinceMs?: number;
+  /** While running a turn: when it began, by the worker, for its elapsed time. Live state, never saved. */
+  turnStartedMs?: number;
   /** When the owner's Stop reached its agent, while that process runs on: Stopping, then Force stop. Live state, never saved. */
   stoppingMs?: number;
   /** Its agent runs an older build of its harness than a launch starts now, with each version where known: Restart moves it. Live state, never saved. */
@@ -690,10 +692,13 @@ export function sameRun(a: Message, b: Message): boolean {
 
 /**
  * When the running turn began, for the working line's elapsed time: the
- * newest owner prompt, unless the agent finished a reply after it (a turn
- * someone else started), else `seen`, when this device first saw it run.
+ * worker's `started` whenever it says, since a turn a manager, a schedule, or
+ * background work started has no owner prompt; else the newest owner prompt,
+ * unless the agent finished a reply after it (a turn someone else started),
+ * else `seen`, when this device first saw it run.
  */
-export function turnStart(messages: readonly Message[], seen: number): number {
+export function turnStart(messages: readonly Message[], seen: number, started?: number): number {
+  if (started !== undefined) return started;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (isFinal(message)) return seen;

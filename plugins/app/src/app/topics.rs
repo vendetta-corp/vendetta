@@ -81,6 +81,9 @@ impl State {
                     jobs: work.jobs,
                     since_ms: work.since_ms,
                 }),
+            turn_started_ms: (state == TopicState::Running)
+                .then(|| self.turns.get(&topic.id).copied())
+                .flatten(),
             stopping_ms: self.stopping.get(&topic.id).copied(),
             stale_build: self
                 .stale_builds
@@ -364,6 +367,7 @@ impl State {
         let mut stale = HashMap::new();
         let mut limits = HashMap::new();
         let mut backgrounds = HashMap::new();
+        let mut turns = HashMap::new();
         let mut stopping = HashMap::new();
         let mut stale_builds = HashMap::new();
         let mut machines = HashMap::new();
@@ -436,6 +440,9 @@ impl State {
             }
             if let Some(work) = chat.background {
                 backgrounds.insert(chat.topic.clone(), work);
+            }
+            if let Some(at) = chat.turn_started_ms {
+                turns.insert(chat.topic.clone(), at);
             }
             if let Some(at) = chat.stopping_ms {
                 stopping.insert(chat.topic.clone(), at);
@@ -523,6 +530,14 @@ impl State {
                 .cloned(),
         );
         self.backgrounds = backgrounds;
+        changed.extend(
+            self.turns
+                .keys()
+                .chain(turns.keys())
+                .filter(|topic| self.turns.get(*topic) != turns.get(*topic))
+                .cloned(),
+        );
+        self.turns = turns;
         changed.extend(
             self.stopping
                 .keys()

@@ -271,6 +271,7 @@ impl Router {
                     stale_ms: None,
                     limit_resets_ms: None,
                     background: None,
+                    turn_started_ms: None,
                     stopping_ms: None,
                     stale_build: None,
                 };

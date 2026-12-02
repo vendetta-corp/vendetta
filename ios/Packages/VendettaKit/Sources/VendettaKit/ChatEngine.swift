@@ -350,7 +350,7 @@ extension Topic {
             subagents: (decoded(t.subagents) as [WireSubagent]?)?.map(Subagent.init(wire:)) ?? [],
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,
             reloadPending: t.reloadPending, staleMs: t.staleMs, stoppingMs: t.stoppingMs, staleBuild: decoded(t.staleBuild), limitResetsMs: t.limitResetsMs,
-            background: t.backgroundJobs.map { WireTopicBackground(jobs: $0, since_ms: t.backgroundSinceMs ?? 0) }, deletesMs: t.deletesMs, machine: decoded(t.machine), worker: decoded(t.worker), checkout: decoded(t.checkout), declared: decoded(t.declared),
+            background: t.backgroundJobs.map { WireTopicBackground(jobs: $0, since_ms: t.backgroundSinceMs ?? 0) }, turnStartedMs: t.turnStartedMs, deletesMs: t.deletesMs, machine: decoded(t.machine), worker: decoded(t.worker), checkout: decoded(t.checkout), declared: decoded(t.declared),
             shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start),
             conversation: t.conversation, fleetKey: t.fleetKey)
     }

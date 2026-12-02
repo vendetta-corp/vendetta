@@ -282,6 +282,7 @@ mod tests {
             declared: None,
             stopping_ms: None,
             background: None,
+            turn_started_ms: None,
         }
     }
 

@@ -526,7 +526,10 @@ impl Monitor {
                 });
                 source = &harness.declaration.status_source;
             }
-            let signal = limit_shown(signal, chrono::Utc::now().timestamp_millis());
+            let now = chrono::Utc::now().timestamp_millis();
+            let signal = limit_shown(signal, now);
+            let turn_started_ms =
+                turns::started((pid, start.clone(), session_id.clone()), &signal, now);
             // Its Mod's records went stale: shown, and its last known state
             // may let an idle stop through (`idle_target`).
             let bridge_stale_ms = hook
@@ -574,6 +577,7 @@ impl Monitor {
                     limit_resets_ms: signal.limit_resets_ms,
                     auth_failed: signal.auth_failed,
                     background: signal.background,
+                    turn_started_ms,
                 },
                 ancestry,
                 terminal,
@@ -598,6 +602,7 @@ impl Monitor {
 }
 
 mod live;
+mod turns;
 
 pub(crate) use live::rewatch;
 
