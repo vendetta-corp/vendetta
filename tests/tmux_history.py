@@ -152,6 +152,8 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             repos[name] = Path(temp) / name
             repos[name].mkdir()
             subprocess.run(["git", "init", "-q", str(repos[name])], check=True)
+        # Its panes' processes report to the owned worker's state; another state's agents are never listed.
+        ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
         tmux("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-c", str(repos["alpha"]), "-n", "editor", "sleep 300")
         first = tmux("display-message", "-p", "-t", "alpha:editor", "#{pane_id}")
         second = tmux("split-window", "-h", "-t", first, "-c", str(repos["alpha"]), "-P", "-F", "#{pane_id}", "sleep 300")
@@ -173,7 +175,6 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         history_dir = Path(temp) / "state" / "vendetta" / "history"
         history_dir.mkdir(parents=True)
         history_dir.parent.chmod(0o700)
-        ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
         # The chooser restores and deletes through the owned worker, which reads
         # provider session files from the test's own data directory.
         ENV["XDG_DATA_HOME"] = str(Path(temp) / "provider-data")
