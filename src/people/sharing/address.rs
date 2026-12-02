@@ -16,12 +16,6 @@ pub(crate) struct Address {
     pub(crate) fallback: Option<String>,
 }
 
-impl Address {
-    pub(crate) fn value(&self) -> Value {
-        json!({"state": self.state, "url": self.url})
-    }
-}
-
 fn web(url: &str) -> String {
     crate::people::members::system::web_url(url)
 }

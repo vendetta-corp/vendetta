@@ -353,14 +353,13 @@ fn behind(links: &super::link::Links) -> bool {
     let Ok(listing) = super::route::machine_listing(links) else {
         return false;
     };
-    listing["machines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|machine| {
-            matches!(machine["state"].as_str(), Some("running" | "stopped"))
-                && machine["image_current"] == false
-        })
+    listing.machines.iter().any(|machine| {
+        matches!(
+            machine.state,
+            vendetta_protocol::rpc::people::ContainerState::Running
+                | vendetta_protocol::rpc::people::ContainerState::Stopped
+        ) && !machine.image_current
+    })
 }
 
 /// Watches for machines behind this install's image, in the worker: the

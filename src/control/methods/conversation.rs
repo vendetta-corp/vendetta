@@ -165,25 +165,30 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
 }
 
 fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    use vendetta_protocol::rpc::people as wire;
     ensure!(
         crate::people::machines::inside::inside(),
         "{name} is for a machine agent"
     );
-    let id = arguments["id"]
-        .as_str()
-        .context("Name the agent by its id")?
-        .to_owned();
-    control.resolve_recent(&id)?;
-    control.still(&id)?;
     if name == "read_agent_file_image" {
-        let path = arguments["path"]
-            .as_str()
-            .context("Name the image's path")?;
-        let image = crate::people::machines::inside::file_image(path)?;
-        Ok(json!({"id": id, "image": image}))
+        let args: wire::ReadAgentFileImage = serde_json::from_value(arguments)?;
+        control.resolve_recent(&args.id)?;
+        control.still(&args.id)?;
+        let image = crate::people::machines::inside::file_image(&args.path)?;
+        Ok(serde_json::to_value(wire::AgentFileImage {
+            id: args.id,
+            image,
+        })?)
     } else {
-        let page = arguments["page"].as_str().context("Name the page")?;
-        Ok(json!({"id": id, "page": page, "data": crate::people::machines::inside::page(page)?}))
+        let args: wire::ReadAgentPage = serde_json::from_value(arguments)?;
+        control.resolve_recent(&args.id)?;
+        control.still(&args.id)?;
+        let data = crate::people::machines::inside::page(&args.page)?;
+        Ok(serde_json::to_value(wire::AgentPage {
+            id: args.id,
+            page: args.page,
+            data,
+        })?)
     }
 }
 
