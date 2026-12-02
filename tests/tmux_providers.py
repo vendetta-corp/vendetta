@@ -136,12 +136,18 @@ while True:
         print('Rendered chooser:\n' + screen())
         # Default agents, then each harness in the order the worker lists them.
         control = owned_worker.Control(ENV)
-        order = [harness['id'] for harness in control.call('harnesses')['harnesses']
-                 if harness['id'] in providers]
+        listed = [harness['id'] for harness in control.call('harnesses')['harnesses']]
         control.close()
+        order = [harness for harness in listed if harness in providers]
         assert sorted(order) == sorted(providers), order
-        for provider in order:
+        for harness in listed:
             tmux('send-keys', '-t', chooser, 'c')
+            if harness not in providers:
+                # Built in, such as programs reporting OSC 7501: none run here.
+                wait_for(lambda: all(f'{other}-task' not in screen() for other in providers),
+                         f'the {harness} filter shows provider entries')
+                continue
+            provider = harness
             wait_for(lambda: f'{provider}-task' in screen() and all(f'{other}-task' not in screen() for other in providers if other != provider), f'{provider} filter leaked tree/history entries')
         print('PASS provider filter cycle in rendered tree and history')
         tmux('send-keys', '-t', chooser, 'q')

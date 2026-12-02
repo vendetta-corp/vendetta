@@ -59,8 +59,55 @@ pub struct Pane<A = ()> {
     pub title: String,
     pub cwd: String,
     pub dead: bool,
+    /// What the program in front reports of itself with OSC 7501, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<ProgramStatus>,
     #[serde(default = "Vec::new")]
     pub agents: Vec<A>,
+}
+
+/// A program's state as it reports it (OSC 7501, the Program Status Protocol).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramState {
+    Idle,
+    Working,
+    Done,
+    Blocked,
+    Error,
+}
+
+/// What a blocked program waits for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramWait {
+    Permission,
+    Question,
+    Auth,
+}
+
+/// The record a pane's program reports, the most urgent of its records, with
+/// the process that reported it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProgramStatus {
+    pub state: ProgramState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ProgramWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
+    /// Its program identifier (`app`), inherited from a parent record.
+    #[serde(default)]
+    pub app: String,
+    /// Untrusted text, free of control characters.
+    #[serde(default)]
+    pub title: String,
+    /// Untrusted text, free of control characters.
+    #[serde(default)]
+    pub msg: String,
+    /// The process in front of the pane when the record last changed.
+    pub pid: u32,
+    pub start: String,
+    pub updated_ms: i64,
 }
 
 impl<A> Pane<A> {
@@ -97,6 +144,7 @@ impl<A> Pane<A> {
             title: self.title,
             cwd: self.cwd,
             dead: self.dead,
+            program: self.program,
             agents: Vec::new(),
         }
     }

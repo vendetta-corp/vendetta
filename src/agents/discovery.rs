@@ -297,6 +297,7 @@ impl Monitor {
     pub(crate) fn refresh(&mut self, panes: &mut [Pane]) -> Vec<Discovered> {
         let discovered = self.discover();
         let mut unplaced = place(discovered, panes);
+        crate::agents::programs::place(panes);
         for pane in panes.iter_mut() {
             // A conversation Vendetta resumed is known before its provider
             // reports it, from the launch that resumed it in this pane.

@@ -30,6 +30,7 @@ pub(crate) mod native;
 pub(crate) mod overview;
 pub(crate) mod pages;
 pub(crate) mod plans;
+pub(crate) mod programs;
 pub(crate) mod prompts;
 pub(crate) mod relay;
 pub(crate) mod restarts;
