@@ -1080,6 +1080,7 @@ impl Host {
             stale: false,
             background,
             limit_resets_ms,
+            background_since_ms: None,
         };
         let known = if state == State::Unknown {
             known

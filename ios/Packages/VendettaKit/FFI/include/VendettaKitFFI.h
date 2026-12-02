@@ -1223,6 +1223,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_without_tool_calls(RustBuffer text, RustC
 RustBuffer uniffi_vendetta_kit_fn_func_words_ago(int64_t ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_BACKGROUND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_BACKGROUND
+RustBuffer uniffi_vendetta_kit_fn_func_words_background(uint32_t jobs, RustBuffer since_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_COUNTDOWN
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_COUNTDOWN
 RustBuffer uniffi_vendetta_kit_fn_func_words_countdown(int64_t at_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
@@ -2458,6 +2463,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_without_tool_calls(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_AGO
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_AGO
 uint16_t uniffi_vendetta_kit_checksum_func_words_ago(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_BACKGROUND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_BACKGROUND
+uint16_t uniffi_vendetta_kit_checksum_func_words_background(void
     
 );
 #endif

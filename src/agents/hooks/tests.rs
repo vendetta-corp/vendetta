@@ -21,6 +21,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         stale: false,
         background: Vec::new(),
         limit_resets_ms: None,
+        background_since_ms: None,
     };
     let native = dir.path().join(format!(
         "bridged-native-{}-{}-{}-0.json",
@@ -67,6 +68,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         stale: false,
         background: Vec::new(),
         limit_resets_ms: None,
+        background_since_ms: None,
     };
     let live_path = dir.path().join("live.json");
     fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
@@ -114,6 +116,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         stale: false,
         background: Vec::new(),
         limit_resets_ms: None,
+        background_since_ms: None,
     };
     let native = dir
         .path()
@@ -155,6 +158,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         stale: false,
         background: Vec::new(),
         limit_resets_ms: None,
+        background_since_ms: None,
     };
     let mut journaled = HashMap::new();
     let sessions = |records: Vec<(HookRecord, bool)>| -> Vec<(String, i64, bool)> {
@@ -204,6 +208,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
             serving: false,
         }],
         limit_resets_ms: None,
+        background_since_ms: None,
     };
     let path = dir.path().join("omp.json");
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -211,6 +216,11 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
     let shown = &loaded[&record.pid][0];
     assert_eq!(shown.state, State::Running);
     assert_eq!(shown.activity, Some(Activity::Working));
+    // Working since its turn ended, for its one job: never a turn's own time.
+    assert_eq!(
+        (shown.background_since_ms, shown.background_jobs()),
+        (Some(1), 1)
+    );
     // A shell it started in the background too, unless it serves.
     record.background[0].kind = BackgroundKind::Shell;
     record.updated_ms = 2;
@@ -222,6 +232,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
     let (loaded, _) = load_from(dir.path(), false);
     assert_eq!(loaded[&record.pid][0].state, State::Input);
+    assert_eq!(loaded[&record.pid][0].background_since_ms, None);
     record.background[0].serving = false;
     // Once its jobs end, it is done.
     record.background.clear();

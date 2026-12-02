@@ -43,6 +43,10 @@ pub struct HookRecord {
     /// resets, where the harness knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<i64>,
+    /// While background work keeps its ended turn working: when the turn
+    /// ended ([`HookRecord::background_shown`]). The worker's reading, never written.
+    #[serde(skip)]
+    pub background_since_ms: Option<i64>,
 }
 
 /// The most background items a record carries.
@@ -123,11 +127,18 @@ impl HookRecord {
         )
     }
 
+    /// The background work that keeps its ended turn working: the items other than servers.
+    pub fn background_jobs(&self) -> usize {
+        self.background.iter().filter(|work| !work.serving).count()
+    }
+
     /// The record as shown ([`shown_state`]).
     pub fn background_shown(mut self) -> Self {
         let question = self.question_pending == Some(true);
         let shown = shown_state(self.state, question, &self.detail, &self.background);
         if shown != self.state {
+            // The record's time is still its ended turn's: it changes with the state.
+            self.background_since_ms = Some(self.updated_ms);
             self.state = shown;
             self.activity = Some(Activity::Working);
             // A native record's detail names its state.
@@ -226,11 +237,17 @@ mod tests {
             stale: false,
             background: vec![work(BackgroundKind::Task)],
             limit_resets_ms: None,
+            background_since_ms: None,
         };
         let shown = record("Turn complete · ready for you").background_shown();
         assert_eq!(
             (shown.state, shown.activity, shown.detail.as_str()),
             (State::Running, Some(Activity::Working), BACKGROUND_DETAIL)
+        );
+        // Since its turn ended, with its one job.
+        assert_eq!(
+            (shown.background_since_ms, shown.background_jobs()),
+            (Some(1), 1)
         );
         let unknown: Background =
             serde_json::from_str(r#"{"id":"x","kind":"something_new"}"#).unwrap();

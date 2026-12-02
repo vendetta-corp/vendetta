@@ -7,6 +7,7 @@ import { queuedEdited, queuedShown } from "../kit/mentions";
 import { type ToolCall, elapsedText, toolText } from "../kit/models";
 import type { Progress, ProgressItem } from "../kit/wire";
 import { clock } from "../kit/time";
+import { backgroundWords } from "../kit/support";
 import { Speaker } from "../model/speech";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
@@ -140,6 +141,16 @@ function Elapsed({ since }: { since: number }) {
   return <span className="working__elapsed num">{elapsedText(now - since)}</span>;
 }
 
+/** Background work's line: its jobs and the time since its turn ended, by the worker, so it reads the same on every open. */
+function BackgroundLabel({ jobs, sinceMs }: { jobs: number; sinceMs?: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span className="working__label">{backgroundWords(jobs, sinceMs, now)}</span>;
+}
+
 /** Fewer characters than this fit beside the counts: the strip shows the item's mark alone. */
 const FOCUS_MIN_TEXT = 40;
 
@@ -171,7 +182,7 @@ function FocusItem({ item }: { item: ProgressItem }) {
  * the last done, and how many are blocked); with a plan and the agent not
  * working, the Progress alone. It opens to the whole plan.
  */
-export function WorkingBar({ working, progress, topic, accessory, since, label = "Working", queued }: { working: boolean; progress?: Progress; topic?: string; accessory?: ReactNode; since?: number; label?: string; queued?: string }) {
+export function WorkingBar({ working, progress, topic, accessory, since, label = "Working", queued, background }: { working: boolean; progress?: Progress; topic?: string; accessory?: ReactNode; since?: number; label?: string; queued?: string; background?: { jobs: number; sinceMs?: number } }) {
   const [expanded, setExpanded] = useState<boolean>(() => readLocal("progressExpanded", false));
   const opens = !!progress && !!topic;
   const focus = progress && progressFocus(progress);
@@ -191,8 +202,8 @@ export function WorkingBar({ working, progress, topic, accessory, since, label =
           }}
         >
           {working && <Dots />}
-          <span className="working__label">{working ? label : "Progress"}</span>
-          {working && since !== undefined && <Elapsed since={since} />}
+          {working && background ? <BackgroundLabel jobs={background.jobs} sinceMs={background.sinceMs} /> : <span className="working__label">{working ? label : "Progress"}</span>}
+          {working && !background && since !== undefined && <Elapsed since={since} />}
           {progress && (
             <>
               <span className="working__count num" role="img" aria-label={`${progress.summary.done} of ${progress.summary.total} done`}>

@@ -58,6 +58,17 @@ pub struct Agent {
     /// While [`State::Limited`]: when its usage limit resets, where known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<i64>,
+    /// While it reads running only for background work its ended turn left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundWork>,
+}
+
+/// Background work that keeps an agent's ended turn reading running: how many
+/// jobs, other than servers, and when the turn ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundWork {
+    pub jobs: u32,
+    pub since_ms: i64,
 }
 
 /// Where a linked window shows an agent's pane. One entry per tmux session
@@ -195,6 +206,9 @@ pub struct AgentInfo {
     /// harness knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<i64>,
+    /// While it reads running only for background work its ended turn left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundWork>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,

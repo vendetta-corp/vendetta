@@ -739,6 +739,9 @@ pub struct Chat {
     pub stale_ms: Option<i64>,
     /// While it is at its usage limit: when that resets, where known.
     pub limit_resets_ms: Option<i64>,
+    /// While it reads running only for background work its ended turn left:
+    /// how many jobs and when the turn ended.
+    pub background: Option<vendetta_protocol::agent::BackgroundWork>,
     /// When a Stop reached its agent, which has not exited since: after
     /// `FORCE_STOP_AFTER_MS`, Force stop.
     pub stopping_ms: Option<i64>,
