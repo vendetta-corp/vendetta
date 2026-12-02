@@ -1,0 +1,10 @@
+{
+  "plugins": [
+    {
+      "name": "alert-log",
+      "description": "Writes a line to a file for each alert: the example in Writing a plugin",
+      "source": "vendetta-sh/vendetta/examples/plugins/alert-log",
+      "tags": ["alerts", "example"]
+    }
+  ]
+}

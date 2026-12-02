@@ -737,15 +737,21 @@ pub fn apps_plugin(plugins: &Plugins) -> &str {
 }
 
 /// Checks the `[plugins]` tables; `person` says the config is a person's.
+/// A plugin's name: a lowercase letter, then lowercase letters, digits, and
+/// hyphens, up to 64 characters.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
 pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
     for (name, plugin) in plugins {
         ensure!(
-            !name.is_empty()
-                && name.len() <= 64
-                && name.starts_with(|c: char| c.is_ascii_lowercase())
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+            valid_name(name),
             "plugins.{name}: plugin names are lowercase letters, digits, and hyphens"
         );
         if let Some(command) = &plugin.command {

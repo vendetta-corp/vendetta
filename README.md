@@ -234,6 +234,8 @@ or publish your own. [Marketplace](https://docs.vendetta.sh/using/marketplace/)
 Telegram and Discord, the HUD, dictation, tmux and Kitty, webhooks, and the overview are
 each a separate program that Vendetta starts and keeps running. A plugin of yours uses
 the same socket, in any language, and can add a page or a button to the apps.
+`vendetta plugin install OWNER/REPO` installs one someone published, after showing you what
+it asks for; [vendetta.sh/plugins](https://vendetta.sh/plugins) lists them.
 [Write a plugin](https://docs.vendetta.sh/building/write-a-plugin/)
 
 ## Is it for you?
