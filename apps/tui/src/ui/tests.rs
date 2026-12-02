@@ -4576,19 +4576,18 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
                  "host": serde_json::to_value(&deletion).unwrap()},
         "topics": [], "conversation_key": "k",
     });
-    let (shown, plan) = machine_deletion(&planned, &app.history[0]).unwrap();
+    let (shown, plan) = machine_deletion(
+        &serde_json::from_value(planned.clone()).unwrap(),
+        &app.history[0],
+    )
+    .unwrap();
     assert_eq!(shown.entries[0].0.pid, app.history[0].pid);
     assert_eq!(
         plan, planned["plan"],
         "the plan goes back exactly as planned"
     );
-    assert!(
-        machine_deletion(
-            &serde_json::json!({"plan": {"machine": "project"}}),
-            &app.history[0]
-        )
-        .is_err()
-    );
+    let here = serde_json::json!({"plan": serde_json::to_value(&deletion).unwrap()});
+    assert!(machine_deletion(&serde_json::from_value(here).unwrap(), &app.history[0]).is_err());
     let (method, arguments) = deletion_request(&shown, Some(&plan)).unwrap();
     assert_eq!((method, &arguments["plan"]), ("delete_history", &plan));
 }

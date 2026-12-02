@@ -3,8 +3,12 @@
 //! chooser and the apps render alike.
 
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
+use vendetta_protocol::rpc::overview::{
+    Dashboard, DeclaredMark, NextRun, OverviewAgent, ScheduleLine, ScheduleProblem,
+    ScheduleSummary, TasksToday,
+};
 use vendetta_scheduler::Record;
 
 /// How far back ended conversations are shown.
@@ -20,20 +24,25 @@ pub(crate) fn build(
     agents: &Value,
     history: &Value,
     schedules: Option<&vendetta_scheduler::Snapshot>,
-    tasks: Value,
+    tasks: TasksToday,
     now: DateTime<Utc>,
-) -> Value {
+) -> Dashboard {
     let now_ms = now.timestamp_millis();
     // A live agent's own time moves with every status record; its history
     // entry's is when it last started, finished, or asked for something.
-    let changed: std::collections::HashMap<&str, &Value> = history["entries"]
+    let changed: std::collections::HashMap<&str, i64> = history["entries"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|entry| entry["exited"] != true)
-        .filter_map(|entry| Some((entry["process_key"].as_str()?, &entry["updated_ms"])))
+        .filter_map(|entry| {
+            Some((
+                entry["process_key"].as_str()?,
+                entry["updated_ms"].as_i64()?,
+            ))
+        })
         .collect();
-    let live: Vec<Value> = agents["agents"]
+    let live: Vec<OverviewAgent> = agents["agents"]
         .as_array()
         .into_iter()
         .flatten()
@@ -42,16 +51,15 @@ pub(crate) fn build(
             if let Some(at) = entry["process_key"]
                 .as_str()
                 .and_then(|key| changed.get(key))
-                .filter(|at| at.is_i64())
             {
-                agent["updated_ms"] = (*at).clone();
+                agent.updated_ms = *at;
             }
             agent
         })
         .collect();
-    let section = |states: &[&str]| -> Vec<Value> {
+    let section = |states: &[&str]| -> Vec<OverviewAgent> {
         live.iter()
-            .filter(|agent| states.contains(&agent["state"].as_str().unwrap_or_default()))
+            .filter(|agent| states.contains(&agent.state.as_str()))
             .cloned()
             .collect()
     };
@@ -59,13 +67,11 @@ pub(crate) fn build(
     let mut running = section(&["running", "starting", "team_working"]);
     let mut ready = section(&["limited", "idle", "unknown"]);
     // The longest wait first; the newest activity first otherwise.
-    attention.sort_by_key(|agent| agent["updated_ms"].as_i64().unwrap_or_default());
+    attention.sort_by_key(|agent| agent.updated_ms);
     for list in [&mut running, &mut ready] {
-        list.sort_by_key(|agent| {
-            std::cmp::Reverse(agent["updated_ms"].as_i64().unwrap_or_default())
-        });
+        list.sort_by_key(|agent| std::cmp::Reverse(agent.updated_ms));
     }
-    let mut ended: Vec<Value> = history["entries"]
+    let mut ended: Vec<OverviewAgent> = history["entries"]
         .as_array()
         .into_iter()
         .flatten()
@@ -94,58 +100,72 @@ pub(crate) fn build(
                     || title.to_owned(),
                     |harness| harness.declaration.pane_title.apply(title, None, "", ""),
                 );
-            let mut ended = json!({"id":entry["id"],"title":title,"provider":entry["provider"],
-                "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
-                "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
-                "conversation_key":entry["conversation_key"],"muted":entry["muted"] == true,
-                "kept":entry["kept"] == true,"master":entry["master"] == true,
-                "ephemeral":entry["ephemeral"] == true,
-                "manager":entry["manager"] == true,"managers":managers(entry)});
-            if let Some(at) = entry.get("deletes_ms") {
-                ended["deletes_ms"] = at.clone();
+            OverviewAgent {
+                title,
+                project: project.to_owned(),
+                state: "exited".into(),
+                detail: String::new(),
+                pane: String::new(),
+                ..shared(entry)
             }
-            if let Some(declared) = entry.get("declared") {
-                ended["declared"] = declared.clone();
-            }
-            ended
         })
         .collect();
-    ended.sort_by_key(|entry| std::cmp::Reverse(entry["updated_ms"].as_i64().unwrap_or_default()));
+    ended.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
     ended.truncate(ENDED_LIMIT);
-    let named = |list: &mut Vec<Value>| {
-        for agent in list.iter_mut() {
-            if agent["master"] == true {
-                agent["title"] = json!("Master");
-            }
-        }
-    };
     for list in [&mut attention, &mut running, &mut ready, &mut ended] {
-        named(list);
+        for agent in list.iter_mut().filter(|agent| agent.master) {
+            agent.title = "Master".into();
+        }
     }
-    json!({
-        "as_of_ms": now_ms,
-        "attention": attention,
-        "running": running,
-        "ready": ready,
-        "ended": ended,
-        "schedules": schedules.map_or_else(
-            || json!({"available":false,"worker_running":false,"paused":0,"next":[],"problems":[]}),
-            |snapshot| schedule_summary(snapshot, now),
-        ),
-        "tasks": tasks,
-    })
+    Dashboard {
+        as_of_ms: now_ms,
+        attention,
+        running,
+        ready,
+        ended,
+        schedules: schedules.map_or_else(ScheduleSummary::default, |snapshot| {
+            schedule_summary(snapshot, now)
+        }),
+        tasks,
+        project_files: Vec::new(),
+    }
 }
 
-/// An entry's managers, oldest first, as `list_agents` gives them.
-fn managers(entry: &Value) -> Value {
-    match &entry["managers"] {
-        Value::Array(managers) => Value::Array(managers.clone()),
-        _ => json!([]),
+fn text(entry: &Value, key: &str) -> String {
+    entry[key].as_str().unwrap_or_default().to_owned()
+}
+
+/// What a live agent and an ended conversation show alike, from its
+/// `list_agents` or `list_history` entry.
+fn shared(entry: &Value) -> OverviewAgent {
+    OverviewAgent {
+        id: text(entry, "id"),
+        title: text(entry, "title"),
+        provider: text(entry, "provider"),
+        updated_ms: entry["updated_ms"].as_i64().unwrap_or_default(),
+        pid: entry["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .unwrap_or_default(),
+        process_key: text(entry, "process_key"),
+        conversation_key: text(entry, "conversation_key"),
+        muted: entry["muted"] == true,
+        kept: entry["kept"] == true,
+        master: entry["master"] == true,
+        ephemeral: entry["ephemeral"] == true,
+        manager: entry["manager"] == true,
+        // Its managers, oldest first, as `list_agents` gives them.
+        managers: serde_json::from_value(entry["managers"].clone()).unwrap_or_default(),
+        deletes_ms: entry["deletes_ms"].as_i64(),
+        declared: entry
+            .get("declared")
+            .and_then(|declared| serde_json::from_value::<DeclaredMark>(declared.clone()).ok()),
+        ..OverviewAgent::default()
     }
 }
 
 /// A live agent as the overview shows it; a waiting `input` is a question.
-pub(super) fn agent(entry: &Value) -> Value {
+pub(super) fn agent(entry: &Value) -> OverviewAgent {
     let state = match entry["state"].as_str().unwrap_or_default() {
         "running" => "running",
         "idle" if entry["team_working"] == true => "team_working",
@@ -166,24 +186,15 @@ pub(super) fn agent(entry: &Value) -> Value {
         .as_str()
         .filter(|detail| native.is_empty() || !detail.starts_with(&native))
         .unwrap_or_default();
-    let mut agent = json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
-        "project":shown_project(entry).unwrap_or_default(),"state":state,"detail":detail,
-        "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
-        "process_key":entry["process_key"],"conversation_key":entry["conversation_key"],
-        "muted":entry["muted"] == true,"kept":entry["kept"] == true,"master":entry["master"] == true,
-        "ephemeral":entry["ephemeral"] == true,"manager":entry["manager"] == true,
-        "managers":managers(entry)});
-    if let Some(at) = entry.get("deletes_ms") {
-        agent["deletes_ms"] = at.clone();
+    OverviewAgent {
+        project: shown_project(entry).unwrap_or_default().to_owned(),
+        state: state.into(),
+        detail: detail.to_owned(),
+        pane: text(entry, "pane"),
+        ..shared(entry)
     }
-    if let Some(declared) = entry.get("declared") {
-        agent["declared"] = declared.clone();
-    }
-    agent
 }
 
-/// Each project with live agents, those needing the owner first, then the
-/// busiest: the order new projects take their colours in.
 /// The project an entry is shown in: its record's name, which a project's
 /// worktrees and terminal sessions share, else its session or folder.
 fn shown_project(entry: &Value) -> Option<&str> {
@@ -193,8 +204,10 @@ fn shown_project(entry: &Value) -> Option<&str> {
         .find(|name| !name.is_empty())
 }
 
+/// Each project with live agents, those needing the owner first, then the
+/// busiest: the order new projects take their colours in.
 pub(crate) fn live_projects(agents: &Value) -> Vec<String> {
-    let live: Vec<Value> = agents["agents"]
+    let live: Vec<OverviewAgent> = agents["agents"]
         .as_array()
         .into_iter()
         .flatten()
@@ -203,17 +216,15 @@ pub(crate) fn live_projects(agents: &Value) -> Vec<String> {
     projects(&live)
 }
 
-fn projects(live: &[Value]) -> Vec<String> {
+fn projects(live: &[OverviewAgent]) -> Vec<String> {
     let mut counts: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
     for agent in live {
-        let slot = match agent["state"].as_str().unwrap_or_default() {
+        let slot = match agent.state.as_str() {
             "question" | "approval" => 0,
             "running" | "team_working" => 1,
             _ => 2,
         };
-        counts
-            .entry(agent["project"].as_str().unwrap_or_default())
-            .or_default()[slot] += 1;
+        counts.entry(agent.project.as_str()).or_default()[slot] += 1;
     }
     let mut projects: Vec<_> = counts.into_iter().collect();
     projects.sort_by(|(a, x), (b, y)| y[0].cmp(&x[0]).then(y[1].cmp(&x[1])).then(a.cmp(b)));
@@ -225,7 +236,10 @@ fn projects(live: &[Value]) -> Vec<String> {
 
 /// The next runs, soonest first, and schedules whose last run failed, was
 /// uncertain, or that wait for recovery.
-fn schedule_summary(snapshot: &vendetta_scheduler::Snapshot, now: DateTime<Utc>) -> Value {
+fn schedule_summary(
+    snapshot: &vendetta_scheduler::Snapshot,
+    now: DateTime<Utc>,
+) -> ScheduleSummary {
     let describe = |record: &Record| {
         let schedule = &record.schedule;
         let named = schedule
@@ -248,15 +262,15 @@ fn schedule_summary(snapshot: &vendetta_scheduler::Snapshot, now: DateTime<Utc>)
             .chars()
             .take(120)
             .collect();
-        let mut summary = json!({"id":schedule.id,"provider":schedule.provider,"project":project,
-            "prompt":prompt,"reminder":schedule.master});
-        if schedule.source.is_some() {
-            summary["file"] = json!(true);
+        ScheduleLine {
+            id: schedule.id.clone(),
+            provider: schedule.provider.clone(),
+            project,
+            prompt,
+            reminder: schedule.master,
+            file: schedule.source.is_some(),
+            plugin: schedule.plugin.clone(),
         }
-        if let Some(plugin) = &schedule.plugin {
-            summary["plugin"] = json!(plugin);
-        }
-        summary
     };
     let mut next: Vec<(DateTime<Utc>, &Record)> = snapshot
         .records
@@ -264,7 +278,7 @@ fn schedule_summary(snapshot: &vendetta_scheduler::Snapshot, now: DateTime<Utc>)
         .filter_map(|record| Some((vendetta_scheduler::next_run(record, now)?, record)))
         .collect();
     next.sort_by_key(|(at, record)| (*at, record.schedule.id.clone()));
-    let problems: Vec<Value> = snapshot
+    let problems = snapshot
         .records
         .iter()
         .filter_map(|record| {
@@ -277,10 +291,11 @@ fn schedule_summary(snapshot: &vendetta_scheduler::Snapshot, now: DateTime<Utc>)
                 }
                 (outcome.status.as_str(), Some(outcome.at_ms))
             };
-            let mut problem = describe(record);
-            problem["status"] = json!(status);
-            problem["at_ms"] = json!(at_ms);
-            Some(problem)
+            Some(ScheduleProblem {
+                schedule: describe(record),
+                status: status.into(),
+                at_ms,
+            })
         })
         .collect();
     // Paused ones never show among the next runs; say how many there are.
@@ -289,31 +304,37 @@ fn schedule_summary(snapshot: &vendetta_scheduler::Snapshot, now: DateTime<Utc>)
         .iter()
         .filter(|record| !record.schedule.enabled && !vendetta_scheduler::finished(record, now))
         .count();
-    json!({
-        "available": true,
-        "worker_running": snapshot.running,
-        "paused": paused,
-        "next": next
+    ScheduleSummary {
+        available: true,
+        worker_running: snapshot.running,
+        paused: u32::try_from(paused).unwrap_or(u32::MAX),
+        next: next
             .into_iter()
             .take(SCHEDULE_LIMIT)
-            .map(|(at, record)| {
-                let mut entry = describe(record);
-                entry["next_ms"] = json!(at.timestamp_millis());
-                entry
+            .map(|(at, record)| NextRun {
+                schedule: describe(record),
+                next_ms: at.timestamp_millis(),
             })
-            .collect::<Vec<_>>(),
-        "problems": problems,
-    })
+            .collect(),
+        problems,
+    }
 }
 
 /// Tasks when the Personal Hub is off or unreadable: nothing, never a shorter list.
-pub(crate) fn no_tasks(reason: Option<String>) -> Value {
-    json!({"available":false,"timezone":"UTC","items":[],"pending":0,"message":reason})
+pub(crate) fn no_tasks(reason: Option<String>) -> TasksToday {
+    TasksToday {
+        available: false,
+        timezone: "UTC".into(),
+        items: Vec::new(),
+        pending: 0,
+        message: reason,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn live(id: &str, state: &str, project: &str, updated_ms: i64) -> Value {
         json!({"id":id,"title":id,"provider":"codex","project":project,"state":state,
@@ -332,8 +353,8 @@ mod tests {
             "project":"coord-proxies2","project_name":"vendetta",
             "updated_ms":10_000_000_000_i64 - 60_000}]});
         let overview = build(&agents, &history, None, no_tasks(None), now);
-        assert_eq!(overview["running"][0]["project"], "vendetta");
-        assert_eq!(overview["ended"][0]["project"], "vendetta");
+        assert_eq!(overview.running[0].project, "vendetta");
+        assert_eq!(overview.ended[0].project, "vendetta");
         assert_eq!(live_projects(&agents), ["vendetta"]);
     }
 
@@ -366,33 +387,36 @@ mod tests {
             {"id":"ready-old","exited":false,"updated_ms":7,"process_key":"key-ready-old"},
         ]});
         let overview = build(&agents, &history, None, no_tasks(None), now);
-        let ids = |key: &str| -> Vec<String> {
-            overview[key]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|item| item["id"].as_str().unwrap().to_owned())
-                .collect()
+        let ids = |list: &[OverviewAgent]| -> Vec<String> {
+            list.iter().map(|item| item.id.clone()).collect()
         };
-        assert_eq!(ids("attention"), ["approval-early", "asked-late"]);
-        assert_eq!(overview["attention"][0]["title"], "Master");
-        assert_eq!(overview["attention"][1]["title"], "asked-late");
-        assert_eq!(overview["attention"][1]["state"], "question");
-        assert_eq!(ids("running"), ["running", "lead", "loading"]);
-        assert_eq!(overview["running"][0]["detail"], "");
-        assert_eq!(overview["running"][1]["state"], "team_working");
-        assert_eq!(overview["running"][2]["state"], "starting");
-        assert_eq!(ids("ready"), ["ready-old", "ready-limited", "ready-new"]);
-        assert_eq!(overview["ready"][1]["state"], "limited");
-        assert_eq!(overview["ready"][0]["updated_ms"], 7);
-        assert_eq!(ids("ended"), ["recent", "claude"]);
-        assert_eq!(overview["ended"][1]["title"], "Old task");
-        assert_eq!(overview["ended"][0]["project"], "delta");
-        assert_eq!(overview["ended"][0]["title"], "1: agent");
+        assert_eq!(ids(&overview.attention), ["approval-early", "asked-late"]);
+        assert_eq!(overview.attention[0].title, "Master");
+        assert_eq!(overview.attention[1].title, "asked-late");
+        assert_eq!(overview.attention[1].state, "question");
+        assert_eq!(ids(&overview.running), ["running", "lead", "loading"]);
+        assert_eq!(overview.running[0].detail, "");
+        assert_eq!(overview.running[1].state, "team_working");
+        assert_eq!(overview.running[2].state, "starting");
+        assert_eq!(
+            ids(&overview.ready),
+            ["ready-old", "ready-limited", "ready-new"]
+        );
+        assert_eq!(overview.ready[1].state, "limited");
+        assert_eq!(overview.ready[0].updated_ms, 7);
+        assert_eq!(ids(&overview.ended), ["recent", "claude"]);
+        assert_eq!(overview.ended[1].title, "Old task");
+        assert_eq!(overview.ended[0].project, "delta");
+        assert_eq!(overview.ended[0].title, "1: agent");
         assert_eq!(live_projects(&agents), ["alpha", "gamma", "beta"]);
-        assert!(overview.get("projects").is_none());
-        assert_eq!(overview["schedules"]["available"], false);
-        assert_eq!(overview["tasks"]["available"], false);
+        assert!(
+            serde_json::to_value(&overview)
+                .unwrap()
+                .get("projects")
+                .is_none()
+        );
+        assert!(!overview.schedules.available);
+        assert!(!overview.tasks.available);
     }
 
     #[test]
@@ -428,25 +452,25 @@ mod tests {
             runs: Vec::new(),
         };
         let overview = build(&json!({}), &json!({}), Some(&snapshot), no_tasks(None), now);
-        let schedules = &overview["schedules"];
-        assert_eq!(schedules["worker_running"], true);
-        assert_eq!(schedules["next"][0]["id"], "sooner");
-        assert_eq!(schedules["next"][1]["id"], "later");
-        assert_eq!(schedules["next"].as_array().unwrap().len(), 2);
-        assert_eq!(schedules["paused"], 1);
+        let schedules = &overview.schedules;
+        assert!(schedules.worker_running);
+        assert_eq!(schedules.next[0].schedule.id, "sooner");
+        assert_eq!(schedules.next[1].schedule.id, "later");
+        assert_eq!(schedules.next.len(), 2);
+        assert_eq!(schedules.paused, 1);
         assert_eq!(
-            schedules["next"][0]["prompt"],
+            schedules.next[0].schedule.prompt,
             "Review the open pull requests"
         );
-        assert_eq!(schedules["next"][0]["project"], "site");
+        assert_eq!(schedules.next[0].schedule.project, "site");
         assert_eq!(
-            schedules["next"][0]["next_ms"],
+            schedules.next[0].next_ms,
             DateTime::parse_from_rfc3339("2099-01-01T09:00:00Z")
                 .unwrap()
                 .timestamp_millis()
         );
-        assert_eq!(schedules["problems"][0]["id"], "failed");
-        assert_eq!(schedules["problems"][0]["status"], "failed");
-        assert_eq!(schedules["problems"].as_array().unwrap().len(), 1);
+        assert_eq!(schedules.problems[0].schedule.id, "failed");
+        assert_eq!(schedules.problems[0].status, "failed");
+        assert_eq!(schedules.problems.len(), 1);
     }
 }

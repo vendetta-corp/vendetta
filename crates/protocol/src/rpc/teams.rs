@@ -2,13 +2,38 @@
 
 use super::request;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
-/// Every team: `{"teams": [{manager, members, choices}]}`.
+/// Every team, and each member's managers.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Teams {}
 
-request!(Teams = "teams");
+request!(Teams = "teams" => TeamsView);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TeamsView {
+    #[serde(default)]
+    pub teams: Vec<TeamEntry>,
+    /// Each member's managers, oldest first, by its conversation.
+    #[serde(default)]
+    pub managers: BTreeMap<String, Vec<String>>,
+}
+
+/// One manager's team.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TeamEntry {
+    pub manager: String,
+    #[serde(default)]
+    pub members: Vec<String>,
+    #[serde(default)]
+    pub choices: Choices,
+}
+
+/// What the agents a manager creates run with, by provider, unless its
+/// create names its own.
+pub type Choices = BTreeMap<String, vendetta_app_wire::LaunchChoice>;
 
 /// A manager's team as `vendetta agent team` shows it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -19,7 +44,18 @@ pub struct Team {
     pub manager: Option<String>,
 }
 
-request!(Team = "team");
+request!(Team = "team" => TeamView);
+
+/// A manager's team: each agent as `list_agents` lists it, else as
+/// `list_history` does, else, in no listing, as
+/// `{conversation_key, state: "unknown", manager, managers, muted, kept,
+/// ephemeral}`, the fleet's included.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TeamView {
+    pub manager: Value,
+    pub members: Vec<Value>,
+    pub choices: Choices,
+}
 
 /// What a manager's agents run with.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -39,7 +75,14 @@ pub struct SetTeamChoice {
     pub effort: Option<String>,
 }
 
-request!(SetTeamChoice = "set_team_choice");
+request!(SetTeamChoice = "set_team_choice" => TeamChoiceSet);
+
+/// The manager's choices now.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TeamChoiceSet {
+    pub manager: String,
+    pub choices: Choices,
+}
 
 /// Puts members under a manager.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -143,7 +186,22 @@ pub struct DeleteAgent {
     pub agent: String,
 }
 
-request!(DeleteAgent = "delete_agent");
+request!(DeleteAgent = "delete_agent" => AgentDeleted);
+
+/// What `delete_agent` did: deleted, or left alone and why.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentDeleted {
+    /// Its conversation; the key as given when refused.
+    pub agent: String,
+    pub deleted: bool,
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub rejected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The chats and topics deleted with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topics: Option<usize>,
+}
 
 /// Keeps conversations from auto-delete, or stops keeping them.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

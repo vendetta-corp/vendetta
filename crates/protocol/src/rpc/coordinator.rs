@@ -129,7 +129,7 @@ pub struct CoordinatorRemove {
     pub id: String,
 }
 
-request!(CoordinatorRemove = "coordinator_remove");
+request!(CoordinatorRemove = "coordinator_remove" => super::control::Done);
 
 // A worker's side.
 

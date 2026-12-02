@@ -208,19 +208,48 @@ pub struct ProjectItem {
 #[serde(transparent)]
 pub struct TrustProject(pub ProjectItem);
 
-request!(TrustProject = "trust_project");
+request!(TrustProject = "trust_project" => Trust);
+
+/// A project's trust as `trust_project` left it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Trust {
+    /// Its root; absent when untrusted by `project_id` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Its project's record id.
+    pub id: String,
+    pub trusted: bool,
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct StartDeclared(pub ProjectItem);
 
-request!(StartDeclared = "start_declared");
+request!(StartDeclared = "start_declared" => DeclaredStarted);
+
+/// A declared agent the owner started again.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DeclaredStarted {
+    pub folder: String,
+    pub id: String,
+    pub started: bool,
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct ApproveProjectItem(pub ProjectItem);
 
-request!(ApproveProjectItem = "approve_project_item");
+request!(ApproveProjectItem = "approve_project_item" => Approved);
+
+/// An agent or schedule the owner approved.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Approved {
+    pub folder: String,
+    /// `agent` or `schedule`.
+    pub kind: String,
+    pub id: String,
+    pub approved: bool,
+}
 
 /// Waits for an agent to reach a state.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

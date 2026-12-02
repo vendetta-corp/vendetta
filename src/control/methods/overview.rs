@@ -1,7 +1,7 @@
 //! The owner's dashboard and the projects' colours.
 
 use super::*;
-use vendetta_protocol::rpc::overview::CanvasColor;
+use vendetta_protocol::rpc::overview::{CanvasColor, Dashboard, Overview, ProjectColors};
 
 pub(super) const METHODS: &[Method] = &[
     ("overview", overview),
@@ -13,7 +13,7 @@ pub(super) const METHODS: &[Method] = &[
 /// the next scheduled runs, and today's personal tasks.
 fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    empty(&arguments)?;
+    let _: Overview = serde_json::from_value(arguments)?;
     // The owner's apps, chats, and each linked person ask after the same
     // events: until another event, or a while, they share one overview.
     static LAST: std::sync::Mutex<Option<(u64, std::time::Instant, Value)>> =
@@ -28,7 +28,7 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
     {
         return Ok(overview.clone());
     }
-    let overview = build_overview(control)?;
+    let overview = serde_json::to_value(build_overview(control)?)?;
     *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
         Some((published, std::time::Instant::now(), overview.clone()));
     Ok(overview)
@@ -68,7 +68,7 @@ const TASKS_REUSE: std::time::Duration = std::time::Duration::from_secs(60);
 /// event announces, such as a schedule's next run, waits this long at most.
 const OVERVIEW_REUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
-fn build_overview(control: &mut Control) -> Result<Value> {
+fn build_overview(control: &mut Control) -> Result<Dashboard> {
     let (agents, history) = control.one_scan(recent_read(), |this| {
         anyhow::Ok((
             this.call("list_agents", json!({}))?,
@@ -92,20 +92,18 @@ fn build_overview(control: &mut Control) -> Result<Value> {
     };
     let mut overview =
         crate::agents::overview::build(&agents, &history, schedules.as_ref(), tasks, now);
-    let lists = overview
-        .as_object_mut()
-        .into_iter()
-        .flat_map(|fields| fields.iter_mut())
-        .filter(|(key, _)| matches!(key.as_str(), "attention" | "running" | "ready"))
-        .map(|(_, list)| list);
-    control.peek(lists);
+    control.peek([
+        &mut overview.attention,
+        &mut overview.running,
+        &mut overview.ready,
+    ]);
     scheduled_by(&mut overview, &agents);
-    overview["project_files"] = json!(crate::projects::file::overview());
+    overview.project_files = crate::projects::file::overview();
     Ok(overview)
 }
 
 /// Marks each live agent a schedule started with that schedule's id.
-fn scheduled_by(overview: &mut Value, agents: &Value) {
+fn scheduled_by(overview: &mut Dashboard, agents: &Value) {
     let servers: std::collections::HashMap<&str, &str> = agents["agents"]
         .as_array()
         .into_iter()
@@ -117,15 +115,19 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
             ))
         })
         .collect();
-    for key in ["attention", "running", "ready"] {
-        for agent in overview[key].as_array_mut().into_iter().flatten() {
-            let process_key = agent["process_key"].as_str().unwrap_or_default();
+    for list in [
+        &mut overview.attention,
+        &mut overview.running,
+        &mut overview.ready,
+    ] {
+        for agent in list.iter_mut() {
+            let process_key = agent.process_key.as_str();
             let Some((_, _, pid, start)) = vendetta_protocol::process_identity(process_key) else {
                 continue;
             };
             let server = servers.get(process_key).copied().unwrap_or_default();
             if let Some(schedule) = crate::agents::launch::origin(server, pid, start).schedule {
-                agent["schedule"] = json!(schedule);
+                agent.schedule = Some(schedule);
             }
         }
     }
@@ -135,7 +137,7 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
 /// project without one takes one first, Chats before the rest.
 fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    empty(&arguments)?;
+    let _: ProjectColors = serde_json::from_value(arguments)?;
     let agents = control.one_scan(recent_read(), |this| this.call("list_agents", json!({})))?;
     let mut live: Vec<String> = Vec::new();
     for project in std::iter::once(vendetta_protocol::CHATS.to_owned())
@@ -145,9 +147,9 @@ fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result
             live.push(project);
         }
     }
-    Ok(json!({
-        "colors": crate::projects::colors::colors(&live, chrono::Utc::now().timestamp_millis())?
-    }))
+    Ok(serde_json::to_value(vendetta_app_wire::ProjectColors {
+        colors: crate::projects::colors::colors(&live, chrono::Utc::now().timestamp_millis())?,
+    })?)
 }
 
 fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

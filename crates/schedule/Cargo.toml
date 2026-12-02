@@ -10,8 +10,5 @@ anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 serde.workspace = true
+schemars.workspace = true
 serde_json.workspace = true
-vendetta-protocol = { path = "../protocol" }
-
-[dev-dependencies]
-vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }

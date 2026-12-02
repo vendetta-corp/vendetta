@@ -3379,32 +3379,26 @@ fn open_project(
 /// the worker's `plan_history_deletion` answer is `{machine, inner, host}`,
 /// the machine's own plan with the host's topics and chats as a [`Deletion`].
 fn machine_deletion(
-    planned: &serde_json::Value,
+    planned: &vendetta_protocol::rpc::deletions::HistoryDeletionPlan,
     entry: &vendetta_protocol::history::Entry,
 ) -> Result<(Deletion, serde_json::Value)> {
-    let mut deletion: Deletion = serde_json::from_value(planned["plan"]["host"].clone())
-        .context("The worker's plan has no host part to confirm")?;
+    let vendetta_protocol::rpc::deletions::HistoryPlan::Machine { host, .. } = &planned.plan else {
+        anyhow::bail!("The worker's plan has no host part to confirm");
+    };
+    let mut deletion: Deletion = host.clone();
     anyhow::ensure!(
         deletion.only_one_conversation(),
         "The worker planned more than this conversation"
     );
     // Shown as the chooser lists it; the worker's own plan is what is sent.
     deletion.entries[0].0 = entry.clone();
-    let places = planned["topics"].as_array().cloned().unwrap_or_default();
     deletion.places = deletion.entries[0]
         .1
         .iter()
         .cloned()
-        .zip(
-            places
-                .iter()
-                .map(|place| vendetta_protocol::deletion::Place {
-                    platform: place["platform"].as_str().unwrap_or_default().to_owned(),
-                    name: place["name"].as_str().unwrap_or_default().to_owned(),
-                }),
-        )
+        .zip(planned.topics.iter().cloned())
         .collect();
-    Ok((deletion, planned["plan"].clone()))
+    Ok((deletion, serde_json::to_value(&planned.plan)?))
 }
 
 /// The worker call a confirmed deletion makes. A machine conversation goes

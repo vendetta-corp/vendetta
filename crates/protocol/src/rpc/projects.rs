@@ -188,7 +188,7 @@ pub struct ProjectSet {
     pub default_place: Option<String>,
 }
 
-request!(ProjectSet = "project_set");
+request!(ProjectSet = "project_set" => ProjectRecord);
 
 #[cfg(test)]
 mod tests {

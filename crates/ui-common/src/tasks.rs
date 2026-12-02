@@ -393,28 +393,36 @@ impl TaskList {
 
     /// The overview's tasks: unfinished and awake, overdue or due or starting
     /// by the end of today, the most pressing first.
-    pub fn today(&self, now: DateTime<Utc>) -> Value {
+    pub fn today(&self, now: DateTime<Utc>) -> vendetta_protocol::rpc::overview::TasksToday {
         let today = now.with_timezone(&self.zone).date_naive();
         let end = day_start(today.succ_opt().unwrap_or(today), self.zone);
-        let items: Vec<Value> = self
+        let items = self
             .ordered(now)
             .into_iter()
             .filter(|task| !task.snoozed(now) && task.due().is_some_and(|due| due <= end))
             .map(|task| {
                 let time = task.deadline.as_ref().or(task.scheduled.as_ref());
-                json!({
-                    "id": task.id,
-                    "title": task.title,
-                    "project": task.projects.first().map(|project| self.name(project)),
-                    "due_ms": task.due().map(|due| due.timestamp_millis()),
-                    "all_day": matches!(time, Some(HubTime::Day(..))),
-                    "deadline": task.deadline.is_some(),
-                    "overdue": task.overdue(now),
-                })
+                vendetta_protocol::rpc::overview::TodayTask {
+                    id: task.id.clone(),
+                    title: task.title.clone(),
+                    project: task
+                        .projects
+                        .first()
+                        .map(|project| self.name(project).to_owned()),
+                    due_ms: task.due().map(|due| due.timestamp_millis()),
+                    all_day: matches!(time, Some(HubTime::Day(..))),
+                    deadline: task.deadline.is_some(),
+                    overdue: task.overdue(now),
+                }
             })
             .collect();
-        json!({"available":true,"timezone":self.zone.name(),"items":items,
-            "pending":self.pending,"message":null})
+        vendetta_protocol::rpc::overview::TasksToday {
+            available: true,
+            timezone: self.zone.name().to_owned(),
+            items,
+            pending: self.pending as u64,
+            message: None,
+        }
     }
 
     /// Overdue first, then by deadline or start, then priority; undated last.
