@@ -45,7 +45,7 @@ impl Settings {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Add a person: a Vendetta of their own under your account, their agents in containers.
+    /// Add a person: a Vendetta of their own under your account, their agents in sandboxes.
     Add {
         name: String,
         /// Their app port (default: the next free from 8744).

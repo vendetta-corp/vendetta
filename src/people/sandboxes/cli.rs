@@ -173,7 +173,7 @@ pub enum AttachedCommand {
 
 #[derive(clap::Subcommand)]
 pub enum ProjectCommand {
-    /// Run a project in a container: an existing one, a new empty one, or a clone.
+    /// Run a project in a sandbox: an existing one, a new empty one, or a clone.
     #[command(group(clap::ArgGroup::new("source").required(true).args(["existing", "new", "clone"])))]
     Add {
         /// The project's name: required with --new; with --clone, its URL's by default.

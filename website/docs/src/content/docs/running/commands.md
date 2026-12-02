@@ -24,6 +24,7 @@ Every command of the `vendetta` binary, for whoever runs it or scripts it. This 
 | Command | What it does |
 | --- | --- |
 | [`vendetta snapshot`](#vendetta-snapshot) | Print a live snapshot as JSON |
+| [`vendetta migrate`](#vendetta-migrate) | Move configs and stored state onto this install's names. The worker and the coordinator run it at start; a second run changes nothing |
 | [`vendetta agent`](#vendetta-agent) | Control other agents through the Vendetta worker |
 | [`vendetta service`](#vendetta-service) | Services plugins serve: list them, or call one's method through the worker |
 | [`vendetta master-start`](#vendetta-master-start) | Start the configured Master through the shared guarded managed launcher |
@@ -32,15 +33,16 @@ Every command of the `vendetta` binary, for whoever runs it or scripts it. This 
 | [`vendetta agents-focus`](#vendetta-agents-focus) | Open this project's Agents on this exact client |
 | [`vendetta agents-layout`](#vendetta-agents-layout) | Toggle this project's Agents on this exact client between the one in view and all of them side by side |
 | [`vendetta shortcut`](#vendetta-shortcut) | A desktop-wide shortcut, run where the owner is; the shortcuts plugin binds these |
-| [`vendetta agent-focus`](#vendetta-agent-focus) | Open the live agent in an exact tmux pane, such as %12, or a machine's agent by its process key, on the client |
+| [`vendetta agent-focus`](#vendetta-agent-focus) | Open the live agent in an exact tmux pane, such as %12, or a sandbox's agent by its process key, on the client |
 | [`vendetta open`](#vendetta-open) | Open the live agent a vendetta://conversation/… link names, in the terminal you are at |
 | [`vendetta project`](#vendetta-project) | Project files (vendetta.toml): see and start their agents; trust a project from the chooser or app |
 | [`vendetta schedule`](#vendetta-schedule) | Manage native cron and one-time schedules and their Vendetta worker |
 | [`vendetta page`](#vendetta-page) | Tools for the pages agents write for the Vendetta app |
-| [`vendetta people`](#vendetta-people) | Add, connect, update, and remove people: a Vendetta each under your account, their agents in containers |
-| [`vendetta machine`](#vendetta-machine) | Project machines: containers that run a project's agents on a private clone |
-| [`vendetta share`](#vendetta-share) | What people and projects get from you (Claude, Git, Voice, skills, MCP servers, passwords), and container projects shared with a person |
+| [`vendetta people`](#vendetta-people) | Add, connect, update, and remove people: a Vendetta each under your account, their agents in sandboxes |
+| [`vendetta sandbox`](#vendetta-sandbox) | Sandboxes: a project's own isolated place (a container) that runs its agents on a private clone |
+| [`vendetta share`](#vendetta-share) | What people and projects get from you (Claude, Git, Voice, skills, MCP servers, passwords), and sandbox projects shared with a person |
 | [`vendetta providers`](#vendetta-providers) | What you can connect or are given (GitHub and the like): list, connect, disconnect |
+| [`vendetta tools`](#vendetta-tools) | Your skills and MCP tools for projects and people (the tools plugin) |
 | [`vendetta secret`](#vendetta-secret) | Secrets from your password manager: providers, search, requests, grants, the audit, and confirming the config's secrets |
 | [`vendetta config`](#vendetta-config) | Check config.toml, or have the worker apply it now |
 | [`vendetta notify`](#vendetta-notify) | Run the worker: alerts, the control socket, and supervised plugins |
@@ -51,11 +53,13 @@ Every command of the `vendetta` binary, for whoever runs it or scripts it. This 
 | [`vendetta install`](#vendetta-install) | Install a harness plugin's integration (`vendetta install ID`): its observer hooks, extension, or launcher |
 | [`vendetta release`](#vendetta-release) | Publish this install as a signed release, or show this worker's release key |
 | [`vendetta update`](#vendetta-update) | Install a release, or return to what the last one replaced |
+| [`vendetta api`](#vendetta-api) | The control socket's and app protocol's machine-readable schemas |
+| [`vendetta plugin`](#vendetta-plugin) | Plugins from a Git repository: install, list, update, remove, turn on or off, and search the public index |
 | [`vendetta app`](#vendetta-app) | Pair and manage app devices (pair, devices, revoke) and inspect the app's recovery |
 | [`vendetta apps`](#vendetta-apps) | Apps: ready-made pages from the marketplace, used by your chat |
-| [`vendetta claude-proxy`](#vendetta-claude-proxy) | The Claude proxy: the admin's Claude login for machines and instances (status) |
+| [`vendetta claude-proxy`](#vendetta-claude-proxy) | The Claude proxy: the admin's Claude login for sandboxes and instances (status) |
 | [`vendetta diff`](#vendetta-diff) | Changes: open and keep your committed work on a branch for the owner to review |
-| [`vendetta git-proxy`](#vendetta-git-proxy) | The git proxy: the admin's git login for machines and instances (status) |
+| [`vendetta git-proxy`](#vendetta-git-proxy) | The git proxy: the admin's git login for sandboxes and instances (status) |
 | [`vendetta tui`](#vendetta-tui) | The chooser in this terminal: projects, agents, history, and preview |
 
 ## `vendetta snapshot`
@@ -64,6 +68,20 @@ Print a live snapshot as JSON
 
 ```text
 vendetta snapshot [OPTIONS]
+```
+
+## `vendetta migrate`
+
+Move configs and stored state onto this install's names. The worker and the coordinator run it at start; a second run changes nothing
+
+```text
+vendetta migrate [OPTIONS]
+```
+
+```text
+Options:
+      --dry-run          Print what would change, and change nothing
+      --coordinator      Migrate this host's coordinator (`coordinator.toml` and its state)
 ```
 
 ## `vendetta agent`
@@ -404,7 +422,7 @@ Options:
 
 ### `vendetta agent create`
 
-Start an agent in its project's Agents window, or with --placement terminal in a new [launch] terminal window. Without --project or --cwd, a chat: in Chats, in a folder Vendetta makes, named from --name
+Start an agent in its project's Agents window, or with --placement terminal in a new terminal window ([launch] window). Without --project or --cwd, a chat: in Chats, in a folder Vendetta makes, named from --name
 
 ```text
 vendetta agent create [OPTIONS]
@@ -412,12 +430,12 @@ vendetta agent create [OPTIONS]
 
 ```text
 Options:
-      --cwd <CWD>                  Its working directory (default: the current one with --project; without, a new chat folder)
+      --cwd <CWD>                  Its working directory (default with --project: the project's main checkout here, else its worktree seen last, else the current one; without, a new chat folder)
       --provider <PROVIDER>        A launchable harness's id, as `vendetta agent options` lists them (default: [harnesses] default)
       --project <PROJECT>          The real project session whose Agents window shows it (default: --cwd's git root's, or Chats outside any repository)
       --placement <PLACEMENT>      [possible values: tmux, terminal]
-      --place <PLACE>              Where it runs: `host` (this worker), a project machine, or, with a coordinator, another worker or one of its machines (WORKER, WORKER/MACHINE); `vendetta agent options` lists them (default: the project's default place). On another worker, --cwd is that worker's folder, and a manager's agent joins its team, muted, as here
-      --host <HOST>                The terminal host, such as tmux or kitty (default: [launch] host)
+      --place <PLACE>              Where it runs: `host` (this worker), a project sandbox, or, with a coordinator, another worker or one of its sandboxes (WORKER, WORKER/SANDBOX); `vendetta agent options` lists them (default: the project's default place). On another worker, --cwd is that worker's folder, and a manager's agent joins its team, muted, as here
+      --terminal <TERMINAL>        The terminal, such as tmux or kitty (default: [launch] terminal)
       --name <NAME>                The session's name from the start, for a harness that takes one at launch
       --model <MODEL>              The provider's model, such as opus or gpt-5.5 (default: the provider's, or for a manager's agent, [harnesses.PROVIDER] team's)
       --effort <EFFORT>            The provider's effort, such as high; `vendetta agent options` lists each provider's (default: as --model)
@@ -427,7 +445,7 @@ Options:
       --task <TASK>                The owner's request for the new manager; "-" reads stdin
       --team-model <TEAM_MODEL>    The model the new manager's agents of its --provider run with (default: [harnesses.PROVIDER] team's); `team-defaults` changes it
       --team-effort <TEAM_EFFORT>  The effort the new manager's agents run with, as --team-model
-      --person <PERSON>            In a container project another person shares with you as a collaborator: their name, as `vendetta share people` lists it
+      --person <PERSON>            In a sandbox project another person shares with you as a collaborator: their name, as `vendetta share people` lists it
       --prompt <PROMPT>            A first message for the new agent, sent once it takes input, which create waits for (up to 30 s); "-" reads stdin. A manager's is --task
       --ephemeral                  Delete the conversation once it has been idle for [auto_delete] ephemeral_after (default 30m), stopping it first
 ```
@@ -656,6 +674,24 @@ Options:
       --guard-state      Refuse an agent in approval, unknown state, or with a question open
 ```
 
+### `vendetta agent restart`
+
+The owner's: stop the exact agent process and resume its conversation in its project, on the harness build a launch starts now; messages it still held are sent again once. Refused mid-turn or with a question or approval open, unless --force
+
+```text
+vendetta agent restart [OPTIONS] <AGENT>
+```
+
+```text
+Arguments:
+  <AGENT>  
+```
+
+```text
+Options:
+      --force            
+```
+
 ### `vendetta agent delete`
 
 Delete a member of your team you no longer need, its task done: stops it if live and idle, then deletes its conversation from Vendetta with its chats and topics; its files stay. Refused for any other agent, a kept one, one working, asking, or waiting on an approval, or a sub-manager whose team still has members
@@ -809,13 +845,13 @@ Arguments:
 
 ```text
 Options:
-      --key <KEY>        The key that ran it, which a terminal passes on unchanged
-      --host <HOST>      The host to use whatever has focus, such as kitty
+      --key <KEY>            The key that ran it, which a terminal passes on unchanged
+      --terminal <TERMINAL>  The terminal to use whatever has focus, such as kitty
 ```
 
 ## `vendetta agent-focus`
 
-Open the live agent in an exact tmux pane, such as %12, or a machine's agent by its process key, on the client
+Open the live agent in an exact tmux pane, such as %12, or a sandbox's agent by its process key, on the client
 
 ```text
 vendetta agent-focus [OPTIONS] [PANE]
@@ -828,7 +864,7 @@ Arguments:
 
 ```text
 Options:
-      --agent <KEY>      A machine agent's process key, for an agent with no host pane of its own
+      --agent <KEY>      A sandbox agent's process key, for an agent with no host pane of its own
 ```
 
 ## `vendetta open`
@@ -921,9 +957,9 @@ Options:
       --tmux-session <TMUX_SESSION>  The project (tmux session) whose Agents tab it opens in
       --prompt <PROMPT>              What the agent is told, sent literally
       --project <ID>                 Run in this project's checkout instead (`vendetta project list` shows ids): on `--place`, else its default place, cloned there first when it has none
-      --place <PLACE>                `host` or a machine
+      --place <PLACE>                `host` or a sandbox
       --subdir <SUBDIR>              A folder inside the checkout
-      --box <BOX>                    The box of [machines.boxes] a run makes the project's own container place on, when it has none yet
+      --host <HOST>                  The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
 ```
 
 ### `vendetta schedule update`
@@ -951,9 +987,9 @@ Options:
       --tmux-session <TMUX_SESSION>  The project (tmux session) whose Agents tab it opens in
       --prompt <PROMPT>              What the agent is told, sent literally
       --project <ID>                 Run in this project's checkout instead (`vendetta project list` shows ids): on `--place`, else its default place, cloned there first when it has none
-      --place <PLACE>                `host` or a machine
+      --place <PLACE>                `host` or a sandbox
       --subdir <SUBDIR>              A folder inside the checkout
-      --box <BOX>                    The box of [machines.boxes] a run makes the project's own container place on, when it has none yet
+      --host <HOST>                  The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
 ```
 
 ### `vendetta schedule list`
@@ -1106,7 +1142,7 @@ Arguments:
 
 ## `vendetta people`
 
-Add, connect, update, and remove people: a Vendetta each under your account, their agents in containers
+Add, connect, update, and remove people: a Vendetta each under your account, their agents in sandboxes
 
 ```text
 vendetta people [OPTIONS] <COMMAND>
@@ -1114,7 +1150,7 @@ vendetta people [OPTIONS] <COMMAND>
 
 ### `vendetta people add`
 
-Add a person: a Vendetta of their own under your account, their agents in containers
+Add a person: a Vendetta of their own under your account, their agents in sandboxes
 
 ```text
 vendetta people add [OPTIONS] <NAME>
@@ -1128,7 +1164,7 @@ Arguments:
 ```text
 Options:
       --port <PORT>                  Their app port (default: the next free from 8744)
-      --tailnet-host <TAILNET_HOST>  The tailnet host (default: this machine's, from the Tailscale plugin, else your app address's)
+      --tailnet-host <TAILNET_HOST>  The tailnet host (default: this host's, from the Tailscale plugin, else your app address's)
       --display-name <DISPLAY_NAME>  What people see them called (default: NAME)
       --dry-run                      Print every step and run nothing
 ```
@@ -1161,7 +1197,7 @@ Options:
 
 ### `vendetta people update`
 
-Bring people's configuration and machines to your install, and restart their workers
+Bring people's configuration and sandboxes to your install, and restart their workers
 
 ```text
 vendetta people update [OPTIONS] [NAME]
@@ -1180,7 +1216,7 @@ Options:
 
 ### `vendetta people remove`
 
-Remove a person: their workers, machines, volumes, serve port, and folder
+Remove a person: their workers, sandboxes, volumes, serve port, and folder
 
 ```text
 vendetta people remove [OPTIONS] <NAME>
@@ -1193,7 +1229,7 @@ Arguments:
 
 ```text
 Options:
-      --keep-state       Keep their folder, as people/.removed/NAME-DATE, with each machine's volumes exported beside it as tar files
+      --keep-state       Keep their folder, as people/.removed/NAME-DATE, with each sandbox's volumes exported beside it as tar files
       --confirm <NAME>   Confirm without a terminal, as typing NAME would
       --plan             Print what goes as JSON, with the plan naming it, and remove nothing
       --expect <PLAN>    Remove only while the plan is this one (as --plan printed it)
@@ -1214,28 +1250,28 @@ Arguments:
   <DISPLAY_NAME>  
 ```
 
-## `vendetta machine`
+## `vendetta sandbox`
 
-Project machines: containers that run a project's agents on a private clone
-
-```text
-vendetta machine [OPTIONS] <COMMAND>
-```
-
-### `vendetta machine image`
-
-The machine image
+Sandboxes: a project's own isolated place (a container) that runs its agents on a private clone
 
 ```text
-vendetta machine image [OPTIONS] <COMMAND>
+vendetta sandbox [OPTIONS] <COMMAND>
 ```
 
-### `vendetta machine image build`
+### `vendetta sandbox image`
+
+The sandbox image
+
+```text
+vendetta sandbox image [OPTIONS] <COMMAND>
+```
+
+### `vendetta sandbox image build`
 
 Pull CI's image of this install's commit, or with --local build it here with this install's vendetta and the programs the image runs beside it
 
 ```text
-vendetta machine image build [OPTIONS]
+vendetta sandbox image build [OPTIONS]
 ```
 
 ```text
@@ -1244,20 +1280,20 @@ Options:
       --claude <CLAUDE>  The Claude Code version to pin (a local build)
 ```
 
-### `vendetta machine image refresh`
+### `vendetta sandbox image refresh`
 
-Get the image again when this install's differs from the last one, and move stopped machines onto it; running ones are named, never stopped
+Get the image again when this install's differs from the last one, and move stopped sandboxes onto it; running ones are named, never stopped
 
 ```text
-vendetta machine image refresh [OPTIONS]
+vendetta sandbox image refresh [OPTIONS]
 ```
 
-### `vendetta machine create`
+### `vendetta sandbox create`
 
 Clone the project, create its volumes, and start its container
 
 ```text
-vendetta machine create [OPTIONS] <NAME>
+vendetta sandbox create [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1265,30 +1301,12 @@ Arguments:
   <NAME>  
 ```
 
-### `vendetta machine start`
+### `vendetta sandbox start`
 
-Start a stopped machine
-
-```text
-vendetta machine start [OPTIONS] <NAME>
-```
+Start a stopped sandbox
 
 ```text
-Arguments:
-  <NAME>  
-```
-
-```text
-Options:
-      --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
-```
-
-### `vendetta machine stop`
-
-Stop a machine; its agents end and resume later
-
-```text
-vendetta machine stop [OPTIONS] <NAME>
+vendetta sandbox start [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1301,12 +1319,30 @@ Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
-### `vendetta machine recreate`
+### `vendetta sandbox stop`
 
-Move a stopped machine onto the current image, keeping its volumes and clone
+Stop a sandbox; its agents end and resume later
 
 ```text
-vendetta machine recreate [OPTIONS] <NAME>
+vendetta sandbox stop [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+```text
+Options:
+      --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
+```
+
+### `vendetta sandbox recreate`
+
+Move a stopped sandbox onto the current image, keeping its volumes and clone
+
+```text
+vendetta sandbox recreate [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1320,12 +1356,12 @@ Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
-### `vendetta machine remove`
+### `vendetta sandbox remove`
 
-Remove a machine's container
+Remove a sandbox's container
 
 ```text
-vendetta machine remove [OPTIONS] <NAME>
+vendetta sandbox remove [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1339,12 +1375,12 @@ Options:
       --force            With --purge, even when branches were not fetched
 ```
 
-### `vendetta machine status`
+### `vendetta sandbox status`
 
 State, image, memory, and unfetched branches
 
 ```text
-vendetta machine status [OPTIONS] [NAME]
+vendetta sandbox status [OPTIONS] [NAME]
 ```
 
 ```text
@@ -1357,12 +1393,12 @@ Options:
       --json             
 ```
 
-### `vendetta machine login`
+### `vendetta sandbox login`
 
 Run claude inside, to /login with your subscription
 
 ```text
-vendetta machine login [OPTIONS] <NAME>
+vendetta sandbox login [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1370,12 +1406,12 @@ Arguments:
   <NAME>  
 ```
 
-### `vendetta machine fetch`
+### `vendetta sandbox fetch`
 
-Bring the machine's branches into your repo as refs/remotes/machine/\*
+Bring the sandbox's branches into your repo as refs/remotes/sandbox/\*
 
 ```text
-vendetta machine fetch [OPTIONS] <NAME>
+vendetta sandbox fetch [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1388,12 +1424,12 @@ Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
-### `vendetta machine update`
+### `vendetta sandbox update`
 
-Send a branch of your repo into the machine as refs/remotes/owner/\*
+Send a branch of your repo into the sandbox as refs/remotes/owner/\*
 
 ```text
-vendetta machine update [OPTIONS] <NAME> [REFERENCE]
+vendetta sandbox update [OPTIONS] <NAME> [REFERENCE]
 ```
 
 ```text
@@ -1407,12 +1443,12 @@ Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
-### `vendetta machine shell`
+### `vendetta sandbox shell`
 
-A shell in the machine's clone
+A shell in the sandbox's clone
 
 ```text
-vendetta machine shell [OPTIONS] <NAME>
+vendetta sandbox shell [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1420,12 +1456,12 @@ Arguments:
   <NAME>  
 ```
 
-### `vendetta machine update-all`
+### `vendetta sandbox update-all`
 
-Move every machine onto this install's image: stopped ones at once, running ones one at a time once their agents are idle, then resumed; old images removed. Runs as a job in the worker
+Move every sandbox onto this install's image: stopped ones at once, running ones one at a time once their agents are idle, then resumed; old images removed. Runs as a job in the worker
 
 ```text
-vendetta machine update-all [OPTIONS]
+vendetta sandbox update-all [OPTIONS]
 ```
 
 ```text
@@ -1433,20 +1469,20 @@ Options:
       --wait             Wait for the job to end
 ```
 
-### `vendetta machine project`
+### `vendetta sandbox project`
 
-Container projects: which of your projects run in a machine
+Sandbox projects: which of your projects run in a sandbox
 
 ```text
-vendetta machine project [OPTIONS] <COMMAND>
+vendetta sandbox project [OPTIONS] <COMMAND>
 ```
 
-### `vendetta machine project add`
+### `vendetta sandbox project add`
 
-Run a project in a container: an existing one, a new empty one, or a clone
+Run a project in a sandbox: an existing one, a new empty one, or a clone
 
 ```text
-vendetta machine project add [OPTIONS] <--existing <DIR>|--new|--clone <URL>> [NAME]
+vendetta sandbox project add [OPTIONS] <--existing <DIR>|--new|--clone <URL>> [NAME]
 ```
 
 ```text
@@ -1456,21 +1492,21 @@ Arguments:
 
 ```text
 Options:
-      --existing <DIR>   A folder of yours: its git repository. Its machine takes the folder's name, folded the same way
+      --existing <DIR>   A folder of yours: its git repository. Its sandbox takes the folder's name, folded the same way
       --new              An empty repository in ~/projects/NAME
       --clone <URL>      Clone URL into ~/projects/NAME
       --make-git         With --existing, make a folder that is not a git repository one first: git init and one commit of what is there
-      --memory <MEMORY>  This machine's memory limit, as 512m or 2g
-      --box <BOX>        Run it on this box of [machines.boxes], over SSH, not this computer
+      --memory <MEMORY>  This sandbox's memory limit, as 512m or 2g
+      --host <HOST>      Run it on this SSH host of [hosts], not this host
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
-### `vendetta machine project remove`
+### `vendetta sandbox project remove`
 
-Remove a container project: its container, volumes, and clone, and its folder when Vendetta made it (new or cloned). The plan says first what would be lost
+Remove a sandbox project: its container, volumes, and clone, and its folder when Vendetta made it (new or cloned). The plan says first what would be lost
 
 ```text
-vendetta machine project remove [OPTIONS] <NAME>
+vendetta sandbox project remove [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1487,12 +1523,12 @@ Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
-### `vendetta machine project set`
+### `vendetta sandbox project set`
 
-Change a container project: the tags agents select its machine by
+Change a sandbox project: the tags agents select its sandbox by
 
 ```text
-vendetta machine project set [OPTIONS] <NAME>
+vendetta sandbox project set [OPTIONS] <NAME>
 ```
 
 ```text
@@ -1505,12 +1541,12 @@ Options:
       --tags <TAGS>      Its tags, comma-separated, replacing what it had; "" for none
 ```
 
-### `vendetta machine project list`
+### `vendetta sandbox project list`
 
-The container projects, as JSON
+The sandbox projects, as JSON
 
 ```text
-vendetta machine project list [OPTIONS]
+vendetta sandbox project list [OPTIONS]
 ```
 
 ```text
@@ -1518,36 +1554,36 @@ Options:
       --person <PERSON>  In this person's Vendetta (the admin only), done there by their worker
 ```
 
-### `vendetta machine attach`
+### `vendetta sandbox attach`
 
-Attach to a machine of a box that runs its own Vendetta (`vendetta = true`): its agents show here; the box makes, updates, and removes it
+Attach to a sandbox of a host that runs its own Vendetta (`vendetta = true`): its agents show here; the host makes, updates, and removes it
 
 ```text
-vendetta machine attach [OPTIONS] <BOX> <NAME>
+vendetta sandbox attach [OPTIONS] <HOST> <NAME>
 ```
 
 ```text
 Arguments:
-  <BOX>   The box, in [machines.boxes]
-  <NAME>  The box's container project
+  <HOST>  The host, in [hosts]
+  <NAME>  The host's sandbox project
 ```
 
-### `vendetta machine detach`
+### `vendetta sandbox detach`
 
-Forget an attached machine here; nothing changes on its box
+Forget an attached sandbox here; nothing changes on its host
 
 ```text
-vendetta machine detach [OPTIONS] <NAME>
+vendetta sandbox detach [OPTIONS] <NAME>
 ```
 
 ```text
 Arguments:
-  <NAME>  The attached machine
+  <NAME>  The attached sandbox
 ```
 
 ## `vendetta share`
 
-What people and projects get from you (Claude, Git, Voice, skills, MCP servers, passwords), and container projects shared with a person
+What people and projects get from you (Claude, Git, Voice, skills, MCP servers, passwords), and sandbox projects shared with a person
 
 ```text
 vendetta share [OPTIONS] [TARGET]
@@ -1555,23 +1591,25 @@ vendetta share [OPTIONS] [TARGET]
 
 ```text
 Arguments:
-  [TARGET]  `everyone`, a person, one of your projects, or PERSON/PROJECT; `person:NAME` and `project:NAME` when a word names both
+  [TARGET]  `everyone`, `host` (the agents this worker starts on its own host), a person, one of your projects, or PERSON/PROJECT; `person:NAME` and `project:NAME` when a word names both
 ```
 
 ```text
 Options:
-      --claude           
-      --git              
-      --voice            
-      --skill <NAME>     One of your skills, by name
-      --mcp <NAME>       One of your MCP servers, by name
-      --vault <REF>      A whole vault: SCHEME://VAULT, by name or id
-      --item <REF>       One item: SCHEME://VAULT/ITEM, by name or id
-      --off              Stop sharing what the flags name (or, with --with, the project)
-      --with <PERSON>    Share the project TARGET with this person, whole
-      --leave            Leave PERSON/PROJECT, shared with you
-      --list             Shares given and received, as JSON
-      --json             Print the target's list as JSON
+      --claude                 
+      --claude-login <SOURCE>  Where TARGET's Claude login comes from: `own` (this worker's), `coordinator`, or `default` (the worker's `[claude] login`) [possible values: own, coordinator, default]
+      --git                    
+      --voice                  
+      --skill <NAME>           One of your skills, by name
+      --mcp <NAME>             One of your MCP servers, by name: every tool it lists, later ones too; another worker's (or the coordinator's) NAME@WORKER
+      --tool <SERVER/TOOL>     One tool of one of your MCP servers: SERVER/TOOL; another worker's (or the coordinator's) SERVER@WORKER/TOOL
+      --vault <REF>            A whole vault: SCHEME://VAULT, by name or id
+      --item <REF>             One item: SCHEME://VAULT/ITEM, by name or id
+      --off                    Stop sharing what the flags name (or, with --with, the project)
+      --with <PERSON>          Share the project TARGET with this person, whole
+      --leave                  Leave PERSON/PROJECT, shared with you
+      --list                   Shares given and received, as JSON
+      --json                   Print the target's list as JSON
 ```
 
 ## `vendetta providers`
@@ -1656,6 +1694,41 @@ Arguments:
 Options:
       --query <QUERY>    
       --json             
+```
+
+## `vendetta tools`
+
+Your skills and MCP tools for projects and people (the tools plugin)
+
+```text
+vendetta tools [OPTIONS] <COMMAND>
+```
+
+### `vendetta tools status`
+
+The gateway's servers, the other workers' gateways, and each place that takes tools with the sessions using each server; never a definition
+
+```text
+vendetta tools status [OPTIONS]
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta tools migrate`
+
+Move this install onto the tools plugin: [plugins.tools] in each config that ran the Claude proxy (yours, each person's), the share table moved, old bridge sockets removed. Runs once at the worker's start; again changes nothing
+
+```text
+vendetta tools migrate [OPTIONS]
+```
+
+```text
+Options:
+      --dry-run          Print what it would change, and change nothing
+      --coordinator      The coordinator's: coordinator.toml and its old shared folders
 ```
 
 ## `vendetta secret`
@@ -1905,6 +1978,14 @@ vendetta secret sync forget [OPTIONS] <NAME>
 ```text
 Arguments:
   <NAME>  
+```
+
+### `vendetta secret caller`
+
+Print a token naming this agent, for a filler such as brave-mcp to type a value into a page for it (`[secrets] fillers`). Agents only
+
+```text
+vendetta secret caller [OPTIONS]
 ```
 
 ### `vendetta secret confirm`
@@ -2352,6 +2433,150 @@ Return to what the last apply replaced
 vendetta update rollback [OPTIONS]
 ```
 
+## `vendetta api`
+
+The control socket's and app protocol's machine-readable schemas
+
+```text
+vendetta api [OPTIONS] <COMMAND>
+```
+
+### `vendetta api schema`
+
+The control socket's methods as an OpenRPC document, or with --app the app protocol's frames as JSON Schema: names alone, or with --json the document, which docs.vendetta.sh/schema/ publishes
+
+```text
+vendetta api schema [OPTIONS]
+```
+
+```text
+Options:
+      --app              The app protocol (docs/app-protocol.md) instead of the control socket
+      --json             Print the whole document
+```
+
+## `vendetta plugin`
+
+Plugins from a Git repository: install, list, update, remove, turn on or off, and search the public index
+
+```text
+vendetta plugin [OPTIONS] <COMMAND>
+```
+
+### `vendetta plugin install`
+
+Fetch a plugin, show what it asks for, and once you confirm, build it and add its table to your config, off until you turn it on
+
+```text
+vendetta plugin install [OPTIONS] <SOURCE>
+```
+
+```text
+Arguments:
+  <SOURCE>  OWNER/REPO[/FOLDER] on GitHub, HOST/OWNER/REPO[/FOLDER], or a git URL or path with //FOLDER after it
+```
+
+```text
+Options:
+      --ref <GIT_REF>    A branch or tag; the default branch when not given
+      --yes              Install without asking
+```
+
+### `vendetta plugin list`
+
+Installed plugins: version, source, commit, and whether each is on
+
+```text
+vendetta plugin list [OPTIONS]
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta plugin update`
+
+Fetch each installed plugin (or NAME) again and, once you confirm what changed, install the new commit; your settings stay
+
+```text
+vendetta plugin update [OPTIONS] [NAME]
+```
+
+```text
+Arguments:
+  [NAME]  
+```
+
+```text
+Options:
+      --check            Only say which have a new commit
+      --yes              Update without asking
+```
+
+### `vendetta plugin remove`
+
+Remove an installed plugin: its table and its folder
+
+```text
+vendetta plugin remove [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+```text
+Options:
+      --yes              
+```
+
+### `vendetta plugin enable`
+
+Turn an installed plugin on: the worker starts it
+
+```text
+vendetta plugin enable [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+### `vendetta plugin disable`
+
+Turn an installed plugin off: the worker stops it
+
+```text
+vendetta plugin disable [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+### `vendetta plugin search`
+
+Plugins in the public index, matching every word and --tag
+
+```text
+vendetta plugin search [OPTIONS] [WORDS]...
+```
+
+```text
+Arguments:
+  [WORDS]...  
+```
+
+```text
+Options:
+      --tag <TAG>        
+      --json             
+```
+
 ## `vendetta app`
 
 The Vendetta app and web client's endpoint; started by the notification worker
@@ -2730,7 +2955,7 @@ Options:
 
 ## `vendetta claude-proxy`
 
-The admin's Claude login for machines and instances; started by the notification worker
+The admin's Claude login for sandboxes and instances; started by the notification worker
 
 ```text
 vendetta claude-proxy [OPTIONS] [COMMAND]
@@ -2900,7 +3125,7 @@ Options:
 
 ## `vendetta git-proxy`
 
-The admin's git login for machines and instances; started by the notification worker
+The admin's git login for sandboxes and instances; started by the notification worker
 
 ```text
 vendetta git-proxy [OPTIONS] [COMMAND]
@@ -2927,7 +3152,7 @@ Options:
 
 ## `vendetta tui`
 
-The Vendetta chooser in the terminal: a client of the worker and the terminal hosts
+The Vendetta chooser in the terminal: a client of the worker and the terminals
 
 ```text
 vendetta tui [OPTIONS] [COMMAND]
