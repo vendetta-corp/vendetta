@@ -107,3 +107,21 @@ the chooser's tests draw them.
 `python3 tests/resources.py` (owned worker, a fixture agent in its scope, an owned
 coordinator with three workers), `python3 tests/machines.py` (`machine_stats` on an owned
 container), and the renderers' checks in [Plugin UI](plugin-ui.md#validation).
+
+## Figure elements
+
+- **Figures.** `meter`, `sparkline`, and `table` are for measurements
+ . Labels are sans;
+  figures (`text`, end-aligned cells, mono cells) are mono with tabular digits, so a value
+  that updates never shifts what is beside it. Colour only means something: no tone is the
+  neutral ink, `ask` a warning, `alarm` past it, `muted` off or stopped.
+- A `meter` is a title, its figure (`text`) at the end of the line, a thin bar filled to
+  `value`, and `caption` a quieter line under it. `compact` (a `section`'s `trailing`) is
+  the title and figure over a short bar, a fixed width each so a row of them lines up.
+- A `sparkline` is a calm line, no axes, oldest point first, scaled to `max` (else the
+  largest point), with a faint fill under it; `null` leaves a gap. `bars` draws one bar
+  per point side by side, such as a machine's cores. Its title and figure sit above it,
+  `caption` (such as "15 min") beside the title.
+- A `table` is a ruled grid: a cell is a string or a span (`{text, tone?, mono?, faint?}`),
+  `align: end` columns are figures; `narrow: false` hides a column when narrow. A row's
+  `tone` `muted` dims it. `empty` shows with no rows.
