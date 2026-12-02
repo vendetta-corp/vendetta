@@ -11,10 +11,11 @@ types, `ProviderId`, and shared data such as questions and session profiles.
 
 `vendetta api schema --json` prints every method as an [OpenRPC](https://spec.open-rpc.org)
 document, published at <https://docs.vendetta.sh/schema/control.openrpc.json>; without
-`--json` it lists the names. A method a wire type carries has its arguments as by-name
-`params`, the whole arguments object as `x-arguments` to validate a call's `params`
-against, and its answer as `result`; one not typed yet has `x-typed: false` and is
-described here alone. `x-frame` and `x-event` are the socket's frames and events. Who may
+`--json` it lists the names. Each method has its arguments as by-name `params`, the whole
+arguments object as `x-arguments` to validate a call's `params` against, and its answer as
+`result`, all from the wire types the worker reads and writes. Where another party defines
+a part, such as a plugin's service result or a page's nodes, the schema says whose it is
+and leaves it open. `x-frame` and `x-event` are the socket's frames and events. Who may
 call each method is in this page, not the schema.
 
 ## Who may call

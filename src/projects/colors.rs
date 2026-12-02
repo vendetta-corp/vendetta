@@ -5,7 +5,6 @@
 //! its last agent and terminal session are gone.
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
 const FILE: &str = "canvas.json";
@@ -139,18 +138,21 @@ fn set_color(saved: &mut Saved, project: &str, color: u32, now_ms: i64) -> bool 
 
 /// Every kept project colour, after giving each of `projects` without one
 /// its own: `{project, person?, color}`.
-pub(crate) fn colors(projects: &[String], now_ms: i64) -> Result<Vec<Value>> {
+pub(crate) fn colors(
+    projects: &[String],
+    now_ms: i64,
+) -> Result<Vec<vendetta_app_wire::ProjectColor>> {
     let saved = update(|saved| color(saved, projects, now_ms))?;
     Ok(saved
         .projects
         .iter()
         .map(|(project, saved)| {
             let (name, person) = split_shared(project);
-            let mut value = json!({"project": name, "color": saved.color});
-            if let Some(person) = person {
-                value["person"] = json!(person);
+            vendetta_app_wire::ProjectColor {
+                project: name.to_owned(),
+                person: person.map(str::to_owned),
+                color: saved.color,
             }
-            value
         })
         .collect())
 }

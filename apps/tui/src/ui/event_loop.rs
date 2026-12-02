@@ -1218,13 +1218,7 @@ fn origin_project(panes: &[Pane], origin: &str) -> Option<Origin> {
 
 /// Schedules, the worker's state, and recent runs, as the worker sees them.
 fn worker_schedules(socket: &std::path::Path) -> Result<vendetta_schedule::Snapshot> {
-    let value = crate::server::shared(socket)?
-        .request(&vendetta_protocol::rpc::schedules::ScheduleSnapshot {})?;
-    Ok(vendetta_schedule::Snapshot {
-        records: serde_json::from_value(value["records"].clone())?,
-        running: value["running"] == true,
-        runs: serde_json::from_value(value["runs"].clone())?,
-    })
+    crate::server::shared(socket)?.request(&vendetta_protocol::rpc::schedules::ScheduleSnapshot {})
 }
 
 /// What the overview's outcome does in the chooser: `Some` ends it, with

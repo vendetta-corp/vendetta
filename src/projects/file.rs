@@ -966,7 +966,7 @@ pub(crate) fn set_trust(
     trusted: bool,
     shown: Option<&str>,
     master: Option<&str>,
-) -> Result<Value> {
+) -> Result<TrustAnswer> {
     refuse_inside()?;
     // Untrusted by its id alone once no checkout of it is left.
     if !trusted && folder.is_empty() {
@@ -975,7 +975,11 @@ pub(crate) fn set_trust(
             store.projects.remove(key);
             Ok(())
         })?;
-        return Ok(json!({"id": key, "trusted": false}));
+        return Ok(TrustAnswer {
+            folder: None,
+            id: key.to_owned(),
+            trusted: false,
+        });
     }
     let folder = canonical(folder)?;
     let key = keyed(&folder)?;
@@ -989,7 +993,11 @@ pub(crate) fn set_trust(
             store.projects.remove(&key);
             Ok(())
         })?;
-        return Ok(json!({"folder": folder, "id": key, "trusted": false}));
+        return Ok(TrustAnswer {
+            folder: Some(folder),
+            id: key,
+            trusted: false,
+        });
     }
     // What trusting approves is the file the owner was shown.
     let shown = shown.context("Trusting a project takes the hash of the file you were shown")?;
@@ -1014,7 +1022,11 @@ pub(crate) fn set_trust(
         );
         Ok(())
     })?;
-    Ok(json!({"folder": folder, "id": key, "trusted": true}))
+    Ok(TrustAnswer {
+        folder: Some(folder),
+        id: key,
+        trusted: true,
+    })
 }
 
 /// The project id a root's trust is kept by, or why it has none.
@@ -1031,7 +1043,7 @@ pub(crate) fn approve(
     id: &str,
     shown: &str,
     master: Option<&str>,
-) -> Result<Value> {
+) -> Result<Approved> {
     refuse_inside()?;
     ensure!(
         matches!(kind, "agent" | "schedule"),
@@ -1063,7 +1075,12 @@ pub(crate) fn approve(
         Ok(())
     })?;
     bump();
-    Ok(json!({"folder": folder, "kind": kind, "id": id, "approved": true}))
+    Ok(Approved {
+        folder,
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+        approved: true,
+    })
 }
 
 /// Keeps only the approvals `present` in a trusted folder's valid file: an id
@@ -1606,7 +1623,7 @@ pub(crate) fn settle_owner_resume(
 }
 
 /// The owner starts a paused or failed agent.
-pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
+pub(crate) fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
     refuse_inside()?;
     let folder = canonical(folder)?;
     update(|store| {
@@ -1632,7 +1649,11 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
         .unwrap()
         .push((folder.clone(), id.to_owned()));
     bump();
-    Ok(json!({"folder": folder, "id": id, "started": true}))
+    Ok(DeclaredStarted {
+        folder,
+        id: id.to_owned(),
+        started: true,
+    })
 }
 
 /// The owner binds a declared agent to a conversation already running, so
@@ -1646,7 +1667,7 @@ pub(crate) fn adopt(
     shown: &str,
     master: Option<&str>,
     listed: &Value,
-) -> Result<Value> {
+) -> Result<Adopted> {
     refuse_inside()?;
     let folder = canonical(folder)?;
     let text = as_shown(&folder, shown, master)?
@@ -1743,7 +1764,11 @@ pub(crate) fn adopt(
         Ok(())
     })?;
     bump();
-    Ok(json!({"folder": folder, "id": id, "conversation_key": conversation}))
+    Ok(Adopted {
+        folder,
+        id: id.to_owned(),
+        conversation_key: conversation.to_owned(),
+    })
 }
 
 /// Starts the owner asked for since the reconciler last looked: they reset
@@ -1753,8 +1778,10 @@ pub(super) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()
 // ------------------------------------------------------------- the status
 
 pub(super) use vendetta_protocol::project_file::{
-    AgentStatus, FileStatus, Pending, ScheduleStatus,
+    AgentStatus, FileStatus, Listing, Pending, ScheduleStatus,
 };
+use vendetta_protocol::rpc::agents::{Approved, DeclaredStarted, Trust as TrustAnswer};
+use vendetta_protocol::rpc::control::Adopted;
 
 /// A file schedule as the owner decides on it.
 pub(super) fn schedule_status(schedule: &vendetta_scheduler::Schedule) -> Option<ScheduleStatus> {
@@ -1819,8 +1846,8 @@ pub(super) fn files() -> Vec<FileStatus> {
 }
 
 /// `project_files`.
-pub(crate) fn listing() -> Value {
-    json!({ "files": files() })
+pub(crate) fn listing() -> Listing {
+    Listing { files: files() }
 }
 
 /// Each project file's project and folder.
@@ -1832,14 +1859,17 @@ pub(crate) fn folders() -> Vec<(String, String)> {
 }
 
 /// The untrusted and invalid files, for the overview.
-pub(crate) fn overview() -> Vec<Value> {
+pub(crate) fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
     files()
         .into_iter()
         .filter(|file| file.state != "trusted" || !file.pending.is_empty())
-        .map(|file| {
-            json!({"folder": file.folder, "project": file.project,
-            "state": file.state, "trusted": file.trusted, "error": file.error,
-            "pending": file.pending})
+        .map(|file| vendetta_protocol::rpc::overview::FileSummary {
+            folder: file.folder,
+            project: file.project,
+            state: file.state.to_owned(),
+            trusted: file.trusted,
+            error: file.error,
+            pending: file.pending,
         })
         .collect()
 }

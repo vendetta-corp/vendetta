@@ -56,21 +56,6 @@ pub struct Id {
     pub id: String,
 }
 
-/// Request types for methods that take no arguments, or only a handle.
-macro_rules! requests {
-    ($($(#[$doc:meta])* $name:ident = $method:literal {$($field:ident)?};)*) => {$(
-        $(#[$doc])*
-        #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-        #[serde(deny_unknown_fields)]
-        pub struct $name {
-            $(pub $field: String,)?
-        }
-
-        $crate::rpc::request!($name = $method);
-    )*};
-}
-pub(crate) use requests;
-
 /// A request type's method and what it answers, [`Value`] when not named.
 macro_rules! request {
     ($name:ident = $method:literal) => {

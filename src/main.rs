@@ -304,45 +304,31 @@ enum Action {
     Plugin(Vec<String>),
 }
 
-/// `vendetta api schema`: each method or request and whether a wire type
-/// carries it, or with `json` the document.
+/// `vendetta api schema`: each method's or request's name, or with `json`
+/// the document.
 fn api_schema(app: bool, json: bool) -> Result<()> {
-    let document = if app {
-        vendetta_app_wire::schema::document()
+    let (document, expand) = if app {
+        (
+            vendetta_app_wire::schema::document(),
+            vendetta_app_wire::schema::EXPAND,
+        )
     } else {
-        vendetta_protocol::schema::control()
+        (
+            vendetta_protocol::schema::control(),
+            vendetta_protocol::schema::EXPAND,
+        )
     };
     if json {
-        println!("{}", serde_json::to_string_pretty(&document)?);
+        print!("{}", vendetta_app_wire::schema::text(&document, expand));
         return Ok(());
     }
-    let rows: Vec<(&str, bool)> = if app {
-        document["oneOf"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|frame| {
-                (
-                    frame["title"].as_str().unwrap_or_default(),
-                    frame["x-typed"] != false,
-                )
-            })
-            .collect()
+    let (list, key) = if app {
+        (&document["oneOf"], "title")
     } else {
-        document["methods"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|method| {
-                (
-                    method["name"].as_str().unwrap_or_default(),
-                    method["x-typed"] != false,
-                )
-            })
-            .collect()
+        (&document["methods"], "name")
     };
-    for (name, typed) in &rows {
-        println!("{name}{}", if *typed { "" } else { "  (untyped)" });
+    for entry in list.as_array().into_iter().flatten() {
+        println!("{}", entry[key].as_str().unwrap_or_default());
     }
     Ok(())
 }

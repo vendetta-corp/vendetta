@@ -8,20 +8,11 @@ use crate::secrets as s;
 use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
 
+/// What its file lays out one per line ([`vendetta_app_wire::schema::text`]).
+pub const EXPAND: &[&str] = &["", "info", "methods", "components", "components/schemas"];
+
 /// The OpenRPC version the document follows.
 pub const OPENRPC: &str = "1.3.2";
-
-/// Methods the worker serves whose arguments and answer no wire type carries
-/// yet: listed by name, described in docs/protocol.md alone.
-pub fn untyped() -> Vec<&'static str> {
-    [
-        rpc::control::UNTYPED,
-        rpc::people::UNTYPED,
-        rpc::plugins::UNTYPED,
-        rpc::ui::UNTYPED,
-    ]
-    .concat()
-}
 
 /// Methods of the coordinator's link, not the control socket, though typed in [`rpc`].
 pub const LINK_ONLY: &[&str] = &[
@@ -196,7 +187,6 @@ pub fn typed_methods() -> Vec<Typed> {
 /// Every method name the document lists, sorted.
 pub fn methods() -> Vec<&'static str> {
     let mut names: Vec<&str> = typed_methods().iter().map(|(name, _)| *name).collect();
-    names.extend(untyped());
     names.sort_unstable();
     names
 }
@@ -213,16 +203,6 @@ pub fn control() -> Value {
             typed_method(name, arguments, result)
         })
         .collect();
-    methods.extend(untyped().into_iter().map(|name| {
-        json!({
-            "name": name,
-            "description": "Arguments and answer: docs/protocol.md. Not typed yet.",
-            "paramStructure": "by-name",
-            "params": [],
-            "result": {"name": "result", "schema": {}},
-            "x-typed": false,
-        })
-    }));
     methods.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     let frame = generator.subschema_for::<crate::Frame>().to_value();
     let event = generator.subschema_for::<crate::Event>().to_value();
@@ -298,6 +278,7 @@ mod tests {
             include_str!("rpc/activity.rs"),
             include_str!("rpc/agents.rs"),
             include_str!("rpc/alerts.rs"),
+            include_str!("rpc/control.rs"),
             include_str!("rpc/conversation.rs"),
             include_str!("rpc/coordinator.rs"),
             include_str!("rpc/deletions.rs"),
@@ -305,9 +286,12 @@ mod tests {
             include_str!("rpc/harnesses.rs"),
             include_str!("rpc/launch.rs"),
             include_str!("rpc/overview.rs"),
+            include_str!("rpc/people.rs"),
+            include_str!("rpc/plugins.rs"),
             include_str!("rpc/projects.rs"),
             include_str!("rpc/schedules.rs"),
             include_str!("rpc/teams.rs"),
+            include_str!("rpc/ui.rs"),
         ];
         let mut declared = BTreeSet::new();
         for source in sources {
@@ -343,15 +327,40 @@ mod tests {
         );
     }
 
+    /// No method's arguments or answer is left open: each is a type, or a
+    /// documented value another party defines (a plugin's or harness's answer).
+    #[test]
+    fn every_method_is_typed() {
+        let document = control();
+        let schemas = &document["components"]["schemas"];
+        let resolve = |schema: &Value| -> Value {
+            match schema["$ref"].as_str() {
+                Some(path) => schemas[path.trim_start_matches("#/components/schemas/")].clone(),
+                None => schema.clone(),
+            }
+        };
+        let open = |schema: &Value| schema == &json!(true) || schema == &json!({});
+        let mut untyped = Vec::new();
+        for method in document["methods"].as_array().unwrap() {
+            let name = method["name"].as_str().unwrap();
+            if method
+                .get("x-arguments")
+                .is_none_or(|arguments| open(&resolve(arguments)))
+            {
+                untyped.push(format!("{name} arguments"));
+            }
+            if open(&resolve(&method["result"]["schema"])) {
+                untyped.push(format!("{name} answer"));
+            }
+        }
+        assert!(untyped.is_empty(), "untyped: {untyped:?}");
+    }
+
     #[test]
     fn each_method_is_listed_once() {
         let names = methods();
         let unique: BTreeSet<_> = names.iter().collect();
-        assert_eq!(
-            unique.len(),
-            names.len(),
-            "a method is both typed and untyped"
-        );
+        assert_eq!(unique.len(), names.len(), "a method is listed twice");
     }
 
     #[test]
@@ -393,7 +402,7 @@ mod tests {
     fn schema_file_is_current() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/schema/control.openrpc.json");
-        let expected = format!("{}\n", serde_json::to_string_pretty(&control()).unwrap());
+        let expected = vendetta_app_wire::schema::text(&control(), EXPAND);
         if std::env::var_os("UPDATE_SCHEMA").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &expected).unwrap();

@@ -12,7 +12,9 @@ use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{os::unix::fs::DirBuilderExt, sync::Arc, time::Duration};
-use vendetta_protocol::rpc::deletions::{DeleteHistory, HistoryDeleted};
+use vendetta_protocol::rpc::deletions::{
+    DeleteHistory, HistoryDeleted, HistoryDeletionPlan, HistoryPlan,
+};
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{MachineState, machine_identity, machine_key, process_identity};
 
@@ -1558,16 +1560,22 @@ fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Res
     inner["plan"] = inner_plan;
     let entry = machine_entry(&target.machine, &inner["plan"]["entries"][0][0])?;
     let host = crate::agents::deletion::exited(&control.server_key()?, entry)?;
-    let topics: Vec<Value> = host.entries[0]
+    let topics: Vec<_> = host.entries[0]
         .1
         .iter()
         .filter_map(|topic| host.place(topic))
-        .map(|place| json!(place))
+        .cloned()
         .collect();
     let inner_plan = inner["plan"].take();
-    inner["plan"] = json!({"machine": target.machine, "inner": inner_plan, "host": host});
-    inner["topics"] = json!(topics);
-    Ok(Some(inner))
+    inner["plan"] = serde_json::to_value(HistoryPlan::Machine {
+        machine: target.machine.clone(),
+        inner: inner_plan,
+        host,
+    })?;
+    inner["topics"] = serde_json::to_value(topics)?;
+    let planned: HistoryDeletionPlan =
+        serde_json::from_value(inner).context("The machine's deletion plan is malformed")?;
+    Ok(Some(serde_json::to_value(planned)?))
 }
 
 /// The machine's history entry as the host's deletion path takes it: its
