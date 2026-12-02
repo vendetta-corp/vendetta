@@ -2,7 +2,7 @@
 title: "Install"
 description: "Requires Linux or macOS and a stable Rust toolchain."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/install.md"
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-02
 lead: false
 ---
 
