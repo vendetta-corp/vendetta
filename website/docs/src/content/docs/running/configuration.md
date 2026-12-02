@@ -79,7 +79,7 @@ program it runs, then leading arguments (`command = ["claude1"]`; unset, the id 
 [Launch arguments](/using/agents/#launch-arguments). Each worker reads its own, so two
 hosts may run the same harness through different programs.
 
-`[launch] host` chooses the terminal agents go to, and each terminal plugin's `keys` table which keys open
+`[launch] terminal` chooses the terminal agents go to, and each terminal plugin's `keys` table which keys open
 things in your [terminals](/running/terminals/). `[plugins.<name>]` tables turn on [plugins](/running/plugins/), whose guides list their settings.
 
 ### Custom shortcuts

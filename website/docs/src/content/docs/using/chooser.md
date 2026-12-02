@@ -246,17 +246,17 @@ next to that project's session if it has one.
   they need tmux or Kitty.
 - An agent inside a tmux server other than Vendetta's stays unlisted.
 
-To start new agents in a terminal window, set the terminal command. The agent's
+To start new agents in a terminal window, set the window command. The agent's
 command is appended, and `{cwd}` becomes its directory:
 
 ```toml
 [launch]
-terminal = ["kitty", "--detach", "--directory", "{cwd}"]
+window = ["kitty", "--detach", "--directory", "{cwd}"]
 ```
 
 When the chooser itself runs outside every terminal, **`n`** then opens a new window of that
 terminal. `vendetta agent create --placement terminal` does the same.
-Schedules, Telegram, Discord, and the Master start agents in the terminal `[launch] host`
+Schedules, Telegram, Discord, and the Master start agents in the terminal `[launch] terminal`
 names, tmux by default.
 
 ## Activity history
