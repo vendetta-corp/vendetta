@@ -321,7 +321,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             &choice,
             &named,
         )?;
-        return Ok(serde_json::to_value(Created::Launched(
+        return Ok(serde_json::to_value(Created::Launched(Box::new(
             Launched::Terminal(InTerminal {
                 project: discovery::project(&args.cwd),
                 cwd: args.cwd,
@@ -329,7 +329,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 launch_token,
                 next: NEXT.into(),
             }),
-        ))?);
+        )))?);
     }
     ensure!(
         !args.project.is_empty() && !args.project.chars().any(char::is_control),
@@ -484,8 +484,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         launched.briefed = Some(briefed.is_ok());
         launched.brief_error = briefed.err();
     }
-    Ok(serde_json::to_value(Created::Launched(Launched::Managed(
-        launched,
+    Ok(serde_json::to_value(Created::Launched(Box::new(
+        Launched::Managed(Box::new(launched)),
     )))?)
 }
 

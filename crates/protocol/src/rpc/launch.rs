@@ -159,7 +159,7 @@ request!(CreateAgent = "create_agent" => Created);
 #[serde(untagged)]
 pub enum Created {
     Checked(Checked),
-    Launched(Launched),
+    Launched(Box<Launched>),
 }
 
 /// A launch [`CreateAgent`] checked and did not start.
@@ -178,7 +178,7 @@ pub enum Launched {
     /// In a new terminal window, outside every host.
     Terminal(InTerminal),
     /// In its project's Agents tab of a terminal host.
-    Managed(Managed),
+    Managed(Box<Managed>),
 }
 
 /// An agent started in a terminal window of its own.
