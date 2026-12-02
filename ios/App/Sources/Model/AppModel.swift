@@ -440,6 +440,8 @@ final class AppModel {
     var stopping: Set<String> = []
     /// Chats whose agent is being force stopped, until the server answers.
     var forceStopping: Set<String> = []
+    /// Chats whose agent is being restarted, until the server answers.
+    var restarting: Set<String> = []
     /// Chats whose agent's turn is being interrupted, until the server answers.
     var interrupting: Set<String> = []
     /// Turns this device interrupted, by chat: when. The server adds nothing

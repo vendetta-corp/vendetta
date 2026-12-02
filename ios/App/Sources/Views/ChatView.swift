@@ -42,6 +42,8 @@ struct ChatView: View {
     @State private var confirmForceStop = false
     /// Now, ticking while its agent is stopping, so Stop's label counts.
     @State private var stopNow = Date()
+    /// A Restart the worker refused as busy, asking to force it.
+    @State private var restartAsking: String?
     @State private var confirmDelete = false
     @State private var renaming = false
     @State private var picturing = false
@@ -381,6 +383,14 @@ struct ChatView: View {
                         StartBar(topic: info)
                             .transition(.opacity)
                     }
+                    // On an older build of its harness: which, and Restart.
+                    if let info, let line = model.updateLine(info), !starting {
+                        UpdateBar(
+                            text: line, canRestart: info.access.manages && model.unreachableWorker(info) == nil,
+                            restarting: model.restarting.contains(info.id)
+                        ) { requestRestart(info.id, asking: $restartAsking, model: model) }
+                            .transition(.opacity)
+                    }
                     // At its usage limit: when it can work again; messages still send.
                     if limited {
                         UsageLimitBar(resetsMs: info?.limitResetsMs)
@@ -458,11 +468,12 @@ struct ChatView: View {
                     topic: topic, running: running, stopNow: stopNow, photos: $photos, refreshes: $refreshes,
                     finding: $finding, inspecting: $inspecting, renaming: $renaming, choosingManagers: $choosingManagers,
                     choosingTeam: $choosingTeam, picturing: $picturing, confirmStop: $confirmStop,
-                    confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete)
+                    confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete, restartAsking: $restartAsking)
             }
         }
         .modifier(RenameAlert(topic: topic ?? "", title: title, isPresented: $renaming))
         .modifier(StopTicker(stoppingMs: info?.stoppingMs, now: $stopNow))
+        .modifier(RestartConfirmation(topic: $restartAsking))
         .sheet(isPresented: $picturing) {
             if let topic { ChatPictureSheet(topic: topic).environment(model) }
         }
@@ -569,6 +580,7 @@ struct ChatMenu: View {
     @Binding var confirmStop: Bool
     @Binding var confirmForceStop: Bool
     @Binding var confirmDelete: Bool
+    @Binding var restartAsking: String?
     @AppStorage(ChatView.foldKey) private var foldSetting = false
     private var info: Topic? { model.feed(topic).topic }
 
@@ -668,6 +680,16 @@ struct ChatMenu: View {
                         Label(ChatAction.start.title, systemImage: ChatAction.start.symbol)
                     }
                     .accessibilityIdentifier("chat-start-declared")
+                }
+                // Restart: it stops and resumes its conversation on the newest build; Advanced's.
+                if let info, info.state != .exited, !info.starting, info.access.manages, !model.simple,
+                    model.unreachableWorker(info) == nil
+                {
+                    Button { requestRestart(topic, asking: $restartAsking, model: model) } label: {
+                        Label(ChatAction.restart.title, systemImage: ChatAction.restart.symbol)
+                    }
+                    .disabled(model.restarting.contains(topic))
+                    .accessibilityIdentifier("chat-restart")
                 }
                 // Simple stops an agent only while it works, as the composer's Stop.
                 if model.unreachableWorker(info) == nil, model.simple
@@ -769,6 +791,7 @@ struct ChatTitle: View {
                 }
                 if let topic, let busy = model.stopping.contains(topic) || info?.stoppingMs != nil ? "Stopping"
                     : model.forceStopping.contains(topic) ? "Force stopping"
+                    : model.restarting.contains(topic) ? "Restarting"
                     : model.interrupting.contains(topic) ? "Interrupting"
                     : model.renaming.contains(topic) ? "Renaming"
                     : model.muting.contains(topic) ? (info?.muted == true ? "Unmuting" : "Muting")
@@ -1748,6 +1771,46 @@ struct UsageLimitBar: View {
         .overlay(alignment: .top) { Hairline() }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("limit-bar")
+    }
+}
+
+/// Above the composer while its agent runs an older build of its harness:
+/// "Claude 2.1.330 · update available" in quiet text, and Restart.
+struct UpdateBar: View {
+    var text: String
+    var canRestart: Bool
+    var restarting: Bool
+    var restart: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.up.circle")
+                .font(Quiet.Fonts.rowSecondary)
+                .foregroundStyle(Quiet.faint)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(Quiet.Fonts.rowSecondary)
+                .foregroundStyle(Quiet.muted)
+                .lineLimit(1)
+                .accessibilityIdentifier("update-text")
+            Spacer(minLength: 0)
+            if canRestart {
+                if restarting {
+                    Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 13, height: 13)
+                        .accessibilityLabel("Restarting")
+                } else {
+                    Button("Restart", action: restart)
+                        .font(Quiet.Fonts.rowSecondary.weight(.semibold))
+                        .foregroundStyle(Color.app)
+                        .accessibilityIdentifier("update-restart")
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Quiet.paper)
+        .overlay(alignment: .top) { Hairline() }
+        .accessibilityIdentifier("update-bar")
     }
 }
 

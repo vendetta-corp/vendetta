@@ -27,13 +27,16 @@ public enum ChatAction: String, CaseIterable, Sendable {
     case start
     /// Runs a new agent's failed start again in its chat (`agents retry`).
     case retry
+    /// Stops a live agent and resumes its conversation in the same chat on
+    /// the harness build a launch starts now (`agents restart`).
+    case restart
     /// A declared agent's stop: it pauses, not restarted until started.
     case pause
     case stop, delete
 
     /// A chat's menu in sections: Interrupt where the agent's terminal shows,
     /// then voice note, pin or unpin, mute or unmute, its terminal, rename and
-    /// picture, its team (a manager's model and effort for it too), and stop and delete. Where nothing else opens the chat, as on
+    /// picture, its team (a manager's model and effort for it too), and restart, stop, and delete. Where nothing else opens the chat, as on
     /// the board, Open Chat and the voice note come first, before Interrupt.
     /// The Master is never renamed, kept, or deleted (auto-delete never removes
     /// it), and an exited agent is not stopped.
@@ -68,17 +71,18 @@ public enum ChatAction: String, CaseIterable, Sendable {
 
     /// What Simple mode leaves to Advanced: pins, keeping, an agent's
     /// terminal, its picture, interrupting from a menu (Stop sits in the
-    /// composer), and anything about teams.
+    /// composer), anything about teams, and Restart (a chat whose agent runs
+    /// an older build offers it beside that line).
     public static let simpleHidden: Set<ChatAction> = [
         .interrupt, .pin, .unpin, .keep, .unkeep, .terminal, .picture,
-        .removeFromManager, .managers, .teamChoices, .stopManaging, .start,
+        .removeFromManager, .managers, .teamChoices, .stopManaging, .start, .restart,
     ]
 
     /// What a chat offers none of while its agent starts (`Topic.starting`).
-    public static let startingHidden: Set<ChatAction> = [.interrupt, .voiceNote, .stop, .pause]
+    public static let startingHidden: Set<ChatAction> = [.interrupt, .voiceNote, .restart, .stop, .pause]
 
     /// What a chat offers none of while its worker is out of reach: no terminal to read, no agent to stop.
-    public static let unreachableHidden: Set<ChatAction> = [.terminal, .stop, .pause]
+    public static let unreachableHidden: Set<ChatAction> = [.terminal, .restart, .stop, .pause]
 
     static func fullMenu(
         for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool, voice: Bool, unread: Bool
@@ -108,7 +112,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
         }
         if topic.declared?.startable == true { rest.append(.start) }
         if topic.start?.phase == .failed && topic.start?.retry == true { rest.append(.retry) }
-        if topic.state != .exited { rest.append(declared ? .pause : .stop) }
+        if topic.state != .exited { rest += [.restart, declared ? .pause : .stop] }
         if !topic.master { rest.append(.delete) }
         if !open && voice { rest.insert(.voiceNote, at: 0) }
         return [open ? (voice ? [.open, .voiceNote] : [.open]) : [], interrupt ? [.interrupt] : [], rest].filter { !$0.isEmpty }

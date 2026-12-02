@@ -7,7 +7,7 @@ final class ChatMenuTests: XCTestCase {
         let running = Topic(id: "t", title: "Fix", state: .running)
         XCTAssertEqual(
             ChatAction.menu(for: running, interrupt: true, pinned: false),
-            [[.interrupt], [.voiceNote, .pin, .mute, .keep, .ephemeral, .terminal, .rename, .picture, .managers, .stop, .delete]])
+            [[.interrupt], [.voiceNote, .pin, .mute, .keep, .ephemeral, .terminal, .rename, .picture, .managers, .restart, .stop, .delete]])
         XCTAssertTrue(ChatAction.enabled(.interrupt, topic: running, interrupting: false))
         // Only once until the server answers.
         XCTAssertFalse(ChatAction.enabled(.interrupt, topic: running, interrupting: true))
@@ -17,10 +17,10 @@ final class ChatMenuTests: XCTestCase {
         // the rest in their order, each once.
         XCTAssertEqual(
             ChatAction.menu(for: running, interrupt: true, pinned: false, open: true),
-            [[.open, .voiceNote], [.interrupt], [.pin, .mute, .keep, .ephemeral, .terminal, .rename, .picture, .managers, .stop, .delete]])
+            [[.open, .voiceNote], [.interrupt], [.pin, .mute, .keep, .ephemeral, .terminal, .rename, .picture, .managers, .restart, .stop, .delete]])
         XCTAssertEqual(
             ChatAction.menu(for: Topic(id: "m", title: "Master", state: .idle, master: true), interrupt: true, pinned: true, open: true),
-            [[.open, .voiceNote], [.interrupt], [.unpin, .mute, .terminal, .picture, .stop]])
+            [[.open, .voiceNote], [.interrupt], [.unpin, .mute, .terminal, .picture, .restart, .stop]])
         XCTAssertTrue(ChatAction.enabled(.open, topic: running, interrupting: true))
         XCTAssertTrue(ChatAction.enabled(.voiceNote, topic: running, interrupting: true))
     }
@@ -31,18 +31,19 @@ final class ChatMenuTests: XCTestCase {
             ChatAction.menu(for: running, interrupt: true, pinned: false, unreachable: true),
             [[.interrupt], [.voiceNote, .pin, .mute, .keep, .ephemeral, .rename, .picture, .managers, .delete]])
         // A declared agent's stop, Pause, goes with it.
-        XCTAssertEqual(ChatAction.unreachableHidden, [.terminal, .stop, .pause])
+        XCTAssertEqual(ChatAction.unreachableHidden, [.terminal, .restart, .stop, .pause])
     }
 
     func testAnIdleWindowCannotBeInterruptedAndTheMasterIsNeverRenamedOrDeleted() {
         let idle = Topic(id: "m", title: "Master", state: .idle, master: true)
         let menu = ChatAction.menu(for: idle, interrupt: true, pinned: true)
-        XCTAssertEqual(menu, [[.interrupt], [.voiceNote, .unpin, .mute, .terminal, .picture, .stop]])
+        XCTAssertEqual(menu, [[.interrupt], [.voiceNote, .unpin, .mute, .terminal, .picture, .restart, .stop]])
         XCTAssertFalse(ChatAction.enabled(.interrupt, topic: idle, interrupting: false))
         XCTAssertTrue(menu.joined().filter { $0 != .interrupt }.allSatisfy { ChatAction.enabled($0, topic: idle, interrupting: false) })
-        // An exited agent is not stopped.
+        // An exited agent is neither stopped nor restarted.
         let exited = Topic(id: "x", title: "Done", state: .exited)
         XCTAssertFalse(ChatAction.menu(for: exited, interrupt: true, pinned: false).joined().contains(.stop))
+        XCTAssertFalse(ChatAction.menu(for: exited, interrupt: true, pinned: false).joined().contains(.restart))
         XCTAssertEqual(ChatAction.allCases.filter(\.destructive), [.pause, .stop, .delete])
     }
 }
