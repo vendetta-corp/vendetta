@@ -40,7 +40,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   apart from the worker (`coordinator/update.log`), in a transient unit when a user
   service manager runs.
 - `install.sh`: `binaries.txt`'s `unit` lines, services it places and never enables or
-  starts (the worker's and the coordinator's; on macOS the coordinator's launchd agent,
+  starts (the worker's and the coordinator's; on macOS the coordinator's and the omp Master's auth broker's launchd agents,
   disabled), never over an existing one, which keeps its PATH. A release carries none;
   `coordinator setup` places the coordinator's when missing and turns it on.
 
