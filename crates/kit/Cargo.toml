@@ -18,7 +18,7 @@ ffi = ["dep:uniffi"]
 # UniFFI's generator, which writes the Swift bindings.
 bindgen = ["ffi", "uniffi/cli"]
 # JSON Schemas of the Live Activity types, for the control socket's schema.
-schema = ["dep:schemars"]
+schema = []
 
 [[bin]]
 name = "uniffi-bindgen"
@@ -30,7 +30,6 @@ vendetta-app-wire = { path = "../app-wire" }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-schemars = { workspace = true, optional = true }
 sha2.workspace = true
 # Pinned to the wasm-bindgen CLI that generates the web bindings.
 wasm-bindgen = { version = "=0.2.128", optional = true }
