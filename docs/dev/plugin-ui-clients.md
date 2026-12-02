@@ -87,3 +87,19 @@ compact meters on the title line (under it below 100 columns or when they do not
 children indented beneath; with no child it takes no focus. A `nav` entry's `status` follows
 its tab's label in its tone, a dot before `ask` and `alarm`, in the badge's place;
 `plugin_page` opens that plugin's page, Esc coming back. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+
+## The web
+
+The web draws the figures in `web/src/ui/plugin/Figures.tsx`, read by `web/src/kit/figures.ts`,
+styled in `web/src/styles/figures.css`, at iOS's sizes: a `meter` as a 4 px bar under its title and
+mono figure (`compact` 76 px wide over a 3 px bar), a `sparkline` as a 40 px SVG line with a fill at a
+tenth of its colour and a break at each `null`, `bars` 28 px tall and at most 24 px each, a `table` as an
+HTML table with `narrow: false` columns left out on a phone. A page without lanes draws its `notices`
+as a line each, the kicker in its tone after a rule of that tone. A `section` with a `subtitle`, `tone`, or `trailing` has a title line of
+its own (`SectionLine` in `PluginPage.tsx`): chevron, tone dot, title, subtitle, and trailing
+meters at the end, the subtitle and meters under the title on a phone; the whole line opens a
+`collapsed` one, kept open per page on the device (`ui:PLUGIN:PAGE:open`). Sibling lines keep
+the chevron's and dot's places so their titles line up. A `nav` entry's `status` takes the
+count's place in the sidebar and the phone's dock. The mock's `resources` plugin
+(`web/mock/resources.ts`) serves the fixtures, on with `MOCK_RESOURCES=1` (or `measuring`,
+`single`) or `/resources?on=1&variant=…&move=0`.

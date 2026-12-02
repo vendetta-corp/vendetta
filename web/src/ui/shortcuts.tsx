@@ -49,7 +49,7 @@ export function navEntries(): NavEntry[] {
   const home = homeOf(list, store.simple);
   return slotted(list, "nav", store.simple)
     .filter((c) => c !== home)
-    .map((c) => ({ id: navId(c.plugin, c.id), title: c.label }));
+    .map((c) => ({ id: navId(c.plugin, c.id), title: c.label, ...(c.key ? { key: c.key } : {}) }));
 }
 
 export function navId(plugin: string, id: string): NavId {
@@ -61,7 +61,7 @@ let resolved: { overrides: Overrides; navs: string; keys: Map<BindingId, string[
 /** Each action's keys now, the plugins' screens' too: the owner's, else the defaults. */
 export function currentKeys(): Map<BindingId, string[]> {
   const navs = navEntries();
-  const signature = navs.map((n) => `${n.id}\u0000${n.title}`).join("\u0001");
+  const signature = navs.map((n) => `${n.id}\u0000${n.title}\u0000${n.key ?? ""}`).join("\u0001");
   if (resolved && resolved.overrides === store.shortcuts && resolved.navs === signature) return resolved.keys;
   // A plugin screen's letter is decided once on this device, and kept as more arrive.
   const kept = readLocal<Record<string, string>>("navLetters", {});

@@ -243,6 +243,17 @@ describe("plugin screens' letters", () => {
     expect(apps).toEqual({ "nav:diff/changes": "g", "nav:forges/forges": "i", "nav:apps/apps": "j" });
   });
 
+  test("a plugin's own key goes ahead of the titles' letters when free", () => {
+    // Resources asks for F: none of its own letters is free, and F is.
+    expect(navLetters([{ id: "nav:resources/resources", title: "Resources", key: "f" }], taken)).toEqual({ "nav:resources/resources": "f" });
+    // Ahead of a title whose first free letter it is, whatever the ids' order.
+    expect(navLetters([{ id: "nav:a/files", title: "Files" }, { id: "nav:resources/resources", title: "Resources", key: "f" }], taken)).toEqual({ "nav:a/files": "i", "nav:resources/resources": "f" });
+    // A key another binding has falls back to the title's rule.
+    expect(navLetters([{ id: "nav:x/x", title: "Graphs", key: "o" }], taken)).toEqual({ "nav:x/x": "g" });
+    // A letter kept for another entry stays its.
+    expect(navLetters([{ id: "nav:a/files", title: "Files" }, { id: "nav:resources/resources", title: "Resources", key: "f" }], taken, { "nav:a/files": "f" })["nav:resources/resources"]).toBe("j");
+  });
+
   test("a kept letter the owner binds elsewhere moves", () => {
     const owner = boundLetters(rebind({}, "switcher", ["G"], false), false);
     expect(navLetters([{ id: "nav:diff/changes", title: "Changes" }], owner, { "nav:diff/changes": "g" })).toEqual({ "nav:diff/changes": "j" });
