@@ -607,20 +607,22 @@ git -C /tmp/app push -q origin main
         # loads a plugin's servers when it starts.
         waiting.wait(lambda: vm.ssh('grep -q \'"vendetta"\' ~/.local/state/vendetta/tools/host/shared/plugin/.mcp.json',
                                     check=False).returncode == 0, 'vm\'s agents never got the gateway', timeout=60)
-        done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
-                  timeout=180)
-        assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
-        tools_agent = key_of(json.loads(done.stdout))
-        answered(tools_agent, 'VM-PONG-tools')
         # The owner allows the gateway's tools once, in Claude's own settings: plugin `shared`,
-        # server `vendetta`.
+        # server `vendetta`. Claude's default auto mode asks the API's own safety check, which
+        # the stand-in model has none of: its allow rules apply in the `default` mode.
         vm.ssh('''python3 - <<'EOF'
 import json, pathlib
 path = pathlib.Path.home() / '.claude/settings.json'
 settings = json.loads(path.read_text()) if path.exists() else {}
 settings.setdefault('permissions', {}).setdefault('allow', []).append('mcp__plugin_shared_vendetta')
+settings['permissions']['defaultMode'] = 'default'
 path.write_text(json.dumps(settings))
 EOF''')
+        done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
+                  timeout=180)
+        assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
+        tools_agent = key_of(json.loads(done.stdout))
+        answered(tools_agent, 'VM-PONG-tools')
         vt(f'agent send {shlex.quote(tools_agent)} USE-TOOL')
         answered(tools_agent, f'TOOL-SAW STAND-RESULT-cping-{MARK}')
         print('PASS vm\'s agent finds and calls the coordinator\'s MCP tool through the tools gateway')
