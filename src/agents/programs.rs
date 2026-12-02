@@ -62,6 +62,8 @@ fn agent(program: &ProgramStatus) -> Option<Agent> {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        // Its status changes as a whole: working since it last changed.
+        turn_started_ms: (state == State::Running).then_some(program.updated_ms),
     })
 }
 
