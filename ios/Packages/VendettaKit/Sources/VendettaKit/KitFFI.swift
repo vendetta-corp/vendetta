@@ -6718,6 +6718,10 @@ public struct KitTopic {
     public var staleMs: Int64?
     public var limitResetsMs: Int64?
     public var stoppingMs: Int64?
+    /**
+     * `wire::StaleBuild` as JSON, while its agent runs an older build.
+     */
+    public var staleBuild: String?
     public var deletesMs: Int64?
     public var machine: String?
     public var worker: String?
@@ -6743,7 +6747,10 @@ public struct KitTopic {
     public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, stoppingMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, stoppingMs: Int64?, 
+        /**
+         * `wire::StaleBuild` as JSON, while its agent runs an older build.
+         */staleBuild: String?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6773,6 +6780,7 @@ public struct KitTopic {
         self.staleMs = staleMs
         self.limitResetsMs = limitResetsMs
         self.stoppingMs = stoppingMs
+        self.staleBuild = staleBuild
         self.deletesMs = deletesMs
         self.machine = machine
         self.worker = worker
@@ -6853,6 +6861,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.stoppingMs != rhs.stoppingMs {
             return false
         }
+        if lhs.staleBuild != rhs.staleBuild {
+            return false
+        }
         if lhs.deletesMs != rhs.deletesMs {
             return false
         }
@@ -6907,6 +6918,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(staleMs)
         hasher.combine(limitResetsMs)
         hasher.combine(stoppingMs)
+        hasher.combine(staleBuild)
         hasher.combine(deletesMs)
         hasher.combine(machine)
         hasher.combine(worker)
@@ -6949,6 +6961,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 staleMs: FfiConverterOptionInt64.read(from: &buf), 
                 limitResetsMs: FfiConverterOptionInt64.read(from: &buf), 
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
+                staleBuild: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 machine: FfiConverterOptionString.read(from: &buf), 
                 worker: FfiConverterOptionString.read(from: &buf), 
@@ -6983,6 +6996,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.staleMs, into: &buf)
         FfiConverterOptionInt64.write(value.limitResetsMs, into: &buf)
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
+        FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.machine, into: &buf)
         FfiConverterOptionString.write(value.worker, into: &buf)
@@ -9889,6 +9903,15 @@ public func foldText(text: String) -> String  {
 })
 }
 /**
+ * What Force restart asks before it runs.
+ */
+public func forceRestartPrompt() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_force_restart_prompt($0
+    )
+})
+}
+/**
  * An RFC 3339 instant in milliseconds, with any number of fractional
  * digits, which are dropped: `2026-11-13T09:30:00.123+02:00`.
  */
@@ -10475,6 +10498,16 @@ public func providerStatusLine(status: String, account: String?, detail: String?
         FfiConverterString.lower(status),
         FfiConverterOptionString.lower(account),
         FfiConverterOptionString.lower(detail),$0
+    )
+})
+}
+/**
+ * Whether a refused restart's message asks to offer Force restart.
+ */
+public func restartOffersForce(message: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_restart_offers_force(
+        FfiConverterString.lower(message),$0
     )
 })
 }
@@ -11096,6 +11129,17 @@ public func uiVisible(page: String, filter: String) -> String  {
     )
 })
 }
+/**
+ * What a chat whose agent runs an older build shows (`restart::update_label`).
+ */
+public func updateLabel(provider: String, running: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_update_label(
+        FfiConverterString.lower(provider),
+        FfiConverterOptionString.lower(running),$0
+    )
+})
+}
 public func videoFrameAttempts(time: Double, fps: Double, tries: UInt32) -> [Double]  {
     return try!  FfiConverterSequenceDouble.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_video_frame_attempts(
@@ -11357,6 +11401,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_fold_text() != 35972) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_force_restart_prompt() != 4199) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_instant_parse() != 51158) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11546,6 +11593,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_provider_status_line() != 4241) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_restart_offers_force() != 1470) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 26834) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11724,6 +11774,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_ui_visible() != 45154) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_update_label() != 52099) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_video_frame_attempts() != 54450) {

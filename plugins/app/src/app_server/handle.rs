@@ -727,6 +727,20 @@ fn command_request(
     value: &Value,
     recorded: Option<(String, String)>,
 ) -> Result<Option<Value>> {
+    if kind == "agents" && action == "restart" {
+        let conversation = stop_args(shared, &value["args"], "restart")?;
+        let force = value["args"]["force"] == true;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action.to_owned(),
+            move |worker| restart_agent(worker, &conversation, force),
+        )?;
+        return Ok(None);
+    }
     if kind == "agents" && matches!(action, "stop" | "force_stop" | "interrupt") {
         let conversation = stop_args(shared, &value["args"], &action.replace('_', " "))?;
         let topic = value["args"]["topic"].as_str().map(str::to_owned);

@@ -640,8 +640,8 @@ fn messages_into_a_muted_agents_topic_arrive_without_a_sound() {
         stale_ms: None,
         master: false,
         limit_resets_ms: None,
-        auth_failed: None,
         stopping_ms: None,
+        stale_build: None,
     }]);
     bot.send(&destination(), &text).unwrap();
     bot.request_reply(&destination(), "Which one?").unwrap();
@@ -694,8 +694,8 @@ fn an_approval_into_a_muted_agents_topic_sounds_unless_its_turn_is_quiet() {
         stale_ms: None,
         master: false,
         limit_resets_ms: None,
-        auth_failed: None,
         stopping_ms: None,
+        stale_build: None,
     }]);
     bot.set_alerting(true);
     bot.send(&destination(), &text).unwrap();

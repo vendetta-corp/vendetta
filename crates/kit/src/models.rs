@@ -176,6 +176,10 @@ pub struct Topic {
     /// state, never saved.
     #[serde(default)]
     pub stopping_ms: Option<i64>,
+    /// Its agent runs an older build of its harness: Restart moves it. Live
+    /// state, never saved.
+    #[serde(default)]
+    pub stale_build: Option<wire::StaleBuild>,
     /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
@@ -233,6 +237,7 @@ impl Topic {
                 .limit_resets_ms
                 .filter(|_| state == AgentState::Limited),
             stopping_ms: topic.stopping_ms,
+            stale_build: topic.stale_build.clone(),
             deletes_ms: topic
                 .deletes_ms
                 .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),

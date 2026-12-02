@@ -2164,6 +2164,18 @@ public struct WirePin: Codable, Equatable, Sendable {
 	}
 }
 
+/// The build of its harness a chat's agent runs, and the one a restart moves
+/// it to, each where its file names a version.
+public struct WireStaleBuild: Codable, Equatable, Sendable {
+	public let running: String?
+	public let installed: String?
+
+	public init(running: String?, installed: String?) {
+		self.running = running
+		self.installed = installed
+	}
+}
+
 /// The checkout a chat's agent works in: its project's chats are grouped
 /// by it.
 public struct WireTopicCheckout: Codable, Equatable, Sendable {
@@ -2270,6 +2282,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// show it stopping, and Force stop (`agents force_stop`) once
 	/// `FORCE_STOP_AFTER_MS` passed; live state, never history.
 	public let stopping_ms: Int64?
+	/// Its agent runs an older build of its harness than a launch starts now:
+	/// clients show "update available" with Restart (`agents restart`); live
+	/// state, never history.
+	public let stale_build: WireStaleBuild?
 	/// When auto-delete will remove this stopped conversation; absent while
 	/// it is live, kept, otherwise exempt, or auto-delete is off.
 	public let deletes_ms: Int64?
@@ -2300,7 +2316,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, stopping_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2321,6 +2337,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stale_ms = stale_ms
 		self.limit_resets_ms = limit_resets_ms
 		self.stopping_ms = stopping_ms
+		self.stale_build = stale_build
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.worker = worker

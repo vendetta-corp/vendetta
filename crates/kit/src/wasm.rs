@@ -31,6 +31,26 @@ pub fn start_view(start: &str, now_ms: f64) -> Option<String> {
     serde_json::to_string(&crate::start::start_view(&start, now_ms as i64)).ok()
 }
 
+/// What a chat whose agent runs an older build shows (`restart::update_label`);
+/// an empty `running` is unknown.
+#[wasm_bindgen(js_name = updateLabel)]
+pub fn update_label(provider: &str, running: &str) -> String {
+    crate::restart::update_label(
+        provider,
+        Some(running).filter(|running| !running.is_empty()),
+    )
+}
+
+#[wasm_bindgen(js_name = restartOffersForce)]
+pub fn restart_offers_force(message: &str) -> bool {
+    crate::restart::offers_force(message)
+}
+
+#[wasm_bindgen(js_name = forceRestartPrompt)]
+pub fn force_restart_prompt() -> String {
+    crate::restart::FORCE_RESTART_PROMPT.into()
+}
+
 /// A chat's Stop control, as JSON (`stop::stop_control`); a negative
 /// `stopping_ms` is none.
 #[wasm_bindgen(js_name = stopControl)]

@@ -1539,6 +1539,7 @@ impl Chat {
             topic.stale_ms = None;
             topic.limit_resets_ms = None;
             topic.stopping_ms = None;
+            topic.stale_build = None;
         }
         serde_json::to_string(&state).unwrap_or_default()
     }

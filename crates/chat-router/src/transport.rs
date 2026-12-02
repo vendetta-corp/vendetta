@@ -742,6 +742,9 @@ pub struct Chat {
     /// When a Stop reached its agent, which has not exited since: after
     /// `FORCE_STOP_AFTER_MS`, Force stop.
     pub stopping_ms: Option<i64>,
+    /// Its agent runs an older build of its harness than a launch starts
+    /// now: Restart moves it.
+    pub stale_build: Option<vendetta_protocol::StaleBuild>,
     /// It is the Master's chat, by the worker's `master` flag.
     pub master: bool,
 }

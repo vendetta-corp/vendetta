@@ -557,6 +557,12 @@ int8_t uniffi_vendetta_kit_fn_func_fold_matches(RustBuffer query, RustBuffer tex
 RustBuffer uniffi_vendetta_kit_fn_func_fold_text(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FORCE_RESTART_PROMPT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FORCE_RESTART_PROMPT
+RustBuffer uniffi_vendetta_kit_fn_func_force_restart_prompt(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_INSTANT_PARSE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_INSTANT_PARSE
 RustBuffer uniffi_vendetta_kit_fn_func_instant_parse(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -877,6 +883,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_provider_flow(RustBuffer flow, RustCallSt
 RustBuffer uniffi_vendetta_kit_fn_func_provider_status_line(RustBuffer status, RustBuffer account, RustBuffer detail, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_OFFERS_FORCE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_OFFERS_FORCE
+int8_t uniffi_vendetta_kit_fn_func_restart_offers_force(RustBuffer message, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SAVE_AS_APP_DRAFT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SAVE_AS_APP_DRAFT
 RustBuffer uniffi_vendetta_kit_fn_func_save_as_app_draft(RustBuffer title, RustBuffer page, RustCallStatus *_Nonnull out_status
@@ -1176,6 +1187,11 @@ uint32_t uniffi_vendetta_kit_fn_func_ui_preview_width(RustCallStatus *_Nonnull o
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_VISIBLE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_VISIBLE
 RustBuffer uniffi_vendetta_kit_fn_func_ui_visible(RustBuffer page, RustBuffer filter, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UPDATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UPDATE_LABEL
+RustBuffer uniffi_vendetta_kit_fn_func_update_label(RustBuffer provider, RustBuffer running, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_VIDEO_FRAME_ATTEMPTS
@@ -1669,6 +1685,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_fold_text(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_FORCE_RESTART_PROMPT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_FORCE_RESTART_PROMPT
+uint16_t uniffi_vendetta_kit_checksum_func_force_restart_prompt(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_INSTANT_PARSE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_INSTANT_PARSE
 uint16_t uniffi_vendetta_kit_checksum_func_instant_parse(void
@@ -2047,6 +2069,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_provider_status_line(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_OFFERS_FORCE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_OFFERS_FORCE
+uint16_t uniffi_vendetta_kit_checksum_func_restart_offers_force(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SAVE_AS_APP_DRAFT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SAVE_AS_APP_DRAFT
 uint16_t uniffi_vendetta_kit_checksum_func_save_as_app_draft(void
@@ -2404,6 +2432,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_ui_preview_width(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_VISIBLE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_VISIBLE
 uint16_t uniffi_vendetta_kit_checksum_func_ui_visible(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UPDATE_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UPDATE_LABEL
+uint16_t uniffi_vendetta_kit_checksum_func_update_label(void
     
 );
 #endif

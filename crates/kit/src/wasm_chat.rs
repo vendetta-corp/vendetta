@@ -271,6 +271,7 @@ fn topic(t: &Topic) -> Value {
     set("staleMs", json!(t.stale_ms));
     set("limitResetsMs", json!(t.limit_resets_ms));
     set("stoppingMs", json!(t.stopping_ms));
+    set("staleBuild", json!(t.stale_build));
     set("machine", json!(t.machine));
     set("worker", json!(t.worker));
     set("checkout", json!(t.checkout));

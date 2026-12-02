@@ -75,6 +75,13 @@ impl State {
                 .then(|| self.limits.get(&topic.id).copied())
                 .flatten(),
             stopping_ms: self.stopping.get(&topic.id).copied(),
+            stale_build: self
+                .stale_builds
+                .get(&topic.id)
+                .map(|stale| wire::StaleBuild {
+                    running: stale.running.clone(),
+                    installed: stale.installed.clone(),
+                }),
             // A new agent's start is never counted down: its Retry stays.
             deletes_ms: topic
                 .start
@@ -350,6 +357,7 @@ impl State {
         let mut stale = HashMap::new();
         let mut limits = HashMap::new();
         let mut stopping = HashMap::new();
+        let mut stale_builds = HashMap::new();
         let mut machines = HashMap::new();
         let mut workers = HashMap::new();
         let mut key_workers = HashMap::new();
@@ -420,6 +428,9 @@ impl State {
             }
             if let Some(at) = chat.stopping_ms {
                 stopping.insert(chat.topic.clone(), at);
+            }
+            if let Some(stale) = chat.stale_build {
+                stale_builds.insert(chat.topic.clone(), stale);
             }
             if let Some(at) = chat.deletes_ms {
                 deletes.insert(chat.topic, at);
@@ -503,6 +514,14 @@ impl State {
         self.reloading = reloading;
         self.stale = stale;
         self.stopping = stopping;
+        changed.extend(
+            self.stale_builds
+                .keys()
+                .chain(stale_builds.keys())
+                .filter(|topic| self.stale_builds.get(*topic) != stale_builds.get(*topic))
+                .cloned(),
+        );
+        self.stale_builds = stale_builds;
         self.deletes = deletes;
         changed.extend(
             self.shared

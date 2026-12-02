@@ -37,6 +37,24 @@ pub fn kit_constants() -> KitConstants {
     }
 }
 
+/// What a chat whose agent runs an older build shows (`restart::update_label`).
+#[uniffi::export]
+pub fn update_label(provider: String, running: Option<String>) -> String {
+    crate::restart::update_label(&provider, running.as_deref())
+}
+
+/// Whether a refused restart's message asks to offer Force restart.
+#[uniffi::export]
+pub fn restart_offers_force(message: String) -> bool {
+    crate::restart::offers_force(&message)
+}
+
+/// What Force restart asks before it runs.
+#[uniffi::export]
+pub fn force_restart_prompt() -> String {
+    crate::restart::FORCE_RESTART_PROMPT.into()
+}
+
 /// A chat's Stop control, from its topic's `stopping_ms` (`stop::stop_control`).
 #[uniffi::export]
 pub fn stop_control(stopping_ms: Option<i64>, now_ms: i64) -> crate::stop::KitStopControl {

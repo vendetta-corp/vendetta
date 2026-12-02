@@ -258,6 +258,8 @@ pub(crate) struct State {
     limits: HashMap<String, i64>,
     /// When the owner's Stop reached each chat's agent, while it runs on.
     stopping: HashMap<String, i64>,
+    /// Each chat's agent on an older build of its harness.
+    stale_builds: HashMap<String, vendetta_protocol::StaleBuild>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -347,6 +349,7 @@ pub(crate) struct BoundChat {
     /// While it is at its usage limit: when that resets, where known.
     pub limit_resets_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
+    pub stale_build: Option<vendetta_protocol::StaleBuild>,
     /// The worker marks its agent the Master.
     pub master: bool,
 }
@@ -444,6 +447,7 @@ impl Hub {
                 stale: HashMap::new(),
                 limits: HashMap::new(),
                 stopping: HashMap::new(),
+                stale_builds: HashMap::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
                 topic_workers: HashMap::new(),

@@ -45,6 +45,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         reload_pending: false,
         stale_ms: None,
         stopping_ms: None,
+        stale_build: None,
         deletes_ms: None,
         machine: None,
         worker: None,
@@ -56,7 +57,6 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         conversation: None,
         fleet_key: None,
         limit_resets_ms: None,
-        auth_failed: None,
     }
 }
 
