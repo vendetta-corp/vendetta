@@ -51,7 +51,7 @@ docs/protocol.md, "Projects". Read with `agents.md` and, for machines, `people.m
 - `src/projects/placing.rs`: where a project's agent starts. `decide` reads a record and a
   place into a run in a checkout, a clone (on the host into `[machines] checkouts`, or the
   project's own container, named after it), or a refusal, with nothing run: `list_projects`
-  offers its places from it, and `Control::call_local` turns a `create_agent` by
+  offers its places from it (`kind` host or sandbox; a machine running another project never), and `Control::call_local` turns a `create_agent` by
   `project_id` or `place` into a launch in the checkout before routing. Clones are jobs; the
   launch is asked again once one is done. A machine's clone is always its repository's
   checkout (`places::Own`), whatever the clone's own origin says.

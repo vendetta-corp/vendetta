@@ -1334,10 +1334,11 @@ strip shows those with `usage_limits`.
 ### Agents
 
 `agents` actions map to the agent tools: `projects` (`list_projects`, replied as
-`{projects:[{id, name, color, default_place, chats, agents, places:[{place, os, tags,
+`{projects:[{id, name, color, default_place, chats, agents, places:[{place, kind?, on?, os, tags,
 checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}]}`: every
 project record, Chats (`chats: true`) among them; `places` every place a new agent of it
-could start on, `default_place` first, each with its checkout there, else `clonable` when a
+could start on, `default_place` first, each a computer (`kind` `host`, also when absent) or a
+project's `sandbox` (`on`, the worker it is on; none for this one), with its checkout there, else `clonable` when a
 start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
 coordinator's that does not answer now) and `reason` in words; `checkouts` its checkouts and

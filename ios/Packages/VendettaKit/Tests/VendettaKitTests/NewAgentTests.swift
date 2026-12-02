@@ -295,15 +295,38 @@ final class NewAgentTests: XCTestCase {
     /// Another worker of the fleet: with no checkout it clones there first;
     /// not linked now, it cannot start there and says so.
     func testAFleetWorkerIsAPlace() {
-        let mac = WireProjectPlace(place: "mac", os: "macos", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
+        let mac = WireProjectPlace(place: "mac", kind: .host, on: nil, os: "macos", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
         XCTAssertEqual(ProjectPlace.title(mac.place), "mac")
         XCTAssertEqual(ProjectPlace.detail(mac), "macOS")
         XCTAssertEqual(ProjectPlace.status(mac), "Clones it there first")
         XCTAssertTrue(ProjectPlace.starts(mac))
         let edge = WireProjectPlace(
-            place: "edge", os: "linux", tags: [], checkout: nil, clonable: false, refused: .workerUnreachable, reason: nil)
+            place: "edge", kind: .host, on: nil, os: "linux", tags: [], checkout: nil, clonable: false,
+            refused: .workerUnreachable, reason: nil)
         XCTAssertFalse(ProjectPlace.starts(edge))
         XCTAssertEqual(ProjectPlace.status(edge), "Not reachable now")
+        XCTAssertEqual(ProjectPlace.symbol(mac), "laptopcomputer")
+        XCTAssertEqual(ProjectPlace.symbol(edge), "desktopcomputer")
+    }
+
+    /// A project's sandbox reads as one, after the computers; one not made yet as new.
+    func testASandboxReadsAsOne() {
+        let fresh = WireProjectPlace(
+            place: "shop", kind: .sandbox, on: nil, os: "linux", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
+        let made = WireProjectPlace(
+            place: "mac/shop", kind: .sandbox, on: "mac", os: "linux", tags: [], checkout: "/src/shop", clonable: false,
+            refused: nil, reason: nil)
+        let host = WireProjectPlace(place: "host", kind: nil, on: nil, os: "linux", tags: [], checkout: "/h/shop", clonable: false, refused: nil, reason: nil)
+        XCTAssertEqual(ProjectPlace.name(fresh, project: "shop"), "New sandbox for shop")
+        XCTAssertEqual(ProjectPlace.chip(fresh, project: "shop"), "In a new sandbox")
+        XCTAssertEqual(ProjectPlace.detail(fresh), "On this computer · Linux")
+        XCTAssertEqual(ProjectPlace.status(fresh), "Made first, with its own clone")
+        XCTAssertEqual(ProjectPlace.note(fresh, project: "shop"), "Makes a sandbox for shop on this computer first")
+        XCTAssertEqual(ProjectPlace.name(made, project: "shop"), "shop")
+        XCTAssertEqual(ProjectPlace.detail(made), "Sandbox on mac · Linux")
+        XCTAssertEqual(ProjectPlace.symbol(made), "shippingbox")
+        XCTAssertEqual(ProjectPlace.groups([fresh, host, made]).computers, [host])
+        XCTAssertEqual(ProjectPlace.groups([fresh, host, made]).sandboxes, [fresh, made])
     }
 
     /// A record reads with its places, the default first, and its checkout

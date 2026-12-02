@@ -118,10 +118,26 @@ fn host() -> String {
     HOST.into()
 }
 
+/// What a place is: a computer Vendetta runs on, or a project's sandbox.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    /// This worker, or another worker of the coordinator's.
+    #[default]
+    Host,
+    /// A project machine: a container that runs only its own project.
+    Sandbox,
+}
+
 /// A place a project's agent could start on, as `list_projects` offers it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceChoice {
     pub place: String,
+    #[serde(default)]
+    pub kind: PlaceKind,
+    /// A sandbox's worker by name; empty for this worker's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub on: String,
     /// `linux` or `macos`.
     #[serde(default)]
     pub os: String,

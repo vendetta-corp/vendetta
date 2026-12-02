@@ -7,7 +7,8 @@
 # default place, its Default badge on one line on the narrowest iPhone; a file waiting for trust
 # names the project; a new manager for peak-coach's chat offers its places too, its refusing default
 # holding Start until another is picked; with the fleet's workers (MUX_FLEET_PLACES=1), shop's
-# picker offers mac, macOS with no checkout, cloning there first, and edge, not linked, refused.
+# picker lists computers, mac (macOS, no checkout, cloning there first) and edge (not linked,
+# refused), then shop's own new sandbox, which reads as one.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
 #
@@ -50,7 +51,10 @@ fleet() {
   new_in shop
   to "tapid new-chat-place"
   until_has new-chat-place-edge
-  look fleet-picker; to "shot $out/fleet-picker.png; tapid new-chat-place-mac"
+  look fleet-picker; to "shot $out/fleet-picker.png; tapid new-chat-place-shop"
+  until_says "In a new sandbox"
+  look fleet-sandbox; to "shot $out/fleet-sandbox.png; tapid new-chat-place"
+  until_has new-chat-place-mac; to "tapid new-chat-place-mac"
   until_says "On mac"
   look fleet; to "shot $out/fleet.png"
 }
@@ -120,6 +124,10 @@ check says refused "Can.t start here: forge.example does not answer from mac-min
 check says fleet-picker "macOS"
 check says fleet-picker "Clones it there first"
 check says fleet-picker "Not linked to the coordinator now"
+check says fleet-picker "New sandbox for shop"
+check says fleet-picker "On this computer · Linux"
+check has fleet-picker new-chat-places-sandboxes
+check says fleet-sandbox "Makes a sandbox for shop on this computer first"
 check says fleet "On mac"
 check says fleet "Clones shop there first"
 # The narrowest iPhone's picker shows the Default badge (that it keeps one line, its screenshot shows).

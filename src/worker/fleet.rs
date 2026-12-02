@@ -527,7 +527,15 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 .unwrap_or_default()
                 .into_iter()
                 .map(|mut place| {
-                    place["place"] = json!(theirs(text(&place, "place")));
+                    let own = text(&place, "place").to_owned();
+                    // Its machines are sandboxes on it; its own host is a computer.
+                    if own == vendetta_protocol::rpc::projects::HOST {
+                        place["kind"] = json!("host");
+                    } else {
+                        place["kind"] = json!("sandbox");
+                        place["on"] = json!(name);
+                    }
+                    place["place"] = json!(theirs(&own));
                     place["worker"] = json!(id);
                     place
                 })
@@ -603,6 +611,7 @@ fn missing_places(
             let chats = project["chats"] == true;
             let mut choice = json!({
                 "place": worker.name,
+                "kind": "host",
                 "worker": worker.id,
                 "os": place.map(|place| place.os.as_str()).unwrap_or_default(),
                 "tags": place.map(|place| place.tags.clone()).unwrap_or_default(),
@@ -960,12 +969,12 @@ mod tests {
         // Linked though its listing failed: a clone there, as its own would say.
         assert_eq!(
             places(0)[1],
-            json!({"place": "mac", "worker": "w1", "os": "macos", "tags": ["m4"], "clonable": true})
+            json!({"place": "mac", "kind": "host", "worker": "w1", "os": "macos", "tags": ["m4"], "clonable": true})
         );
         // Not linked: refused, its main checkout named.
         assert_eq!(
             places(0)[2],
-            json!({"place": "studio", "worker": "w2", "os": "", "tags": [], "clonable": false,
+            json!({"place": "studio", "kind": "host", "worker": "w2", "os": "", "tags": [], "clonable": false,
                    "checkout": "/home/u/shop",
                    "reason": "worker_unreachable: Not linked to the coordinator now"})
         );

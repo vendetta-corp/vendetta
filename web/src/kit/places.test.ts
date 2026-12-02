@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TreeRow } from "./chatState";
 import { launchProjects, launchWhere } from "./launch";
 import type { Topic } from "./models";
-import { checkoutGroups, createArgs, offersPlaces, placeDetail, placeOf, placeStarts, placeStatus, placeTitle, placesOf, rowWhere, shownPlace, startsThere, statusThere } from "./places";
+import { checkoutGroups, createArgs, offersPlaces, placeChip, placeDetail, placeGroups, placeName, placeNote, placeOf, placeStarts, placeStatus, placeTitle, placesOf, rowWhere, shownPlace, startsThere, statusThere } from "./places";
 import { parseProjects } from "./support";
 import type * as Wire from "./wire";
 
@@ -62,6 +62,17 @@ describe("project records", () => {
     expect(placeStatus(unlinked)).toBe("Not reachable now");
     expect(placeStarts(unlinked)).toBe(false);
     expect(placeDetail({ place: "mac", os: "macos", tags: [], clonable: true })).toBe("macOS");
+    const fresh: Wire.ProjectPlace = { place: "shop", kind: "sandbox", os: "linux", tags: [], clonable: true };
+    const made: Wire.ProjectPlace = { place: "mac/shop", kind: "sandbox", on: "mac", os: "linux", tags: [], checkout: "/src/shop", clonable: false };
+    expect([placeName(fresh, "shop"), placeChip(fresh, "shop"), placeDetail(fresh), placeStatus(fresh)]).toEqual([
+      "New sandbox for shop",
+      "In a new sandbox",
+      "On this computer · Linux",
+      "Made first, with its own clone",
+    ]);
+    expect([placeName(made, "shop"), placeChip(made, "shop"), placeDetail(made)]).toEqual(["shop", "In sandbox shop", "Sandbox on mac · Linux"]);
+    expect(placeNote(fresh, "shop", false)).toBe("Makes a sandbox for shop on this computer first");
+    expect(placeGroups([fresh, unlinked, made]).computers).toEqual([unlinked]);
     expect(shop.places!.map(placeStarts)).toEqual([true, true, false]);
     // Only one's own record with more than one place asks where.
     expect([chats, shop, notes].map(offersPlaces)).toEqual([false, true, true]);
