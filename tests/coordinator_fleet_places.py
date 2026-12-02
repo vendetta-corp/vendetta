@@ -130,12 +130,18 @@ def main():
         checkout = temp / 'a/shop'
         git(temp, 'clone', '-q', 'https://git.example.dev/team/shop.git', str(checkout))
         a['control'].call('create_agent', {'provider': 'omp', 'cwd': str(checkout)}, timeout=90)
-        offered = waiting.wait(lambda: place('mac'), lambda: f'A does not offer mac: {project(a)}', 60)
+        # Its system comes with the coordinator's places, which may follow mac's first listing.
+        offered = waiting.wait(lambda: (lambda found: found if found and found['os'] else None)(place('mac')),
+                               lambda: f'A does not offer mac: {project(a)}', 60)
         assert offered['clonable'] and not offered.get('checkout') and not offered.get('reason'), offered
         assert offered['os'] == 'linux' and offered['worker'] == mac['id'], offered
         print('PASS A offers mac, which has no checkout, as a place that clones the project first')
 
         # A launch from A on mac clones there as a job, then starts there.
+        # mac's own copy of the records (its list_projects merges A's): the launch needs it there.
+        cache = temp / 'mac/s/vendetta/projects.json'
+        waiting.wait(lambda: cache.exists() and ID in cache.read_text(),
+                     'mac never got the record from the coordinator', 60)
         into = temp / 'mac/projects/shop'
         started = a['control'].call('create_agent', {'provider': 'omp', 'project_id': ID, 'place': 'mac'},
                                     timeout=120)
@@ -156,6 +162,10 @@ def main():
                      lambda: f'A does not show mac\'s checkout: {place("mac")}', 60)
         print('PASS a launch from A on mac clones the origin there as a job, then starts in the clone')
 
+        # A's record holds mac's checkout, as the coordinator syncs it.
+        waiting.wait(lambda: any(c.get('worker') == mac['id'] and c['path'] == str(into)
+                                 for c in (project(a) or {}).get('checkouts', [])),
+                     lambda: f'A\'s record lacks mac\'s checkout: {project(a)}', 60)
         # mac stopped: still a place, refused while it does not answer, its checkout named.
         mac['running'].close()
 
