@@ -44,9 +44,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - OSC 7501 under tmux: tmux drops it, so `programs.rs` pipes each pane with no pipe
   (`pipe-pane -O -o`) to `vendetta-host-tmux tap`, which hands the pipe's descriptor
   to the plugin and exits: one process reads every pane. Never replace or close a pipe
-  the owner set: the plugin marks its pipes with the pane option `@vendetta-program-tap`
-  (its pid and start), closes them as it ends, and replaces a pipe an earlier host
-  left, which tmux keeps until the pane next writes. Never answer the `OSC 7501 ; ?`
+  the owner set: the plugin lists its pipes in `$STATE/tmux/program-pipes.json`
+  (never a pane option: setting one redraws every client), closes them as it ends,
+  and replaces a pipe an earlier host left, which tmux keeps until the pane next writes. Never answer the `OSC 7501 ; ?`
   probe through pane input. A program is listed only while the process that reported
   runs and is no shell, and never where a harness's agent is.
 - tmux tab labels are opt-in through `[plugins.host-tmux] tab_labels`, independent

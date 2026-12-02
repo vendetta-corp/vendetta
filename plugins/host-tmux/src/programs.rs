@@ -5,7 +5,7 @@
 //! pipes close with it.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::net::{UnixListener, UnixStream},
@@ -41,6 +41,10 @@ pub struct Taps {
     asked: Mutex<HashMap<String, Instant>>,
     /// Each pane's first process, as last listed.
     pane_pids: Mutex<HashMap<String, u32>>,
+    /// Pipes an earlier host left, read once the server is known.
+    left: Mutex<Option<BTreeSet<String>>>,
+    /// What [`Piped`] last wrote.
+    written: Mutex<Option<Piped>>,
 }
 
 impl Programs for Taps {
@@ -217,48 +221,45 @@ impl Taps {
         if !tmux.server_running()? {
             return Ok(());
         }
+        let server = tmux.server_key()?;
         let listed = tmux.call(&[
             "list-panes",
             "-a",
             "-F",
-            &format!("#{{pane_id}}\t#{{pane_pid}}\t#{{pane_pipe}}\t#{{pane_dead}}\t#{{{MARK}}}"),
+            "#{pane_id}\t#{pane_pid}\t#{pane_pipe}\t#{pane_dead}",
         ])?;
-        let ours = mark();
-        let mut panes = HashMap::new();
-        let mut unpiped = Vec::new();
-        let mut asked = self
-            .asked
+        // An earlier host's pipes, which tmux keeps until each pane next writes.
+        let mut left = self
+            .left
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        asked.retain(|_, at| at.elapsed() < PIPE_WAIT);
+        let left = left.get_or_insert_with(|| {
+            let kept = Piped::read();
+            if kept.server == server {
+                kept.panes
+            } else {
+                BTreeSet::new()
+            }
+        });
+        let mut panes = HashMap::new();
+        let mut unpiped = Vec::new();
         for line in listed.lines() {
             let fields: Vec<_> = line.split('\t').collect();
-            let [pane, pid, piped, dead, marked] = fields[..] else {
+            let [pane, pid, piped, dead] = fields[..] else {
                 continue;
             };
             panes.insert(pane.to_owned(), pid.parse::<u32>().unwrap_or(0));
             if dead != "0" {
                 continue;
             }
-            let held = self
-                .taps
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .contains_key(pane);
-            match (piped, marked) {
-                ("0", _) => unpiped.push(pane.to_owned()),
-                // An earlier host's pipe, which tmux keeps until the pane next writes.
-                (_, marked) if !marked.is_empty() && marked != ours => {
-                    let _ = tmux.call(&["pipe-pane", "-t", pane]);
-                    unpiped.push(pane.to_owned());
-                }
-                // Ours was replaced by the owner's own.
-                (_, marked) if marked == ours && !held && !asked.contains_key(pane) => {
-                    let _ = tmux.call(&["set-option", "-p", "-u", "-t", pane, MARK]);
-                }
-                _ => {}
+            if piped == "0" {
+                unpiped.push(pane.to_owned());
+            } else if left.remove(pane) {
+                let _ = tmux.call(&["pipe-pane", "-t", pane]);
+                unpiped.push(pane.to_owned());
             }
         }
+        left.retain(|pane| panes.contains_key(pane));
         {
             let mut taps = self
                 .taps
@@ -269,7 +270,11 @@ impl Taps {
                 tap.pane_pid = panes[pane];
             }
         }
-        asked.retain(|pane, _| panes.contains_key(pane));
+        let mut asked = self
+            .asked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        asked.retain(|pane, at| panes.contains_key(pane) && at.elapsed() < PIPE_WAIT);
         let command = tap_command(program, socket)?;
         for pane in unpiped {
             if asked.contains_key(&pane) {
@@ -283,13 +288,6 @@ impl Taps {
             asked.insert(pane.clone(), Instant::now());
             // `-o`: only while the pane has no pipe, never replacing the owner's.
             let _ = tmux.call(&[
-                "set-option",
-                "-p",
-                "-t",
-                &pane,
-                MARK,
-                &ours,
-                ";",
                 "pipe-pane",
                 "-O",
                 "-o",
@@ -297,6 +295,29 @@ impl Taps {
                 &pane,
                 &format!("{command} {pane}"),
             ]);
+        }
+        // What a host after this one closes: the pipes this one holds or asked for.
+        let ours: BTreeSet<String> = self
+            .taps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .keys()
+            .chain(asked.keys())
+            .chain(left.iter())
+            .cloned()
+            .collect();
+        drop(asked);
+        let piped = Piped {
+            server,
+            panes: ours,
+        };
+        let mut written = self
+            .written
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if written.as_ref() != Some(&piped) {
+            piped.write()?;
+            *written = Some(piped);
         }
         *self
             .pane_pids
@@ -315,29 +336,42 @@ impl Taps {
             .map(|(pane, _)| pane)
             .collect();
         for pane in panes {
-            let _ = tmux.call(&[
-                "pipe-pane",
-                "-t",
-                &pane,
-                ";",
-                "set-option",
-                "-p",
-                "-u",
-                "-t",
-                &pane,
-                MARK,
-            ]);
+            let _ = tmux.call(&["pipe-pane", "-t", &pane]);
         }
+        let _ = std::fs::remove_file(Piped::path());
     }
 }
 
-/// The pane option naming the host whose pipe a pane has.
-const MARK: &str = "@vendetta-program-tap";
+/// The panes whose pipes a host holds, kept in the state directory so the
+/// next host closes those a killed one left. A pane option would do, but
+/// setting one redraws every client of the server.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Piped {
+    /// The tmux server's lifetime they belong to.
+    server: String,
+    panes: BTreeSet<String>,
+}
 
-/// This host, as [`MARK`] names it: its process and when it started.
-fn mark() -> String {
-    let pid = std::process::id();
-    format!("{pid}-{}", vendetta_protocol::process::process_start(pid))
+impl Piped {
+    fn path() -> PathBuf {
+        vendetta_protocol::state_directory().join("tmux/program-pipes.json")
+    }
+
+    fn read() -> Self {
+        std::fs::read(Self::path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn write(&self) -> Result<()> {
+        let path = Self::path();
+        std::fs::create_dir_all(path.parent().context("Invalid state directory")?)?;
+        let scratch = path.with_extension("tmp");
+        std::fs::write(&scratch, serde_json::to_vec(self)?)?;
+        std::fs::rename(scratch, path)?;
+        Ok(())
+    }
 }
 
 /// The shell command tmux runs for a pane's pipe, its pane ID to follow.

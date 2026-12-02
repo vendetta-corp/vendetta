@@ -141,12 +141,14 @@ with tempfile.TemporaryDirectory(prefix='vt-ps-', dir='/tmp') as temporary:
             print('PASS a blocked question reads as a question, and clear ends it')
 
             host = wait_for(lambda: owned_host(worker), 'the tmux host is not among the worker\'s descendants')
+            killed_at = time.time()
             os.kill(host, signal.SIGKILL)
             wait_for(lambda: owned_host(worker) not in (None, host), 'the tmux host did not come back')
             # tmux keeps the killed host's pipe until the pane writes: the new host replaces it.
-            mark = '#{@vendetta-program-tap}'
-            wait_for(lambda: tmux('display-message', '-p', '-t', shell, mark).startswith(f'{owned_host(worker)}-'),
-                     'the new host did not replace the pipe the killed one left')
+            pipes = temp / 'state/vendetta/tmux/program-pipes.json'
+            wait_for(lambda: owned_host(worker) and pipes.exists() and shell in pipes.read_text()
+                     and pipes.stat().st_mtime > killed_at,
+                     'the new host did not take over the pipe the killed one left')
             report('state=working:app=demo')
             wait_for(lambda: agent(pid), 'after a host restart the program is not listed')
             print('PASS a restarted host replaces the pipes the killed one left, and reads on')
