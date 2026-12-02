@@ -36,12 +36,12 @@ for (const size of sizes) {
     test.use(size.use);
     const phone = size.name === "phone";
     const press = (l: ReturnType<Page["locator"]>) => (phone ? l.tap() : l.click());
-    /** The project's Container sheet: on a phone, from its Project actions menu. */
-    const containerSheet = async (page: Page) => {
+    /** The project's Sandbox sheet: on a phone, from its Project actions menu. */
+    const sandboxSheet = async (page: Page) => {
       if (phone) {
         await press(page.getByRole("button", { name: "Project actions" }));
-        await press(page.getByRole("menuitem", { name: "Container…" }));
-      } else await press(page.getByRole("button", { name: "Container…" }));
+        await press(page.getByRole("menuitem", { name: "Sandbox…" }));
+      } else await press(page.getByRole("button", { name: "Sandbox…" }));
     };
 
     test(`home is chats by project, nothing else (${size.name})`, async ({ page }) => {
@@ -55,17 +55,17 @@ for (const size of sizes) {
       // A manager's members are chats of their own in their project: no team tags or nesting.
       await expect(home.locator(".row--member, .team-tag--manager, .manager-mark")).toHaveCount(0);
       await expect(home.getByText("Manager", { exact: true })).toHaveCount(0);
-      // A chat in a stopped machine looks like any other: its machine is not said to be stopped.
+      // A chat in a stopped sandbox looks like any other: its sandbox is not said to be stopped.
       const watering = home.locator(".row", { hasText: "Watering plan" });
       await expect(watering).toBeVisible();
       await expect(watering).not.toContainText(/stopped|Ended|Exited/);
       await expect(watering.locator(".q-mark")).not.toHaveClass(/is-dim/);
-      // A container project always wears its machine's mark; its state is named only when not running.
+      // A sandbox project always wears its sandbox's mark; its state is named only when not running.
       const groceries = home.getByRole("region", { name: "groceries", exact: true }).locator(".project");
-      await expect(groceries.getByRole("img", { name: "Machine groceries" })).toBeVisible();
+      await expect(groceries.getByRole("img", { name: "Sandbox groceries" })).toBeVisible();
       await expect(groceries).not.toContainText("running");
       const garden = home.getByRole("region", { name: "garden", exact: true }).locator(".project");
-      await expect(garden.getByRole("img", { name: /^Machine garden/ })).toBeVisible();
+      await expect(garden.getByRole("img", { name: /^Sandbox garden/ })).toBeVisible();
       await expect(garden).toContainText("stopped");
       // Every project's name shows whole.
       const cut = await home.locator(".project__name").evaluateAll((names) => names.filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent));
@@ -84,7 +84,7 @@ for (const size of sizes) {
       await expect(asleep.locator(".row__subtitle")).toHaveText(/^All nodes are healthy/);
       const mark = (row: typeof asleep) => row.locator(".q-mark").evaluate((el) => el.className + "|" + el.innerHTML);
       expect(await mark(asleep)).toBe(await mark(ready));
-      // No auto-delete countdown, no counts, and a running machine is not named in its header.
+      // No auto-delete countdown, no counts, and a running sandbox is not named in its header.
       await expect(home.locator(".deletes-in")).toHaveCount(0);
       await expect(home.locator(".project__counts")).toHaveCount(0);
       // Its menu has no Stop while it does not work; Delete stays.
@@ -112,7 +112,7 @@ for (const size of sizes) {
       await expect(chat.locator(".working")).toHaveCount(0);
     });
 
-    test(`writing to a chat in a stopped machine starts it and answers (${size.name})`, async ({ page }) => {
+    test(`writing to a chat in a stopped sandbox starts it and answers (${size.name})`, async ({ page }) => {
       await open(page, "#/topic/t10", ["/sharing?on"]);
       const chat = page.getByRole("main", { name: "Watering plan" });
       await expect(chat.locator(".chat__head")).not.toContainText(/stopped|Exited/);
@@ -243,21 +243,21 @@ for (const size of sizes) {
       await shot(page, "clone-failed");
     });
 
-    test(`the Machine sheet is its state, Start or Stop, and Remove (${size.name})`, async ({ page }) => {
+    test(`the Sandbox sheet is its state, Start or Stop, and Remove (${size.name})`, async ({ page }) => {
       await open(page, "#/project/groceries", ["/sharing?on"]);
       const main = page.getByRole("main", { name: "groceries" });
       await expect(main.getByRole("link", { name: /Tasks|Schedules/ })).toHaveCount(0);
-      await containerSheet(page);
+      await sandboxSheet(page);
       const sheet = page.locator("dialog[open]").last();
       await expect(sheet.getByRole("button", { name: "Remove project" })).toBeVisible();
       await expect(sheet.getByRole("button", { name: /Stop|Start/ }).first()).toBeVisible();
       for (const gone of ["Fetch", "Repository", "Began as", "Memory"]) await expect(sheet.getByText(gone, { exact: true })).toHaveCount(0);
-      await shot(page, "machine");
+      await shot(page, "sandbox");
     });
 
     test(`Remove project says first what would be lost (${size.name})`, async ({ page }) => {
       await open(page, "#/project/garden", ["/sharing?on"]);
-      await containerSheet(page);
+      await sandboxSheet(page);
       const sheet = page.locator("dialog[open]").last();
       await press(sheet.getByRole("button", { name: "Remove project" }));
       const remove = page.getByRole("dialog", { name: /Remove garden/ });
@@ -267,11 +267,11 @@ for (const size of sizes) {
       await press(remove.getByRole("button", { name: "Cancel" }));
     });
 
-    test(`Update the machine asks "Update {name}?" in plain words (${size.name})`, async ({ page }) => {
+    test(`Update the sandbox asks "Update {name}?" in plain words (${size.name})`, async ({ page }) => {
       await open(page, "#/project/garden", ["/sharing?on"]);
-      await containerSheet(page);
+      await sandboxSheet(page);
       const sheet = page.locator("dialog[open]").last();
-      await press(sheet.getByRole("button", { name: "Update the container" }));
+      await press(sheet.getByRole("button", { name: "Update the sandbox" }));
       const confirm = page.getByRole("dialog", { name: "Update garden?" });
       await expect(confirm).toContainText("It starts again with the new version, keeping its conversations and files.");
       await expect(confirm).not.toContainText(/recreate/i);

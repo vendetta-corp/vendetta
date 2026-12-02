@@ -1,13 +1,13 @@
-// People, shares, container projects, and jobs: what the app wire says of
+// People, shares, sandbox projects, and jobs: what the app wire says of
 // them, parsed so a value this client cannot read is left out rather than
 // guessed (docs/app-protocol.md, People through Shares).
 import * as kit from "./rust";
-import { type AgentMachine, arr, num, obj, str } from "./models";
+import { type AgentSandbox, arr, num, obj, str } from "./models";
 import type * as Wire from "./wire";
 
 export type PeerState = Wire.PeerState;
 
-/** Only whole container projects are shared, in full: shares carry no role or kind. */
+/** Only whole sandbox projects are shared, in full: shares carry no role or kind. */
 export type SharedFrom = Wire.SharedFrom;
 export type ShareTo = Wire.ShareTo;
 export type Share = Wire.Share;
@@ -17,7 +17,7 @@ export type Person = Wire.Person;
 /** A job; `title`, when the worker gives one, says what it does in place of its kind's words ("Turning the shared login on for Ana"). */
 export type Job = Wire.Job;
 export type Connect = Wire.Connect;
-export type ContainerProject = Wire.ContainerProject;
+export type SandboxProject = Wire.SandboxProject;
 
 const PEER_STATES: PeerState[] = ["linked", "unreachable"];
 
@@ -99,7 +99,7 @@ export function parseJobs(value: unknown): Job[] {
     const ended = num(j.ended_ms);
     // A done `people_add` carries the first connect card.
     const connect = parseConnect(j.connect);
-    // No person: the admin's own machine. No step: starting.
+    // No person: the admin's own sandbox. No step: starting.
     const person = str(j.person);
     const step = str(j.step);
     const labels = arr(j.labels).filter((s): s is string => typeof s === "string");
@@ -137,12 +137,12 @@ export function jobSteps(job: Job): { step: string; label: string; state: StepSt
 }
 
 /**
- * The machine's error worth showing beside its state, as iOS's `shownError`:
+ * The sandbox's error worth showing beside its state, as iOS's `shownError`:
  * any state's, but none while a start or stop settles, and none for a link
  * that merely ended ("channel closed"), which "Not reachable" already says.
  */
-export function machineError(project: Pick<ContainerProject, "error" | "state">, settling: boolean): string | undefined {
-  return settling ? undefined : kit.machineShownError(project.state, project.error?.trim() || undefined, undefined);
+export function sandboxError(project: Pick<SandboxProject, "error" | "state">, settling: boolean): string | undefined {
+  return settling ? undefined : kit.sandboxShownError(project.state, project.error?.trim() || undefined, undefined);
 }
 
 /** What a job does, as its row says: its own title ("Turning the shared login on for Ana"), else its kind's words ("Adding ana", "Updating everyone"), as iOS's `WireJob.title`. */
@@ -167,42 +167,42 @@ export function parseConnect(value: unknown): Connect | undefined {
   return { url, code, qr: str(f.qr) ?? url, expires_ms: num(f.expires_ms) ?? 0, invite: str(f.invite) ?? `Open ${url} and enter ${code}.`, ...(fallback ? { fallback_url: fallback } : {}) };
 }
 
-const CONTAINER_STATES: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
-const ORIGINS: Wire.ContainerOrigin[] = ["existing", "new", "clone"];
+const SANDBOX_STATES: Wire.SandboxProjectState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
+const ORIGINS: Wire.SandboxOrigin[] = ["existing", "new", "clone"];
 
-export function parseContainerProjects(value: unknown): ContainerProject[] {
-  return arr(obj(value).projects).flatMap((item): ContainerProject[] => {
+export function parseSandboxProjects(value: unknown): SandboxProject[] {
+  return arr(obj(value).projects).flatMap((item): SandboxProject[] => {
     const p = obj(item);
     const name = str(p.name);
     if (!name) return [];
-    const state = CONTAINER_STATES.includes(p.state as Wire.ContainerState) ? (p.state as Wire.ContainerState) : "unreachable";
+    const state = SANDBOX_STATES.includes(p.state as Wire.SandboxProjectState) ? (p.state as Wire.SandboxProjectState) : "unreachable";
     const unfetched = arr(p.unfetched).filter((b): b is string => typeof b === "string");
     const shares = parseShareTo(p.shares);
     const error = str(p.error);
-    const box = str(p.box);
+    const host = str(p.host);
     return [
       {
         name,
         state,
         repo: str(p.repo) ?? "",
-        origin: ORIGINS.includes(p.origin as Wire.ContainerOrigin) ? (p.origin as Wire.ContainerOrigin) : "existing",
+        origin: ORIGINS.includes(p.origin as Wire.SandboxOrigin) ? (p.origin as Wire.SandboxOrigin) : "existing",
         image_current: p.image_current !== false,
         memory: str(p.memory) ?? "",
         agents: num(p.agents) ?? 0,
         ...(unfetched.length ? { unfetched } : {}),
         ...(shares.length ? { shares } : {}),
         ...(error ? { error } : {}),
-        ...(box ? { box } : {}),
+        ...(host ? { host } : {}),
       },
     ];
   });
 }
 
-export type ContainerBox = Wire.ContainerBox;
+export type SandboxHost = Wire.SandboxHost;
 
-/** `projects list`'s `boxes`: where a new container project can run besides this computer; none for a person. */
-export function parseContainerBoxes(value: unknown): ContainerBox[] {
-  return arr(obj(value).boxes).flatMap((item): ContainerBox[] => {
+/** `projects list`'s `hosts`: where a new sandbox project can run besides this host; none for a person. */
+export function parseSandboxHosts(value: unknown): SandboxHost[] {
+  return arr(obj(value).hosts).flatMap((item): SandboxHost[] => {
     const b = obj(item);
     const name = str(b.name);
     if (!name) return [];
@@ -212,13 +212,13 @@ export function parseContainerBoxes(value: unknown): ContainerBox[] {
 }
 
 /**
- * A container project's state as shown: `updating` while the list says so or
+ * A sandbox project's state as shown: `updating` while the list says so or
  * a recreate of it runs (the list meanwhile reads absent or unavailable, as its
- * container is made again), else the listed state.
+ * sandbox is made again), else the listed state.
  */
-export function shownContainerState(project: Pick<ContainerProject, "name" | "state">, jobs: readonly Job[] | undefined, instance?: string): Wire.ContainerState {
+export function shownSandboxState(project: Pick<SandboxProject, "name" | "state">, jobs: readonly Job[] | undefined, instance?: string): Wire.SandboxProjectState {
   if (project.state === "updating") return "updating";
-  const recreating = (jobs ?? []).some((j) => j.kind === "machine_recreate" && j.state === "running" && j.target === project.name && (j.person ?? "") === (instance ?? ""));
+  const recreating = (jobs ?? []).some((j) => j.kind === "sandbox_recreate" && j.state === "running" && j.target === project.name && (j.person ?? "") === (instance ?? ""));
   return recreating ? "updating" : project.state;
 }
 
@@ -228,7 +228,7 @@ export interface RemovalPlan {
   lines: string[];
   /** What would be lost, said plainly before Remove; also among `lines`. */
   warnings: string[];
-  /** A container project's own folder, and whether keeping it is the person's choice (one they brought). */
+  /** A sandbox project's own folder, and whether keeping it is the person's choice (one they brought). */
   folder?: string;
   folderOptional: boolean;
   deleteFolder: boolean;
@@ -261,7 +261,7 @@ export type ChatAction = "send" | "answer" | "interrupt" | "commands" | "photo" 
 
 /**
  * Whether this person may do it in a chat: everything in their own; in a shared
- * project what a share gives, never the sharer's stop, delete, or machine, and
+ * project what a share gives, never the sharer's stop, delete, or sandbox, and
  * nothing that writes while the sharer is out of reach. Their mute is theirs.
  */
 export function allows(shared: SharedFrom | undefined, action: ChatAction): boolean {
@@ -273,9 +273,9 @@ export function inputBlocked(shared: SharedFrom | undefined): string | undefined
   return shared && kit.sharingComposerNote(shared.by, shared.state === "linked");
 }
 
-/** Only a container project of this person's own can be shared. */
-export function canShare(item: { machine?: AgentMachine; shared?: SharedFrom; sharedBy?: string } | undefined): boolean {
-  return !!item?.machine && !item.shared && !item.sharedBy;
+/** Only a sandbox project of this person's own can be shared. */
+export function canShare(item: { sandbox?: AgentSandbox; shared?: SharedFrom; sharedBy?: string } | undefined): boolean {
+  return !!item?.sandbox && !item.shared && !item.sharedBy;
 }
 
 
@@ -285,14 +285,14 @@ export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
 }
 
 /**
- * The machine name a typed project name becomes, as the worker folds it
- * (`vendetta_protocol::machine_name`): lowercase ASCII letters, digits, `_`,
+ * The sandbox name a typed project name becomes, as the worker folds it
+ * (`vendetta_protocol::sandbox_name`): lowercase ASCII letters, digits, `_`,
  * `.`, and `-` kept; every run of anything else, spaces included, one `-`;
  * trimmed of separators at either end; at most 63. `undefined` when nothing
- * usable is left. `fixtures/machine-names.json` holds the cases all three share.
+ * usable is left. `fixtures/sandbox-names.json` holds the cases all three share.
  */
-export function machineName(typed: string): string | undefined {
-  return kit.machineName(typed);
+export function sandboxName(typed: string): string | undefined {
+  return kit.sandboxName(typed);
 }
 
 /** The project a clone URL names, as `git clone` would: its last part without `.git`. */
@@ -300,9 +300,9 @@ export function cloneName(url: string): string {
   return kit.cloneName(url);
 }
 
-/** A folder's last part, as an existing project's machine is named from it. */
+/** A folder's last part, as an existing project's sandbox is named from it. */
 export function folderName(path: string): string {
-  return kit.machineFolderName(path.trim());
+  return kit.sandboxFolderName(path.trim());
 }
 
 /** Names `vendetta instance add` takes: a lowercase letter, then lowercase letters, digits, dashes, and underscores, at most 32. */

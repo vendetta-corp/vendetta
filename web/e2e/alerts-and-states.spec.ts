@@ -229,7 +229,7 @@ test("a prompt the owner did not send shows as a card from its sender: Markdown 
 test("a reference in a manager's message opens the reply it names, scrolled to and highlighted a moment", async ({ page }) => {
   // Short enough that the chat's end hides the reply.
   await page.setViewportSize({ width: 1280, height: 600 });
-  // The highlight lasts a moment, which a busy machine can spend before the test looks.
+  // The highlight lasts a moment, which a busy host can spend before the test looks.
   await recordShown(page, [".message.is-referenced"]);
   await open(page, "#/topic/t2");
   const manager = page.getByRole("main", { name: "Fix the HUD resize" });
@@ -251,7 +251,7 @@ test("a reference in a manager's message opens the reply it names, scrolled to a
   await expect(page.getByRole("main", { name: "Resumed audit" })).toBeVisible();
 });
 
-test("a reference's reply stays shown when the scroll that reveals it reaches the chat late, as on a busy machine", async ({ page }) => {
+test("a reference's reply stays shown when the scroll that reveals it reaches the chat late, as on a busy host", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
   // The scroll event comes after the chat has drawn again: what showed at its end must not be held back in place.
   await page.addInitScript(() => {
@@ -403,19 +403,19 @@ async function ring(id: string) {
 }
 
 test("a timer counts down live, keeping its size, and Cancel ends it without a sound", async ({ page }) => {
-  // It watches a timer tick in real seconds: a busy machine draws it slowly.
+  // It watches a timer tick in real seconds: a busy host draws it slowly.
   test.slow();
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t4");
   await startTimer("t4", "Rest before set 3", { seconds: 75 });
   const card = page.getByRole("group", { name: "Timer" }).filter({ hasText: "Rest before set 3" });
   const readout = card.getByRole("timer");
-  // Counting down from 1:15 from when the agent started it: a busy machine draws it a few seconds in.
+  // Counting down from 1:15 from when the agent started it: a busy host draws it a few seconds in.
   const left = async () => {
     const [m, s] = ((await readout.textContent()) ?? "").split(":").map(Number);
     return m * 60 + s;
   };
-  // A busy machine takes seconds to bring the agent's message to the chat.
+  // A busy host takes seconds to bring the agent's message to the chat.
   await expect(readout).toHaveText(/^\d:\d\d$/, { timeout: 30_000 });
   const first = await left();
   expect(first).toBeGreaterThan(30);
@@ -440,7 +440,7 @@ test("a timer counts down live, keeping its size, and Cancel ends it without a s
 });
 
 test("a timer that rings plays its sound once, and one that rang before a snapshot stays silent", async ({ page }) => {
-  // A busy machine takes seconds to bring each of the agent's changes to the chat.
+  // A busy host takes seconds to bring each of the agent's changes to the chat.
   test.slow();
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t4");

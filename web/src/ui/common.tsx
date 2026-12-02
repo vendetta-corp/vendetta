@@ -2,7 +2,7 @@
 import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, FileCog, Folder, Loader2, Palette, RefreshCw, Server, Users } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
+import type { AgentSandbox, AgentState, Avatar as ChatAvatar, SandboxState } from "../kit/models";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
@@ -370,18 +370,18 @@ function MemberTagOf(props: { tags: [string, string][]; also: boolean; opens: bo
   return <MemberTag {...props} color={color} />;
 }
 
-const MACHINE_DOWN: Record<Exclude<MachineState, "running">, string> = {
+const SANDBOX_DOWN: Record<Exclude<SandboxState, "running">, string> = {
   stopped: "stopped",
   unreachable: "unreachable",
   unavailable: "unavailable",
   updating: "updating",
 };
-const MACHINE_TITLE: Record<MachineState, string> = {
-  running: "runs in this project's machine",
-  stopped: "its machine is stopped: resuming the conversation starts it",
-  unreachable: "its machine is out of reach: the state shown is the last one reported, and it takes no input until the machine is back",
+const SANDBOX_TITLE: Record<SandboxState, string> = {
+  running: "runs in this project's sandbox",
+  stopped: "its sandbox is stopped: resuming the conversation starts it",
+  unreachable: "its sandbox is out of reach: the state shown is the last one reported, and it takes no input until the sandbox is back",
   unavailable: "the container runtime cannot be used",
-  updating: "its machine is being updated to Vendetta's new version: it takes input again once it runs",
+  updating: "its sandbox is being updated to Vendetta's new version: it takes input again once it runs",
 };
 
 /** The worker an agent, or a project's agents, run on, while chats run on more than one. */
@@ -392,20 +392,20 @@ export function WorkerMark({ names, unreachable, className }: { names: string[];
     <span className={cx("worker-mark", unreachable && "is-down", className)} title={unreachable ? `Runs on ${list}, which can't be reached now` : `Runs on ${list}`} aria-label={`On ${list}${unreachable ? ", unreachable" : ""}`} role="img">
       <Server size={12} aria-hidden />
       <span className="worker-mark__name">{list}</span>
-      {unreachable && <span className="machine-mark__state">unreachable</span>}
+      {unreachable && <span className="sandbox-mark__state">unreachable</span>}
     </span>
   );
 }
 
-/** An agent in a project machine: the machine's name, and its state when it is not running, dimmed. */
-export function MachineMark({ machine, className, named = true }: { machine?: AgentMachine; className?: string; named?: boolean }) {
-  if (!machine) return null;
-  const down = machine.state === "running" ? undefined : MACHINE_DOWN[machine.state];
+/** An agent in a project sandbox: the sandbox's name, and its state when it is not running, dimmed. */
+export function SandboxMark({ sandbox, className, named = true }: { sandbox?: AgentSandbox; className?: string; named?: boolean }) {
+  if (!sandbox) return null;
+  const down = sandbox.state === "running" ? undefined : SANDBOX_DOWN[sandbox.state];
   return (
-    <span className={cx("machine-mark", down && "is-down", className)} title={`Machine ${machine.name}: ${MACHINE_TITLE[machine.state]}`} aria-label={`Machine ${machine.name}${down ? `, ${down}` : ""}`} role="img">
+    <span className={cx("sandbox-mark", down && "is-down", className)} title={`Sandbox ${sandbox.name}: ${SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${down ? `, ${down}` : ""}`} role="img">
       <Container size={12} aria-hidden />
-      {named && <span className="machine-mark__name">{machine.name}</span>}
-      {down && <span className="machine-mark__state">{down}</span>}
+      {named && <span className="sandbox-mark__name">{sandbox.name}</span>}
+      {down && <span className="sandbox-mark__state">{down}</span>}
     </span>
   );
 }

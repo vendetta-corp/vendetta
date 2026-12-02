@@ -5,7 +5,7 @@ export const KIT = JSON.parse(kit.kitConstants()) as {
   changedMessage: string;
   trustNote: string;
   shareSummary: string;
-  onlyContainers: string;
+  onlySandboxes: string;
   noReply: string;
   updateNote: string;
   voiceSeconds: number;

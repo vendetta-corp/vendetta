@@ -193,7 +193,7 @@ test("a web link opens in a new tab, without a way back to the app", async ({ pa
   await expect(pr).toHaveAttribute("href", "https://forge.example/acme/vendetta/pulls/412");
   await expect(pr).toHaveAttribute("target", "_blank");
   await expect(pr).toHaveAttribute("rel", /noopener/);
-  // Nothing leaves the machine: the tab's request is answered here.
+  // Nothing leaves the sandbox: the tab's request is answered here.
   await page.context().route("https://forge.example/**", (route) => route.fulfill({ body: "<title>PR</title>", contentType: "text/html" }));
   const [tab] = await Promise.all([page.context().waitForEvent("page"), pr.click()]);
   await tab.waitForLoadState();
@@ -417,7 +417,7 @@ test("a file tree sent in parts draws as one tree, and its last file opens from 
   await expect(target.locator(".ui-line").first()).toBeVisible();
 });
 
-test("Uncommitted says what it is, its tree's states, and its threads; a machine's says only where it is", async ({ page }) => {
+test("Uncommitted says what it is, its tree's states, and its threads; a sandbox's says only where it is", async ({ page }) => {
   await open(page, "#/p/diff/work-c7f3a");
   const note = work(page).getByRole("note");
   await expect(note).toContainText("Not committed yet");
@@ -438,9 +438,9 @@ test("Uncommitted says what it is, its tree's states, and its threads; a machine
   await expect(file(page, "web/src/model/backoff.ts").getByRole("group", { name: "Comment 3, addressed" })).toBeVisible();
 
   await page.evaluate(() => (location.hash = "#/p/diff/work-c0e55"));
-  const machine = page.getByRole("main", { name: "Uncommitted · Ledger test fixtures from one builder" });
-  await expect(machine.getByRole("note")).toContainText("This work tree is on the machine build-box, not on this computer");
-  await expect(machine.locator(".ui-tree, .ui-file")).toHaveCount(0);
+  const sandbox = page.getByRole("main", { name: "Uncommitted · Ledger test fixtures from one builder" });
+  await expect(sandbox.getByRole("note")).toContainText("This change's work tree is in the sandbox build");
+  await expect(sandbox.locator(".ui-tree, .ui-file")).toHaveCount(0);
   await expect(option(page, "Uncommitted")).toHaveText("Uncommitted");
 });
 

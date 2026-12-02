@@ -219,7 +219,7 @@ export class AgentsSlice {
     }
     // Deleted once idle for the server's time, as the owner asked for this chat.
     if (args.ephemeral) payload.ephemeral = true;
-    // A project another person shares is named by its group: it starts in their machine.
+    // A project another person shares is named by its group: it starts in their sandbox.
     if (args.group) payload.group = args.group;
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, simpleChats, tree } from "./chatState";
-import { type Message, fromWire, idleLike, simpleMachine, simpleState, simpleWorking, stateLabel, takesInput } from "./models";
+import { type Message, fromWire, idleLike, simpleSandbox, simpleState, simpleWorking, stateLabel, takesInput } from "./models";
 import type { Topic } from "./models";
 
 const topic = (id: string, state: Topic["state"], createdMs: number, extra: Partial<Topic> = {}): Topic => ({
@@ -73,10 +73,10 @@ describe("Simple's working line", () => {
   });
 });
 
-describe("Simple's machine marks", () => {
-  it("show a stopped machine, which the next message starts, as running; anything else as it is", () => {
-    expect(simpleMachine({ name: "garden", state: "stopped" })).toEqual({ name: "garden", state: "running" });
-    expect(simpleMachine({ name: "garden", state: "unreachable" })).toEqual({ name: "garden", state: "unreachable" });
-    expect(simpleMachine(undefined)).toBeUndefined();
+describe("Simple's sandbox marks", () => {
+  it("show a stopped sandbox, which the next message starts, as running; anything else as it is", () => {
+    expect(simpleSandbox({ name: "garden", state: "stopped" })).toEqual({ name: "garden", state: "running" });
+    expect(simpleSandbox({ name: "garden", state: "unreachable" })).toEqual({ name: "garden", state: "unreachable" });
+    expect(simpleSandbox(undefined)).toBeUndefined();
   });
 });

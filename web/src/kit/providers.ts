@@ -173,7 +173,7 @@ export type ConnectFlow =
 
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
 
-/** Only https addresses, or http on this computer, are opened: a plugin's data names no other. */
+/** Only https addresses, or http on this host, are opened: a plugin's data names no other. */
 export function flowUrl(text: string | undefined): URL | undefined {
   if (!text) return undefined;
   try {

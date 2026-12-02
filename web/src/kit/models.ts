@@ -59,9 +59,9 @@ export function simpleState(state: AgentState): AgentState {
   return "idle";
 }
 
-/** A chat's machine as Simple shows it: a stopped one, which the next message starts, looks running. */
-export function simpleMachine(machine: AgentMachine | undefined): AgentMachine | undefined {
-  return machine?.state === "stopped" ? { ...machine, state: "running" } : machine;
+/** A chat's sandbox as Simple shows it: a stopped one, which the next message starts, looks running. */
+export function simpleSandbox(sandbox: AgentSandbox | undefined): AgentSandbox | undefined {
+  return sandbox?.state === "stopped" ? { ...sandbox, state: "running" } : sandbox;
 }
 
 /** How long after a message to a conversation that is not running Simple says it starts. */
@@ -104,8 +104,8 @@ export interface ProjectGroup {
   name: string;
   /** A project another person shares: their display name. */
   sharedBy?: string;
-  /** The project's machine, when it is a container project. */
-  machine?: AgentMachine;
+  /** The project's sandbox, when it is a sandbox project. */
+  sandbox?: AgentSandbox;
   /** The project record it is (`agents projects`' `id`); absent for another person's shared project. */
   projectId?: string;
 }
@@ -161,8 +161,8 @@ export interface Topic {
   fleetKey?: string;
   /** When auto-delete will remove this stopped conversation, or an ephemeral one while it stays idle. */
   deletesMs?: number;
-  /** The project machine the agent runs in; absent for the computer's own. */
-  machine?: AgentMachine;
+  /** The project sandbox the agent runs in; absent for the host's own. */
+  sandbox?: AgentSandbox;
   /** Another worker of the coordinator runs it; absent for the server's own. */
   worker?: Wire.TopicWorker;
   /** The checkout or worktree its agent works in, by which a project's chats are grouped; absent in Chats and for another person's. */
@@ -182,40 +182,40 @@ export type Declared = Wire.Declared;
 /** A declared agent the owner can start: paused, idle-stopped, or failed after a crash loop or an uncertain start. */
 export const startable = (declared?: Declared): boolean => !!declared && (declared.paused || declared.idle_stopped || !!declared.failed);
 
-export type AgentMachine = Wire.AgentMachine;
-export type MachineState = Wire.MachineState;
-const MACHINE_STATES: MachineState[] = ["running", "stopped", "unreachable", "unavailable", "updating"];
+export type AgentSandbox = Wire.AgentSandbox;
+export type SandboxState = Wire.SandboxState;
+const SANDBOX_STATES: SandboxState[] = ["running", "stopped", "unreachable", "unavailable", "updating"];
 
 /**
- * An agent's project machine. A state this client does not know reads
- * unreachable, so the agent is never taken for the computer's own or for one
- * that takes input; a name Vendetta would never give is no machine.
+ * An agent's project sandbox. A state this client does not know reads
+ * unreachable, so the agent is never taken for the host's own or for one
+ * that takes input; a name Vendetta would never give is no sandbox.
  */
-export function parseMachine(value: unknown): AgentMachine | undefined {
+export function parseSandbox(value: unknown): AgentSandbox | undefined {
   if (value === undefined || value === null) return undefined;
   const fields = obj(value);
   const name = str(fields.name);
   if (!name || name.length > 63 || !/^[a-z0-9][a-z0-9_.-]*$/.test(name)) return undefined;
-  const state = MACHINE_STATES.includes(fields.state as MachineState) ? (fields.state as MachineState) : "unreachable";
+  const state = SANDBOX_STATES.includes(fields.state as SandboxState) ? (fields.state as SandboxState) : "unreachable";
   return { name, state };
 }
 
-/** A machine agent that takes no input now: its machine is stopped, out of reach, being updated, or its runtime is unusable. */
-export const machineDown = (machine?: AgentMachine): boolean => !!machine && machine.state !== "running";
+/** A sandbox agent that takes no input now: its sandbox is stopped, out of reach, being updated, or its runtime is unusable. */
+export const sandboxDown = (sandbox?: AgentSandbox): boolean => !!sandbox && sandbox.state !== "running";
 
 const REFUSALS: Wire.Refusal[] = [
-  "machine_stopped",
-  "machine_unreachable",
-  "machine_unavailable",
-  "machine_unsupported",
-  "machine_busy",
-  "machine_updating",
+  "sandbox_stopped",
+  "sandbox_unreachable",
+  "sandbox_unavailable",
+  "sandbox_unsupported",
+  "sandbox_busy",
+  "sandbox_updating",
   "share_none",
   "sharer_only",
   "share_revoked",
   "peer_unreachable",
   "peer_unsupported",
-  "not_container",
+  "not_sandbox",
   "not_git",
   "admin_only",
   "starting",
@@ -411,7 +411,7 @@ export interface Message {
   error?: string;
   /** Why the worker refused it, on a `rejected` one; several reasons on their own lines. */
   reason?: string;
-  /** The worker refused it for the agent's project machine: `error` says why, and sending it again would not help. */
+  /** The worker refused it for the agent's project sandbox: `error` says why, and sending it again would not help. */
   refusal?: Wire.Refusal;
   /** Read back from the agent's transcript: never unread, and a live copy wins. */
   history?: boolean;
@@ -455,7 +455,7 @@ export interface Message {
   // What the kit works out of it, as the engine reports it.
   /** Sent by the owner from this or another app, rather than in their place. */
   isOwn?: boolean;
-  /** A send that failed or was refused offers Send again: never one the worker refused for a project machine. */
+  /** A send that failed or was refused offers Send again: never one the worker refused for a project sandbox. */
   offersSendAgain?: boolean;
   /** What sending a dropped prompt again sends: its text, or a voice note's transcript. */
   resendText?: string;

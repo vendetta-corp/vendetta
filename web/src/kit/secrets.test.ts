@@ -26,7 +26,7 @@ const read: Wire.SecretCard = {
 const save: Wire.SecretCard = {
   request: "r2",
   access: "save",
-  requester: { name: "Deploy", provider: "omp", machine: "box", person: "Ana" },
+  requester: { name: "Deploy", provider: "omp", sandbox: "pantry", person: "Ana" },
   save: { provider: "Proton Pass", title: "CI token", fields: ["password", "username"], vault: "v2", vaults: [{ id: "v1", name: "Agents" }, { id: "v2", name: "Ops" }] },
   expires_ms: NOW + 30_000,
   choices: [{ scope: "once", label: "Once", data: "o" }],
@@ -46,7 +46,7 @@ describe("secret cards, in the iOS app's words", () => {
     expect(secretVerb(read)).toBe("asks for");
     expect(secretVerb(save)).toBe("asks to save");
     expect(requesterWords(read.requester)).toBe("Claude · vendetta");
-    expect(requesterWords(save.requester)).toBe("OMP · in box · Ana's agent");
+    expect(requesterWords(save.requester)).toBe("OMP · in pantry · Ana's agent");
     expect(requesterWords({ name: "Solo" })).toBe("");
     expect(secretProvider(read)).toBe("Proton Pass");
     expect(secretProvider({ ...read, items: [] })).toBe("Secret");

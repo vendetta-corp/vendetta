@@ -137,7 +137,7 @@ function PeopleList({ overview, error, view, onAdd }: { overview?: Overview; err
       ))}
       {overview.me.admin && overview.people.length === 0 && !jobs.length && (
         <div className="people-list__empty">
-          <p className="small muted">Each person gets their own Vendetta on this computer, with their own chats. Their agents run in containers.</p>
+          <p className="small muted">Each person gets their own Vendetta on this host, with their own chats. Their agents run in sandboxes.</p>
           <Button size="sm" icon={<Plus size={14} />} onClick={onAdd}>
             Add person
           </Button>
@@ -147,7 +147,7 @@ function PeopleList({ overview, error, view, onAdd }: { overview?: Overview; err
         // The admin's own agents: their Claude's source, while there is a choice.
         <section className="people-host" aria-label="Your agents here">
           <SectionLabel title="Your agents here" />
-          <p className="q-caption">Agents this worker starts on its own computer.</p>
+          <p className="q-caption">Agents this worker starts on its own host.</p>
           <div className="q-group">
             <BasicRow kind="claude" target="host" items={overview.host.sharing} />
           </div>
@@ -421,7 +421,7 @@ function YouScreen({ overview }: { overview: Overview }) {
           <div className="q-group">
             {overview.me.projects.length === 0 && <p className="q-group__empty">No projects yet.</p>}
             {overview.me.projects.map((p) =>
-              p.container ? (
+              p.sandbox ? (
                 <button key={p.name} type="button" className="q-grow" onClick={() => go({ project: p.name })}>
                   <span className="q-grow__icon">
                     <FolderGit2 size={16} aria-hidden />
@@ -439,7 +439,7 @@ function YouScreen({ overview }: { overview: Overview }) {
                   </span>
                   <span className="q-grow__main">
                     <span className="q-grow__title">{p.name}</span>
-                    <span className="q-grow__sub">On this computer · Move it into a container to share it</span>
+                    <span className="q-grow__sub">On this host · Move it into a sandbox to share it</span>
                   </span>
                   <ChevronRight size={15} className="q-grow__chev" aria-hidden />
                 </button>
@@ -479,7 +479,7 @@ function EveryoneScreen({ overview }: { overview: Overview }) {
       <Head mark={<span className="people-mark is-large"><UsersRound size={22} aria-hidden /></span>} title="Everyone" status={<span className="muted">{n ? `${plural(n, "person", "people")} now, and anyone you add later` : "Anyone you add"}</span>} />
       <div className="person-cols is-single">
         <div className="person-cols__col">
-          <SharingList target="everyone" items={overview.everyone?.sharing ?? []} who="everyone" caption="For every person and every container project, yours too." basics={["claude", "git", "voice"]} editable={overview.me.admin} />
+          <SharingList target="everyone" items={overview.everyone?.sharing ?? []} who="everyone" caption="For every person and every sandbox project, yours too." basics={["claude", "git", "voice"]} editable={overview.me.admin} />
         </div>
       </div>
     </article>
@@ -536,12 +536,12 @@ function MyProjectScreen({ overview, project }: { overview: Overview; project: s
         status={
           <span className="muted">
             Yours ·{" "}
-            {mine.container ? (
+            {mine.sandbox ? (
               <>
-                <Container size={12} aria-hidden /> container
+                <Container size={12} aria-hidden /> sandbox
               </>
             ) : (
-              "on this computer"
+              "on this host"
             )}
           </span>
         }
@@ -568,12 +568,12 @@ function MyProjectScreen({ overview, project }: { overview: Overview; project: s
             })}
             {admin && (
               <button type="button" className="q-grow is-add" onClick={() => setShare(true)}>
-                <Plus size={15} aria-hidden /> {mine.container ? "Share with someone" : "Move into a container to share it"}
+                <Plus size={15} aria-hidden /> {mine.sandbox ? "Share with someone" : "Move into a sandbox to share it"}
               </button>
             )}
             {!admin && mine.shared_with.length === 0 && <p className="q-group__empty">Only you.</p>}
           </div>
-          {mine.container && items && (
+          {mine.sandbox && items && (
             <SharingList target={projectTarget(project)} items={items} who={project} caption={`For agents in ${project}, whoever starts them. Claude and Git are your own login.`} basics={[]} editable={admin} />
           )}
         </div>
@@ -610,7 +610,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
         title={project}
         status={
           <span className="muted">
-            {owner.display_name}’s{entry.shared_with_me ? " · shared with you" : ""} · <Container size={12} aria-hidden /> container
+            {owner.display_name}’s{entry.shared_with_me ? " · shared with you" : ""} · <Container size={12} aria-hidden /> sandbox
           </span>
         }
       />

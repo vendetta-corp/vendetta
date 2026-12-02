@@ -7,10 +7,10 @@ const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebK
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, userAgent: IPHONE, deviceScaleFactor: 3 });
 
-/** A project's Container sheet on a phone: in its Project actions menu. */
-async function containerSheet(page: Page) {
+/** A project's Sandbox sheet on a phone: in its Project actions menu. */
+async function sandboxSheet(page: Page) {
   await page.getByRole("button", { name: "Project actions" }).tap();
-  await page.getByRole("menuitem", { name: "Container…" }).tap();
+  await page.getByRole("menuitem", { name: "Sandbox…" }).tap();
 }
 
 /** Opens the app paired, after the mock paths in `setup` (`/reset` first). */
@@ -57,9 +57,9 @@ test("#4 an existing folder the worker refuses says why in the dialog", async ({
   await expect(sheet(page).getByRole("alert")).toHaveCount(0);
 });
 
-test("after removing a project, its Machine sheet closes and its page goes home", async ({ page }) => {
+test("after removing a project, its Sandbox sheet closes and its page goes home", async ({ page }) => {
   await open(page, "#/project/groceries", ["/sharing?on"]);
-  await containerSheet(page);
+  await sandboxSheet(page);
   await sheet(page).getByRole("button", { name: "Remove" }).tap();
   const plan = page.getByRole("dialog", { name: /Remove groceries/ });
   await expect(plan.locator(".confirm__items li").first()).toBeVisible();
@@ -67,12 +67,12 @@ test("after removing a project, its Machine sheet closes and its page goes home"
   await expect(page.getByText("Removed groceries")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(page).toHaveURL(/#\/$/);
-  await expect(page.getByText("isn’t a container project")).toHaveCount(0);
+  await expect(page.getByText("isn’t a sandbox project")).toHaveCount(0);
 });
 
-test("#7 the Machine sheet says Stopping… and Starting… plainly until the machine is so, never the link's error", async ({ page }) => {
+test("#7 the Sandbox sheet says Stopping… and Starting… plainly until the sandbox is so, never the link's error", async ({ page }) => {
   await open(page, "#/project/groceries", ["/sharing?on"]);
-  await containerSheet(page);
+  await sandboxSheet(page);
   const state = sheet(page).locator(".facts dd").first();
   await expect(state).toHaveText("Running");
   await sheet(page).getByRole("button", { name: "Stop" }).tap();
@@ -81,7 +81,7 @@ test("#7 the Machine sheet says Stopping… and Starting… plainly until the ma
   await expect(state).toHaveText("Stopped", { timeout: 10_000 });
   await sheet(page).getByRole("button", { name: "Start" }).tap();
   await expect(state).toHaveText("Starting…");
-  // Its next action is already the started machine's.
+  // Its next action is already the started sandbox's.
   await expect(sheet(page).getByRole("button", { name: "Stop" })).toBeVisible();
   await expect(state).toHaveText("Running", { timeout: 10_000 });
 });
@@ -96,8 +96,8 @@ test("#13 a new project reads ready on home once its job is done, not building",
   await sheet(page).getByRole("button", { name: "Done" }).tap();
   const project = page.locator(".sidebar").getByRole("region", { name: "soup" });
   // At once, though the list says absent for a few seconds more.
-  await expect(project.getByLabel("Machine running")).toBeVisible({ timeout: 1500 });
-  await expect(project.getByLabel("Machine building")).toHaveCount(0);
+  await expect(project.getByLabel("Sandbox running")).toBeVisible({ timeout: 1500 });
+  await expect(project.getByLabel("Sandbox building")).toHaveCount(0);
 });
 
 test("#14 #15 a running chat: Send sends, Queue keeps one message for after the turn, Stop ends it and the chat says so", async ({ page }) => {
@@ -121,14 +121,14 @@ test("#14 #15 a running chat: Send sends, Queue keeps one message for after the 
   await expect(row.getByRole("button", { name: "Stop" })).toHaveCount(0);
 });
 
-test("#16 New agent in a container project offers Claude alone and says it starts in the machine; resuming says so plainly", async ({ page }) => {
+test("#16 New agent in a sandbox project offers Claude alone and says it starts in the sandbox; resuming says so plainly", async ({ page }) => {
   await open(page, "#/project/groceries", ["/sharing?on"]);
   await page.getByRole("button", { name: "New agent" }).first().tap();
   const screen = page.getByRole("dialog", { name: "New chat" });
   await screen.getByRole("button", { name: /^Provider: / }).tap();
   await expect(page.getByRole("menuitemradio")).toHaveText(["Claude"]);
   await page.keyboard.press("Escape");
-  await expect(screen.getByText("It starts in the project’s machine.")).toBeVisible();
+  await expect(screen.getByText("It starts in the project’s sandbox.")).toBeVisible();
   await expect(screen.getByText(/Agents window|at the terminal/)).toHaveCount(0);
 });
 
@@ -144,12 +144,12 @@ test("#16 for a person who uses only the apps, New agent says nothing of termina
   await expect(screen.getByText(/Agents window|at the terminal/)).toHaveCount(0);
 });
 
-test("#17 Fetch branches says what it did inside the open Machine sheet, as on iOS", async ({ page }) => {
+test("#17 Fetch branches says what it did inside the open Sandbox sheet, as on iOS", async ({ page }) => {
   await open(page, "#/project/garden", ["/sharing?on"]);
-  await containerSheet(page);
+  await sandboxSheet(page);
   await sheet(page).getByRole("button", { name: "Fetch branches" }).tap();
   // In the sheet, where it can be read: a toast would be behind it.
-  await expect(sheet(page).getByRole("status")).toHaveText("Fetched 1 branches into refs/remotes/machine/");
+  await expect(sheet(page).getByRole("status")).toHaveText("Fetched 1 branches into refs/remotes/sandbox/");
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
@@ -192,9 +192,9 @@ test("a project page's Resume rows: on a phone nothing sits over the row's words
   }
 });
 
-test("home's project headers keep their machine's mark when they have agents", async ({ page }) => {
+test("home's project headers keep their sandbox's mark when they have agents", async ({ page }) => {
   await open(page, "#/", ["/sharing?on"]);
   const groceries = page.locator(".sidebar").getByRole("region", { name: "groceries", exact: true });
   await expect(groceries.locator(".row").first()).toBeVisible();
-  await expect(groceries.locator(".project").getByRole("img", { name: /Machine groceries/ })).toBeVisible();
+  await expect(groceries.locator(".project").getByRole("img", { name: /Sandbox groceries/ })).toBeVisible();
 });

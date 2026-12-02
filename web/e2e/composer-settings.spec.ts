@@ -152,7 +152,7 @@ test("shows project task counts at once and follows task changes from elsewhere"
 test("hides exited agents until asked, and search still finds them", async ({ page }) => {
   await open(page);
   await expect(row(page, "Product photos")).toHaveCount(1);
-  // Health check has ended already, the stopped machine's Watering plan, and billing's paused and failed declared agents.
+  // Health check has ended already, the stopped sandbox's Watering plan, and billing's paused and failed declared agents.
   await expect(page.getByRole("button", { name: "Show 4 exited agents" })).toBeVisible();
   await fetch(`${MOCK}/exit?topic=t5`);
   await expect(row(page, "Product photos")).toHaveCount(0);

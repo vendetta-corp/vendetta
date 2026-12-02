@@ -436,7 +436,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
   const [sessionId, setSessionId] = useState(original?.sessionId ?? "");
   const [cwd, setCwd] = useState(original?.cwd ?? "");
   const [tmuxSession, setTmux] = useState(original?.tmuxSession ?? project ?? projects[0] ?? "");
-  // The computer's Agents window is the admin's own projects' word; machines and app-only people get plain ones.
+  // The host's Agents window is the admin's own projects' word; sandboxes and app-only people get plain ones.
   const terminal = store.launchPlace(tmuxSession) === "terminal";
   // A folder the form filled in follows the project; one typed by hand stays.
   const [filled, setFilled] = useState(!original);

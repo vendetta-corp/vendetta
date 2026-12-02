@@ -4,7 +4,7 @@ import { commandAnswer, commanding } from "./command";
 import { type J, newId } from "./base";
 import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
-import { unanswerable, unanswerableNotice, add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
+import { unanswerable, unanswerableNotice, add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, sandboxRefusal, sandboxes, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
 import { holdBehind, pressQuestion, replyKind, typedAnswer } from "./questions";
 import { historyEntries, keep, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
@@ -177,12 +177,12 @@ export function handleSend(ws: any, frame: J) {
   if (frame.page !== undefined && !pageNameOf(frame.page)) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "That page is no longer available" }));
   // `/fail?request=send` refuses sends, as the server does an attachment it cannot take.
   if (failures.send) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: failures.send.message, ...(failures.send.reason && { reason: failures.send.reason }) }));
-  // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
-  // A conversation that exited in a stopped machine resumes, which starts the machine, as the worker does.
-  const resumesMachine = !!topic && topics[topic]?.state === "exited" && machines[topic]?.state === "stopped";
+  // The worker refuses a prompt for a sandbox that takes no input, before anything reaches it.
+  // A conversation that exited in a stopped sandbox resumes, which starts the sandbox, as the worker does.
+  const resumesSandbox = !!topic && topics[topic]?.state === "exited" && sandboxes[topic]?.state === "stopped";
   // While a new agent starts, a send is refused: the app queues instead. Reading its terminal still goes.
   if (topic && topics[topic]?.start && frame.text?.trim() !== "/read") return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "This agent is still starting. Queue your message; it goes once the agent is up.", reason: "starting" }));
-  const refused = sharing.refusal(topic, "shared") ?? (resumesMachine ? undefined : machineRefusal(topic ?? undefined));
+  const refused = sharing.refusal(topic, "shared") ?? (resumesSandbox ? undefined : sandboxRefusal(topic ?? undefined));
   if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
   if (marks.send(ws, frame)) return;
   if (takePageMarks(ws, frame)) return;
@@ -258,10 +258,10 @@ export function handleSend(ws: any, frame: J) {
   }
   // A prompt to a conversation that is not running resumes it first, as messaging does: starting, then the turn.
   if (topic && topics[topic].state === "exited") {
-    if (resumesMachine) {
-      const name = machines[topic].name;
-      for (const other of Object.keys(machines).filter((t) => machines[t].name === name)) {
-        machines[other] = { name, state: "running" };
+    if (resumesSandbox) {
+      const name = sandboxes[topic].name;
+      for (const other of Object.keys(sandboxes).filter((t) => sandboxes[t].name === name)) {
+        sandboxes[other] = { name, state: "running" };
         emit({ type: "topic", topic: topics[other] });
       }
     }

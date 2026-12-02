@@ -172,21 +172,21 @@ describe("finding a project", () => {
 });
 
 describe("launchProjects", () => {
-  const container = (name: string, state = "running", repo = `/home/nora/projects/${name}`) => ({ name, state, repo, origin: "new", image_current: true, memory: "4g", agents: 0 }) as Parameters<typeof launchProjects>[1][number];
+  const sandbox = (name: string, state = "running", repo = `/home/nora/projects/${name}`) => ({ name, state, repo, origin: "new", image_current: true, memory: "4g", agents: 0 }) as Parameters<typeof launchProjects>[1][number];
   it("offers Chats first and once, starting there with no project and no folder", () => {
     // The server lists Chats too, at the folder its newest agent ran in.
     const listed = [{ name: "pinebox", cwd: "/home/nora/projects/pinebox" }, { name: "Chats", cwd: "/home/nora/.local/share/vendetta/master" }];
-    const offered = launchProjects(listed, [container("Chats"), container("pinebox")]);
+    const offered = launchProjects(listed, [sandbox("Chats"), sandbox("pinebox")]);
     expect(offered.map((p) => p.name)).toEqual(["Chats", "pinebox"]);
     expect(offered[0]).toEqual(CHATS_PROJECT);
     expect(launchWhere(offered[0])).toEqual({});
     expect(launchWhere(offered[1])).toEqual({ project: "pinebox", cwd: "/home/nora/projects/pinebox" });
     expect(launchWhere({ name: "qa-hello", cwd: "", group: "g7", by: "Test" })).toEqual({ project: "qa-hello", cwd: "", group: "g7" });
   });
-  it("adds the person's container projects the server does not list yet, after its own", () => {
+  it("adds the person's sandbox projects the server does not list yet, after its own", () => {
     const listed = [{ name: "shop", cwd: "/home/nora/projects/shop" }];
-    expect(launchProjects(listed, [container("shop"), container("groceries"), container("garden", "stopped")]).map((p) => p.name)).toEqual(["Chats", "shop", "groceries", "garden"]);
-    expect(launchProjects([], [container("groceries")])).toEqual([CHATS_PROJECT, { name: "groceries", cwd: "/home/nora/projects/groceries" }]);
+    expect(launchProjects(listed, [sandbox("shop"), sandbox("groceries"), sandbox("garden", "stopped")]).map((p) => p.name)).toEqual(["Chats", "shop", "groceries", "garden"]);
+    expect(launchProjects([], [sandbox("groceries")])).toEqual([CHATS_PROJECT, { name: "groceries", cwd: "/home/nora/projects/groceries" }]);
   });
   it("offers a project another person shares, named by its group, while their Vendetta is linked", () => {
     const received = [
@@ -203,24 +203,24 @@ describe("launchProjects", () => {
     expect(offered.map(launchKey)).toEqual(["Chats", "qa-hello", "g7"]);
   });
   it("leaves out one still being made", () => {
-    expect(launchProjects([], [container("soup", "absent")])).toEqual([CHATS_PROJECT]);
+    expect(launchProjects([], [sandbox("soup", "absent")])).toEqual([CHATS_PROJECT]);
     // Unless its create job is done: the list is a moment behind.
     const done = { id: "j", kind: "project_create", target: "soup", steps: [], state: "done", started_ms: 1 } as unknown as NonNullable<Parameters<typeof launchProjects>[3]>[number];
-    expect(launchProjects([], [container("soup", "absent")], [], [done]).map((p) => p.name)).toEqual(["Chats", "soup"]);
+    expect(launchProjects([], [sandbox("soup", "absent")], [], [done]).map((p) => p.name)).toEqual(["Chats", "soup"]);
     // Beside a project another person shares: both are offered, each by its own key.
     const share = { id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", state: "linked" } as NonNullable<Parameters<typeof launchProjects>[2]>[number];
-    expect(launchProjects([], [container("soup", "absent")], [share], [done]).map(launchKey)).toEqual(["Chats", "soup", "g-ana-recipes"]);
+    expect(launchProjects([], [sandbox("soup", "absent")], [share], [done]).map(launchKey)).toEqual(["Chats", "soup", "g-ana-recipes"]);
   });
 });
 
 describe("where an agent starts, as said", () => {
-  it("names the machine or the project, and the Agents window only for the admin's own projects", () => {
-    expect(launchPlace(true, true)).toBe("machine");
+  it("names the sandbox or the project, and the Agents window only for the admin's own projects", () => {
+    expect(launchPlace(true, true)).toBe("sandbox");
     expect(launchPlace(false, false)).toBe("app");
     expect(launchPlace(true, false)).toBe("terminal");
-    expect(launchNote("machine", false)).toBe("It starts in the project’s machine.");
+    expect(launchNote("sandbox", false)).toBe("It starts in the project’s sandbox.");
     expect(launchNote("app", false)).toBe("It starts in the project.");
-    for (const place of ["machine", "app"] as const) {
+    for (const place of ["sandbox", "app"] as const) {
       expect(launchNote(place, true)).not.toMatch(/Agents window|terminal|pane/);
       expect(resumeNote(place, "soup")).toBe("Resumes the conversation in soup.");
     }
@@ -258,7 +258,7 @@ describe("a running agent's model and effort", () => {
     expect(choiceOffered({ state: "exited" }, claude)).toBe(false);
     expect(choiceOffered({ state: "idle" }, codex)).toBe(false);
     expect(choiceOffered({ state: "idle", shared: { by: "Ana", person: "ana" } as never }, claude)).toBe(false);
-    expect(choiceOffered({ state: "idle", machine: { name: "box" } as never }, claude)).toBe(false);
+    expect(choiceOffered({ state: "idle", sandbox: { name: "box" } as never }, claude)).toBe(false);
     expect(choiceOffered(undefined, claude)).toBe(false);
   });
 

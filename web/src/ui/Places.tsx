@@ -9,7 +9,7 @@ import type { ProjectSession } from "../kit/support";
 import type * as Wire from "../kit/wire";
 import { Button, Dialog, cx, useDark, useProjectColor } from "./common";
 
-/** A laptop for a Mac, a desktop for another computer, a box for a sandbox. */
+/** A laptop for a Mac, a desktop for another host, a box for a sandbox. */
 const PlaceIcon = ({ place, size }: { place: Wire.ProjectPlace; size: number }) =>
   isSandbox(place) ? <Box size={size} aria-hidden /> : place.os === "macos" ? <Laptop size={size} aria-hidden /> : <Monitor size={size} aria-hidden />;
 
@@ -66,7 +66,7 @@ export function PlacePicker({ project, chosen, onPick, onClose }: { project: Pro
     <Dialog title={`Start ${project.name} on`} onClose={onClose} closeLabel="Cancel" className="place-picker">
       <div className="place-list" role="listbox" aria-label="Places">
         {(() => {
-          const { computers, sandboxes } = placeGroups(placesOf(project));
+          const { hosts, sandboxes } = placeGroups(placesOf(project));
           const row = (place: Wire.ProjectPlace) => (
             <PlaceRow
               key={place.place}
@@ -84,16 +84,16 @@ export function PlacePicker({ project, chosen, onPick, onClose }: { project: Pro
           return sandboxes.length ? (
             <>
               <div className="place-list__group" role="presentation">
-                Computers
+                Hosts
               </div>
-              {computers.map(row)}
+              {hosts.map(row)}
               <div className="place-list__group" role="presentation">
                 Sandboxes
               </div>
               {sandboxes.map(row)}
             </>
           ) : (
-            computers.map(row)
+            hosts.map(row)
           );
         })()}
       </div>

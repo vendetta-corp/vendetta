@@ -4,7 +4,7 @@
 // engine's report of what each call changed.
 import * as kit from "./rust";
 import { type AgentState, type ChatRow, type Message, type ProjectGroup, type Resolution, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
-import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares, shownContainerState } from "./sharing";
+import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares, shownSandboxState } from "./sharing";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { foldText } from "./rust";
@@ -36,11 +36,11 @@ export interface ChatState {
   webPushKey?: string;
   /** This device's person is the admin: it manages people. */
   admin?: boolean;
-  /** The people on this computer, as the newest `people` event or list said. */
+  /** The people on this host, as the newest `people` event or list said. */
   people?: Person[];
   /** Shares given and received, as the newest `shares` event or list said. */
   shares?: Shares;
-  /** Slow jobs (people and container projects), as the newest `jobs` event said. */
+  /** Slow jobs (people and sandbox projects), as the newest `jobs` event said. */
   jobs?: Job[];
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
@@ -246,7 +246,7 @@ export interface RequestResult {
   message?: string;
   /** The request reached Vendetta but nobody knows whether it took effect. */
   uncertain: boolean;
-  /** The worker refused it for a project machine before anything reached it; `message` says why. */
+  /** The worker refused it for a project sandbox before anything reached it; `message` says why. */
   reason?: Wire.Refusal;
   /** Refused because too many requests already wait: it ran nothing, and a read may be asked again. */
   busy?: boolean;
@@ -276,8 +276,8 @@ export type Effect =
   | { type: "getMessage"; topic?: string; id: string }
   /** Ask for a chat's messages before `before` (`older`): the owner scrolled up to the oldest held, or a snapshot left a gap the server fills. */
   | { type: "older"; topic?: string; before: string }
-  /** A project machine changed state: the container projects shown are read again. */
-  | { type: "machines" }
+  /** A project sandbox changed state: the sandbox projects shown are read again. */
+  | { type: "sandboxes" }
   /** A project record changed (its name, colour, default place, or checkouts): the projects are read again. */
   | { type: "projects" }
   | { type: "peopleOverview"; value: unknown };
@@ -368,8 +368,8 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
       return [{ ...state, shares: parseShares(f) }, []];
     case "jobs":
       return [{ ...state, jobs: parseJobs(f) }, []];
-    case "machines":
-      return [state, [{ type: "machines" }]];
+    case "sandboxes":
+      return [state, [{ type: "sandboxes" }]];
     case "projects":
       return [state, [{ type: "projects" }]];
     case "people_overview":
@@ -395,7 +395,7 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
   // A media grant's refusal says whether the copy is gone: the store reads the frame whole.
   const ok = type === "queue_result" || type === "media_result" ? true : bool(f.ok) === true;
   const whole = type === "narration_result" || type === "queue_result" || type === "media_result" || type === "transcribe_result";
-  // A machine refusal never reached the machine: certainly not applied.
+  // A sandbox refusal never reached the sandbox: certainly not applied.
   const reason = ok ? undefined : parseRefusal(f.reason);
   const result: RequestResult = {
     request,
@@ -751,18 +751,18 @@ export interface TreeSection {
   rows: TreeRow[];
   /** The same chats in the same order, without their depth. */
   topics: Topic[];
-  /** The project's group: its sharer and machine. */
+  /** The project's group: its sharer and sandbox. */
   group?: ProjectGroup;
-  /** A container project listed with no agents yet: how its machine is. */
+  /** A sandbox project listed with no agents yet: how its sandbox is. */
   status?: ProjectStatus;
 }
 
-/** A container project's machine as home shows it: being made, failed to be made, or as it runs. */
-export type ProjectStatus = Wire.MachineState | "building" | "failed";
+/** A sandbox project's state as home shows it: being made, failed to be made, or as it runs. */
+export type ProjectStatus = Wire.SandboxState | "building" | "failed";
 
-const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "machine_recreate", "machines_update"]);
+const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "sandbox_recreate", "sandboxes_update"]);
 
-/** Whose container projects to reread: each project job that started or ended since `before`, by the person it ran for (undefined for one's own). */
+/** Whose sandbox projects to reread: each project job that started or ended since `before`, by the person it ran for (undefined for one's own). */
 export function changedProjectJobs(before: readonly Job[] | undefined, after: readonly Job[] | undefined): (string | undefined)[] {
   const was = new Map((before ?? []).map((j) => [j.id, j.state]));
   const ended = (after ?? []).filter((j) => PROJECT_JOBS.has(j.kind) && was.get(j.id) !== j.state);
@@ -771,12 +771,12 @@ export function changedProjectJobs(before: readonly Job[] | undefined, after: re
 
 /**
  * Home with every project of this person's that has no agents: their own
- * container projects, with how each machine is, projects shared with them,
+ * sandbox projects, with how each sandbox is, projects shared with them,
  * and every other project the app knows whose chats are all gone.
  * They follow the projects with agents, which keep their place; Chats, listed
  * even with no chat but the Master's, stays first.
  */
-export function withProjects(tree: Tree, state: ChatState, containers: readonly Wire.ContainerProject[], filter = ""): Tree {
+export function withProjects(tree: Tree, state: ChatState, sandboxes: readonly Wire.SandboxProject[], filter = ""): Tree {
   const query = filter.trim().toLowerCase();
   const shown = new Set(tree.sections.map((s) => s.title));
   const extra: TreeSection[] = [];
@@ -790,17 +790,17 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
   for (const group of Object.values(state.groups)) {
     if (group.sharedBy && received.has(group.id)) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
   }
-  for (const project of containers.filter((c) => c.name !== CHATS)) {
+  for (const project of sandboxes.filter((c) => c.name !== CHATS)) {
     const job = state.jobs?.find((j) => j.kind === "project_create" && !j.person && j.target === project.name);
     // The job is the word on it: done is ready even while the list, a moment behind, still says absent.
     // With no create running, one never finished: it failed, or a restart cut it off and the worker finishes it.
     // One being recreated reads updating, whatever the list says meanwhile.
-    const listed = shownContainerState(project, state.jobs);
+    const listed = shownSandboxState(project, state.jobs);
     const status: ProjectStatus =
       job?.state === "running" ? "building" : listed !== "absent" ? listed : job?.state === "done" ? "running" : "failed";
     const group = Object.values(state.groups).find((g) => !g.sharedBy && g.name === project.name);
-    const machine = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
-    add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });
+    const sandbox = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
+    add({ id: group?.id ?? `sandbox:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `sandbox:${project.name}`, name: project.name, ...(sandbox ? { sandbox } : {}) }, status });
   }
   // A project of one's own whose chats are all gone, as auto-delete leaves it: still there to open, see its history, and start in.
   // A group any chat is in is no such project.

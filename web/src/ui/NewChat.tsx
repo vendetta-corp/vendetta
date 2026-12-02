@@ -4,7 +4,7 @@
 import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Flame } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
-import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, launchWhere, CHATS_NOTE, modelName, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, launchWhere, CHATS_NOTE, modelName, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { withDraft } from "../kit/forward";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
@@ -13,7 +13,7 @@ import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, provide
 import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } from "./Composer";
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
-import { ContainerDialog } from "./Sharing";
+import { SandboxDialog } from "./Sharing";
 import { PlaceLine, PlacePicker } from "./Places";
 import { shownPlace, startsThere } from "../kit/places";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
@@ -28,12 +28,12 @@ const DRAFT = "newChatDraft";
  */
 export function NewChat({ project: from, draft, onClose }: { project?: string; draft?: string; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
-  const containers = useApp((s) => s.containers[""]);
+  const sandboxes = useApp((s) => s.sandboxes[""]);
   const received = useApp((s) => s.state.shares?.received);
   const jobs = useApp((s) => s.state.jobs);
   const projects = useMemo(
-    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], received ?? [], jobs) : undefined),
-    [listed, containers, received, jobs],
+    () => (listed || sandboxes?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], sandboxes ?? [], received ?? [], jobs) : undefined),
+    [listed, sandboxes, received, jobs],
   );
   const options = useApp((s) => s.launchOptions);
   const online = useApp((s) => s.link.kind === "online");
@@ -82,7 +82,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
 
   useEffect(() => {
     store.refreshProjects();
-    void store.refreshContainers();
+    void store.refreshSandboxes();
     dialog.current?.showModal();
     // The keyboard comes up with the field, as on iOS.
     field.current?.focus();
@@ -104,13 +104,13 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   // Another project starts on its own default.
   const projectKey = project && launchKey(project);
   useEffect(() => setPlacePick(undefined), [projectKey]);
-  // Where it starts: a shared project, one with no record, and Chats with only this computer list no places.
+  // Where it starts: a shared project, one with no record, and Chats with only this host list no places.
   const place = shownPlace(project, placePick);
   const placeRefuses = !!place && !startsThere(place, !!project?.chats);
-  const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
-  const inMachine = !!project && machineOnly(project);
-  // In a machine, the chosen harness when machines run it, else one they do.
-  const chosenProvider = inMachine ? (machineProvider(harnesses, provider, options?.default_provider) ?? "") : provider;
+  const sandboxOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "sandbox";
+  const inSandbox = !!project && sandboxOnly(project);
+  // In a sandbox, the chosen harness when sandboxes run it, else one they do.
+  const chosenProvider = inSandbox ? (sandboxProvider(harnesses, provider, options?.default_provider) ?? "") : provider;
   const choices = providerChoices(options, chosenProvider);
   const managing = kind === "manager";
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
@@ -118,7 +118,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   const filled = !!text.trim() || attachments.length > 0;
   // Photos and files go with a new agent's first message, never a manager's request; voice goes with both.
   const admin = useApp((s) => s.state.admin);
-  const startsAt = inMachine ? "machine" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
+  const startsAt = inSandbox ? "sandbox" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
   const uploading = useApp((s) => s.creatingUpload);
   const takesFiles = !managing;
   const filesRefused = attachments.length > 0 && !takesFiles;
@@ -146,8 +146,8 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     // Sent: the draft goes, and comes back only if the start is refused.
     writeLocal(DRAFT, "");
     const where = { ...launchWhere(project, placePick), ...(ephemeral ? { ephemeral: true } : {}) };
-    // Simple leaves the provider and its model and effort to the server, but in a machine.
-    const runs = simple ? { provider: inMachine ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
+    // Simple leaves the provider and its model and effort to the server, but in a sandbox.
+    const runs = simple ? { provider: inSandbox ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
     const outcome =
       managing && !simple
         ? await store.createAgent({ ...where, ...runs, manager: true, members: [], task: voice ? undefined : typed, team: teamArg(choices?.provider, teamPick), voice })
@@ -178,7 +178,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     setAttachments((a) => attachAll(a, prepared));
   };
 
-  const providerItems: MenuItem[] = (inMachine ? machineProviders(harnesses) : ["", ...launchableProviders(options, harnesses)]).map((p) => ({
+  const providerItems: MenuItem[] = (inSandbox ? sandboxProviders(harnesses) : ["", ...launchableProviders(options, harnesses)]).map((p) => ({
     label: p ? providerName(p) : defaultLabel(options?.default_provider ? providerName(options.default_provider) : undefined),
     icon: p ? <ProviderIcon provider={p} size={14} decorative /> : undefined,
     selected: chosenProvider === p,
@@ -224,7 +224,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
           >
             <Flame size={18} aria-hidden />
           </button>
-          <ProjectPicker projects={projects} chosen={project} runs={(p) => !machineOnly(p) || !provider || machineProviders(harnesses).includes(provider)} onPick={(p) => {
+          <ProjectPicker projects={projects} chosen={project} runs={(p) => !sandboxOnly(p) || !provider || sandboxProviders(harnesses).includes(provider)} onPick={(p) => {
             madeFrom.current = undefined;
             setPicked(launchKey(p));
           }} onMake={() => {
@@ -375,11 +375,11 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
         <PlacePicker project={project} chosen={place.place} onPick={(picked) => setPlacePick(picked === project.defaultPlace ? undefined : picked)} onClose={() => setPickingPlace(false)} />
       )}
       {making && (
-        <ContainerDialog
+        <SandboxDialog
           onClose={() => {
             setMaking(false);
             store.refreshProjects();
-            void store.refreshContainers();
+            void store.refreshSandboxes();
           }}
         />
       )}
@@ -466,7 +466,7 @@ function ProjectPicker({ projects, chosen, runs, onPick, onMake, simple }: { pro
                 aria-selected={chosen === p}
                 className={cx("project-option", i === active && long && "is-active", chosen === p && "is-chosen")}
                 disabled={!runs(p)}
-                title={runs(p) ? undefined : `Its machine runs ${machineOnlyWords(store.harnesses)}`}
+                title={runs(p) ? undefined : `Its sandbox runs ${sandboxOnlyWords(store.harnesses)}`}
                 onClick={() => pick(p)}
               >
                 <Folder size={16} aria-hidden />

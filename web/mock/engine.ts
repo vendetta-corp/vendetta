@@ -7,7 +7,7 @@ import { silent } from "./link";
 import { type J, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
 import { homeField } from "./home";
-import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
+import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -49,7 +49,7 @@ export function later(fn: () => void, ms: number) {
 
 /** A chat as the server sends it: `manager`, `muted`, `kept`, and `reload_pending` always, `managers` with those that have a chat, while any does, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
-  const { managers, peerMachine: _peerMachine, ignoresStop: _ignoresStop, stopping_ms, stale_build, ...rest } = t;
+  const { managers, peerSandbox: _peerSandbox, ignoresStop: _ignoresStop, stopping_ms, stale_build, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const group = groups.find((g) => g.id === t.group);
   const project = group?.name ?? "";
@@ -69,7 +69,7 @@ function wireTopic(t: J): J {
     ...(stale_build && t.state !== "exited" ? { stale_build } : {}),
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...((managers ?? []).some((m: string) => topics[m]) ? { managers: (managers as string[]).filter((m) => topics[m]) } : {}),
-    ...machineOf(t.id),
+    ...sandboxOf(t.id),
     ...checkoutOf(t, group),
     ...sharing.topicFields(t),
     // Bound once the agent has a conversation: a new one still starting has none.

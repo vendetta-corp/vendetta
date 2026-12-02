@@ -166,10 +166,10 @@ export function teamChoiceArgs(topic: string, provider: string, choice: Choice):
 
 /**
  * Whether a chat's agent takes another model or effort now: it runs here, not
- * on a machine or another person's share, and its provider changes them live.
+ * on a sandbox or another person's share, and its provider changes them live.
  */
-export function choiceOffered(topic: Pick<Topic, "state" | "shared" | "machine"> | undefined, choices: LaunchProvider | undefined): boolean {
-  return !!topic && topic.state !== "exited" && !topic.shared && !topic.machine && choices?.live === true;
+export function choiceOffered(topic: Pick<Topic, "state" | "shared" | "sandbox"> | undefined, choices: LaunchProvider | undefined): boolean {
+  return !!topic && topic.state !== "exited" && !topic.shared && !topic.sandbox && choices?.live === true;
 }
 
 /** `agents set_choice`'s reply; nothing when it cannot be read. */
@@ -212,13 +212,13 @@ export function rankProjects<P extends ProjectSession>(projects: readonly P[], q
 
 /**
  * The projects a new agent can start in: Chats first, then the server's, then
- * the person's own container projects it does not list yet, as a fresh
+ * the person's own sandbox projects it does not list yet, as a fresh
  * Vendetta has none of the first until an agent starts in one. One being made
  * is not ready to.
  */
 export function launchProjects(
   all: readonly ProjectSession[],
-  containers: readonly Wire.ContainerProject[],
+  sandboxes: readonly Wire.SandboxProject[],
   received: readonly Wire.ReceivedShare[] = [],
   jobs: readonly Wire.Job[] = [],
 ): LaunchProject[] {
@@ -228,7 +228,7 @@ export function launchProjects(
   const listed = new Set(projects.map((p) => p.name));
   // A create job that is done made it, though the list a moment behind still says absent.
   const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.person && j.target === name)?.state === "done";
-  const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== CHATS);
+  const ready = sandboxes.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== CHATS);
   // Projects others share with this person, agents or not, while their Vendetta is linked:
   // an agent there starts at the sharer's, named by the project's group here.
   const shared = received.filter((r): r is Wire.ReceivedShare & { group: string } => !!r.group && r.state === "linked");
@@ -258,14 +258,14 @@ export type LaunchProject = ProjectSession & { group?: string; by?: string; chat
 export const launchKey = (p: LaunchProject) => p.group ?? p.name;
 
 /**
- * Where a new or resumed agent starts, for saying so: in a container project's
- * machine; in the project, for a person who uses Vendetta only through its apps;
- * or, for the admin's own projects, in the project's Agents window on the computer.
+ * Where a new or resumed agent starts, for saying so: in a sandbox project's
+ * sandbox; in the project, for a person who uses Vendetta only through its apps;
+ * or, for the admin's own projects, in the project's Agents window on the host.
  */
-export type LaunchPlace = "machine" | "app" | "terminal";
+export type LaunchPlace = "sandbox" | "app" | "terminal";
 
-export function launchPlace(admin: boolean | undefined, container: boolean): LaunchPlace {
-  return container ? "machine" : admin ? "terminal" : "app";
+export function launchPlace(admin: boolean | undefined, sandbox: boolean): LaunchPlace {
+  return sandbox ? "sandbox" : admin ? "terminal" : "app";
 }
 
 /** The harnesses a new agent can run: the server's launch options, else the `launchable` harnesses. */
@@ -273,28 +273,28 @@ export function launchableProviders(options: LaunchOptions | undefined, harnesse
   return options ? options.providers.map((p) => p.provider) : harnesses.filter((h) => h.launchable).map((h) => h.id);
 }
 
-/** The harnesses a project machine runs: those with `machines`. */
-export function machineProviders(harnesses: readonly Wire.Harness[]): string[] {
-  return harnesses.filter((h) => h.capabilities.includes("machines")).map((h) => h.id);
+/** The harnesses a project sandbox runs: those with `sandboxes`. */
+export function sandboxProviders(harnesses: readonly Wire.Harness[]): string[] {
+  return harnesses.filter((h) => h.capabilities.includes("sandboxes")).map((h) => h.id);
 }
 
-/** The harness a launch in a project machine names: the chosen one when machines run it, else the default when they do, else the first they run; none when they run none. */
-export function machineProvider(harnesses: readonly Wire.Harness[], chosen: string, fallback: string | undefined): string | undefined {
-  const ids = machineProviders(harnesses);
+/** The harness a launch in a project sandbox names: the chosen one when sandboxes run it, else the default when they do, else the first they run; none when they run none. */
+export function sandboxProvider(harnesses: readonly Wire.Harness[], chosen: string, fallback: string | undefined): string | undefined {
+  const ids = sandboxProviders(harnesses);
   if (ids.includes(chosen)) return chosen;
   if (fallback && ids.includes(fallback)) return fallback;
   return ids[0];
 }
 
-/** What a machine's project says while a harness machines do not run is picked: its names and "only". */
-export function machineOnlyWords(harnesses: readonly Wire.Harness[]): string {
-  const names = harnesses.filter((h) => h.capabilities.includes("machines")).map((h) => h.name);
+/** What a sandbox's project says while a harness sandboxes do not run is picked: its names and "only". */
+export function sandboxOnlyWords(harnesses: readonly Wire.Harness[]): string {
+  const names = harnesses.filter((h) => h.capabilities.includes("sandboxes")).map((h) => h.name);
   return names.length ? `${names.join(", ")} only` : "No agents";
 }
 
 /** What a new agent's dialog says about where it starts. */
 export function launchNote(place: LaunchPlace, manager: boolean): string {
-  if (place === "machine") return manager ? "The manager starts in the project’s machine and runs its team there." : "It starts in the project’s machine.";
+  if (place === "sandbox") return manager ? "The manager starts in the project’s sandbox and runs its team there." : "It starts in the project’s sandbox.";
   if (place === "app") return manager ? "The manager starts in the project and runs its team there." : "It starts in the project.";
   return `${manager ? "Managers open in the project’s Agents window and run their team from there." : "New agents open in the project’s Agents window."} Approvals still need you at the terminal.`;
 }

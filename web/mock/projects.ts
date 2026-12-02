@@ -1,6 +1,6 @@
 // Project records, as `agents projects` lists them (docs/app-protocol.md, Agents): Chats, then
 // each project new agents start in, most recently used first, with the places an agent of
-// it can start on. acme-art.shop starts on gpu-box by default, which clones it first;
+// it can start on. acme-art.shop starts on gpu-rig by default, which clones it first;
 // kernel-notes' default, mac-mini, cannot reach its remote; every project's mac-mini refuses.
 // `/checkouts` puts two of vendetta's chats in its worktree, as the plugin's `checkout` says;
 // `/chats-places` gives Chats another worker's place, vm, and one that refuses; `/fleet-places`
@@ -31,7 +31,7 @@ interface Record_ {
 }
 
 const base = (path: string) => path.split("/").pop() ?? path;
-const gpu: Place = { place: "gpu-box", os: "linux", tags: ["gpu", "big"], clonable: true };
+const gpu: Place = { place: "gpu-rig", os: "linux", tags: ["gpu", "big"], clonable: true };
 const mac: Place = { place: "mac-mini", os: "macos", tags: [], clonable: false, refused: "project_unreachable", reason: "forge.example does not answer from mac-mini" };
 
 /** vendetta's worktree, where `/checkouts` puts some of its chats. */
@@ -42,7 +42,7 @@ const IN_WORKTREE = new Set(["t1", "t3"]);
 let records: Record_[] = [];
 let worktreeChats = false;
 
-/** The records `projects` lists, each project's folder its checkout on this computer. */
+/** The records `projects` lists, each project's folder its checkout on this host. */
 export function resetProjects(projects: { name: string; cwd: string }[]) {
   worktreeChats = false;
   records = [
@@ -58,7 +58,7 @@ export function resetProjects(projects: { name: string; cwd: string }[]) {
         checkouts: [{ place: "host", path: p.cwd, name: base(p.cwd), gone: false }],
       };
       if (p.name === "vendetta") record.checkouts.push({ place: WORKTREE.place, path: WORKTREE.path, name: WORKTREE.name, gone: false });
-      if (p.name === "acme-art.shop") Object.assign(record, { default_place: "gpu-box", places: [gpu, host, mac] });
+      if (p.name === "acme-art.shop") Object.assign(record, { default_place: "gpu-rig", places: [gpu, host, mac] });
       if (p.name === "kernel-notes") Object.assign(record, { default_place: "mac-mini", places: [mac, host, gpu] });
       return record;
     }),

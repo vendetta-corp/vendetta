@@ -170,7 +170,7 @@ export function DeliveryMark({ message }: { message: Message }) {
     case "rejected":
       return <RejectedMark message={message} />;
     case "failed":
-      // Refused for its machine: the worker's sentence says why, and sending again would not help.
+      // Refused for its sandbox: the worker's sentence says why, and sending again would not help.
       if (!message.offersSendAgain) {
         return (
           <span className="failed-mark is-refused" role="status">
@@ -250,7 +250,7 @@ function RejectedMark({ message }: { message: Message }) {
         <span id={id} className="refused__why" role="note">
           <span className="refused__title">Not taken</span>
           <span className="refused__reason">{message.reason?.trim() || REFUSED}</span>
-          {/* Any refusal can go again, as on iOS; one refused for its machine says why instead. */}
+          {/* Any refusal can go again, as on iOS; one refused for its sandbox says why instead. */}
           {message.offersSendAgain && (
             <Button
               size="sm"

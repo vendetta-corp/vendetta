@@ -1,5 +1,5 @@
 // Pairing links, reconnect timing, and the agents tools' results.
-import { type AgentMachine, type AgentState, parseMachine } from "./models";
+import { type AgentSandbox, type AgentState, parseSandbox } from "./models";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 import { type SharedFrom, groupTitle, parseShared } from "./sharing";
@@ -14,7 +14,7 @@ export function normalizeCode(code: string): string {
   return code.toUpperCase().replace(/[\s-]/g, "");
 }
 
-/** Only `wss://` endpoints are accepted, except plain `ws://` on this machine for development. */
+/** Only `wss://` endpoints are accepted, except plain `ws://` on this host for development. */
 export function serverUrl(text: string): string | undefined {
   let value = text.trim();
   if (!value) return undefined;
@@ -79,7 +79,7 @@ export class Backoff {
  * A project an agent can start in: a record (`id`), one repository wherever its
  * checkouts are, with the places an agent of it can start on, the default first;
  * `cwd` is its checkout on its default place, as lists show and search it. A
- * container project the records do not list yet has only its name and folder.
+ * sandbox project the records do not list yet has only its name and folder.
  */
 export interface ProjectSession {
   name: string;
@@ -132,8 +132,8 @@ export interface HistoryEntry {
   ephemeral: boolean;
   /** When auto-delete will remove this stopped conversation, or an ephemeral one while it stays idle. */
   deletesMs?: number;
-  /** The project machine the agent runs in; absent for the computer's own. */
-  machine?: AgentMachine;
+  /** The project sandbox the agent runs in; absent for the host's own. */
+  sandbox?: AgentSandbox;
   /** Another person shares this conversation. */
   shared?: SharedFrom;
 }
@@ -141,7 +141,7 @@ export interface HistoryEntry {
 /** History as the server orders it: live first, running before the rest, then by recent activity. */
 export function parseHistory(value: unknown): HistoryEntry[] {
   return ((value as { entries?: Wire.HistoryEntry[] }).entries ?? []).map((entry) => {
-    const machine = parseMachine(entry.machine);
+    const sandbox = parseSandbox(entry.sandbox);
     const shared = parseShared(entry.shared);
     return {
       id: entry.id,
@@ -156,7 +156,7 @@ export function parseHistory(value: unknown): HistoryEntry[] {
       kept: entry.kept === true,
       ephemeral: entry.ephemeral === true,
       ...((entry.ephemeral === true || (entry.state === "exited" && !entry.kept)) && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
-      ...(machine ? { machine } : {}),
+      ...(sandbox ? { sandbox } : {}),
       ...(shared ? { shared } : {}),
     };
   });
@@ -239,8 +239,8 @@ export function historyMoved(before: ChatState["topics"], after: ChatState["topi
  */
 export function shownEntry(entry: HistoryEntry, resuming: ReadonlyMap<string, Resuming>, topics: ChatState["topics"]): HistoryEntry {
   const chat = entry.topic ? topics[entry.topic] : undefined;
-  // The chat's topic events are newer than the history read: keeping and the machine follow them.
-  const kept = chat ? withMachine(withKeep(entry, chat), chat) : entry;
+  // The chat's topic events are newer than the history read: keeping and the sandbox follow them.
+  const kept = chat ? withSandbox(withKeep(entry, chat), chat) : entry;
   if (!entry.exited) return kept;
   if (chat && chat.state !== "exited") return live(kept, chat.state);
   return resuming.has(resumeKey(entry)) ? live(kept, "starting") : kept;
@@ -252,10 +252,10 @@ function withKeep(entry: HistoryEntry, chat: { kept: boolean; ephemeral: boolean
   return { ...rest, kept: chat.kept, ephemeral: chat.ephemeral, ...(chat.deletesMs !== undefined ? { deletesMs: chat.deletesMs } : {}) };
 }
 
-function withMachine(entry: HistoryEntry, chat: { machine?: AgentMachine }): HistoryEntry {
-  if (entry.machine?.name === chat.machine?.name && entry.machine?.state === chat.machine?.state) return entry;
-  const { machine: _, ...rest } = entry;
-  return chat.machine ? { ...rest, machine: chat.machine } : rest;
+function withSandbox(entry: HistoryEntry, chat: { sandbox?: AgentSandbox }): HistoryEntry {
+  if (entry.sandbox?.name === chat.sandbox?.name && entry.sandbox?.state === chat.sandbox?.state) return entry;
+  const { sandbox: _, ...rest } = entry;
+  return chat.sandbox ? { ...rest, sandbox: chat.sandbox } : rest;
 }
 
 /** An entry no longer exited, which auto-delete leaves alone. */

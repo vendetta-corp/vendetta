@@ -16,7 +16,7 @@ test("records a voice note by holding, and gets its transcription", async ({ pag
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  // Starting the recorder (microphone, MediaRecorder) is slow on a loaded machine.
+  // Starting the recorder (microphone, MediaRecorder) is slow on a loaded host.
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".lock-hint")).toBeVisible();
   await page.waitForTimeout(1200);
@@ -327,11 +327,11 @@ test.describe("on a phone", () => {
     await page.reload();
     await slideUpToLock(page, "touch");
     // Locked: still recording, hands-free, after the finger lifted.
-    // Starting the recorder (microphone, MediaRecorder) is slow on a loaded machine.
+    // Starting the recorder (microphone, MediaRecorder) is slow on a loaded host.
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
     await page.waitForTimeout(500);
-    // Starting the recorder (microphone, MediaRecorder) is slow on a loaded machine.
+    // Starting the recorder (microphone, MediaRecorder) is slow on a loaded host.
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Send voice message" }).tap();
     await expect(page.locator(".message--owner .audio")).toBeVisible();
@@ -345,7 +345,7 @@ test("with the mouse, a slide up locks while the microphone is still starting, a
   await slideUpToLock(page, "mouse");
   await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
   await page.waitForTimeout(500);
-  // Starting the recorder (microphone, MediaRecorder) is slow on a loaded machine.
+  // Starting the recorder (microphone, MediaRecorder) is slow on a loaded host.
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Send voice message" }).click();
   await expect(page.locator(".message--owner .audio")).toBeVisible();

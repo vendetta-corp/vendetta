@@ -62,7 +62,7 @@ describe("the provider element", () => {
     expect(flowOf(code)).toEqual({ kind: "device_code", code: "ABCD-1234", url: new URL("https://acme.test/device"), expiresMs: 5 });
     expect(flowOf(node({ state: { status: "connecting", flow: { kind: "carrier_pigeon" } } }))?.kind).toBe("unknown");
     expect(flowOf(node({ state: { status: "connected", flow: { kind: "secret" } } }))).toBeUndefined();
-    // Only https, or http on this computer, opens; a flow without what it needs reads as unknown, as on iOS.
+    // Only https, or http on this host, opens; a flow without what it needs reads as unknown, as on iOS.
     expect(connectFlow({ kind: "open_url", url: "javascript:alert(1)" }).kind).toBe("unknown");
     expect(connectFlow({ kind: "open_url", url: "file:///etc/passwd" }).kind).toBe("unknown");
     expect(connectFlow({ kind: "open_url", url: "http://acme.test/login" }).kind).toBe("unknown");

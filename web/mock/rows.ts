@@ -1,11 +1,11 @@
-// `/crowded`: a container project whose rows carry everything a row can at once, for the narrow-sidebar
+// `/crowded`: a sandbox project whose rows carry everything a row can at once, for the narrow-sidebar
 // checks: a manager with a running member beneath it, a second, muted manager, and an exited manager with
-// many unread messages, all on the project's machine, shared, on a branch, with long titles; and a chat in
+// many unread messages, all on the project's sandbox, shared, on a branch, with long titles; and a chat in
 // Chats. The next snapshot lists them.
 import { type J, minute, sockets } from "./base";
-import { add, groups, machines, topics } from "./world";
+import { add, groups, sandboxes, topics } from "./world";
 
-const GROUP = { id: "g-acme-web", name: "acme-web-company", machine: { name: "acme-web-company", state: "running" } };
+const GROUP = { id: "g-acme-web", name: "acme-web-company", sandbox: { name: "acme-web-company", state: "running" } };
 const SHARES = [{ id: "s-acme-web", name: "Ana" }];
 const CHECKOUT = { place: "host", path: "/home/me/projects/acme-web-company", name: "acme-web-company", branch: "main", cwd: "~/projects/acme-web-company" };
 
@@ -15,13 +15,13 @@ export function crowdedRoute(url: URL): Response | undefined {
   if (!groups.some((g) => g.id === GROUP.id)) groups.push(structuredClone(GROUP));
   const row = (id: string, fields: J) => {
     topics[id] = { id, group: GROUP.id, master: false, read: "0", created_ms: at - 60 * minute, shares: SHARES, checkout: CHECKOUT, ...fields };
-    machines[id] = { ...GROUP.machine };
+    sandboxes[id] = { ...GROUP.sandbox };
   };
   row("hw1", { title: "acme-web site relaunch", state: "running", manager: true });
   row("hw2", { title: "acme-web pricing copy", state: "idle", manager: true, managers: ["hw1"], muted: true });
   row("hw3", { title: "acme-web offer import", state: "exited", manager: true });
   row("hw4", { title: "Checkout form", state: "running", managers: ["hw3"], muted: true });
-  // A chat in Chats, on no machine.
+  // A chat in Chats, on no sandbox.
   topics.hw5 = { id: "hw5", title: "Quick invoice question", state: "idle", group: "g-chats", master: false, read: "0", created_ms: at - 30 * minute };
   add({ topic: "hw1", from: "agent", ts: at - 1 * minute, text: "Bash(q(){ curl -s localhost:8080/health; }; q)" });
   add({ topic: "hw2", from: "agent", ts: at - 2 * minute, text: "Hi Vasil. The pricing copy is ready for review." });

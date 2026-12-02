@@ -4,7 +4,7 @@
 import { CalendarClock, ChevronDown, Ellipsis, GitBranch, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
-import type { AgentMachine, Topic } from "../kit/models";
+import type { AgentSandbox, Topic } from "../kit/models";
 import { arrange, shownEntry } from "../kit/support";
 import { countIn } from "../kit/tasks";
 import { matchingRows, nameMatches } from "../kit/projects";
@@ -60,11 +60,11 @@ export function Project({ project }: { project: string }) {
   const sharedStart = useSharedStart(group);
   const newHere = sharedStart.own ? () => setNewAgent(true) : sharedStart.start;
   const folder = useApp((s) => s.projects?.find((p) => p.name === name)?.cwd);
-  // A container project: its group says so, or a chat in its machine, or the person's list of them.
-  const listed = useApp((s) => (sharedBy ? undefined : s.container(name)));
-  const machine = group?.machine ?? all.find((r) => r.topic.machine && !r.topic.shared)?.topic.machine ?? (listed && listed.state !== "absent" ? { name: listed.name, state: listed.state } : undefined);
+  // A sandbox project: its group says so, or a chat in its sandbox, or the person's list of them.
+  const listed = useApp((s) => (sharedBy ? undefined : s.sandbox(name)));
+  const sandbox = group?.sandbox ?? all.find((r) => r.topic.sandbox && !r.topic.shared)?.topic.sandbox ?? (listed && listed.state !== "absent" ? { name: listed.name, state: listed.state } : undefined);
   useEffect(() => {
-    if (online && !sharedBy) void store.refreshContainers();
+    if (online && !sharedBy) void store.refreshSandboxes();
   }, [online, sharedBy]);
   useEffect(() => {
     if (online && !sharedBy && !store.projects) void store.refreshProjects();
@@ -138,7 +138,7 @@ export function Project({ project }: { project: string }) {
         {/* Wider than a phone, each action is a button of its own. */}
         {!(phone && !sharedBy) && (
           <>
-            <ProjectSharing project={name} folder={folder} group={group?.id} machine={machine} sharedBy={sharedBy} />
+            <ProjectSharing project={name} folder={folder} group={group?.id} sandbox={sandbox} sharedBy={sharedBy} />
             {store.hasUnread({ projects: [project] }) && (
               <Button variant="ghost" icon={<MailOpen size={16} />} onClick={() => store.markReadAll({ projects: [project] })}>
                 Mark as read
@@ -159,7 +159,7 @@ export function Project({ project }: { project: string }) {
           </Button>
         )}
         {/* A phone keeps the name in view: Pin, and the rest in one menu after it, as on iOS. */}
-        {phone && !sharedBy && <ProjectActions project={project} name={name} folder={folder} machine={machine} group={group} hasRecord={hasRecord} onSettings={() => setSettings(true)} />}
+        {phone && !sharedBy && <ProjectActions project={project} name={name} folder={folder} sandbox={sandbox} group={group} hasRecord={hasRecord} onSettings={() => setSettings(true)} />}
       </header>
       <div className="screen__body" ref={pull.ref}>
         {pull.indicator}
@@ -292,10 +292,10 @@ function SettingsLoading({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** A project's actions on a phone, in one menu: Mark as read, Settings (or Color), and its container and share actions. */
-function ProjectActions({ project, name, folder, machine, group, hasRecord, onSettings }: { project: string; name: string; folder?: string; machine?: AgentMachine; group?: { id: string; name: string; sharedBy?: string }; hasRecord: boolean; onSettings: () => void }) {
+/** A project's actions on a phone, in one menu: Mark as read, Settings (or Color), and its sandbox and share actions. */
+function ProjectActions({ project, name, folder, sandbox, group, hasRecord, onSettings }: { project: string; name: string; folder?: string; sandbox?: AgentSandbox; group?: { id: string; name: string; sharedBy?: string }; hasRecord: boolean; onSettings: () => void }) {
   const menu = useMenu();
-  const sharing = useProjectSharing({ project: name, folder, machine });
+  const sharing = useProjectSharing({ project: name, folder, sandbox });
   const color = useProjectColor(project);
   const target = useColorTarget(group, project);
   const dark = useDark();

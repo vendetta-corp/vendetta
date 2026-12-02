@@ -19,7 +19,7 @@ import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { fleetChats, fleetWorkers, projectSet, recordNamed, resetProjects, setWorktreeChats } from "./projects";
-import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -74,8 +74,8 @@ function reset() {
   groups.splice(0, groups.length, ...structuredClone(initial.groups));
   for (const k of Object.keys(topics)) delete topics[k];
   Object.assign(topics, structuredClone(initial.topics));
-  for (const k of Object.keys(machines)) delete machines[k];
-  Object.assign(machines, structuredClone(initial.machines));
+  for (const k of Object.keys(sandboxes)) delete sandboxes[k];
+  Object.assign(sandboxes, structuredClone(initial.sandboxes));
   messages.splice(0, messages.length, ...structuredClone(initial.messages));
   for (const k of Object.keys(drafts)) delete drafts[k];
   Object.assign(drafts, structuredClone(initial.drafts));
@@ -601,16 +601,16 @@ Bun.serve({
       drops.set((url.searchParams.get("request") ?? "send") + (url.searchParams.has("taken") ? ":taken" : ""), Number(url.searchParams.get("times") ?? 1));
       return new Response("dropping");
     }
-    if (url.pathname === "/machine") {
-      // A project machine changes state: each of its chats' topic events follows.
+    if (url.pathname === "/sandbox") {
+      // A project sandbox changes state: each of its chats' topic events follows.
       const name = url.searchParams.get("name") ?? "";
       const state = url.searchParams.get("state") ?? "running";
-      const changed = Object.keys(machines).filter((topic) => machines[topic].name === name);
+      const changed = Object.keys(sandboxes).filter((topic) => sandboxes[topic].name === name);
       for (const topic of changed) {
-        machines[topic] = { name, state };
+        sandboxes[topic] = { name, state };
         emit({ type: "topic", topic: topics[topic] });
       }
-      return new Response(changed.length ? "changed" : "no such machine");
+      return new Response(changed.length ? "changed" : "no such sandbox");
     }
     const crowded = crowdedRoute(url);
     if (crowded) return crowded;
@@ -650,7 +650,7 @@ Bun.serve({
         delete failures[key];
         return new Response("cleared");
       }
-      // `reason` refuses it as the worker does for a project machine (`machine_stopped`, …).
+      // `reason` refuses it as the worker does for a project sandbox (`sandbox_stopped`, …).
       failures[key] = { message: url.searchParams.get("message") ?? "Refused", after: Number(url.searchParams.get("after") ?? 0), ...(url.searchParams.get("reason") && { reason: url.searchParams.get("reason")! }) };
       return new Response("failing");
     }

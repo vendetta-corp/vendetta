@@ -11,7 +11,7 @@ describe("people overview", () => {
 
   it("reads me, Everyone, and every person with their state", () => {
     expect(o.me).toMatchObject({ name: "georgi", admin: true, line: "3 projects · 1 shared with Ana" });
-    expect(o.me.projects.map((p) => [p.name, p.container])).toEqual([["vendetta", true], ["xdealer", true], ["dotfiles", false]]);
+    expect(o.me.projects.map((p) => [p.name, p.sandbox])).toEqual([["vendetta", true], ["xdealer", true], ["dotfiles", false]]);
     expect(o.me.projects[0].shared_with).toEqual([{ person: "ana", display_name: "Ana", share: "s-vendetta-ana" }]);
     expect(o.me.projects[2].folder).toBe("~/projects/dotfiles");
     expect(o.everyone?.line).toBe("writing-plans");

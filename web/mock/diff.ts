@@ -51,11 +51,11 @@ interface Commit {
   files?: File[];
   threads?: Thread[];
 }
-/** The work tree's changes nothing has committed: here, or on a machine. */
+/** The work tree's changes nothing has committed: here, or on a sandbox. */
 interface Work {
   path: string;
   read: number;
-  machine?: string;
+  sandbox?: string;
   files: File[];
   threads: Thread[];
 }
@@ -609,8 +609,8 @@ function changes(): Change[] {
           items: [{ who: "owner", text: "Add debit() too, so the tests can say both sides.", time: now - 4 * 60 * minute }],
         },
       ],
-      // Its agent works on a machine: the work tree is not on this computer.
-      work: { path: "/work/billing", machine: "build-box", read: now - 2 * minute, files: [], threads: [] },
+      // Its agent works on a sandbox: the work tree is not on this host.
+      work: { path: "/work/billing", sandbox: "build", read: now - 2 * minute, files: [], threads: [] },
     },
     {
       id: "cbig1",
@@ -796,7 +796,7 @@ function views(c: Change, selected: View, n: number | undefined, commits: number
     options: [
       option("branch", `Branch vs ${c.base}`, "Branch", `change-${c.id}${at}`),
       option("commits", "Commits", undefined, `commits-${c.id}${at}`, commits),
-      option("work", "Uncommitted", undefined, `work-${c.id}`, c.work.machine ? undefined : c.work.files.length),
+      option("work", "Uncommitted", undefined, `work-${c.id}`, c.work.sandbox ? undefined : c.work.files.length),
     ],
   };
 }
@@ -1002,10 +1002,10 @@ function workPage(c: Change): J {
   const page = `work-${c.id}`;
   const nodes: Record<string, J> = {};
   nodes.top = { kind: "stack", chat: c.topic, children: ["head", "views", "notice"] };
-  nodes.head = { kind: "header", title: c.title, subtitle: w.machine ? `Uncommitted on ${w.machine}` : `Uncommitted in ${w.path}` };
+  nodes.head = { kind: "header", title: c.title, subtitle: w.sandbox ? `Uncommitted on ${w.sandbox}` : `Uncommitted in ${w.path}` };
   nodes.views = views(c, "work", undefined, latest(c).commits.length);
-  if (w.machine) {
-    nodes.notice = { kind: "notice", kicker: `On ${w.machine}`, tone: "muted", text: `This work tree is on the machine ${w.machine}, not on this computer, so its uncommitted changes can't be read here.` };
+  if (w.sandbox) {
+    nodes.notice = { kind: "notice", kicker: "Not on this host", tone: "muted", text: `This change's work tree is in the sandbox ${w.sandbox}: Uncommitted shows only work trees on this host.` };
     return { title: `Uncommitted · ${c.title}`, root: "top", nodes };
   }
   nodes.notice = { kind: "notice", kicker: "Not committed yet", tone: "ask", text: `Staged, unstaged and untracked changes in ${w.path}, read at ${hhmm(w.read)}. They are never part of a revision or merged state.` };

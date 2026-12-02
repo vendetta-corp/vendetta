@@ -96,7 +96,7 @@ test("on a fresh Vendetta, New agent starts in Chats or offers to make a project
   await expect.poll(() => creates.find((f) => f.action === "create")?.args).toMatchObject({ project: "test626-groceries", cwd: "/home/georgi/projects/test626-groceries" });
 });
 
-test("New container project from the menu opens as a sheet a phone can fill in", async ({ page }) => {
+test("New sandbox project from the menu opens as a sheet a phone can fill in", async ({ page }) => {
   await open(page, "empty");
   await page.getByRole("button", { name: "More" }).tap();
   await page.getByRole("menuitem", { name: "New project" }).tap();

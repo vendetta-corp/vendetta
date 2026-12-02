@@ -120,7 +120,7 @@ test.describe("secret request cards", () => {
     await card("many");
     const c = live(page);
     await expect(c.getByTestId("secret-title")).toHaveText("“Migrate” asks for 2 secrets");
-    await expect(c.getByText("Codex · infra · in infra-box")).toBeVisible();
+    await expect(c.getByText("Codex · infra · in infra")).toBeVisible();
     await expect(c.getByText("Postgres admin  password · Agents · Proton Pass")).toBeVisible();
     await expect(c.getByText("Postgres replica  password · Agents · Proton Pass")).toBeVisible();
     if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-many-open.png` });

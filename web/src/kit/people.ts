@@ -25,11 +25,11 @@ export type Login = Wire.SharingLogin;
 
 export type Overview = Omit<Wire.PeopleOverview, "people" | "projects" | "jobs" | "admin" | "host"> & {
   people: Person[];
-  /** My container projects' resolved lists. */
+  /** My sandbox projects' resolved lists. */
   projects: Record<string, Item[]>;
   jobs: Job[];
   admin?: Wire.AdminSharing & { project_sharing: Record<string, Item[]> };
-  /** The agents this worker starts on its own computer. */
+  /** The agents this worker starts on its own host. */
   host?: { sharing: Item[] };
 };
 
@@ -43,7 +43,7 @@ const SOURCES: Wire.SharingSource[] = ["everyone", "person", "project"];
 const ITEM_STATES: Wire.SharingState[] = ["ok", "own", "unavailable", "gone"];
 const STATUSES: Wire.PersonStatus[] = ["online", "offline", "setting_up", "removing"];
 const ADDRESS: Wire.AddressState[] = ["live", "fix", "offline"];
-const CONTAINER: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
+const SANDBOX_STATES: Wire.SandboxProjectState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
 const SOURCE_STATES: Wire.SourceState[] = ["ok", "refused", "failed", "own", "locked"];
 const JOB_STATES: Wire.JobState[] = ["running", "done", "failed"];
 const LOGIN_SOURCES: LoginSource[] = ["own", "coordinator"];
@@ -150,7 +150,7 @@ function parsePerson(v: unknown): Person[] {
         const owner = str(g.owner);
         if (!n || !owner) return [];
         const share = str(g.share);
-        return [{ name: n, owner, ...(bool(g.shared_with_me) ? { shared_with_me: true } : {}), ...(share ? { share } : {}), state: one(g.state, CONTAINER, "absent") }];
+        return [{ name: n, owner, ...(bool(g.shared_with_me) ? { shared_with_me: true } : {}), ...(share ? { share } : {}), state: one(g.state, SANDBOX_STATES, "absent") }];
       }),
       project_sharing: parseLists(p.project_sharing),
       sharing: parseItems(p.sharing),
@@ -166,8 +166,8 @@ function parseMyProject(x: unknown): MyProject[] {
   return [
     {
       name,
-      container: bool(g.container) ?? false,
-      ...(str(g.state) ? { state: one(g.state, CONTAINER, "absent") } : {}),
+      sandbox: bool(g.sandbox) ?? false,
+      ...(str(g.state) ? { state: one(g.state, SANDBOX_STATES, "absent") } : {}),
       ...(folder ? { folder } : {}),
       shared_with: arr(g.shared_with).flatMap((s): Wire.SharedWith[] => {
         const h = obj(s);

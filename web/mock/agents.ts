@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
 import { placeFor, projectChoices, projectSet, recordById, withProjectId } from "./projects";
-import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
+import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, sandboxOf, sandboxRefusal, sandboxes, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
@@ -23,10 +23,10 @@ function choiceRefusal(provider: string | undefined, choice: J): string | undefi
   return undefined;
 }
 
-/** A history entry's or overview agent's `shared` and `machine`, for a received chat. */
+/** A history entry's or overview agent's `shared` and `sandbox`, for a received chat. */
 const sharedEntry = (t: J): J => {
-  const { shared, machine } = sharing.topicFields(t);
-  return shared ? { shared, machine } : {};
+  const { shared, sandbox } = sharing.topicFields(t);
+  return shared ? { shared, sandbox } : {};
 };
 
 /** History as the server lists it: live first, running leading, then by activity; one entry per conversation. */
@@ -51,7 +51,7 @@ export const historyEntries = (): J[] => {
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))
-    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ephemeral: ephemeral.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...machineOf(e.topic) }));
+    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ephemeral: ephemeral.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...sandboxOf(e.topic) }));
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
@@ -127,7 +127,7 @@ const vendettaCommands = [
   cmd("keep", "Never auto-delete this conversation", "vendetta"),
   cmd("unkeep", "Let auto-delete remove this conversation once stopped", "vendetta"),
   cmd("progress", "Show this agent's Progress", "vendetta"),
-  cmd("photo", "Send an image file from the agent's machine to this chat", "vendetta", "<path>"),
+  cmd("photo", "Send an image file from the agent's sandbox to this chat", "vendetta", "<path>"),
   cmd("queue", "Queue a prompt for after the agent's turn", "vendetta", "<prompt>"),
 ];
 
@@ -220,8 +220,8 @@ export function overview(): J {
     conversation_key: e.conversation_key,
     kept: kept.has(e.conversation_key),
     ephemeral: ephemeral.has(e.conversation_key),
-    ...machineOf(e.topic),
-    ...(e.shared ? { shared: e.shared, machine: e.machine } : {}),
+    ...sandboxOf(e.topic),
+    ...(e.shared ? { shared: e.shared, sandbox: e.sandbox } : {}),
     ...(e.state !== "exited" && todos[e.topic] ? { todo: todos[e.topic] } : {}),
     ...(e.state !== "exited" && startedBy[e.topic] ? { schedule: startedBy[e.topic] } : {}),
   });
@@ -851,10 +851,10 @@ export function handleAgents(ws: any, frame: J) {
       // A conversation with a chat resumes in it; one without gets a new chat.
       const existing = entry.topic && topics[entry.topic] ? entry.topic : undefined;
       const topicId = existing ?? "t" + newId();
-      // Resuming a stopped machine's conversation starts the machine; one out of reach refuses.
-      const refused = machineRefusal(existing);
-      if (refused && refused.reason !== "machine_stopped") return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, ...refused }));
-      if (existing && machines[existing]) machines[existing] = { ...machines[existing], state: "running" };
+      // Resuming a stopped sandbox's conversation starts the sandbox; one out of reach refuses.
+      const refused = sandboxRefusal(existing);
+      if (refused && refused.reason !== "sandbox_stopped") return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: "resume", ok: false, uncertain: false, ...refused }));
+      if (existing && sandboxes[existing]) sandboxes[existing] = { ...sandboxes[existing], state: "running" };
       later(() => {
         if (existing && !topics[existing]) return;
         topics[topicId] = existing ? { ...topics[existing], state: "starting" } : { id: topicId, title: entry.title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };

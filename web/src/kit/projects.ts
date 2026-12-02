@@ -109,8 +109,8 @@ export function projectSummaries(state: ChatState, tree: Tree, history: readonly
  * knows, then those only a vendetta.toml names. Each section holds every chat
  * it has, exited ones included; those history or a file alone knows hold none.
  */
-export function homeTree(state: ChatState, containers: readonly Wire.ContainerProject[], pins: Pins, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): Tree {
-  const tree = arrange(withProjects(chatTree(state, "", true), state, containers), pins);
+export function homeTree(state: ChatState, sandboxes: readonly Wire.SandboxProject[], pins: Pins, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): Tree {
+  const tree = arrange(withProjects(chatTree(state, "", true), state, sandboxes), pins);
   const known = knownElsewhere(state, tree, history, files).map((name): TreeSection => ({ id: `project:${name}`, title: name, rows: [], topics: [] }));
   return known.length ? { ...tree, sections: [...tree.sections, ...known] } : tree;
 }

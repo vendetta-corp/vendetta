@@ -1,5 +1,5 @@
 // Chat rows in a narrow sidebar: each title stays whole (on two lines if it must) before any mark,
-// the project's machine is left to its header, and nothing on a row is cut at its right edge.
+// the project's sandbox is left to its header, and nothing on a row is cut at its right edge.
 import { type Page, expect } from "@playwright/test";
 import { MOCK, open, test } from "./helpers";
 
@@ -52,17 +52,17 @@ for (const width of [1280, 1650, 1900, 2400, 390]) {
     await page.locator(".exited-toggle", { hasText: "Show" }).click();
     await checkRows(page, TITLES);
     const group = page.locator(".sidebar section.group", { has: page.locator(".project", { hasText: "acme-web-company" }) });
-    // The header marks the machine; its rows leave it out.
-    await expect(group.locator(".project .machine-mark")).toBeVisible();
-    await expect(group.locator(".row .machine-mark")).toHaveCount(0);
+    // The header marks the sandbox; its rows leave it out.
+    await expect(group.locator(".project .sandbox-mark")).toBeVisible();
+    await expect(group.locator(".row .sandbox-mark")).toHaveCount(0);
     // The unread count of the exited manager shows whole.
     await expect(group.locator(".row", { hasText: "acme-web offer import" }).locator(".badge")).toHaveText("13");
 
     await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
     await page.locator(".sidebar .project-row", { hasText: "acme-web-company" }).click();
     const agents = page.locator(".project-agents");
-    await expect(agents.locator(".project .machine-mark")).toBeVisible();
-    await expect(agents.locator(".row .machine-mark")).toHaveCount(0);
+    await expect(agents.locator(".project .sandbox-mark")).toBeVisible();
+    await expect(agents.locator(".row .sandbox-mark")).toHaveCount(0);
     await checkRows(page, PROJECT);
   });
 }

@@ -45,7 +45,7 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, d
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { repeatsEnded, type ContainerBox, type ContainerProject } from "../kit/sharing";
+import { repeatsEnded, type SandboxHost, type SandboxProject } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
@@ -518,11 +518,11 @@ export class AppStore {
   overview?: Overview;
   overviewError?: string;
   overviewAsked?: number;
-  /** Container projects by person (`""` for this one's own), as last listed. */
-  containers: Readonly<Record<string, ContainerProject[]>> = {};
-  /** The boxes a new container project can run on, by person as `containers` ("" for one's own); none for a person. */
-  containerBoxes: Readonly<Record<string, ContainerBox[]>> = {};
-  containersError?: string;
+  /** Sandbox projects by person (`""` for this one's own), as last listed. */
+  sandboxes: Readonly<Record<string, SandboxProject[]>> = {};
+  /** The hosts a new sandbox project can run on, by person as `sandboxes` ("" for one's own); none for a person. */
+  sandboxHosts: Readonly<Record<string, SandboxHost[]>> = {};
+  sandboxesError?: string;
   /** Sharing and people requests waiting on Vendetta, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();
   /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
@@ -1179,8 +1179,8 @@ export class AppStore {
       void this.refreshPeople();
       void this.refreshShares();
       void this.refreshJobs();
-      // Home lists every container project, those without agents too.
-      void this.refreshContainers();
+      // Home lists every sandbox project, those without agents too.
+      void this.refreshSandboxes();
       void this.refreshOverview();
       this.colorsAt = 0;
       this.readColors();
@@ -1274,8 +1274,8 @@ export class AppStore {
     this.saveFleetWorkers(topicsBefore);
     if (this.state.topics !== topicsBefore) this.openPendingPush();
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
-    // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
-    for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshContainers(instance);
+    // Sandbox projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
+    for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshSandboxes(instance);
     this.applySuppression();
     // Each connection names this browser's subscription again, as the iPhone app sends its token.
     if (frame.type === "welcome" || frame.type === "snapshot") void this.syncPush();
@@ -1409,9 +1409,9 @@ export class AppStore {
             this.showToast(effect.message, true);
           }
           break;
-        case "machines":
-          // Each list shown is read again: a recreated machine reads running once it does.
-          for (const instance of Object.keys(this.containers)) void this.refreshContainers(instance || undefined);
+        case "sandboxes":
+          // Each list shown is read again: a recreated sandbox reads running once it does.
+          for (const instance of Object.keys(this.sandboxes)) void this.refreshSandboxes(instance || undefined);
           break;
         case "projects":
           // Only once read: a screen that offers projects reads them when it opens.
@@ -1675,7 +1675,7 @@ export class AppStore {
    *  as a new message and stays as it was. */
   async resend(message: Message) {
     const retry = message.clientId ?? message.id;
-    // Only what the kit offers Send again on: a machine refusal never reached the machine; only the owner sends it anew, once the machine is back.
+    // Only what the kit offers Send again on: a sandbox refusal never reached the sandbox; only the owner sends it anew, once the sandbox is back.
     if (!message.offersSendAgain || this.retrying.has(retry)) return;
     this.retrying.add(retry);
     try {

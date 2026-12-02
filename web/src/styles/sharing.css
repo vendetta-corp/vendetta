@@ -1,6 +1,6 @@
-/* People, shares, container projects, and jobs: monochrome, with colour only for state. */
+/* People, shares, sandbox projects, and jobs: monochrome, with colour only for state. */
 
-/* "⇄ Georgi Viewer": data, in the quiet ink, as the machine mark is. */
+/* "⇄ Georgi Viewer": data, in the quiet ink, as the sandbox mark is. */
 .shared-mark {
   display: inline-flex;
   flex: none;
@@ -116,16 +116,16 @@
   fill: #000;
 }
 
-/* The machine panel. */
-.machine-title {
+/* The sandbox panel. */
+.sandbox-title {
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
 }
-.machine-panel .facts {
+.sandbox-panel .facts {
   margin-bottom: var(--space-xs);
 }
-.machine-panel__actions {
+.sandbox-panel__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -358,16 +358,16 @@
 .provider-items-link:hover {
   background: var(--color-paper-2);
 }
-.machine-panel__updating {
+.sandbox-panel__updating {
   display: flex;
   flex-direction: column;
   gap: var(--space-2xs);
 }
-.machine-panel__updating p {
+.sandbox-panel__updating p {
   margin: 0;
 }
-.machine-panel__updating [role="status"],
-.machine-panel__said {
+.sandbox-panel__updating [role="status"],
+.sandbox-panel__said {
   display: flex;
   align-items: center;
   gap: 6px;

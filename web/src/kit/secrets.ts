@@ -43,12 +43,12 @@ export const secretVerb = (card: Wire.SecretCard) => (card.access === "save" ? "
 /** The password manager the card is about. */
 export const secretProvider = (card: Wire.SecretCard) => card.save?.provider ?? card.items?.[0]?.provider ?? "Secret";
 
-/** Who asks, beyond their name: the agent's provider, project, machine, and person. */
+/** Who asks, beyond their name: the agent's provider, project, sandbox, and person. */
 export function requesterWords(requester: Wire.SecretRequester): string {
   const parts: string[] = [];
   if (requester.provider) parts.push(providerName(requester.provider));
   if (requester.project) parts.push(requester.project);
-  if (requester.machine) parts.push(`in ${requester.machine}`);
+  if (requester.sandbox) parts.push(`in ${requester.sandbox}`);
   if (requester.person) parts.push(`${requester.person}'s agent`);
   return parts.join(" · ");
 }
