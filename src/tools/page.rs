@@ -65,7 +65,7 @@ pub fn browsing() -> bool {
 }
 
 fn plugin_running() -> bool {
-    super::status()["plugin"] == "running"
+    super::status().plugin == vendetta_protocol::rpc::ui::PluginState::Running
 }
 
 /// The contribution: Settings' MCP gateway. The apps open a target's picker

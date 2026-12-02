@@ -10,16 +10,18 @@ pub(crate) mod shared;
 
 use anyhow::Result;
 use serde_json::{Value, json};
+use vendetta_protocol::rpc::ui::{PluginState, ToolsReport, ToolsState, ToolsTargetList};
 
 static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 
 /// The tools plugin's targets: every one that takes tools; and while a
 /// picker is open in the apps, the other gateways it shows, everything
 /// listed (`browse`).
-pub fn targets_value() -> Result<Value> {
-    let targets: Vec<crate::claude_proxy::Target> = crate::claude_proxy::current_targets()?
-        .into_iter()
+pub fn targets_value() -> Result<ToolsTargetList> {
+    let targets = crate::claude_proxy::current_targets()?
+        .iter()
         .filter(|target| target.bridge.is_some())
+        .map(crate::claude_proxy::Target::wire)
         .collect();
     let browse = page::browsing();
     let providers = if browse {
@@ -27,7 +29,11 @@ pub fn targets_value() -> Result<Value> {
     } else {
         Vec::new()
     };
-    Ok(json!({ "targets": targets, "browse": browse, "providers": providers }))
+    Ok(ToolsTargetList {
+        targets,
+        browse,
+        providers,
+    })
 }
 
 /// A report's shape: targets with their states and counts, nothing more.
@@ -76,7 +82,8 @@ pub fn in_use_all() -> Value {
 }
 
 /// The plugin's report, kept until the next. Returns whether it changed.
-pub fn report(report: Value) -> Result<bool> {
+pub fn report(report: &ToolsReport) -> Result<bool> {
+    let report = serde_json::to_value(report)?;
     anyhow::ensure!(valid(&report), "tools_report takes {{targets}}");
     Ok(REPORT.keep(report))
 }
@@ -95,8 +102,18 @@ pub fn offered() -> bool {
 }
 
 /// `tools_status`: the latest report, or that the plugin is not running.
-pub fn status() -> Value {
-    REPORT.status()
+pub fn status() -> ToolsState {
+    match REPORT
+        .get()
+        .and_then(|report| serde_json::from_value::<ToolsReport>(report).ok())
+    {
+        Some(report) => ToolsState {
+            targets: report.targets,
+            offered: report.offered,
+            plugin: PluginState::Running,
+        },
+        None => ToolsState::default(),
+    }
 }
 
 /// `vendetta tools status [--json]`: as the worker last heard it.
