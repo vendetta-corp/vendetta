@@ -14,7 +14,6 @@ use vendetta_claude_proxy::{
     token,
 };
 
-mod login;
 mod status;
 
 use anyhow::{Context, Result};
@@ -254,36 +253,6 @@ fn state_of(live: &Live, now: u64) -> &'static str {
     }
 }
 
-/// Settings' Claude Login page for `report`, each person by their display name.
-fn publish_login(client: &vendetta_protocol::Client, report: &Value) {
-    let names = report["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|target| target["instance"].as_str())
-        .filter(|person| !person.is_empty())
-        .map(|person| (person.to_owned(), display_name(client, person)))
-        .collect();
-    if let Err(error) = client.call("ui_set_page", login::page(report, &names)) {
-        eprintln!("vendetta-claude-proxy: the Claude Login page: {error:#}");
-    }
-}
-
-/// A person's display name, as the worker's `people` has it.
-fn display_name(client: &vendetta_protocol::Client, person: &str) -> String {
-    client
-        .call("people", json!({}))
-        .ok()
-        .and_then(|listed| {
-            listed["people"]
-                .as_array()?
-                .iter()
-                .find(|entry| entry["name"] == person)
-                .and_then(|entry| entry["display_name"].as_str().map(str::to_owned))
-        })
-        .unwrap_or_else(|| person.to_owned())
-}
-
 fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
     let now = token::now_ms();
     let (token, refresh, refreshed) = login.status();
@@ -440,11 +409,6 @@ fn run() -> Result<()> {
     });
     client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
-    // Settings' Claude Login; what is shared with whom is the worker's.
-    client.call(
-        "ui_set_contributions",
-        json!({"contributions": [login::contribution()]}),
-    )?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
     let mut synced = Instant::now() - RESYNC;
@@ -524,8 +488,7 @@ fn run() -> Result<()> {
             let value = report(&targets, &login);
             let text = value.to_string();
             if text != reported {
-                client.call("proxy_report", value.clone())?;
-                publish_login(&client, &value);
+                client.call("proxy_report", value)?;
                 reported = text;
             }
             let used: Vec<u64> = targets

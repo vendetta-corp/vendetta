@@ -97,9 +97,8 @@ pub fn git() -> bool {
     told().is_some_and(|proxies| !proxies.git.is_empty())
 }
 
-/// Whether the coordinator runs plugin `name` for this worker: it then
-/// waits in standby here.
-pub fn elsewhere(name: &str) -> bool {
+/// Whether the coordinator runs plugin `name` for this worker.
+pub fn offered(name: &str) -> bool {
     match name {
         CLAUDE_PLUGIN => claude(),
         GIT_PLUGIN => git(),
@@ -107,10 +106,18 @@ pub fn elsewhere(name: &str) -> bool {
     }
 }
 
+/// Whether plugin `name` waits in standby here: the coordinator runs it for
+/// this worker, and, for the Claude proxy, no target takes this worker's own
+/// login (`[claude] login`, `claude@own`).
+pub fn elsewhere(name: &str) -> bool {
+    offered(name) && (name != CLAUDE_PLUGIN || !crate::claude_proxy::own_targets())
+}
+
 /// Whether a proxy's report counts: the coordinator's for a proxy it runs
-/// for this worker, else this worker's own plugin's.
+/// for this worker, else this worker's own plugin's. The Claude proxy's
+/// both count, each for its own targets.
 pub fn counts(as_proxy: Option<&str>, plugin: &str) -> bool {
-    as_proxy.is_some() || !elsewhere(plugin)
+    as_proxy.is_some() || plugin == CLAUDE_PLUGIN || !elsewhere(plugin)
 }
 
 /// The coordinator's `proxy_call {method, params}` on its link: the
@@ -160,11 +167,10 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
     if provider == "claude" && plugin.join(".claude-plugin/plugin.json").is_file() {
         environment.push(format!("CLAUDE_CODE_PLUGIN_DIRS={}", plugin.display()));
     }
-    let Some(proxies) = told() else {
-        return environment;
-    };
     let dir = dir();
-    if proxies.claude && provider == "claude" {
+    // The coordinator's login, when this worker's agents take it: a refusal
+    // naming why while it cannot serve them.
+    if provider == "claude" && host_login() == crate::claude_proxy::Login::Coordinator {
         environment.extend([
             format!(
                 "ANTHROPIC_UNIX_SOCKET={}",
@@ -178,7 +184,7 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
         ]);
     }
-    if !proxies.git.is_empty() {
+    if git() {
         environment.extend([
             "GIT_CONFIG_COUNT=1".into(),
             "GIT_CONFIG_KEY_0=include.path".into(),
@@ -186,6 +192,16 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
         ]);
     }
     environment
+}
+
+/// Where the agents this worker starts on its host take their Claude login.
+fn host_login() -> crate::claude_proxy::Login {
+    let store = crate::people::sharing::store::read(&vendetta_protocol::state_directory())
+        .unwrap_or_default();
+    let items =
+        crate::people::sharing::resolve::resolve_in(&store, &crate::people::sharing::To::Host);
+    crate::people::sharing::resolve::claude_source(&items)
+        .unwrap_or_else(crate::claude_proxy::default_login)
 }
 
 /// `command` with [`launch_environment`] before it, as a host launches it.
@@ -209,7 +225,9 @@ fn local_folders() -> BTreeMap<String, [Option<PathBuf>; 2]> {
     let mut folders: BTreeMap<String, [Option<PathBuf>; 2]> = BTreeMap::new();
     if claude() {
         for target in crate::claude_proxy::current_targets().unwrap_or_default() {
-            folders.entry(target.id).or_default()[0] = Some(target.dir);
+            if target.login == crate::claude_proxy::Login::Coordinator {
+                folders.entry(target.id).or_default()[0] = Some(target.dir);
+            }
         }
     }
     if git() {
@@ -244,7 +262,12 @@ pub fn folders(told: Vec<Folder>) {
         {
             eprintln!("Coordinator proxies: {}: {error:#}", folder.target);
         }
-        for socket in folder.sockets.into_iter().filter(|name| valid_socket(name)) {
+        // Claude's sockets are this worker's to place ([`claude_sockets`]).
+        for socket in folder
+            .sockets
+            .into_iter()
+            .filter(|name| valid_socket(name) && is_git(name))
+        {
             if let Some(path) = place(places, &socket)
                 && wanted.len() < MAX_SOCKETS
             {
@@ -320,7 +343,54 @@ fn mirror(
 
 struct Listening {
     path: PathBuf,
+    /// The socket file's device and inode: stopping removes only this one,
+    /// never one this worker's own proxy bound there since.
+    inode: (u64, u64),
     stop: Arc<AtomicBool>,
+}
+
+/// The Claude sockets of the targets whose login is the coordinator's:
+/// served here whether or not it can serve them now, so a request while it
+/// cannot is refused with why ([`refuse`]). Kept by [`watch`].
+static CLAUDE_SOCKETS: Mutex<Option<Wanted>> = Mutex::new(None);
+
+/// Every couple of seconds: which targets take the coordinator's Claude
+/// login, their sockets served here. Joined or not.
+pub fn watch() {
+    if crate::people::person::is_person() {
+        return;
+    }
+    let _ = thread::Builder::new()
+        .name("claude-sources".into())
+        .spawn(|| {
+            loop {
+                let wanted: Wanted = crate::claude_proxy::current_targets()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|target| {
+                        target.claude && target.login == crate::claude_proxy::Login::Coordinator
+                    })
+                    .take(MAX_SOCKETS)
+                    .map(|target| {
+                        let path = target.dir.join(CLAUDE_SOCKET);
+                        ((target.id, CLAUDE_SOCKET.to_owned()), path)
+                    })
+                    .collect();
+                let changed = {
+                    let mut kept = CLAUDE_SOCKETS.lock().unwrap();
+                    let changed = kept.as_ref() != Some(&wanted);
+                    *kept = Some(wanted);
+                    changed
+                };
+                if changed {
+                    sync();
+                }
+                thread::sleep(crate::worker::timer(
+                    "CLAUDE_SOURCES",
+                    Duration::from_secs(2),
+                ));
+            }
+        });
 }
 
 static SERVED: Mutex<BTreeMap<(String, String), Listening>> = Mutex::new(BTreeMap::new());
@@ -353,24 +423,23 @@ fn wanted() -> Wanted {
 pub fn sync() {
     let proxies = told().unwrap_or_default();
     let (claude, git) = (proxies.claude, !proxies.git.is_empty());
+    // A worker that never joined, and keeps no Claude sockets, has nothing to do.
+    let claude_sockets = CLAUDE_SOCKETS.lock().unwrap().clone().unwrap_or_default();
     {
         // A proxy that moved, to the coordinator or back: the reports of
         // whichever ran it go, and the other's come.
         let mut mirrored = MIRRORED.lock().unwrap();
         if mirrored.0 != claude {
-            crate::claude_proxy::forget();
+            crate::claude_proxy::forget_coordinator();
         }
         if mirrored.1 != git {
             crate::git_proxy::forget();
         }
         *mirrored = (claude, git);
     }
-    let mut wanted = if claude || git {
-        wanted()
-    } else {
-        Wanted::new()
-    };
-    wanted.retain(|(_, socket), _| if is_git(socket) { git } else { claude });
+    let mut wanted = if git { wanted() } else { Wanted::new() };
+    wanted.retain(|(_, socket), _| is_git(socket));
+    wanted.extend(claude_sockets);
     let mut served = SERVED.lock().unwrap();
     let gone: Vec<_> = served
         .iter()
@@ -404,11 +473,20 @@ pub fn sync() {
     }
 }
 
+fn inode(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|meta| (meta.dev(), meta.ino()))
+}
+
 fn stop(listening: Listening) {
     listening.stop.store(true, Ordering::Release);
-    // Wakes its accept, which then sees the stop.
-    let _ = UnixStream::connect(&listening.path);
-    let _ = std::fs::remove_file(&listening.path);
+    if inode(&listening.path) == Some(listening.inode) {
+        // Wakes its accept, which then sees the stop.
+        let _ = UnixStream::connect(&listening.path);
+        let _ = std::fs::remove_file(&listening.path);
+    }
 }
 
 fn bind(target: &str, socket: &str, path: &Path) -> Result<Listening> {
@@ -427,6 +505,7 @@ fn bind(target: &str, socket: &str, path: &Path) -> Result<Listening> {
     }
     let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let inode = inode(path).context("A socket just bound")?;
     let stop = Arc::new(AtomicBool::new(false));
     {
         let (stop, target, socket) = (stop.clone(), target.to_owned(), socket.to_owned());
@@ -437,6 +516,7 @@ fn bind(target: &str, socket: &str, path: &Path) -> Result<Listening> {
     }
     Ok(Listening {
         path: path.to_path_buf(),
+        inode,
         stop,
     })
 }
@@ -466,7 +546,22 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
         if !vendetta_protocol::process::peer(&stream).is_ok_and(|(_, uid)| uid == me) {
             continue;
         }
-        let Some(link) = crate::worker::fleet::link().filter(|link| !link.closed()) else {
+        let link = crate::worker::fleet::link().filter(|link| !link.closed());
+        let claude_socket = !is_git(socket);
+        let why = match &link {
+            _ if !claude_socket => None,
+            _ if !joined() => Some(NOT_JOINED),
+            None => Some(UNREACHABLE),
+            Some(_) if !claude() => Some(NOT_OFFERED),
+            Some(_) => None,
+        };
+        if let Some(why) = why {
+            let _ = thread::Builder::new()
+                .name("claude refusal".into())
+                .spawn(move || refuse(stream, why));
+            continue;
+        }
+        let Some(link) = link else {
             // Unlinked: the client sees its connection end, and tries again later.
             continue;
         };
@@ -476,8 +571,65 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
     }
 }
 
+/// Whether this worker is joined to a coordinator now.
+pub(crate) fn joined() -> bool {
+    coordinator_dir().join("enrollment.json").is_file()
+}
+
+const NOT_JOINED: &str = "Vendetta: this Claude login comes from the coordinator, and this worker is not joined to one. Choose This worker for it in People, or join a coordinator.";
+const UNREACHABLE: &str = "Vendetta: the coordinator is unreachable, and this Claude login comes from it. Agents on this worker's own login keep working; this one works again once the coordinator is back.";
+const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, which runs no Claude proxy. Choose This worker for it in People, or add [plugins.claude-proxy] to the coordinator.";
+
+/// Answers a Claude request the coordinator cannot serve now with an API
+/// error naming why, after reading its head, so Claude shows it.
+fn refuse(stream: UnixStream, why: &str) {
+    use std::io::{Read, Write};
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let mut stream = stream;
+    let (mut head, mut buffer) = (Vec::new(), [0u8; 4096]);
+    while head.len() < 64 * 1024 && !head.windows(4).any(|four| four == b"\r\n\r\n") {
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => head.extend_from_slice(&buffer[..read]),
+        }
+    }
+    let _ = stream.write_all(refusal(why).as_bytes());
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+/// The HTTP answer [`refuse`] sends: 503, which Claude retries, and an API
+/// error with `why` as its message.
+fn refusal(why: &str) -> String {
+    let body = serde_json::json!({"type": "error", "error": {"type": "api_error", "message": why}})
+        .to_string();
+    format!(
+        "HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refusal_is_an_api_error_claude_shows() {
+        let text = refusal(UNREACHABLE);
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 503 "), "{head}");
+        assert!(
+            head.contains(&format!("content-length: {}", body.len())),
+            "{head}"
+        );
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["error"]["type"], "api_error");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("unreachable")
+        );
+    }
+
     use super::*;
     use crate::coordinator::proxies::File;
 

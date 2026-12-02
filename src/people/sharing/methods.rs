@@ -54,8 +54,11 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
     match to {
         To::Everyone => {}
         To::Host => ensure!(
-            matches!(what, What::Skill(_) | What::Mcp(_) | What::Tool { .. }),
-            "sharing_not_here: your own agents take skills and MCP tools only"
+            matches!(
+                what,
+                What::Skill(_) | What::Mcp(_) | What::Tool { .. } | What::Claude(_)
+            ),
+            "sharing_not_here: your own agents take skills, MCP tools, and Claude's source only"
         ),
         To::Person(name) => ensure!(
             person_known(name)?,
@@ -67,7 +70,7 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
                 "not_container: {name} is not one of your container projects"
             );
             ensure!(
-                !matches!(what, What::Claude | What::Git),
+                !matches!(what, What::Git),
                 "sharing_not_here: your own projects always have your Claude and Git"
             );
         }
@@ -132,7 +135,7 @@ fn allowed(control: &Control, what: &What) -> Result<()> {
                 anyhow::anyhow!(
                     "owner_only: only you change who gets your {}, not an agent",
                     match what {
-                        What::Claude => "Claude",
+                        What::Claude(_) => "Claude",
                         What::Git => "Git",
                         What::Voice => "Voice",
                         What::Mcp(_) | What::Tool { .. } => "MCP servers and tools",
@@ -144,10 +147,51 @@ fn allowed(control: &Control, what: &What) -> Result<()> {
     Ok(())
 }
 
+/// `sharing_set {to, what: "claude", login}`: where `to`'s Claude login
+/// comes from, `own`, `coordinator`, or `default` (the worker's `[claude]
+/// login`), named on `to`'s own entry. Claude stays as it was: a target
+/// that gets it from a wider entry, or always has it, gets one of its own
+/// naming the source; `default` there needs none.
+fn set_login(control: &mut Control, to: To, login: &str) -> Result<Value> {
+    allowed(control, &What::Claude(None))?;
+    let source = match login {
+        "default" => None,
+        other => Some(super::Login::parse(other)?),
+    };
+    check(&to, &What::Claude(source))?;
+    let what = What::Claude(source);
+    let changed = store::change(&super::admin_state(), |store| {
+        let own = store.on(&to).any(|kept| matches!(kept, What::Claude(_)));
+        let always = !super::resolve::takes(&to, &What::Claude(None));
+        let entry = Entry {
+            to: to.clone(),
+            what: what.clone(),
+        };
+        if source.is_none() && always {
+            return store.set(entry, false);
+        }
+        if source.is_none() && !own {
+            return Ok(false);
+        }
+        store.set(entry, true)
+    })?;
+    if changed {
+        publish(&[Event::Sharing, Event::ProxyTargets, Event::People]);
+    }
+    Ok(json!({"entry": {"to": to.to_string(), "what": what.to_string()}, "login": login}))
+}
+
 /// Turns one entry on or off: at once, no job.
 pub(super) fn set(control: &mut Control, args: &Value) -> Result<Value> {
     let to = To::parse(args["to"].as_str().context("to is required")?)?;
     let what = What::parse(args["what"].as_str().context("what is required")?)?;
+    if let Some(login) = args["login"].as_str() {
+        ensure!(
+            what == What::Claude(None),
+            "sharing_unknown: login is Claude's: what is \"claude\""
+        );
+        return set_login(control, to, login);
+    }
     let on = args["on"].as_bool().context("on is true or false")?;
     allowed(control, &what)?;
     check(&to, &what)?;

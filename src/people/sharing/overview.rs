@@ -118,10 +118,49 @@ fn own_source(to: &To) -> Source {
     }
 }
 
-/// One resolved entry as the apps draw it.
-fn item(resolved: &Resolved, to: &To, restart: &[String]) -> Value {
-    let shown = catalog::shown(&resolved.what, to);
+/// Claude's source as a list's Claude item carries it: what it uses now,
+/// the source named on this list's own entry (`here`), the worker's
+/// default, and whether the apps offer the choice (joined to a
+/// coordinator, or a source named).
+fn login(store: &Store, to: &To) -> Value {
+    let default = crate::claude_proxy::default_login();
+    let named = super::resolve::claude_source(&resolve_in(store, to));
+    let here = store.on(to).find_map(|what| match what {
+        super::What::Claude(source) => *source,
+        _ => None,
+    });
     json!({
+        "uses": named.unwrap_or(default),
+        "here": here,
+        "default": default,
+        "choose": crate::worker::proxies::joined() || named.is_some(),
+    })
+}
+
+/// Your own agents' or project's Claude, which they always have: an item
+/// only for its source, while there is a choice to make.
+fn always_claude(store: &Store, to: &To) -> Option<Value> {
+    let login = login(store, to);
+    if login["choose"] != true {
+        return None;
+    }
+    let uses = if login["uses"] == "coordinator" {
+        super::Login::Coordinator
+    } else {
+        super::Login::Own
+    };
+    let shown = catalog::shown(&super::What::Claude(Some(uses)), to);
+    Some(json!({
+        "what": "claude", "kind": "claude", "title": shown.title,
+        "detail": shown.detail, "sources": [], "here": false, "always": true,
+        "state": shown.state.name(), "restart": [], "login": login,
+    }))
+}
+
+/// One resolved entry as the apps draw it.
+fn item(resolved: &Resolved, to: &To, restart: &[String], store: &Store) -> Value {
+    let shown = catalog::shown(&resolved.what, to);
+    let mut item = json!({
         "what": resolved.what.to_string(),
         "kind": resolved.what.kind(),
         "title": shown.title,
@@ -129,22 +168,33 @@ fn item(resolved: &Resolved, to: &To, restart: &[String]) -> Value {
         "sources": resolved.sources,
         "here": resolved.sources.contains(&own_source(to)),
         "state": shown.state.name(),
-        "restart": if matches!(resolved.what, super::What::Claude) { restart } else { &[] },
-    })
+        "restart": if matches!(resolved.what, super::What::Claude(_)) { restart } else { &[] },
+    });
+    if matches!(resolved.what, super::What::Claude(_)) {
+        item["login"] = login(store, to);
+    }
+    item
 }
 
 /// A target's list, ordered by kind, then title.
 fn list(store: &Store, to: &To, restart: &[String]) -> Vec<Value> {
+    let always = !super::resolve::takes(to, &super::What::Claude(None));
     let mut items: Vec<(u8, String, Value)> = resolve_in(store, to)
         .iter()
+        // Your own agents' and projects' Claude is the item below.
+        .filter(|resolved| !(always && matches!(resolved.what, super::What::Claude(_))))
         .map(|resolved| {
-            let value = item(resolved, to, restart);
+            let value = item(resolved, to, restart, store);
             let title = value["title"].as_str().unwrap_or_default().to_lowercase();
             (resolved.what.rank(), title, value)
         })
         .collect();
     items.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    items.into_iter().map(|(_, _, value)| value).collect()
+    let mut items: Vec<Value> = items.into_iter().map(|(_, _, value)| value).collect();
+    if always && let Some(claude) = always_claude(store, to) {
+        items.insert(0, claude);
+    }
+    items
 }
 
 /// What People prints under a name: the first three titles, `N more`, then
@@ -185,7 +235,7 @@ fn claude_restart(
             };
             let now = resolve_in(store, &target)
                 .iter()
-                .any(|item| item.what == super::What::Claude);
+                .any(|item| matches!(item.what, super::What::Claude(_)));
             given
                 .get(&format!("{person}/{name}"))
                 .is_some_and(|then| *then != now)
@@ -492,6 +542,9 @@ pub(crate) fn sharing_for(person: &str) -> Result<Value> {
             .into_iter()
             .map(|mut item| {
                 item["here"] = json!(false);
+                if item.get("login").is_some() {
+                    item["login"]["choose"] = json!(false);
+                }
                 item
             })
             .collect()
