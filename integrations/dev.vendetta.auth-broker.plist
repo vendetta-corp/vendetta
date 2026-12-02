@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- The omp Master's shared model logins: vendetta-auth-broker.service on macOS. -->
+<dict>
+    <key>Label</key><string>dev.vendetta.auth-broker</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string><string>-c</string>
+        <string>PI_CODING_AGENT_DIR="$HOME/.omp/agent" exec omp auth-broker serve --bind=127.0.0.1:18765</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key><string>@PATH@</string>
+        <key>OMP_PROFILE</key><string>default</string>
+    </dict>
+    <!-- Placed disabled: the Master's launcher enables and starts it. -->
+    <key>Disabled</key><true/>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>ThrottleInterval</key><integer>2</integer>
+    <key>Umask</key><integer>63</integer>
+</dict>
+</plist>

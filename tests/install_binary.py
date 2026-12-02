@@ -168,9 +168,12 @@ def listed_units():
         plist = (home / "Library/LaunchAgents/dev.vendetta.coordinator.plist").read_text()
         assert "<string>/Users/a&amp;b|c/.local/bin/vendetta</string>" in plist, plist
         assert "<key>Disabled</key><true/>" in plist and "@" not in plist, plist
+        # The omp Master's auth broker, which its launcher enables and starts.
+        broker = (home / "Library/LaunchAgents/dev.vendetta.auth-broker.plist").read_text()
+        assert f"<string>{env['PATH']}</string>" in broker and "<key>Disabled</key><true/>" in broker, broker
         assert not any(path.suffix == ".service" for path in (home / "Library/LaunchAgents").iterdir())
         assert "enable" not in log.read_text() and "start" not in log.read_text(), log.read_text()
-    print("PASS: install_units places the notify and coordinator units (PATH captured) or the disabled launchd agent, keeps existing ones, starts none")
+    print("PASS: install_units places the notify and coordinator units (PATH captured) or the disabled launchd agents, keeps existing ones, starts none")
 
 
 def integration_commands(binary):
