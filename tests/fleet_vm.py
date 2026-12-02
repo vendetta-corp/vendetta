@@ -138,6 +138,19 @@ chmod 755 "$shim/sed" "$shim/head"
 '''
 
 
+DIAGNOSE = r'''PATH=$HOME/.local/bin:$PATH
+echo '## worker'; journalctl --user -u vendetta-notify -n 80 --no-pager -o cat
+echo '## agents'; vendetta agent list
+echo '## shim'; cat ~/macshim.log 2>/dev/null
+for socket in $(ls -d /tmp/tmux-$(id -u)/* "$XDG_RUNTIME_DIR"/vendetta/*tmux* 2>/dev/null); do
+  [ -S "$socket" ] || continue
+  for pane in $(tmux -S "$socket" list-panes -a -F '#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null); do
+    echo "## pane $socket $pane"; tmux -S "$socket" capture-pane -p -t "$pane" | grep -v '^\s*$' | tail -25
+  done
+done
+'''
+
+
 def run(command, check=True, timeout=120, **options):
     done = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                           stdin=options.pop('stdin', subprocess.DEVNULL), **options)
@@ -626,6 +639,10 @@ EOF''')
         if failed:
             for log in sorted(scratch.glob('*.log')):
                 print(f'--- {log.name}\n' + log.read_text(errors='replace')[-3000:], file=sys.stderr)
+            if vm and vm.up():
+                # What the VM's owner would look at: its worker's log, agents, and every tmux pane.
+                seen = vm.ssh(DIAGNOSE, check=False, timeout=60)
+                print('--- the VM\n' + seen.stdout[-12000:] + seen.stderr[-2000:], file=sys.stderr)
         if options.keep and vm:
             print(f'kept {scratch}; ssh -F {vm.config} owner')
         else:
