@@ -129,6 +129,27 @@ final class KeepTests: XCTestCase {
         XCTAssertEqual(stopControl(nil, now: now).action, "stop")
     }
 
+    /// An agent on an older build: its chat carries both builds, worded with Restart beside it.
+    func testAnOlderBuildIsCarriedAndWordedForRestart() throws {
+        let build: JSON = ["running": "2.1.330", "installed": "2.1.331"]
+        let stale = chat(["state": "idle", "stale_build": build])
+        XCTAssertEqual(stale.staleBuild, WireStaleBuild(running: "2.1.330", installed: "2.1.331"))
+        XCTAssertNil(chat(["state": "idle"]).staleBuild)
+        // Through the engine's topic event too, and gone with the next one.
+        var state = ChatState()
+        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["state": "idle", "stale_build": build])])
+        XCTAssertEqual(state.topics["t1"]?.staleBuild?.running, "2.1.330")
+        let saved = try JSONDecoder().decode(Topic.self, from: JSONEncoder().encode(stale))
+        XCTAssertNil(saved.staleBuild, "live state, never saved")
+        _ = state.apply(["type": "topic", "seq": 2, "topic": topic(["state": "idle"])])
+        XCTAssertNil(state.topics["t1"]?.staleBuild)
+        XCTAssertEqual(updateLabel(provider: "Claude", running: "2.1.330"), "Claude 2.1.330 · update available")
+        XCTAssertEqual(updateLabel(provider: "Codex", running: nil), "Codex · update available")
+        XCTAssertTrue(restartOffersForce(message: "busy: It is in a turn; nothing was restarted."))
+        XCTAssertFalse(restartOffersForce(message: "Nothing was restarted."))
+        XCTAssertFalse(forceRestartPrompt().isEmpty)
+    }
+
     func testTheCountdownRoundsDownToDaysHoursOrMinutes() {
         XCTAssertNil(deletesIn(nil, now: now))
         XCTAssertEqual(deletesIn(nowMs + 72 * hour, now: now), "Deletes in 3d")

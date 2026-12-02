@@ -251,7 +251,7 @@ final class MockSharing: @unchecked Sendable {
             return ("peer_unreachable", "\(share["by"]?.string ?? "")'s Vendetta is not reachable; nothing was started.")
         }
         let shared: Set<String> = ["info", "commands", "interrupt", "resume", "mute"]
-        let sharerOnly: Set<String> = ["stop", "force_stop", "delete", "rename", "keep", "avatar", "assign", "release", "managers"]
+        let sharerOnly: Set<String> = ["stop", "force_stop", "restart", "delete", "rename", "keep", "avatar", "assign", "release", "managers"]
         let action = frame["action"].string ?? ""
         if shared.contains(action) { return refusal(topic) }
         if sharerOnly.contains(action) { return refusal(topic, sharerOnly: true) }

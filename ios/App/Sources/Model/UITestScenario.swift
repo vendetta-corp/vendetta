@@ -392,6 +392,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var stoppingSince: [String: Double] = [:]
     /// The chat whose agent ignores Stop, as one stuck in a tool does.
     static let stubborn = "t-payments"
+    /// Chats whose agent runs an older build of its harness, until restarted.
+    static let staleBuilds: [String: JSON] = ["t-checklist": ["running": "2.1.330", "installed": "2.1.331"]]
+    /// Chats the restart action restarted: whether each was forced.
+    nonisolated(unsafe) static var restarted: [String: Bool] = [:]
     /// How many times the app read `history`.
     nonisolated(unsafe) static var historyReads = 0
     /// Conversations the owner keeps from auto-delete, by conversation key: the coach is.
@@ -1288,6 +1292,26 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 Self.stopped.insert(topic)
                 value = [:]
+                renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
+            case "restart":
+                // As the server: refused as busy while it works or asks, unless forced; restarted, it
+                // runs the newest build, so its chat no longer says it runs an older one.
+                let topic = frame["args"]["topic"].string ?? ""
+                let state = snapshot()["topics"].array?.first(where: { $0["id"].string == topic })?["state"].string ?? "exited"
+                let force = frame["args"]["force"] == true
+                let refusal: String? =
+                    if state == "exited" { "It is no longer running. Nothing was restarted." }
+                    else if !force && ["running", "question", "approval"].contains(state) {
+                        "busy: It is working or waiting on a question. Nothing was restarted."
+                    }
+                    else { nil }
+                if let refusal {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": .string(refusal)])
+                    return
+                }
+                Self.restarted[topic] = force
+                value = ["resending": 0]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "interrupt":
                 // As the server: only a running turn ends, and the chat then shows the agent

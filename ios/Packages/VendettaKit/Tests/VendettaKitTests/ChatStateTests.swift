@@ -336,7 +336,7 @@ final class ChatStateTests: XCTestCase {
         XCTAssertFalse(actions("t2").contains(where: team.contains))
         XCTAssertFalse(actions("tm").contains(where: team.contains))
         // A manager's team model and effort sit with its team, before Stop Managing.
-        XCTAssertEqual(actions("lead").suffix(4), [.teamChoices, .stopManaging, .stop, .delete])
+        XCTAssertEqual(actions("lead").suffix(5), [.teamChoices, .stopManaging, .restart, .stop, .delete])
     }
 
     /// A sub-manager leaves its manager's team keeping its own; releasing

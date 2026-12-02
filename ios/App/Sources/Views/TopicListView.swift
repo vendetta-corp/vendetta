@@ -1186,6 +1186,7 @@ extension ChatAction {
         case .stopManaging: "Stop Managing…"
         case .retry: "Retry Start"
         case .start: "Start"
+        case .restart: "Restart"
         case .pause: "Pause Agent"
         case .stop: "Stop Agent"
         case .delete: "Delete Agent…"
@@ -1225,6 +1226,7 @@ extension ChatAction {
         case .stopManaging: "person.2.slash"
         case .retry: "arrow.clockwise"
         case .start: "play.circle"
+        case .restart: RestartSymbol.name
         case .pause: "pause.circle"
         case .stop: "stop.circle"
         case .delete: "trash"
@@ -1266,6 +1268,8 @@ struct ChatActions: ViewModifier {
     @State private var choosingTeam = false
     /// Now, ticking while its agent is stopping, so Stop's label counts.
     @State private var now = Date()
+    /// A Restart the worker refused as busy, asking to force it.
+    @State private var restartAsking: String?
 
     func body(content: Content) -> some View {
         Group {
@@ -1276,6 +1280,7 @@ struct ChatActions: ViewModifier {
             }
         }
         .modifier(StopTicker(stoppingMs: topic.stoppingMs, now: $now))
+        .modifier(RestartConfirmation(topic: $restartAsking))
         .onChange(of: request?.wrappedValue?.id, initial: true) {
             guard let chosen = request?.wrappedValue else { return }
             request?.wrappedValue = nil
@@ -1386,7 +1391,9 @@ struct ChatActions: ViewModifier {
                     Button(role: action.destructive ? .destructive : nil) { perform(action) } label: {
                         Label(action.title(for: topic, under: under, in: model.listing.topics), systemImage: action.symbol)
                     }
-                    .disabled(!ChatAction.enabled(action, topic: topic, interrupting: model.interrupting.contains(topic.id)))
+                    .disabled(
+                        !ChatAction.enabled(action, topic: topic, interrupting: model.interrupting.contains(topic.id))
+                            || (action == .restart && model.restarting.contains(topic.id)))
                 }
             }
             if index == 0 && placement == .row { ManagerMenuItems(topic: topic, under: under) }
@@ -1419,6 +1426,7 @@ struct ChatActions: ViewModifier {
         case .retry: Task { await model.retryStart(topic: topic.id) }
         case .start:
             if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
+        case .restart: requestRestart(topic.id, asking: $restartAsking, model: model)
         case .stop, .pause: stop(topic)
         case .delete: deleting = true
         }
@@ -1472,6 +1480,54 @@ struct StopConfirmation: ViewModifier {
             }
         } message: {
             Text(force ? StopWording.forceMessage : StopWording(topic).message)
+        }
+    }
+}
+
+enum RestartSymbol {
+    static let name = "arrow.triangle.2.circlepath"
+}
+
+/// Restarts the chat `topic`'s agent; a refusal as busy sets `asking`, for
+/// `RestartConfirmation` to ask before forcing it.
+@MainActor func requestRestart(_ topic: String, asking: Binding<String?>, model: AppModel) {
+    Task { if await model.restart(topic: topic) { asking.wrappedValue = topic } }
+}
+
+/// Asks before forcing a Restart the worker refused as busy (its agent works,
+/// or a question or approval is open), cleared as it closes.
+struct RestartConfirmation: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var topic: String?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Restart \(topic.map { model.listing.displayName($0) } ?? "")?",
+            isPresented: Binding(get: { topic != nil }, set: { if !$0 { topic = nil } }), titleVisibility: .visible
+        ) {
+            if let topic {
+                Button("Restart", role: .destructive) { Task { await model.restart(topic: topic, force: true) } }
+            }
+        } message: {
+            Text(forceRestartPrompt())
+        }
+    }
+}
+
+/// A chat whose agent runs an older build of its harness, in quiet text:
+/// "Claude 2.1.330 · update available"; nothing while it runs the newest.
+struct UpdateLine: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    var font: Font = Quiet.Fonts.meta
+
+    var body: some View {
+        if let text = model.updateLine(topic) {
+            Text(text)
+                .font(font)
+                .foregroundStyle(Quiet.faint)
+                .lineLimit(1)
+                .accessibilityIdentifier("update-line-\(topic.id)")
         }
     }
 }
@@ -2028,6 +2084,7 @@ struct TopicRow: View {
                 if let line = CheckoutLine(topic.checkout) {
                     Text(line.text()).font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
                 }
+                UpdateLine(topic: topic)
                 if let latest { age(latest.date) }
             }
             .padding(.vertical, Quiet.Metrics.rowPad)
@@ -2053,7 +2110,8 @@ struct TopicRow: View {
                     WorkerMark(name: away?.name ?? model.workerName(topic), unreachable: away != nil)
                     SharedMark(shared: topic.shared, name: false)
                     SharesMark(shares: topic.shares)
-                    if let busy = model.renaming.contains(topic.id) ? "Renaming"
+                    if let busy = model.restarting.contains(topic.id) ? "Restarting"
+                        : model.renaming.contains(topic.id) ? "Renaming"
                         : model.muting.contains(topic.id) ? "Muting"
                         : model.keeping.contains(topic.id) ? (topic.kept ? "No longer keeping" : "Keeping") : nil
                     {
@@ -2109,6 +2167,7 @@ struct TopicRow: View {
                     if let latest { age(latest.date) }
                 }
                 if let line = CheckoutLine(topic.checkout) { CheckoutLineText(line: line) }
+                UpdateLine(topic: topic)
                 if let body = asked?.body { questionInset(body).padding(.top, 4) }
             }
         }
