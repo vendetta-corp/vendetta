@@ -6,7 +6,7 @@
 use super::{CALL_TIMEOUT, Shared, chat_binding, client, spawn_request};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 
 /// One `notes` request.
@@ -14,25 +14,22 @@ pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
     request: String,
-    value: &Value,
+    frame: wire::NotesRequest,
 ) -> Result<()> {
-    let action = value["action"].as_str().unwrap_or_default().to_owned();
-    let args = &value["args"];
-    let topic = args["topic"].as_str().context("Missing chat")?;
+    let action = frame.action.unwrap_or_default();
+    let args = frame.args;
+    let topic = args.topic.as_deref().context("Missing chat")?;
     let conversation = chat_binding(shared, topic)
         .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
         .context("not_shared: only a shared chat has notes between people")?;
     let call = match action.as_str() {
         "people" => ("chat_people", json!({"conversation_key": conversation})),
         "add" => {
-            let mentions = match &args["mentions"] {
-                Value::Array(names) if names.iter().all(Value::is_string) => names.clone(),
-                _ => bail!("Missing mentions"),
-            };
+            let mentions = args.mentions.as_ref().context("Missing mentions")?;
             (
                 "add_person_note",
                 json!({"conversation_key": conversation,
-                    "text": args["text"].as_str().context("Missing text")?,
+                    "text": args.text.as_deref().context("Missing text")?,
                     "mentions": mentions}),
             )
         }

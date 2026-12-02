@@ -271,13 +271,11 @@ fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
 
 #[test]
 fn machine_refusals_reach_devices_as_a_reason_and_a_sentence() {
-    let mut payload = json!({});
-    explain(
-        &mut payload,
-        &anyhow::anyhow!("machine_stopped: The machine groceries is stopped."),
-    );
-    assert_eq!(payload["reason"], "machine_stopped");
-    assert_eq!(payload["message"], "The machine groceries is stopped.");
+    let (reason, message) = explain(&anyhow::anyhow!(
+        "machine_stopped: The machine groceries is stopped."
+    ));
+    assert_eq!(json!(reason), "machine_stopped");
+    assert_eq!(message, "The machine groceries is stopped.");
     for (code, reason) in [
         ("machine_unreachable", wire::Refusal::Unreachable),
         ("machine_unavailable", wire::Refusal::Unavailable),
@@ -292,10 +290,9 @@ fn machine_refusals_reach_devices_as_a_reason_and_a_sentence() {
             Some((reason, reason.sentence()))
         );
     }
-    let mut payload = json!({});
-    explain(&mut payload, &anyhow::anyhow!("No live agent"));
-    assert_eq!(payload["message"], "No live agent");
-    assert!(payload.get("reason").is_none());
+    let (reason, message) = explain(&anyhow::anyhow!("No live agent"));
+    assert_eq!(message, "No live agent");
+    assert!(reason.is_none());
     assert_eq!(wire::Refusal::parse("machine_rebooting: x"), None);
     assert_eq!(wire::Refusal::parse("The machine_stopped: x"), None);
 }

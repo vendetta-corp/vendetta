@@ -10,19 +10,18 @@ pub(super) const ELSEWHERE: &str =
     "This chat's worker cannot be reached from here; nothing was sent.";
 
 /// A request's short ID: a string of 1 to 64 bytes.
-fn short_field<'a>(value: &'a Value, missing: &'static str) -> Result<&'a str> {
+fn short_field<'a>(value: Option<&'a str>, missing: &'static str) -> Result<&'a str> {
     value
-        .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 64)
         .context(missing)
 }
 
-pub(super) fn topic_arg(value: &Value) -> Result<Option<String>> {
-    match &value["topic"] {
-        Value::Null => Ok(None),
-        Value::String(topic) => Ok(Some(topic.clone())),
-        _ => bail!("Invalid topic"),
-    }
+/// A request frame read as its wire type, refused as `what`.
+pub(super) fn read_frame<T: serde::de::DeserializeOwned>(
+    value: &Value,
+    what: &'static str,
+) -> Result<T> {
+    serde_json::from_value(value.clone()).context(what)
 }
 
 /// The most a `transcribe` recording holds, and how much of it is heard.
@@ -38,11 +37,10 @@ pub(super) fn handle(
     let kind = value["type"].as_str().unwrap_or_default();
     let result = (|| -> Result<Option<Value>> {
         match kind {
-            "ping" => Ok(Some(json!({"type":"pong"}))),
+            "ping" => Ok(Some(wire::tagged("pong", &wire::Bare {}))),
             // A client's copy a `progress` event did not apply to.
             "get_message" => {
-                let request: wire::GetMessage =
-                    serde_json::from_value(value.clone()).context("Invalid message request")?;
+                let request: wire::GetMessage = read_frame(value, "Invalid message request")?;
                 ensure!(
                     !request.id.is_empty() && request.id.len() <= 64,
                     "Missing message ID"
@@ -52,8 +50,7 @@ pub(super) fn handle(
                 ))
             }
             "older" => {
-                let request: wire::Older =
-                    serde_json::from_value(value.clone()).context("Invalid older request")?;
+                let request: wire::Older = read_frame(value, "Invalid older request")?;
                 ensure!(
                     !request.request.is_empty()
                         && request.request.len() <= 64
@@ -64,48 +61,58 @@ pub(super) fn handle(
                 Ok(Some(shared.hub.lock().older(request)))
             }
             "send" => {
+                let send: wire::SendRequest = read_frame(value, "Invalid send")?;
                 let client_id =
-                    short_field(&value["client_id"], "Missing client message ID")?.to_owned();
+                    short_field(send.client_id.as_deref(), "Missing client message ID")?.to_owned();
                 // The same send again, after a dropped link: its first result, run once.
                 if let Some(
                     crate::app::ledger::Outcome::Sent { message }
                     | crate::app::ledger::Outcome::Queued { message, .. },
                 ) = shared.hub.lock().command(device, &client_id)
                 {
-                    return Ok(Some(
-                        json!({"type":"sent","client_id":client_id,"id":message}),
-                    ));
+                    return Ok(Some(wire::tagged(
+                        "sent",
+                        &wire::Sent {
+                            client_id,
+                            id: message,
+                        },
+                    )));
                 }
                 let outcome = (|| -> Result<String> {
+                    let topic = send.topic.clone();
                     // Another worker's chat, direct to this one: it would never arrive.
-                    if let Some(topic) = topic_arg(value)?
+                    if let Some(topic) = &topic
                         && !super::coordinator::own_app()
-                        && shared.hub.lock().elsewhere(&topic)
+                        && shared.hub.lock().elsewhere(topic)
                     {
                         bail!("{ELSEWHERE}");
                     }
-                    if let Some(topic) = topic_arg(value)?
-                        && starting::starting_chat(shared, &topic)
+                    if let Some(topic) = &topic
+                        && starting::starting_chat(shared, topic)
                     {
                         // A starting chat reads its agent's terminal; nothing
                         // reaches the agent's input until it is bound.
-                        let text = value["text"].as_str().unwrap_or_default().trim();
-                        let bare = value["attachments"].as_array().is_none_or(Vec::is_empty)
-                            && value["reply_to"].is_null()
-                            && value["marks"].is_null();
+                        let text = send.text.as_deref().unwrap_or_default().trim();
+                        let bare = send.attachments.as_ref().is_none_or(Vec::is_empty)
+                            && send.reply_to.is_none()
+                            && send.marks.is_none();
                         if bare && starting::READ_ONLY.contains(&text) {
-                            return starting::read_starting(shared, &topic, &client_id, text);
+                            return starting::read_starting(shared, topic, &client_id, text);
                         }
-                        if shared.hub.lock().start_of(&topic).is_some() {
+                        if shared.hub.lock().start_of(topic).is_some() {
                             bail!("starting: {}", wire::Refusal::Starting.sentence());
                         }
                     }
-                    let attachments = attachments(shared, device, &value["attachments"])?;
+                    let attachments = attachments(
+                        shared,
+                        device,
+                        send.attachments.as_deref().unwrap_or_default(),
+                    )?;
                     // Taken before `submit`, which locks the hub itself.
                     let preamble = shared
                         .hub
                         .lock()
-                        .command_marker(connection, topic_arg(value)?.as_deref());
+                        .command_marker(connection, topic.as_deref());
                     // The owner speaks to the Master: what the feed holds goes with it.
                     let postscript = preamble
                         .as_ref()
@@ -114,61 +121,57 @@ pub(super) fn handle(
                         .iter()
                         .map(|attachment| attachment.kind)
                         .collect();
+                    let mentions = send.mentions.as_deref().unwrap_or_default();
+                    let marks = send.marks.unwrap_or_default();
+                    ensure!(
+                        marks.len() <= crate::marks::MAX_MARKS,
+                        "Send 1 to {} marks",
+                        crate::marks::MAX_MARKS
+                    );
                     shared.hub.submit(OwnerInput {
                         client_id: client_id.clone(),
                         device: Some(device.to_owned()),
-                        topic: topic_arg(value)?,
-                        text: value["text"]
-                            .as_str()
+                        topic,
+                        text: send
+                            .text
+                            .as_deref()
                             .filter(|text| !text.trim().is_empty())
-                            .map(|text| with_references(shared, text, &value["mentions"], &kinds))
+                            .map(|text| with_references(shared, text, mentions, &kinds))
                             .transpose()?,
-                        reply_to: value["reply_to"].as_str().map(str::to_owned),
-                        progress_item: match &value["progress_item"] {
-                            Value::Null => None,
-                            item => Some(
-                                serde_json::from_value(item.clone())
-                                    .context("Invalid Progress item")?,
-                            ),
-                        },
+                        reply_to: send.reply_to,
+                        progress_item: send.progress_item,
                         attachments,
-                        page: match &value["page"] {
-                            Value::Null => None,
-                            Value::String(blob) => Some(blob.clone()),
-                            _ => bail!("Invalid page"),
-                        },
-                        marks: match &value["marks"] {
-                            Value::Null => Vec::new(),
-                            Value::Array(marks) if marks.len() <= crate::marks::MAX_MARKS => {
-                                serde_json::from_value(value["marks"].clone())
-                                    .context("Invalid marks")?
-                            }
-                            _ => bail!("Send 1 to {} marks", crate::marks::MAX_MARKS),
-                        },
-                        page_marks: page_marks(shared, &value["page_marks"])?,
+                        page: send.page,
+                        marks,
+                        page_marks: page_marks(shared, send.page_marks)?,
                         preamble,
                         postscript,
                     })
                 })();
                 Ok(Some(match outcome {
-                    Ok(id) => json!({"type":"sent","client_id":client_id,"id":id}),
+                    Ok(id) => wire::tagged("sent", &wire::Sent { client_id, id }),
                     Err(error) => {
-                        let mut failed = json!({"type":"send_failed","client_id":client_id});
-                        explain(&mut failed, &error);
-                        failed
+                        let (reason, message) = explain(&error);
+                        wire::tagged(
+                            "send_failed",
+                            &wire::SendFailed {
+                                client_id,
+                                reason,
+                                message,
+                            },
+                        )
                     }
                 }))
             }
             "upload_start" | "upload_chunk" => {
+                // Named in the refusal, though the frame may not read as its type.
                 let upload = value["upload"].as_str().unwrap_or_default().to_owned();
                 let status = (|| -> Result<wire::UploadStatus> {
                     if kind == "upload_start" {
-                        let start: wire::UploadStart =
-                            serde_json::from_value(value.clone()).context("Invalid upload")?;
+                        let start: wire::UploadStart = read_frame(value, "Invalid upload")?;
                         return shared.uploads().start(device, start);
                     }
-                    let chunk: wire::UploadChunk =
-                        serde_json::from_value(value.clone()).context("Invalid upload piece")?;
+                    let chunk: wire::UploadChunk = read_frame(value, "Invalid upload piece")?;
                     ensure!(
                         chunk.data.len() <= crate::app_upload::MAX_CHUNK / 3 * 4 + 4,
                         "Upload pieces are at most 4 MiB"
@@ -188,33 +191,35 @@ pub(super) fn handle(
                     complete: false,
                     message: Some(format!("{error:#}")),
                 });
-                let mut reply = serde_json::to_value(status)?;
-                reply["type"] = json!("upload_status");
-                Ok(Some(reply))
+                Ok(Some(wire::tagged("upload_status", &status)))
             }
             "upload_cancel" => {
-                let cancel: wire::UploadCancel =
-                    serde_json::from_value(value.clone()).context("Invalid upload")?;
+                let cancel: wire::UploadCancel = read_frame(value, "Invalid upload")?;
                 shared.uploads().cancel(device, &cancel.upload);
                 Ok(None)
             }
             "press" => {
-                let message = value["message"].as_str().context("Missing message")?;
-                let data = value["data"].as_str().context("Missing choice")?;
-                let vault = value.get("vault").and_then(Value::as_str);
+                let press: wire::Press = read_frame(value, "Invalid press")?;
+                let message = press.message.as_deref().context("Missing message")?;
+                let data = press.data.as_deref().context("Missing choice")?;
                 // The same press again, after a dropped link: taken once already.
-                let request = match &value["request"] {
-                    Value::Null => None,
-                    id => Some(short_field(id, "Invalid request ID")?.to_owned()),
-                };
+                let request = press
+                    .request
+                    .as_deref()
+                    .map(|id| short_field(Some(id), "Invalid request ID").map(str::to_owned))
+                    .transpose()?;
                 if let Some(request) = &request
                     && shared.hub.lock().command(device, request).is_some()
                 {
                     return Ok(None);
                 }
-                shared
-                    .hub
-                    .press(connection, topic_arg(value)?, message, data, vault)?;
+                shared.hub.press(
+                    connection,
+                    press.topic.clone(),
+                    message,
+                    data,
+                    press.vault.as_deref(),
+                )?;
                 if let Some(request) = &request {
                     shared
                         .hub
@@ -224,30 +229,43 @@ pub(super) fn handle(
                 Ok(None)
             }
             "read" => {
-                let marker = |value: &Value| -> Result<(Option<String>, u64)> {
-                    let upto = value["upto"]
-                        .as_str()
+                let read: wire::ReadRequest = read_frame(value, "Invalid read marker")?;
+                let marker = |topic: &Option<String>, upto: &Option<String>| {
+                    let upto = upto
+                        .as_deref()
                         .and_then(|id| id.parse().ok())
                         .context("Invalid read marker")?;
-                    Ok((topic_arg(value)?, upto))
+                    anyhow::Ok((topic.clone(), upto))
                 };
                 // One chat, or `reads`: many at once, as a project's Mark as Read.
-                let reads = match value["reads"].as_array() {
+                let reads = match &read.reads {
                     Some(list) => {
                         ensure!(
                             list.len() <= MAX_READS,
                             "Too many chats to mark read at once"
                         );
-                        list.iter().map(marker).collect::<Result<Vec<_>>>()?
+                        list.iter()
+                            .map(|mark| marker(&mark.topic, &mark.upto))
+                            .collect::<Result<Vec<_>>>()?
                     }
-                    None => vec![marker(value)?],
+                    None => vec![marker(&read.topic, &read.upto)?],
                 };
                 shared.hub.lock().mark_reads(&reads)?;
                 shared.hub.changed.notify_all();
                 Ok(None)
             }
             "fetch" => {
-                let id = value["blob"].as_str().context("Missing attachment")?;
+                let fetch: wire::Fetch = read_frame(value, "Invalid fetch")?;
+                let id = fetch.blob.as_deref().context("Missing attachment")?;
+                let blob = |mime: String, data: &[u8]| wire::Blob {
+                    blob: id.to_owned(),
+                    mime,
+                    file_name: None,
+                    duration: None,
+                    owner: None,
+                    topic: None,
+                    data: STANDARD.encode(data),
+                };
                 if crate::media_store::is_clip(id) {
                     // The owner's voice recordings come whole, as sent.
                     let (bytes, meta) = shared
@@ -256,11 +274,16 @@ pub(super) fn handle(
                         .read_clip(id)
                         .context("The attachment is no longer available")?;
                     let topic = meta.topics.first().filter(|topic| !topic.is_empty());
-                    return Ok(Some(json!({
-                        "type":"blob","blob":id,"mime":meta.mime,"file_name":meta.name,
-                        "duration":meta.duration_ms.map(|ms| ms / 1000),"owner":true,
-                        "topic":topic,"data":STANDARD.encode(bytes),
-                    })));
+                    return Ok(Some(wire::tagged(
+                        "blob",
+                        &wire::Blob {
+                            file_name: meta.name.clone(),
+                            duration: meta.duration_ms.map(|ms| ms / 1000),
+                            owner: Some(true),
+                            topic: topic.cloned(),
+                            ..blob(meta.mime.clone(), &bytes)
+                        },
+                    )));
                 }
                 if crate::media_store::is_pinned(id) {
                     let media = shared.hub.media();
@@ -274,19 +297,22 @@ pub(super) fn handle(
                     let (bytes, meta) = media
                         .read_image(id)
                         .context("The attachment is no longer available")?;
-                    return Ok(Some(json!({
-                        "type":"blob","blob":id,"mime":meta.mime,"file_name":meta.name,
-                        "data":STANDARD.encode(bytes),
-                    })));
+                    return Ok(Some(wire::tagged(
+                        "blob",
+                        &wire::Blob {
+                            file_name: meta.name.clone(),
+                            ..blob(meta.mime.clone(), &bytes)
+                        },
+                    )));
                 }
                 if is_logo_blob(id) {
                     let (bytes, mime) = logo(shared, id)?;
-                    return Ok(Some(json!({
-                        "type":"blob","blob":id,"mime":mime,
-                        "data":STANDARD.encode(bytes.as_slice()),
-                    })));
+                    return Ok(Some(wire::tagged(
+                        "blob",
+                        &blob(mime.to_string(), bytes.as_slice()),
+                    )));
                 }
-                let blob = if id.starts_with("avatar-") {
+                let held = if id.starts_with("avatar-") {
                     shared.hub.lock().avatar(id)
                 } else {
                     let (held, pages) = {
@@ -296,28 +322,44 @@ pub(super) fn handle(
                     held.or_else(|| crate::app::stored_page(id, &pages))
                 }
                 .context("The attachment is no longer available")?;
-                Ok(Some(json!({
-                    "type":"blob","blob":id,"mime":blob.mime,"file_name":blob.file_name,
-                    "duration":blob.duration,"owner":blob.owner,"topic":blob.topic,
-                    "data":STANDARD.encode(blob.bytes.as_slice()),
-                })))
+                Ok(Some(wire::tagged(
+                    "blob",
+                    &wire::Blob {
+                        file_name: held.file_name.clone(),
+                        duration: held.duration,
+                        owner: Some(held.owner),
+                        topic: held.topic.clone(),
+                        ..blob(held.mime.clone(), held.bytes.as_slice())
+                    },
+                )))
             }
             "media" => {
-                let request = short_field(&value["request"], "Missing request")?;
-                let blob = value["blob"].as_str().unwrap_or_default();
+                let media: wire::MediaRequest = read_frame(value, "Invalid media request")?;
+                let request = short_field(media.request.as_deref(), "Missing request")?;
+                let blob = media.blob.as_deref().unwrap_or_default();
                 let found = crate::media_store::is_pinned(blob)
                     .then(|| shared.hub.media().meta(blob).cloned())
                     .flatten();
                 let Some(meta) = found else {
                     // Gone only for a copy kept once and removed since.
-                    let mut refused = json!({"type":"media_result","request":request,"ok":false});
-                    if shared.hub.media().was_removed(blob) {
-                        refused["gone"] = json!(true);
-                        refused["message"] = json!("This media is no longer kept");
-                    } else {
-                        refused["message"] = json!("Unknown media");
-                    }
-                    return Ok(Some(refused));
+                    let gone = shared.hub.media().was_removed(blob);
+                    return Ok(Some(wire::tagged(
+                        "media_result",
+                        &wire::MediaResult {
+                            request: request.to_owned(),
+                            ok: false,
+                            gone: gone.then_some(true),
+                            message: Some(
+                                if gone {
+                                    "This media is no longer kept"
+                                } else {
+                                    "Unknown media"
+                                }
+                                .to_owned(),
+                            ),
+                            ..Default::default()
+                        },
+                    )));
                 };
                 let (token, expires_ms) = shared
                     .media_urls
@@ -325,49 +367,48 @@ pub(super) fn handle(
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .issue(device, blob, crate::app_devices::now_ms())?;
                 let name = crate::app_media::url_name(&meta);
-                Ok(Some(json!({
-                    "type":"media_result","request":request,"ok":true,
-                    "url":crate::app_media::url(&token, &name),"expires_ms":expires_ms,
-                })))
+                Ok(Some(wire::tagged(
+                    "media_result",
+                    &wire::MediaResult {
+                        request: request.to_owned(),
+                        ok: true,
+                        url: Some(crate::app_media::url(&token, &name)),
+                        expires_ms: Some(expires_ms),
+                        ..Default::default()
+                    },
+                )))
             }
             // The worker hears of it from the command mode thread.
             "command" => {
-                let on = value["on"]
-                    .as_bool()
-                    .context("Say whether command mode is on")?;
-                let looking_at = match &value["looking_at"] {
-                    Value::Null => None,
-                    Value::String(hash) if crate::app::is_hash(hash) => {
-                        Some(hash.to_ascii_lowercase())
-                    }
-                    _ => bail!("looking_at is a conversation hash"),
+                let command: wire::CommandMode = read_frame(value, "Invalid command mode")?;
+                let on = command.on.context("Say whether command mode is on")?;
+                let looking_at = match command.looking_at {
+                    None => None,
+                    Some(hash) if crate::app::is_hash(&hash) => Some(hash.to_ascii_lowercase()),
+                    Some(_) => bail!("looking_at is a conversation hash"),
                 };
                 shared.hub.lock().set_command(connection, on, looking_at);
                 Ok(None)
             }
             "presence" => {
+                let presence: wire::Presence = read_frame(value, "Invalid presence")?;
                 let mut state = shared.hub.lock();
-                if value["foreground"] == true {
-                    state.foreground.insert(connection, topic_arg(value)?);
+                if presence.foreground == Some(true) {
+                    state.foreground.insert(connection, presence.topic);
                 } else {
                     state.foreground.remove(&connection);
                 }
                 Ok(None)
             }
             "push_token" => {
-                let token = value["token"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
+                let push: wire::PushToken = read_frame(value, "Invalid push token")?;
+                let token = push.token.unwrap_or_default().to_ascii_lowercase();
                 ensure!(
                     crate::app_devices::valid_push_token(&token),
                     "Invalid push token"
                 );
-                let sandbox = value["sandbox"].as_bool().unwrap_or(false);
-                let bundle = value["bundle"]
-                    .as_str()
-                    .filter(|bundle| !bundle.is_empty())
-                    .map(str::to_owned);
+                let sandbox = push.sandbox.unwrap_or(false);
+                let bundle = push.bundle.filter(|bundle| !bundle.is_empty());
                 ensure!(
                     bundle.as_deref().is_none_or(crate::apns::valid_bundle),
                     "Invalid bundle identifier"
@@ -393,19 +434,20 @@ pub(super) fn handle(
                     });
                     Ok(())
                 })?;
-                Ok(Some(json!({"type":"push_registered"})))
+                Ok(Some(wire::tagged("push_registered", &wire::Bare {})))
             }
             "live" => {
                 ensure!(
                     shared.live_activities,
                     "Live Activities need APNs on this server"
                 );
-                let report = crate::live_activity::Report::read(value)?;
+                let live: wire::Live = read_frame(value, "Invalid Live Activities")?;
+                let report = crate::live_activity::Report::read(&live)?;
                 eprintln!(
                     "Live Activities: device {device} reports {}",
                     report.describe()
                 );
-                let reply = report.registered();
+                let reply = wire::tagged("live_registered", &report.registered());
                 shared.store.update(|devices| {
                     let record = devices
                         .devices
@@ -426,13 +468,15 @@ pub(super) fn handle(
                     .web_push_key
                     .as_deref()
                     .context("Web push is off on this server")?;
+                let subscribe: wire::WebPushSubscribe =
+                    read_frame(value, "Invalid push subscription")?;
                 // A subscription made with an older key would only be refused.
                 ensure!(
-                    value["key"].as_str() == Some(key),
+                    subscribe.key.as_deref() == Some(key),
                     "The subscription is for another server key"
                 );
                 let mut subscription =
-                    crate::web_push::Subscription::parse(&value["subscription"])?;
+                    crate::web_push::Subscription::parse(&subscribe.subscription)?;
                 subscription.key = Some(key.to_owned());
                 shared.store.update(|devices| {
                     // A subscription belongs to exactly one paired device.
@@ -454,7 +498,7 @@ pub(super) fn handle(
                     record.web_push = Some(subscription.clone());
                     Ok(())
                 })?;
-                Ok(Some(json!({"type":"web_push_registered"})))
+                Ok(Some(wire::tagged("web_push_registered", &wire::Bare {})))
             }
             "web_push_unsubscribe" => {
                 shared.store.update(|devices| {
@@ -468,12 +512,14 @@ pub(super) fn handle(
                     }
                     Ok(())
                 })?;
-                Ok(Some(json!({"type":"web_push_unregistered"})))
+                Ok(Some(wire::tagged("web_push_unregistered", &wire::Bare {})))
             }
-            "tasks" => Ok(Some(tasks(shared))),
+            "tasks" => Ok(Some(wire::tagged("tasks", &tasks(shared)))),
             "narrate" => {
-                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
-                let text = value["text"].as_str().context("Missing text")?;
+                let narrate: wire::Narrate = read_frame(value, "Invalid narration")?;
+                let request =
+                    short_field(narrate.request.as_deref(), "Missing request ID")?.to_owned();
+                let text = narrate.text.as_deref().context("Missing text")?;
                 let narrator = shared
                     .narrator()
                     .context("No voice service is configured")?;
@@ -496,8 +542,10 @@ pub(super) fn handle(
             }
             // Words only: no agent, chat, or store gets the recording or its text.
             "transcribe" => {
-                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
-                let data = value["voice"]["data"].as_str().unwrap_or_default();
+                let transcribe: wire::Transcribe = read_frame(value, "Invalid recording")?;
+                let request =
+                    short_field(transcribe.request.as_deref(), "Missing request ID")?.to_owned();
+                let data = transcribe.voice.data.as_deref().unwrap_or_default();
                 let refused = (|| -> Result<Vec<u8>> {
                     ensure!(
                         data.len() <= TRANSCRIBE_BYTES.div_ceil(3) * 4,
@@ -510,15 +558,27 @@ pub(super) fn handle(
                     );
                     Ok(bytes)
                 })();
+                let result = move |heard: Result<String>| {
+                    let (text, message) = match heard {
+                        Ok(text) => (Some(text), None),
+                        Err(error) => (None, Some(format!("{error:#}"))),
+                    };
+                    wire::tagged(
+                        "transcribe_result",
+                        &wire::TranscribeResult {
+                            request: request.to_owned(),
+                            ok: text.is_some(),
+                            text,
+                            message,
+                        },
+                    )
+                };
                 let bytes = match refused {
                     Ok(bytes) => bytes,
-                    Err(error) => {
-                        return Ok(Some(json!({"type":"transcribe_result","request":request,
-                                              "ok":false,"message":error.to_string()})));
-                    }
+                    Err(error) => return Ok(Some(result(Err(anyhow::anyhow!("{error}"))))),
                 };
                 spawn_reply(shared, connection, move |worker| {
-                    let heard = (|| -> Result<String> {
+                    result((|| -> Result<String> {
                         let client = client(worker)?;
                         let transcriber = vendetta_transcription::Worker::offered(
                             &client,
@@ -533,18 +593,13 @@ pub(super) fn handle(
                             &worker.stop,
                         )?;
                         Ok(heard.text.trim().to_owned())
-                    })();
-                    match heard {
-                        Ok(text) => json!({"type":"transcribe_result","request":request,
-                                           "ok":true,"text":text}),
-                        Err(error) => json!({"type":"transcribe_result","request":request,
-                                             "ok":false,"message":format!("{error:#}")}),
-                    }
+                    })())
                 })?;
                 Ok(None)
             }
             "queue" => {
-                let request = value["request"].as_str().unwrap_or_default().to_owned();
+                let edit: wire::QueueEdit = read_frame(value, "Invalid queue edit")?;
+                let request = edit.request.clone().unwrap_or_default();
                 // The same edit again, after a dropped link: its first result.
                 let recorded = !request.is_empty() && request.len() <= 64;
                 if recorded
@@ -553,28 +608,41 @@ pub(super) fn handle(
                 {
                     return Ok(Some(reply));
                 }
-                let topic = value["topic"]
-                    .as_str()
+                let topic = edit
+                    .topic
+                    .as_deref()
                     .context("Only agent chats have a queue")?;
-                let id = value["id"]
-                    .as_str()
+                let id = edit
+                    .id
+                    .as_deref()
                     .map(str::parse::<u64>)
                     .transpose()
                     .context("Invalid queued message")?;
-                let text = value["text"]
-                    .as_str()
-                    .map(|text| with_references(shared, text, &value["mentions"], &[]))
+                let mentions = edit.mentions.as_deref().unwrap_or_default();
+                let text = edit
+                    .text
+                    .as_deref()
+                    .map(|text| with_references(shared, text, mentions, &[]))
                     .transpose()?;
                 let mut state = shared.hub.lock();
                 let added = state.edit_queue(
                     topic,
-                    value["action"].as_str().unwrap_or_default(),
+                    edit.action.as_deref().unwrap_or_default(),
                     id,
                     text.as_deref(),
-                    value["index"].as_u64().map(|index| index as usize),
+                    edit.index
+                        .as_ref()
+                        .and_then(serde_json::Number::as_u64)
+                        .map(|index| index as usize),
                 )?;
-                let reply = json!({"type":"queue_result","request":request,"ok":true,
-                    "id":added.map(|id| id.to_string())});
+                let reply = wire::tagged(
+                    "queue_result",
+                    &wire::QueueResult {
+                        request: request.clone(),
+                        ok: true,
+                        id: added.map(|id| id.to_string()),
+                    },
+                );
                 if recorded {
                     state.finish_command(device, &request, &reply);
                 }
@@ -583,54 +651,74 @@ pub(super) fn handle(
                 Ok(Some(reply))
             }
             "timer" => {
-                cancel_timer(shared, connection, value)?;
+                cancel_timer(shared, connection, read_frame(value, "Invalid timer")?)?;
                 Ok(None)
             }
             "page" => {
-                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
-                let mut reply = json!({"type":"page_result","request":request});
-                match page_request(shared, connection, value["action"].as_str(), &value["args"]) {
-                    Ok(data) => {
-                        reply["ok"] = json!(true);
-                        if let Some(data) = data {
-                            reply["data"] = data;
-                        }
-                    }
+                let page: wire::PageRequest = read_frame(value, "Invalid page request")?;
+                let request =
+                    short_field(page.request.as_deref(), "Missing request ID")?.to_owned();
+                let mut reply = wire::PageResult {
+                    request,
+                    ok: true,
+                    data: None,
+                    reason: None,
+                    message: None,
+                };
+                match page_request(shared, connection, page.action.as_deref(), &page.args) {
+                    Ok(data) => reply.data = data,
                     Err(error) => {
-                        reply["ok"] = json!(false);
-                        explain(&mut reply, &error);
+                        let (reason, message) = explain(&error);
+                        reply.ok = false;
+                        reply.reason = reason;
+                        reply.message = Some(message);
                     }
                 }
-                Ok(Some(reply))
+                Ok(Some(wire::tagged("page_result", &reply)))
             }
             "ui_open" => {
-                ui::open(shared, connection, value)?;
+                ui::open(
+                    shared,
+                    connection,
+                    read_frame(value, "Invalid page request")?,
+                )?;
                 Ok(None)
             }
             "ui_close" => {
-                ui::close(shared, connection, value)?;
+                ui::close(
+                    shared,
+                    connection,
+                    read_frame(value, "Invalid page request")?,
+                )?;
                 Ok(None)
             }
             "ui_action" => {
-                ui::action(shared, connection, value)?;
+                ui::action(shared, connection, read_frame(value, "Invalid action")?)?;
                 Ok(None)
             }
             "people" | "sharing" | "projects" | "shares" | "jobs" => {
-                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
-                sharing::request(shared, connection, kind, request, value)?;
+                let frame: wire::ActionRequest = read_frame(value, "Invalid request")?;
+                let request =
+                    short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
+                sharing::request(shared, connection, kind, request, frame)?;
                 Ok(None)
             }
             "notes" => {
-                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
-                notes::request(shared, connection, request, value)?;
+                let frame: wire::NotesRequest = read_frame(value, "Invalid request")?;
+                let request =
+                    short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
+                notes::request(shared, connection, request, frame)?;
                 Ok(None)
             }
             "schedule" | "task" | "agents" => {
-                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
-                let action = value["action"].as_str().unwrap_or_default().to_owned();
+                let frame: wire::ActionRequest = read_frame(value, "Invalid request")?;
+                let request =
+                    short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
+                let action = frame.action.clone().unwrap_or_default();
+                let args = &frame.args;
                 if !changes(kind, &action) {
                     return command_request(
-                        shared, connection, device, kind, request, &action, value, None,
+                        shared, connection, device, kind, request, &action, args, None,
                     );
                 }
                 // The same request again, after a dropped link: its first
@@ -667,7 +755,7 @@ pub(super) fn handle(
                     kind,
                     request.clone(),
                     &action,
-                    value,
+                    args,
                     Some(recorded),
                 );
                 let mut state = shared.hub.lock();
@@ -687,9 +775,20 @@ pub(super) fn handle(
     match result {
         Ok(reply) => reply,
         // Busy ran nothing, so a client may ask again; any other refusal is final.
-        Err(error) => Some(json!({"type":"error",
-            "code": if error.is::<Busy>() { "busy" } else { "request" },
-            "request":kind,"id":value["request"],"message":error.to_string()})),
+        Err(error) => Some(wire::tagged(
+            "error",
+            &wire::ErrorFrame {
+                code: if error.is::<Busy>() {
+                    wire::ErrorCode::Busy
+                } else {
+                    wire::ErrorCode::Request
+                },
+                request: Some(kind.to_owned()),
+                // As sent, though the frame may not read as its type.
+                id: Some(value["request"].clone()),
+                message: error.to_string(),
+            },
+        )),
     }
 }
 
@@ -724,12 +823,12 @@ fn command_request(
     kind: &str,
     request: String,
     action: &str,
-    value: &Value,
+    args: &Value,
     recorded: Option<(String, String)>,
 ) -> Result<Option<Value>> {
     if kind == "agents" && action == "restart" {
-        let conversation = stop_args(shared, &value["args"], "restart")?;
-        let force = value["args"]["force"] == true;
+        let conversation = stop_args(shared, args, "restart")?;
+        let force = args["force"] == true;
         spawn_request_as(
             shared,
             connection,
@@ -742,8 +841,8 @@ fn command_request(
         return Ok(None);
     }
     if kind == "agents" && matches!(action, "stop" | "force_stop" | "interrupt") {
-        let conversation = stop_args(shared, &value["args"], &action.replace('_', " "))?;
-        let topic = value["args"]["topic"].as_str().map(str::to_owned);
+        let conversation = stop_args(shared, args, &action.replace('_', " "))?;
+        let topic = args["topic"].as_str().map(str::to_owned);
         let action_name = action.to_owned();
         spawn_request_as(
             shared,
@@ -772,7 +871,7 @@ fn command_request(
         return Ok(None);
     }
     if kind == "agents" && action == "mute" {
-        let arguments = mute_args(shared, &value["args"])?;
+        let arguments = mute_args(shared, args)?;
         spawn_request_as(
             shared,
             connection,
@@ -785,7 +884,7 @@ fn command_request(
         return Ok(None);
     }
     if kind == "agents" && action == "ephemeral" {
-        let arguments = ephemeral_args(shared, &value["args"])?;
+        let arguments = ephemeral_args(shared, args)?;
         spawn_request_as(
             shared,
             connection,
@@ -799,10 +898,10 @@ fn command_request(
     }
     // A new agent's chat opens at once; a terminal window's agent
     // has none and is the worker's reply alone.
-    if kind == "agents" && action == "create" && value["args"]["placement"] != "terminal" {
+    if kind == "agents" && action == "create" && args["placement"] != "terminal" {
         let owner = shared.clone();
         let device = device.to_owned();
-        let args = value["args"].clone();
+        let args = args.clone();
         spawn_request_as(
             shared,
             connection,
@@ -815,21 +914,19 @@ fn command_request(
         return Ok(None);
     }
     if kind == "agents" && action == "retry" {
-        let retried = starting::retry(shared, &value["args"])?;
-        return Ok(Some(json!({"type":"agents_result","request":request,
-            "action":action,"ok":true,"value":retried})));
+        let retried = starting::retry(shared, args)?;
+        return Ok(Some(agents_answer(request, action, json!(retried))));
     }
     if kind == "agents"
         && action == "delete"
-        && let Some(topic) = value["args"]["topic"].as_str()
+        && let Some(topic) = args["topic"].as_str()
         && starting::starting_chat(shared, topic)
     {
         let deleted = starting::delete_starting(shared, topic)?;
-        return Ok(Some(json!({"type":"agents_result","request":request,
-            "action":action,"ok":true,"value":deleted})));
+        return Ok(Some(agents_answer(request, action, json!(deleted))));
     }
     if kind == "agents" && action == "delete" {
-        let conversation = chat_or_key(shared, &value["args"], "delete")?;
+        let conversation = chat_or_key(shared, args, "delete")?;
         spawn_request_as(
             shared,
             connection,
@@ -842,7 +939,7 @@ fn command_request(
         return Ok(None);
     }
     if kind == "agents" && action == "keep" {
-        let arguments = keep_args(shared, &value["args"])?;
+        let arguments = keep_args(shared, args)?;
         spawn_request_as(
             shared,
             connection,
@@ -855,39 +952,33 @@ fn command_request(
         return Ok(None);
     }
     if kind == "agents" && action == "avatar" {
-        set_avatar(shared, &value["args"])?;
-        return Ok(Some(
-            json!({"type":"agents_result","request":request,"action":action,
-                   "ok":true,"value":{}}),
-        ));
+        set_avatar(shared, args)?;
+        return Ok(Some(agents_answer(request, action, json!({}))));
     }
     let (method, arguments) = if kind == "schedule" {
-        schedule_call(action, &value["args"])?
+        schedule_call(action, args)?
     } else if kind == "agents" && action == "rename" {
-        ("rename_agent", rename_args(shared, &value["args"])?)
+        ("rename_agent", rename_args(shared, args)?)
     } else if kind == "agents" && action == "assign" {
-        ("assign_agents", assign_args(shared, &value["args"])?)
+        ("assign_agents", assign_args(shared, args)?)
     } else if kind == "agents" && action == "release" {
-        ("release_agents", release_args(shared, &value["args"])?)
+        ("release_agents", release_args(shared, args)?)
     } else if kind == "agents" && action == "managers" {
-        ("set_managers", managers_args(shared, &value["args"])?)
+        ("set_managers", managers_args(shared, args)?)
     } else if kind == "agents" && action == "create" {
-        ("create_agent", create_args(shared, &value["args"])?)
+        ("create_agent", create_args(shared, args)?)
     } else if kind == "agents" && action == "info" {
-        ("agent_info", info_args(shared, &value["args"])?)
+        ("agent_info", info_args(shared, args)?)
     } else if kind == "agents" && action == "commands" {
-        ("agent_commands", info_args(shared, &value["args"])?)
+        ("agent_commands", info_args(shared, args)?)
     } else if kind == "agents" && action == "set_choice" {
-        ("set_agent_choice", set_choice_args(shared, &value["args"])?)
+        ("set_agent_choice", set_choice_args(shared, args)?)
     } else if kind == "agents" && action == "team_choices" {
-        ("team", team_args(shared, &value["args"])?)
+        ("team", team_args(shared, args)?)
     } else if kind == "agents" && action == "set_team_choice" {
-        (
-            "set_team_choice",
-            set_team_choice_args(shared, &value["args"])?,
-        )
+        ("set_team_choice", set_team_choice_args(shared, args)?)
     } else if kind == "agents" {
-        agents_call(action, &value["args"])?
+        agents_call(action, args)?
     } else {
         ensure!(
             shared.tasks.load(Ordering::Relaxed),
@@ -896,7 +987,7 @@ fn command_request(
         ensure!(action == "mutate", "Unsupported task action");
         (
             "service_call",
-            tasks_call(vendetta_protocol::tasks::TASK_MUTATE, value["args"].clone()),
+            tasks_call(vendetta_protocol::tasks::TASK_MUTATE, args.clone()),
         )
     };
     spawn_call(
@@ -912,6 +1003,20 @@ fn command_request(
     Ok(None)
 }
 
+/// An `agents` request answered at once.
+fn agents_answer(request: String, action: &str, value: Value) -> Value {
+    wire::tagged(
+        "agents_result",
+        &wire::ActionResult {
+            request,
+            action: action.to_owned(),
+            ok: true,
+            value: Some(value),
+            ..Default::default()
+        },
+    )
+}
+
 /// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
 /// chat's pins, and every device gets its `topic` event; `open {page}`
 /// answers with the page's current blob, title, and chat; `home_pin {page}`
@@ -924,9 +1029,16 @@ pub(super) fn page_request(
     shared: &Shared,
     connection: u64,
     action: Option<&str>,
-    args: &Value,
+    args: &wire::PageArgs,
 ) -> Result<Option<Value>> {
-    let text = |key: &str| args[key].as_str().with_context(|| format!("Missing {key}"));
+    let text = |key: &str| {
+        match key {
+            "topic" => args.topic.as_deref(),
+            "blob" => args.blob.as_deref(),
+            _ => args.page.as_deref(),
+        }
+        .with_context(|| format!("Missing {key}"))
+    };
     match action {
         Some("pin") => {
             shared.hub.lock().pin_page(text("topic")?, text("blob")?)?;
@@ -958,10 +1070,10 @@ pub(super) fn page_request(
         }
         Some("save") => {
             let pages = shared.hub.lock().pages.clone();
-            ensure!(args.get("data").is_some(), "Missing data");
+            let data = args.data.as_ref().context("Missing data")?;
             let blob = text("blob")?;
-            super::page_state::save(shared, connection, blob, &args["data"], || {
-                crate::app::save_page_state(&pages, blob, &args["data"])
+            super::page_state::save(shared, connection, blob, data, || {
+                crate::app::save_page_state(&pages, blob, data)
             })?;
             Ok(None)
         }
@@ -978,9 +1090,9 @@ pub(super) fn page_request(
 /// A send's page marks, checked against the pages as the worker has them.
 pub(super) fn page_marks(
     shared: &Shared,
-    value: &Value,
+    marks: Option<Vec<wire::PageMark>>,
 ) -> Result<Option<crate::page_marks::Resolved>> {
-    let marks = crate::page_marks::from_send(value)?;
+    let marks = crate::page_marks::from_send(marks)?;
     if marks.is_empty() {
         return Ok(None);
     }
@@ -1163,39 +1275,39 @@ fn request_reply(
     action: String,
     work: impl FnOnce(&Shared) -> Result<Value>,
 ) -> Value {
-    {
-        let mut payload = json!({"type":reply_type,"request":request,"action":action});
-        match work(worker) {
-            Ok(value) => {
-                payload["ok"] = json!(true);
-                payload["value"] = value;
-            }
-            Err(error) => {
-                let uncertain = error
-                    .downcast_ref::<vendetta_protocol::Uncertain>()
-                    .is_some();
-                if uncertain {
-                    forget_client(worker);
-                }
-                payload["ok"] = json!(false);
-                payload["uncertain"] = json!(uncertain);
-                explain(&mut payload, &error);
-            }
+    let mut result = wire::ActionResult {
+        request,
+        action,
+        ..Default::default()
+    };
+    match work(worker) {
+        Ok(value) => {
+            result.ok = true;
+            result.value = Some(value);
         }
-        payload
+        Err(error) => {
+            let uncertain = error
+                .downcast_ref::<vendetta_protocol::Uncertain>()
+                .is_some();
+            if uncertain {
+                forget_client(worker);
+            }
+            let (reason, message) = explain(&error);
+            result.uncertain = Some(uncertain);
+            result.reason = reason;
+            result.message = Some(message);
+        }
     }
+    wire::tagged(&reply_type, &result)
 }
 
-/// A failure's `message`, and for a machine refusal its `reason` with the
-/// worker's sentence as the message.
-pub(super) fn explain(payload: &mut Value, error: &anyhow::Error) {
+/// A failure's `reason` and `message`: for a machine refusal its reason with
+/// the worker's sentence as the message, else no reason.
+pub(super) fn explain(error: &anyhow::Error) -> (Option<wire::Refusal>, String) {
     let text = error.to_string();
     match wire::Refusal::parse(&text) {
-        Some((reason, sentence)) => {
-            payload["reason"] = json!(reason);
-            payload["message"] = json!(sentence);
-        }
-        None => payload["message"] = json!(text),
+        Some((reason, sentence)) => (Some(reason), sentence.to_owned()),
+        None => (None, text),
     }
 }
 
@@ -1285,27 +1397,38 @@ pub(super) fn run_calls(shared: &Shared, connection: u64, call: Call) {
 /// The owner cancels a running timer the chat shows: the worker cancels its
 /// alert, and the chat's `edit` follows from the router. One that rang or was
 /// cancelled is refused, as is one not shown in the chat a request names.
-pub(super) fn cancel_timer(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<()> {
-    let request = short_field(&value["request"], "Missing request ID")?.to_owned();
+pub(super) fn cancel_timer(
+    shared: &Arc<Shared>,
+    connection: u64,
+    timer: wire::TimerRequest,
+) -> Result<()> {
+    let request = short_field(timer.request.as_deref(), "Missing request ID")?.to_owned();
+    let result = |request: &str, message: Option<String>| {
+        wire::tagged(
+            "timer_result",
+            &wire::TimerResult {
+                request: request.to_owned(),
+                ok: message.is_none(),
+                message,
+            },
+        )
+    };
     let refuse = |message: String| {
-        shared.hub.lock().reply(
-            connection,
-            json!({"type":"timer_result","request":request,"ok":false,"message":message}),
-        );
+        shared
+            .hub
+            .lock()
+            .reply(connection, result(&request, Some(message)));
         shared.hub.changed.notify_all();
         Ok(())
     };
-    if value["action"] != "cancel" {
+    if timer.action.as_deref() != Some("cancel") {
         return refuse("Unsupported timer action".into());
     }
-    let Some(id) = value["id"].as_str().and_then(|id| id.parse::<u64>().ok()) else {
+    let Some(id) = timer.id.as_deref().and_then(|id| id.parse::<u64>().ok()) else {
         return refuse("Invalid timer".into());
     };
     let shown = shared.hub.lock().timer(id);
-    let chat = match &value["topic"] {
-        Value::String(topic) => Some(Some(topic.clone())),
-        _ => None,
-    };
+    let chat = timer.topic.map(Some);
     match shown {
         Some((topic, _, _)) if chat.as_ref().is_some_and(|chat| *chat != topic) => {
             return refuse("That timer is not in this chat".into());
@@ -1319,22 +1442,20 @@ pub(super) fn cancel_timer(shared: &Arc<Shared>, connection: u64, value: &Value)
     }
     let answer = request.clone();
     spawn_reply(shared, connection, move |worker| {
-        let mut payload = json!({"type":"timer_result","request":answer});
-        match client(worker)
+        let message = match client(worker)
             .and_then(|client| client.call_timeout("cancel_alert", json!({"id": id}), CALL_TIMEOUT))
         {
-            Ok(_) => payload["ok"] = json!(true),
-            Err(error) => {
-                payload["ok"] = json!(false);
-                payload["message"] = if vendetta_protocol::uncertain(&error) {
-                    forget_client(worker);
-                    json!("The cancel's outcome is unknown; check the timer before trying again.")
-                } else {
-                    json!(error.to_string())
-                };
+            Ok(_) => None,
+            Err(error) if vendetta_protocol::uncertain(&error) => {
+                forget_client(worker);
+                Some(
+                    "The cancel's outcome is unknown; check the timer before trying again."
+                        .to_owned(),
+                )
             }
-        }
-        payload
+            Err(error) => Some(error.to_string()),
+        };
+        result(&answer, message)
     })
 }
 
@@ -1358,20 +1479,34 @@ pub(super) fn spawn_narration(
         .spawn(move || {
             let mut parts = 0;
             let result = narrator.narrate(&text, &worker.stop, &mut |audio, length| {
-                let part = json!({"type":"narration_part","request":request,"index":parts,
-                                  "mime":audio.mime,"data":STANDARD.encode(&audio.bytes),
-                                  "length":(length * 10.0).round() / 10.0});
+                let part = wire::tagged(
+                    "narration_part",
+                    &wire::NarrationPart {
+                        request: request.clone(),
+                        index: parts,
+                        mime: audio.mime.to_string(),
+                        data: STANDARD.encode(&audio.bytes),
+                        length: (length * 10.0).round() / 10.0,
+                    },
+                );
                 ensure!(worker.hub.lock().reply(connection, part), "The app left");
                 worker.hub.changed.notify_all();
                 parts += 1;
                 Ok(())
             });
-            let payload = match result {
-                Ok(()) => json!({"type":"narration_result","request":request,"ok":true,
-                                 "parts":parts}),
-                Err(error) => json!({"type":"narration_result","request":request,"ok":false,
-                                     "message":error.to_string()}),
+            let (parts, message) = match result {
+                Ok(()) => (Some(parts), None),
+                Err(error) => (None, Some(error.to_string())),
             };
+            let payload = wire::tagged(
+                "narration_result",
+                &wire::NarrationResult {
+                    ok: message.is_none(),
+                    request,
+                    parts,
+                    message,
+                },
+            );
             worker.hub.lock().reply(connection, payload);
             worker.hub.changed.notify_all();
             worker.narrations.fetch_sub(1, Ordering::AcqRel);

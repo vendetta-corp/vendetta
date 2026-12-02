@@ -255,7 +255,10 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
         thread::sleep(Duration::from_secs(1));
         let _ = send(
             &mut socket,
-            &json!({"type":"error","code":"busy","message":"Too many failed attempts; try again shortly"}),
+            &refusal(
+                wire::ErrorCode::Busy,
+                "Too many failed attempts; try again shortly",
+            ),
         );
         return Ok(());
     }
@@ -266,30 +269,45 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
             break value;
         }
     };
-    let (device, epoch, cursor) = match hello["type"].as_str() {
-        Some("pair") => {
-            let code = hello["code"].as_str().unwrap_or_default();
-            let name = hello["device_name"].as_str().unwrap_or("iPhone");
+    let opening = match hello["type"].as_str() {
+        Some("pair") => serde_json::from_value(hello.clone())
+            .ok()
+            .map(Opening::Pair),
+        Some("hello") => serde_json::from_value(hello.clone())
+            .ok()
+            .map(Opening::Hello),
+        _ => None,
+    };
+    let (device, epoch, cursor, known) = match opening {
+        Some(Opening::Pair(pair)) => {
+            let code = pair.code.as_deref().unwrap_or_default();
+            let name = pair.device_name.as_deref().unwrap_or("iPhone");
             match shared.store.redeem(code, name) {
                 Ok((device, token)) => {
                     send(
                         &mut socket,
-                        &json!({"type":"paired","device":device,"token":token}),
+                        &wire::tagged(
+                            "paired",
+                            &wire::Paired {
+                                device: device.clone(),
+                                token,
+                            },
+                        ),
                     )?;
-                    (device, String::new(), 0)
+                    (device, String::new(), 0, Vec::new())
                 }
                 Err(error) => {
                     fail(shared);
                     let _ = send(
                         &mut socket,
-                        &json!({"type":"error","code":"pairing","message":error.to_string()}),
+                        &refusal(wire::ErrorCode::Pairing, &error.to_string()),
                     );
                     return Ok(());
                 }
             }
         }
-        Some("hello") => {
-            let token = hello["token"].as_str().unwrap_or_default();
+        Some(Opening::Hello(hello)) => {
+            let token = hello.token.as_deref().unwrap_or_default();
             let device = shared
                 .store
                 .read()?
@@ -299,21 +317,18 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
                 fail(shared);
                 let _ = send(
                     &mut socket,
-                    &json!({"type":"error","code":"unauthorized","message":"This device is not paired"}),
+                    &refusal(wire::ErrorCode::Unauthorized, "This device is not paired"),
                 );
                 return Ok(());
             };
             (
                 device,
-                hello["epoch"].as_str().unwrap_or_default().to_owned(),
-                hello["cursor"]
-                    .as_str()
-                    .and_then(|cursor| cursor.parse().ok())
-                    .or_else(|| hello["cursor"].as_u64())
-                    .unwrap_or(0),
+                hello.epoch.unwrap_or_default(),
+                hello.cursor.as_ref().map_or(0, wire::Cursor::seq),
+                hello.known.unwrap_or_default(),
             )
         }
-        _ => {
+        None => {
             fail(shared);
             return Ok(());
         }
@@ -328,16 +343,10 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     let handshake = Handshake {
         epoch,
         cursor,
-        known: hello["known"]
-            .as_array()
+        known: known
             .into_iter()
-            .flatten()
             .take(MAX_KNOWN)
-            .filter_map(|key| {
-                key.as_str()
-                    .filter(|key| key.len() <= 64)
-                    .map(str::to_owned)
-            })
+            .filter(|key| key.len() <= 64)
             .collect(),
     };
     {
@@ -375,6 +384,25 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     let _ = socket.close(None);
     let _ = socket.flush();
     result
+}
+
+/// A connection's first frame.
+enum Opening {
+    Pair(wire::Pair),
+    Hello(wire::Hello),
+}
+
+/// An `error` frame without a request.
+pub(super) fn refusal(code: wire::ErrorCode, message: &str) -> Value {
+    wire::tagged(
+        "error",
+        &wire::ErrorFrame {
+            code,
+            request: None,
+            id: None,
+            message: message.to_owned(),
+        },
+    )
 }
 
 /// Why a session ended, as one of a few fixed phrases.

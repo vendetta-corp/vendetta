@@ -10,8 +10,10 @@
 #![cfg_attr(test, allow(dead_code))]
 
 use super::{CALL_TIMEOUT, Shared, chats, client, overview_agent, resubscribe, spawn_reply};
+use crate::app_wire as wire;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, atomic::Ordering},
@@ -246,14 +248,12 @@ fn unnamed(node: &mut Value) {
 
 /// What a device typed into an `ask`'s fields: up to 4 `{ID: text}`, each a
 /// lowercase word and one line of at most 2,000 characters.
-fn typed_fields(value: &Value) -> Result<Option<Value>> {
-    let Some(fields) = value.as_object() else {
-        ensure!(value.is_null(), "context.fields is an object");
+fn typed_fields(fields: Option<&BTreeMap<String, String>>) -> Result<Option<Value>> {
+    let Some(fields) = fields else {
         return Ok(None);
     };
     ensure!(fields.len() <= 4, "context.fields: at most 4");
     for (id, text) in fields {
-        let text = text.as_str().context("context.fields holds text")?;
         ensure!(
             !id.is_empty()
                 && id.len() <= 32
@@ -265,7 +265,7 @@ fn typed_fields(value: &Value) -> Result<Option<Value>> {
             "context.fields.{id}: at most 2000 characters, one line"
         );
     }
-    Ok(Some(Value::Object(fields.clone())))
+    Ok(Some(json!(fields)))
 }
 
 fn page_frame(
@@ -275,12 +275,19 @@ fn page_frame(
     nodes: serde_json::Map<String, Value>,
     request: Option<&str>,
 ) -> Value {
-    let mut frame = json!({"type": "ui_page", "plugin": plugin, "page": page,
-        "rev": held.shown_rev, "title": held.title, "root": held.root, "nodes": nodes});
-    if let Some(request) = request {
-        frame["request"] = json!(request);
-    }
-    frame
+    wire::tagged(
+        "ui_page",
+        &wire::UiPage {
+            plugin: plugin.to_owned(),
+            page: page.to_owned(),
+            rev: Some(held.shown_rev),
+            title: Some(held.title.clone()),
+            root: Some(held.root.clone()),
+            nodes: Some(nodes),
+            gone: None,
+            request: request.map(str::to_owned),
+        },
+    )
 }
 
 /// Nodes made the app's from the worker's text: each with its text's hash.
@@ -366,16 +373,20 @@ fn send_changes(
 }
 
 fn gone_frame(plugin: &str, page: &str, request: Option<&str>) -> Value {
-    let mut frame = json!({"type": "ui_page", "plugin": plugin, "page": page, "gone": true});
-    if let Some(request) = request {
-        frame["request"] = json!(request);
-    }
-    frame
+    wire::tagged(
+        "ui_page",
+        &wire::UiPage {
+            plugin: plugin.to_owned(),
+            page: page.to_owned(),
+            gone: Some(true),
+            request: request.map(str::to_owned),
+            ..Default::default()
+        },
+    )
 }
 
-fn word(value: &Value, field: &str) -> Result<String> {
-    value[field]
-        .as_str()
+fn word(value: Option<&str>, field: &str) -> Result<String> {
+    value
         .filter(|text| !text.is_empty() && text.len() <= 64)
         .map(str::to_owned)
         .with_context(|| format!("Missing {field}"))
@@ -392,10 +403,10 @@ fn read(shared: &Shared, plugin: &str, page: &str) -> Result<Page> {
 }
 
 /// `ui_open`: the page, then its patches while open.
-pub(crate) fn open(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<()> {
-    let request = word(value, "request")?;
-    let plugin = word(value, "plugin")?;
-    let page = word(value, "page")?;
+pub(crate) fn open(shared: &Arc<Shared>, connection: u64, frame: wire::UiOpen) -> Result<()> {
+    let request = word(frame.request.as_deref(), "request")?;
+    let plugin = word(frame.plugin.as_deref(), "plugin")?;
+    let page = word(frame.page.as_deref(), "page")?;
     spawn_reply(shared, connection, move |shared| {
         let id = (plugin.clone(), page.clone());
         // Kept from the first look to the frame, as an open page is.
@@ -466,8 +477,11 @@ pub(crate) fn open(shared: &Arc<Shared>, connection: u64, value: &Value) -> Resu
 }
 
 /// `ui_close`: no more patches of that page for this connection.
-pub(crate) fn close(shared: &Shared, connection: u64, value: &Value) -> Result<()> {
-    let id = (word(value, "plugin")?, word(value, "page")?);
+pub(crate) fn close(shared: &Shared, connection: u64, frame: wire::UiClose) -> Result<()> {
+    let id = (
+        word(frame.plugin.as_deref(), "plugin")?,
+        word(frame.page.as_deref(), "page")?,
+    );
     let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(pages) = ui.open.get_mut(&connection) {
         pages.remove(&id);
@@ -484,23 +498,27 @@ fn followable(on: &Value) -> Option<Value> {
 
 /// `ui_action`: the node's action, sent to its plugin by the worker with
 /// the arguments the plugin published, and the chat it was chosen on.
-pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<()> {
-    let request = word(value, "request")?;
-    let plugin = word(value, "plugin")?;
-    let node = value["node"]
-        .as_str()
+pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiAction) -> Result<()> {
+    let request = word(frame.request.as_deref(), "request")?;
+    let plugin = word(frame.plugin.as_deref(), "plugin")?;
+    let node = frame
+        .node
         .filter(|node| !node.is_empty() && node.len() <= 200)
-        .context("Missing node")?
-        .to_owned();
-    let page = value["page"].as_str().map(str::to_owned);
-    let item = value["item"].as_u64();
-    let choice = value["choice"].as_u64();
-    let topic = value["context"]["topic"].as_str().map(str::to_owned);
+        .context("Missing node")?;
+    let page = frame.page;
+    let item = frame.item.as_ref().and_then(serde_json::Number::as_u64);
+    let choice = frame.choice.as_ref().and_then(serde_json::Number::as_u64);
+    let context = frame.context;
+    let topic = context.topic;
     // What a device types for a plugin: a secret a connect asks for, and a
     // source's search; bounded, never kept or logged here.
     let mut typed = serde_json::Map::new();
-    for (field, max) in [("secret", 4096), ("query", 200), ("cursor", 1024)] {
-        if let Some(text) = value["context"][field].as_str() {
+    for (field, text, max) in [
+        ("secret", &context.secret, 4096),
+        ("query", &context.query, 200),
+        ("cursor", &context.cursor, 1024),
+    ] {
+        if let Some(text) = text {
             ensure!(
                 text.chars().count() <= max && !text.chars().any(char::is_control),
                 "context.{field}: at most {max} characters, one line"
@@ -508,11 +526,14 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
             typed.insert(field.into(), json!(text));
         }
     }
-    if let Some(fields) = typed_fields(&value["context"]["fields"])? {
+    if let Some(fields) = typed_fields(context.fields.as_ref())? {
         typed.insert("fields".into(), fields);
     }
     spawn_reply(shared, connection, move |shared| {
-        let mut reply = json!({"type": "ui_action_result", "request": request});
+        let mut reply = wire::UiActionResult {
+            request,
+            ..Default::default()
+        };
         let outcome = (|| -> Result<Value> {
             let mut context = Value::Object(typed);
             if let Some(topic) = &topic {
@@ -544,27 +565,23 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
         })();
         match outcome {
             Ok(result) => {
-                reply["ok"] = json!(true);
-                if let Some(notice) = result["notice"].as_str() {
-                    reply["notice"] = json!(notice.chars().take(200).collect::<String>());
-                }
-                if let Some(on) = followable(&result["on"]) {
-                    reply["on"] = on;
-                }
+                reply.ok = true;
+                reply.notice = result["notice"]
+                    .as_str()
+                    .map(|notice| notice.chars().take(200).collect());
+                reply.on = followable(&result["on"]);
                 // A `new_project` source's list: its items and where the next page starts.
-                if let Some(items) = result["items"].as_array() {
-                    reply["items"] = json!(items.iter().take(500).collect::<Vec<_>>());
-                }
-                if let Some(cursor) = result["cursor"].as_str() {
-                    reply["cursor"] = json!(cursor);
-                }
+                reply.items = result["items"]
+                    .as_array()
+                    .map(|items| items.iter().take(500).cloned().collect());
+                reply.cursor = result["cursor"].as_str().map(str::to_owned);
             }
             Err(error) => {
-                reply["ok"] = json!(false);
-                reply["message"] = json!(error.to_string());
+                reply.ok = false;
+                reply.message = Some(error.to_string());
             }
         }
-        reply
+        wire::tagged("ui_action_result", &reply)
     })
 }
 
@@ -812,9 +829,14 @@ mod tests {
 
     #[test]
     fn typed_fields_are_bounded() {
-        assert_eq!(typed_fields(&Value::Null).unwrap(), None);
+        let typed = |value: Value| {
+            serde_json::from_value::<Option<BTreeMap<String, String>>>(value)
+                .map_err(anyhow::Error::from)
+                .and_then(|fields| typed_fields(fields.as_ref()))
+        };
+        assert_eq!(typed(Value::Null).unwrap(), None);
         let fields = json!({"name": "ana", "url": "https://ana.example/apps/index.json"});
-        assert_eq!(typed_fields(&fields).unwrap(), Some(fields));
+        assert_eq!(typed(fields.clone()).unwrap(), Some(fields));
         for bad in [
             json!("x"),
             json!({"Name": "x"}),
@@ -823,7 +845,7 @@ mod tests {
             json!({"a": "", "b": "", "c": "", "d": "", "e": ""}),
             json!({"a": "x".repeat(2001)}),
         ] {
-            assert!(typed_fields(&bad).is_err(), "{bad}");
+            assert!(typed(bad.clone()).is_err(), "{bad}");
         }
     }
 }

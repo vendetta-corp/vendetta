@@ -1,0 +1,741 @@
+//! The app protocol's request and reply frames (docs/app-protocol.md,
+//! "Authentication" and "Requests"). Each is read or written without its
+//! `type`, which [`tagged`] adds; the schema names each frame's type. Not
+//! `#[typeshare]`: clients build and read these frames by hand.
+
+use crate::{Mark, PageMark, ProgressItemTarget, Refusal};
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Number, Value};
+use std::collections::BTreeMap;
+
+/// `body` as the frame `kind`: its fields and `type`.
+pub fn tagged<T: Serialize>(kind: &str, body: &T) -> Value {
+    let mut frame = serde_json::to_value(body).unwrap_or_else(|_| Value::Object(Map::new()));
+    if let Value::Object(fields) = &mut frame {
+        fields.insert("type".into(), Value::String(kind.into()));
+    }
+    frame
+}
+
+/// A field that is `Some` whenever present, `null` too.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+// Authentication.
+
+/// `pair`: a new device's first frame, with a code from `vendetta app pair`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Pair {
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The device's name as the owner sees it; `iPhone` when absent.
+    #[serde(default)]
+    pub device_name: Option<String>,
+}
+
+/// `hello`: a paired device's first frame.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Hello {
+    #[serde(default)]
+    pub token: Option<String>,
+    /// The server epoch the client's events came from; empty for none.
+    #[serde(default)]
+    pub epoch: Option<String>,
+    /// The last event the client applied.
+    #[serde(default)]
+    pub cursor: Option<Cursor>,
+    /// Content keys (`same`) of messages the client holds, newest first, at most 10,000.
+    #[serde(default)]
+    pub known: Option<Vec<String>>,
+}
+
+/// An event sequence number, as a decimal string or a number.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Cursor {
+    Text(String),
+    Number(u64),
+}
+
+impl Cursor {
+    /// Its number; 0 when unreadable.
+    pub fn seq(&self) -> u64 {
+        match self {
+            Cursor::Text(text) => text.parse().unwrap_or(0),
+            Cursor::Number(number) => *number,
+        }
+    }
+}
+
+/// `paired`: the reply to `pair`; the token is shown once.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Paired {
+    pub device: String,
+    pub token: String,
+}
+
+/// Why a request or connection was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// Nothing ran; ask again shortly.
+    Busy,
+    /// The request was refused.
+    Request,
+    /// The pairing code was refused.
+    Pairing,
+    /// The device is not paired, or was revoked.
+    Unauthorized,
+    /// The frame was not JSON.
+    Invalid,
+}
+
+/// `error`: a refused request, or a refused connection before it closes.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ErrorFrame {
+    pub code: ErrorCode,
+    /// The refused request's `type`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// The refused request's own `request` ID as sent, `null` when it had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Value>,
+    pub message: String,
+}
+
+/// A frame with nothing but its `type`: `ping`, `tasks`, and
+/// `web_push_unsubscribe`; `pong`, `push_registered`, `web_push_registered`,
+/// and `web_push_unregistered`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Bare {}
+
+// Sends.
+
+/// `send`: a message to a chat.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SendRequest {
+    /// The device's own ID for the send, 1 to 64 bytes.
+    #[serde(default)]
+    pub client_id: Option<String>,
+    /// Absent or `null` for the root chat.
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    /// A message in the same chat, or one response of a running turn as `{id}~{index}`.
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub progress_item: Option<ProgressItemTarget>,
+    /// The chats, tasks, and photos the text names as `@Name`.
+    #[serde(default)]
+    pub mentions: Option<Vec<Mention>>,
+    #[serde(default)]
+    pub attachments: Option<Vec<SendAttachment>>,
+    /// The page blob the message is sent from.
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub marks: Option<Vec<Mark>>,
+    #[serde(default)]
+    pub page_marks: Option<Vec<PageMark>>,
+}
+
+/// What a text names as `@Name`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Mention {
+    /// `agent`, `task`, or `photo`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// An agent's chat, a task's ID, or a photo's place among the attachments from 1.
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+/// A `send`'s or `agents create`'s attachment: inline `data`, or an `upload`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SendAttachment {
+    /// `photo`, `voice`, `document`, or `video`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// A complete upload's ID, for a video or document.
+    #[serde(default)]
+    pub upload: Option<String>,
+    #[serde(default)]
+    pub mime: Option<String>,
+    /// Base64.
+    #[serde(default)]
+    pub data: Option<String>,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    /// Whole seconds, as the device declares; a voice note's is measured.
+    #[serde(default)]
+    pub duration: Option<Number>,
+    /// The `marks` numbers on this picture.
+    #[serde(default)]
+    pub marks: Option<Vec<u32>>,
+}
+
+/// `sent`: the send is on its way.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Sent {
+    pub client_id: String,
+    /// The message made.
+    pub id: String,
+}
+
+/// `send_failed`: nothing was sent.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SendFailed {
+    pub client_id: String,
+    /// A machine refusal's reason, `message` the worker's sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Refusal>,
+    pub message: String,
+}
+
+/// `press`: a button on a message.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Press {
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+    /// The button's `data`.
+    #[serde(default)]
+    pub data: Option<String>,
+    /// A secret save's vault, as the owner saw it picked.
+    #[serde(default)]
+    pub vault: Option<String>,
+    /// The device's own ID for the press, 1 to 64 bytes.
+    #[serde(default)]
+    pub request: Option<String>,
+}
+
+/// `read`: one chat read up to a message, or `reads`, many at once.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ReadRequest {
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub upto: Option<String>,
+    /// Up to 2000 chats.
+    #[serde(default)]
+    pub reads: Option<Vec<ReadMark>>,
+}
+
+/// One chat of a `read`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ReadMark {
+    #[serde(default)]
+    pub topic: Option<String>,
+    /// The message ID read up to.
+    #[serde(default)]
+    pub upto: Option<String>,
+}
+
+// Blobs and media.
+
+/// `fetch`: a blob's bytes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Fetch {
+    #[serde(default)]
+    pub blob: Option<String>,
+    /// Sent back as a refusal's `id`.
+    #[serde(default)]
+    pub request: Option<String>,
+}
+
+/// `blob`: the reply to `fetch`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Blob {
+    pub blob: String,
+    pub mime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// Seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// The owner's own recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// Base64.
+    pub data: String,
+}
+
+/// `media`: a URL to stream a video, audio, or uploaded file.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MediaRequest {
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub blob: Option<String>,
+}
+
+/// `media_result`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MediaResult {
+    pub request: String,
+    pub ok: bool,
+    /// A path under `/media/` on this server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<i64>,
+    /// A copy kept once and removed since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+// The device.
+
+/// `command`: command mode on or off.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CommandMode {
+    #[serde(default)]
+    pub on: Option<bool>,
+    /// The conversation hash the owner looks at.
+    #[serde(default)]
+    pub looking_at: Option<String>,
+}
+
+/// `presence`: whether the app is in the foreground, and on which chat.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Presence {
+    #[serde(default)]
+    pub foreground: Option<bool>,
+    #[serde(default)]
+    pub topic: Option<String>,
+}
+
+/// `push_token`: the device's APNs token.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PushToken {
+    /// Hex.
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub sandbox: Option<bool>,
+    /// The app's bundle identifier, its pushes' APNs topic.
+    #[serde(default)]
+    pub bundle: Option<String>,
+}
+
+/// `live`: the device's Live Activity tokens.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Live {
+    /// The push-to-start token, hex.
+    #[serde(default)]
+    pub start: Option<String>,
+    #[serde(default)]
+    pub activities: Option<Vec<LiveActivityToken>>,
+    /// The status activity's switch; on unless false.
+    #[serde(default)]
+    pub status: Option<bool>,
+    /// What the app says of iOS's state, for the log.
+    #[serde(default)]
+    pub info: Option<Map<String, Value>>,
+}
+
+/// One running Live Activity.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct LiveActivityToken {
+    #[serde(default)]
+    pub key: Option<String>,
+    /// Its update token, hex.
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+/// `live_registered`: what the server holds for the device.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LiveRegistered {
+    /// A push-to-start token is held.
+    pub start: bool,
+    pub activities: usize,
+    pub status: bool,
+}
+
+/// `web_push_subscribe`: a browser's push subscription.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct WebPushSubscribe {
+    /// The server key it was made with (`features.web_push_key`).
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub subscription: WebPushSubscription,
+}
+
+/// A browser's `PushSubscription` as JSON.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct WebPushSubscription {
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub keys: WebPushKeys,
+}
+
+/// A push subscription's keys, base64url.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct WebPushKeys {
+    #[serde(default)]
+    pub p256dh: Option<String>,
+    #[serde(default)]
+    pub auth: Option<String>,
+}
+
+// Tasks, narration, transcription, queue, timers.
+
+/// `tasks`: the reply to `tasks`, the owner's personal tasks.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct TaskList {
+    /// A plugin serves tasks and every one was read.
+    pub available: bool,
+    /// Why they are unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Each task's fields, as the tasks plugin gives them: `id`, `hash`,
+    /// `title`, `details`, `status`, `priority`, `scheduled`, `deadline`,
+    /// `snoozed_until`, `next_reminder`, `reminder_times`, `project_ids`, `updated_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<Map<String, Value>>>,
+    /// The tasks plugin's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<Value>,
+    /// The tasks plugin's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<Value>,
+    /// The tasks plugin's: project IDs' names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_names: Option<Value>,
+    /// Changes not yet written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<usize>,
+}
+
+/// `narrate`: text read aloud.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Narrate {
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// `narration_part`: one piece's audio.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct NarrationPart {
+    pub request: String,
+    pub index: u32,
+    pub mime: String,
+    /// Base64.
+    pub data: String,
+    /// Seconds, to a tenth.
+    pub length: f64,
+}
+
+/// `narration_result`: the reading ended.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct NarrationResult {
+    pub request: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// `transcribe`: a short recording's words.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Transcribe {
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub voice: Voice,
+}
+
+/// A recording, base64.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Voice {
+    #[serde(default)]
+    pub mime: Option<String>,
+    #[serde(default)]
+    pub data: Option<String>,
+}
+
+/// `transcribe_result`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TranscribeResult {
+    pub request: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// `queue`: an edit of an agent chat's queued messages.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct QueueEdit {
+    /// The device's own ID for the edit.
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    /// The queued message.
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub mentions: Option<Vec<Mention>>,
+    /// Where a moved message goes, from 0.
+    #[serde(default)]
+    pub index: Option<Number>,
+}
+
+/// `queue_result`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct QueueResult {
+    pub request: String,
+    pub ok: bool,
+    /// The message added, `null` for any other edit.
+    pub id: Option<String>,
+}
+
+/// `timer`: cancel a running timer a chat shows.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct TimerRequest {
+    #[serde(default)]
+    pub request: Option<String>,
+    /// `cancel`.
+    #[serde(default)]
+    pub action: Option<String>,
+    /// The timer's alert ID.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The chat it is cancelled from.
+    #[serde(default)]
+    pub topic: Option<String>,
+}
+
+/// `timer_result`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TimerResult {
+    pub request: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+// Pages and plugin UI.
+
+/// `page`: a page action.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PageRequest {
+    #[serde(default)]
+    pub request: Option<String>,
+    /// `pin`, `unpin`, `home_pin`, `home_unpin`, `open`, `load`, `save`, `watch`, or `unwatch`.
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub args: PageArgs,
+}
+
+/// A page action's arguments.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PageArgs {
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub blob: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// `save`'s JSON, the page's own.
+    #[serde(default, deserialize_with = "present")]
+    pub data: Option<Value>,
+}
+
+/// `page_result`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PageResult {
+    pub request: String,
+    pub ok: bool,
+    /// The action's answer: `open`'s page, `load`'s saved JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Refusal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// `ui_open`: a plugin page, then its patches while open.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct UiOpen {
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub plugin: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+}
+
+/// `ui_close`: no more patches of that page.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct UiClose {
+    #[serde(default)]
+    pub plugin: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+}
+
+/// `ui_page`: the reply to `ui_open`, a page whole, or `gone`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct UiPage {
+    pub plugin: String,
+    pub page: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// Its nodes by key, as docs/plugin-ui.md has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nodes: Option<Map<String, Value>>,
+    /// The page no longer exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<bool>,
+    /// The `ui_open` it answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+/// `ui_action`: a plugin page node's action.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct UiAction {
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub plugin: Option<String>,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    /// A list node's item, from 0.
+    #[serde(default)]
+    pub item: Option<Number>,
+    /// A choice node's choice, from 0.
+    #[serde(default)]
+    pub choice: Option<Number>,
+    #[serde(default)]
+    pub context: UiContext,
+}
+
+/// What a device adds to a `ui_action`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct UiContext {
+    /// The chat it was chosen on.
+    #[serde(default)]
+    pub topic: Option<String>,
+    /// A secret a connect asks for.
+    #[serde(default)]
+    pub secret: Option<String>,
+    /// A source's search.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Where a source's next page starts.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// An `ask`'s fields, `{ID: text}`.
+    #[serde(default)]
+    pub fields: Option<BTreeMap<String, String>>,
+}
+
+/// `ui_action_result`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct UiActionResult {
+    pub request: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// A page or app route to follow: `{page}` or `{navigate}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Value>,
+    /// A `new_project` source's items, the plugin's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+// Requests by action.
+
+/// `schedule`, `task`, `agents`, `people`, `sharing`, `projects`, `shares`,
+/// and `jobs`: an action on the worker.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ActionRequest {
+    /// The device's own ID for the request, 1 to 64 bytes.
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    /// The action's arguments, by action: docs/app-protocol.md.
+    #[serde(default)]
+    pub args: Value,
+}
+
+/// `notes`: notes between the people of a shared chat.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct NotesRequest {
+    #[serde(default)]
+    pub request: Option<String>,
+    /// `people` or `add`.
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub args: NotesArgs,
+}
+
+/// A `notes` action's arguments.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct NotesArgs {
+    #[serde(default)]
+    pub topic: Option<String>,
+    /// `add`'s note.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// `add`'s people named, by name.
+    #[serde(default)]
+    pub mentions: Option<Vec<String>>,
+}
+
+/// `{kind}_result`: the answer to an action request.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ActionResult {
+    pub request: String,
+    pub action: String,
+    pub ok: bool,
+    /// The action's answer, by action: docs/app-protocol.md.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    /// The worker got the request and its outcome is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncertain: Option<bool>,
+    /// A machine refusal's reason, `message` the worker's sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Refusal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}

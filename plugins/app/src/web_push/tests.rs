@@ -4,6 +4,11 @@ use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 
+/// A subscription, read as `web_push_subscribe` carries it.
+fn parse_subscription(value: &serde_json::Value) -> Result<Subscription> {
+    Subscription::parse(&serde_json::from_value(value.clone())?)
+}
+
 /// A browser's side: its key pair and secret, and decryption by the RFC.
 struct Browser {
     private: agreement::EphemeralPrivateKey,
@@ -121,7 +126,7 @@ fn subscriptions_and_settings_are_checked() {
     let good = browser("https://fcm.googleapis.com/fcm/send/x").subscription;
     let value = json!({"endpoint": good.endpoint, "expirationTime": null,
                            "keys": {"p256dh": good.p256dh, "auth": good.auth}});
-    assert_eq!(Subscription::parse(&value).unwrap(), good);
+    assert_eq!(parse_subscription(&value).unwrap(), good);
     for endpoint in [
         "http://push.example/x",
         "https://",
@@ -131,15 +136,15 @@ fn subscriptions_and_settings_are_checked() {
     ] {
         let mut bad = value.clone();
         bad["endpoint"] = json!(endpoint);
-        assert!(Subscription::parse(&bad).is_err(), "{endpoint}");
+        assert!(parse_subscription(&bad).is_err(), "{endpoint}");
     }
-    assert!(Subscription::parse(&json!({"endpoint":"http://127.0.0.1:9/x","keys":{"p256dh":good.p256dh,"auth":good.auth}})).is_ok());
+    assert!(parse_subscription(&json!({"endpoint":"http://127.0.0.1:9/x","keys":{"p256dh":good.p256dh,"auth":good.auth}})).is_ok());
     let mut bad = value.clone();
     bad["keys"]["auth"] = json!("AAAA");
-    assert!(Subscription::parse(&bad).is_err());
+    assert!(parse_subscription(&bad).is_err());
     let mut bad = value;
     bad["keys"]["p256dh"] = json!(good.auth);
-    assert!(Subscription::parse(&bad).is_err());
+    assert!(parse_subscription(&bad).is_err());
 
     assert_eq!(
         audience("https://push.example:8443/send/x?y"),
