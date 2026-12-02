@@ -195,6 +195,26 @@
     font: 600 10px / 16px var(--font-mono);
     color: var(--q-muted, var(--color-muted));
   }
+  /* A plugin's figure where the count goes: a small mono figure in its tone, a dot first when it asks. */
+  .dock__status {
+    position: absolute;
+    top: 3px;
+    left: 50%;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 3px;
+    border-radius: 8px;
+    background: var(--color-paper);
+    font: 600 10px / 14px var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--q-muted, var(--color-muted));
+    white-space: nowrap;
+  }
+  .dock__status .nav-status__dot {
+    width: 5px;
+    height: 5px;
+  }
   .dock__action {
     width: 56px;
     height: 56px;
