@@ -27,7 +27,7 @@ The control socket's and the app protocol's machine-readable schemas (`vendetta 
 
 Method changes, and edits to `docs/protocol.md` or `docs/app-protocol.md`, run the schema
 checks (`tests/map.toml`): `src/control/methods/schema_tests.rs` fails while a method the
-worker serves (its tables, the server's arms, the people and machine routes) is missing from
+worker serves (its tables, the server's arms, the people and sandbox routes) is missing from
 the schema, or one listed is no longer served; `every_method_is_typed` and
 `every_request_is_typed` while an argument or answer is left open; the crates' `schema` tests
 while one is missing from its page or `docs/schema/` is stale; plugins/app's

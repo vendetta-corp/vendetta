@@ -175,10 +175,10 @@ Your own `vendetta secret exec`, in a terminal you see, needs no card in the vau
 see and is audited as yours; in any other vault it shows you a card first. A script or
 timer with no terminal is refused.
 
-## Machines and people
+## Sandboxes and people
 
-An agent in a container project runs `vendetta secret` as anywhere else. Its machine
-holds no vault: the call goes to the computer the project belongs to, which shows the
+An agent in a sandbox project runs `vendetta secret` as anywhere else. Its sandbox
+holds no vault: the call goes to the host the project belongs to, which shows the
 card and hands the value back into the command alone.
 
 Share passwords from Sharing, or with `vendetta share`:
@@ -186,7 +186,7 @@ Share passwords from Sharing, or with `vendetta share`:
 ```sh
 vendetta share ana --vault "pass://Team"            # the whole vault
 vendetta share ana --item "pass://Home/Wi-Fi"       # one item
-vendetta share shop --item "pass://Deploy/npm"      # one of your container projects
+vendetta share shop --item "pass://Deploy/npm"      # one of your sandbox projects
 vendetta share ana --vault "pass://Team" --off
 ```
 

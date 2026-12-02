@@ -122,8 +122,8 @@ transcribed in parts, each ending at a pause, while you keep talking, so the tex
 is ready soon after you stop.
 
 The agent is the one in the pane the focused terminal shows as recording starts,
-through whichever host runs there (tmux, Kitty, or tmux inside Kitty), or running in
-the terminal outside every host. With another app focused, such as a browser, it is
+through whichever terminal runs there (tmux, Kitty, or tmux inside Kitty), or running
+outside tmux and Kitty. With another app focused, such as a browser, it is
 the one in the pane of the terminal used most recently. When several agents could be
 it, or that pane has none, the transcript is pasted; `delivery = "paste"` always pastes. `vendetta-dictation toggle --master` sends to
 Master instead, whatever has focus.

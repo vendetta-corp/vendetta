@@ -28,8 +28,8 @@ manager's team's, each with its state and line counts. A change has three views:
 - **Commits**: the branch's commits, newest first, with author, size, and age; each
   opens its own diff.
 - **Uncommitted**: staged, unstaged, and untracked changes in the agent's work tree,
-  read when you open it and when the agent's turn ends. A machine's work tree is its
-  container's, so Uncommitted does not show it; its commits show as any agent's.
+  read when you open it and when the agent's turn ends. A sandbox agent's work tree is in
+  its sandbox, so Uncommitted does not show it; its commits show as any agent's.
 
 Diffs are unified when narrow and side by side when wide. A view shows its first 300
 files, and the first files' diffs; the rest load when you open them. Lockfiles,

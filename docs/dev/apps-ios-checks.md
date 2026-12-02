@@ -19,7 +19,7 @@ what changed, or the build alone: isim's build of the app counts what runs
 (`scripts/isim-coverage.c`) and each passing test's functions are recorded by the lines of the
 source they ran (`scripts/isim-impact.py`, kept in the shared git folder's `vendetta-isim-impact`
 for every worktree). A change to anything else the tests depend on (VendettaKit, the kit, the
-project, test helpers outside a test function) runs them all. It needs, on this machine:
+project, test helpers outside a test function) runs them all. It needs, on this host:
 - `~/.local/share/vendetta-ios/xcode/current`: the iPhoneOS SDK, the iPhoneOS platform's XCTest,
   and Xcode's `usr/lib/swift` and `usr/lib/clang`, as the Mac runner's Xcode has them
   (`XCODE_PIECES` names another). Never commit them.
@@ -37,7 +37,7 @@ The `scripts/isim-*.sh` scenarios drive the app on its own mock: `--build` build
 does and into the same folder (`scripts/isim-build.sh`), and every case starts at once, each its
 own isim process with its own device data. isim's frames and the in-app mock share the main
 thread, so a step that needs the mock's answer waits for the screen (`drive`, `until_has`,
-`until_says` in `scripts/isim-scenario.sh`) rather than a fixed `wait`, which a busy machine outruns.
+`until_says` in `scripts/isim-scenario.sh`) rather than a fixed `wait`, which a busy host outruns.
 `MUX_LONG_CHAT=N` gives the mock a running chat, `t-long`, of N messages, its agent's replies long
 Markdown (`MUX_LONG_ITEMS` list items each, 8; 0 for short ones), all but the newest 20 held as older pages: for how a
 long chat draws. isim lays out few of them in reasonable time; keep N and the items small there.

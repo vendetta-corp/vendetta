@@ -23,14 +23,14 @@ after on the same kit elements.
   runs `status`.
 - **The plugin reads repos through its own mirror.** Every repo it serves is fetched
   into one bare mirror per repo in its state (`<state>/plugins/diff/mirrors/HASH.git`),
-  the way `vendetta machine fetch` reads a clone: `git fetch file://REPO`, upload-pack
+  the way `vendetta sandbox fetch` reads a clone: `git fetch file://REPO`, upload-pack
   only, nothing run in the repo's own config or hooks. Each revision's tip is pinned
   as `refs/changes/ID/rN` in the mirror, so a change outlives its branch, a force
   push, and `git gc` in the repo. Diffs, merged state, and range-diffs all run in the
   mirror, under the plugin's own config.
-- **Machines and people need nothing extra.** A machine's clone is fetched from the
-  host the same way (`<state>/machines/NAME/NAME`); a person's worker runs their own
-  copy of the plugin over their own clones. Nothing runs git inside a container.
+- **Sandboxes and people need nothing extra.** A sandbox's clone is fetched from the
+  host the same way (`<state>/sandboxes/NAME/NAME`); a person's worker runs their own
+  copy of the plugin over their own clones. Nothing runs git inside a sandbox.
 - **Comments live in the transcript.** The owner's comments reach the agent as a
   `Vendetta marks:` block in a chat message, the way video marks do, and are read
   back from the transcript to draw threads. The plugin stores only anchors and
@@ -56,7 +56,7 @@ changes with open comments; deletion and comment storage as above.
 ```json
 {"changes": {"c-7f3a": {
   "title": "Login retry", "repo": {"path": "/home/u/projects/vendetta",
-  "machine": null, "remote": "https://git.example/u/vendetta.git"},
+  "sandbox": null, "remote": "https://git.example/u/vendetta.git"},
   "branch": "login-retry", "base": "main", "range": null,
   "owner": "conv-…", "project": "vendetta", "created_ms": 0, "closed_ms": null,
   "state": "open",
@@ -97,14 +97,14 @@ error reading an open change.
 
 Per repo, inotify on the common dir's `refs/heads/`, `packed-refs`, and
 `worktrees/*/HEAD` (worktrees share the common dir's refs), settled 300 ms, plus a
-60 s recheck; a machine clone the same on its folder. On a move: fetch into the
+60 s recheck; a sandbox clone the same on its folder. On a move: fetch into the
 mirror, add a revision when an owned branch's tip changed, recheck merged state,
 republish affected pages. Repos are watched only while some change in them is open,
 plus each live agent's repo for the enforcement check.
 
 ## Links
 
-- **Commit links** from the change's remote (`origin`, or the machine's `origin` as set
+- **Commit links** from the change's remote (`origin`, or the sandbox's `origin` as set
   by the git login): `https://HOST/OWNER/REPO/commit/SHA` for GitHub and Forgejo/Gitea
   alike, shown only once the commit is on the remote (`refs/remotes/origin/*` in the
   repo contains it, read at fetch).
@@ -123,9 +123,9 @@ None of these name diffs.
   (plugin-commands brief). The command calls a new worker method
   `plugin_call {plugin, action, args}`, any caller, which reaches the plugin as
   provider calls do and adds `caller: {conversation_key, process_key, cwd, project,
-  machine?, managers}` from `SO_PEERCRED` and the process tree, or `null` for the
-  owner's own shell. A machine agent's call comes over the machine's link, pinned to
-  that machine's conversations.
+  sandbox?, managers}` from `SO_PEERCRED` and the process tree, or `null` for the
+  owner's own shell. A sandbox agent's call comes over the sandbox's link, pinned to
+  that sandbox's conversations.
 - **On-demand pages.** A plugin declares page prefixes it builds on request
   (`ui_set_contributions {…, on_demand: ["change:", "file:", "agent:", "team:"]}`).
   `ui_page` for an unpublished id with such a prefix emits `ui_wanted {plugin, page}`;
@@ -231,7 +231,7 @@ measures the plugin on this repo and a synthetic large one.
 
 Built (web first): the worker and kit generics, the plugin, page marks in messaging,
 the web renderer, PR links, the turn-end check, the skill and manager text, and
-`vendetta diff`. Left: machine agents' commands over their link; iOS.
+`vendetta diff`. Left: sandbox agents' commands over their link; iOS.
 
 **Worker and kit generics.** `plugin_call` with the caller, on-demand pages and
 `ui_wanted`, `{url}` and `vendetta://page/` links, kit `file_tree`, `diff_file`,
@@ -258,7 +258,7 @@ index), threads, outdated mapping, `addressed`. Skill text for diff marks.
   squash, amend, force push; every merged case including `partial`; lockfile and
   generated detection; budget splitting and the 16 KiB hunk split; line mapping for
   outdated comments; mark `item` parsing round trip.
-- Worker: `plugin_call` caller resolution (agent, owner shell, machine link pinned),
+- Worker: `plugin_call` caller resolution (agent, owner shell, sandbox link pinned),
   on-demand pages (wanted, timeout, LRU), page bounds unchanged.
 - Kit: the new kinds through `ui::visible` and `ui::apply`; web `bun run test`.
 - Messaging: page marks validated against the held page, a forged node refused, the
@@ -267,7 +267,7 @@ index), threads, outdated mapping, `addressed`. Skill text for diff marks.
   messaging and diff plugins, a paired device): open a change from an owned agent's
   command, commit and see a new revision event, rebase and see r2 with r1 browsable,
   delete the branch and still open r1, merge each way and see the state, a mark
-  reaching the agent's transcript as a block, a machine-style clone fetched without
+  reaching the agent's transcript as a block, a sandbox-style clone fetched without
   running its hooks (a fixture `post-checkout` and `core.fsmonitor` that must not run).
 - Web e2e: change page renders, collapse, file page, draft and send marks, outdated
   thread.

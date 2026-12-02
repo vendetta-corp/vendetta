@@ -5,8 +5,8 @@
 ## Using the chooser
 
 Press **Alt+s** ([set it up](terminals.md)), or run `vendetta tui` in any terminal. Agents
-outside every host are listed too (see [Without a host](#without-a-host)). tmux is the
-server in [`[plugins.host-tmux]`](terminals.md#tmux).
+outside every terminal are listed too (see [Without a terminal](#without-a-terminal)). tmux is the
+server in [`[plugins.terminal-tmux]`](terminals.md#tmux).
 
 The projects are on the left, each with how many of its agents are waiting, working,
 ready, and exited (`4 ▶  3 ○  5 ×`), and the selected project's agents beneath them:
@@ -19,11 +19,11 @@ session. The project you opened the chooser from is selected, and it stays liste
 even when it has no agents. The Master is always first, under its own header, then
 **Chats**, which holds every other chat.
 
-A project is a repository: its checkouts and worktrees, here and on your machines, are
+A project is a repository: its checkouts and worktrees, here, in sandboxes, and on other hosts, are
 one project, whatever tmux session shows them. An agent outside every repository is under
 **Chats**, whichever session it runs in. When its agents run in more than one
 checkout, each checkout gets a row of its own beneath the project (its folder's name,
-after the machine's name when it is not this computer), which **Enter** folds.
+after the place's name when it is not this host), which **Enter** folds.
 Each agent's row ends with its folder and branch, such as
 `~/projects/api · main`, where the row has room: a narrow row shortens the folder from
 its start, then leaves it out, and shows the branch whole or not at all.
@@ -68,7 +68,7 @@ stay live and searchable. `?` shows the legend.
 ### Shared projects
 
 What another person shares with you (see [people](people.md)), a whole
-container project, is listed under its own project row, the project and the sharer
+sandbox project, is listed under its own project row, the project and the sharer
 (`groceries ⇄ Georgi`). Its agents show `nf-md-swap_horizontal` (fallback ⇄). Your own
 shared projects and their agents show `nf-fa-share_alt` (fallback ⇉) with how many
 people see them; the preview names them.
@@ -81,7 +81,7 @@ are dimmed and refuse input. Sharing and leaving a share are in the apps and
 `vendetta share`.
 
 **U** shows [People](people.md): Everyone, each person with a status dot and what they
-have, their projects, and your container projects. Select one for its Sharing list, with
+have, their projects, and your sandbox projects. Select one for its Sharing list, with
 where each item comes from, and a person's address and what fixing it takes. Nothing
 there changes anything; change sharing in the apps.
 
@@ -105,8 +105,8 @@ no `↳`.
 
 - Tag agents and press **n** to start a new manager for them, in the first one's
   project. **Request** is its first task, and optional.
-- With nothing tagged, **n** asks for the type, Agent or Manager. A manager needs a
-  host; one started from the chooser in a plain terminal window cannot.
+- With nothing tagged, **n** asks for the type, Agent or Manager. A manager needs
+  tmux or Kitty; one started from the chooser in a plain terminal window cannot.
 - A new manager also asks for its **Team model** and **Team effort**: what the agents
   it creates run on for the selected provider. Default leaves them to
   `[harnesses.PROVIDER] team`, shown in brackets.
@@ -222,9 +222,9 @@ screen. It works down to 20×6. Whatever the layout, it shows one list with hist
 below: the tree, or in the projects view the projects, or after **→** the selected
 project's agents. See `[tui.compact]` in [configuration](configuration.md).
 
-## Without a host
+## Without a terminal
 
-[tmux and Kitty](terminals.md) are hosts: Vendetta reads, types into, and launches in
+[tmux and Kitty](terminals.md) are Vendetta's terminals: it reads, types into, and launches in
 their panes. It still finds agents running in any other terminal, and lists them under
 their git project (or Chats, outside every repository), in the tree and in the history,
 next to that project's session if it has one.
@@ -235,7 +235,7 @@ next to that project's session if it has one.
   and OpenCode, Claude's slash commands, and stopping work as in tmux.
 - Prompts to Codex and Gemini, other providers' slash commands, and
   interrupting those agents type into the terminal, and `vendetta agent read` captures it, so
-  they need a host.
+  they need tmux or Kitty.
 - An agent inside a tmux server other than Vendetta's stays unlisted.
 
 To start new agents in a terminal window, set the terminal command. The agent's
@@ -246,9 +246,9 @@ command is appended, and `{cwd}` becomes its directory:
 terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 ```
 
-When the chooser itself runs outside every host, **`n`** then opens a new window of that
+When the chooser itself runs outside every terminal, **`n`** then opens a new window of that
 terminal. `vendetta agent create --placement terminal` does the same.
-Schedules, Telegram, Discord, and the Master start agents in the host `[launch] host`
+Schedules, Telegram, Discord, and the Master start agents in the terminal `[launch] host`
 names, tmux by default.
 
 ## Activity history

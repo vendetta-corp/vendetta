@@ -6,7 +6,7 @@ project, provider, and whether each run gets a new agent or the same one), so it
 receipts, and failures show wherever schedules do.
 
 The `webhooks` plugin serves the hooks over HTTP on a loopback address. Nothing outside
-this machine reaches it until you expose it yourself, as with
+this host reaches it until you expose it yourself, as with
 [Tailscale](#reaching-it-from-outside).
 
 ## Set one up
@@ -107,7 +107,7 @@ Expose the port with [Tailscale Serve](https://tailscale.com/kb/1312/serve), for
 devices, or [Funnel](https://tailscale.com/kb/1223/funnel), for services on the internet:
 
 ```sh
-tailscale serve --bg 8787    # https://MACHINE.TAILNET.ts.net/hooks/NAME, in your tailnet
+tailscale serve --bg 8787    # https://HOST.TAILNET.ts.net/hooks/NAME, in your tailnet
 tailscale funnel --bg 8787   # the same URL, from anywhere
 tailscale serve status       # what is exposed; `tailscale serve reset` removes it
 ```

@@ -125,7 +125,7 @@ New `plugins/app/src/live_activity.rs`; `apns.rs` grows a second push type.
 - Under the rows, each provider's usage left (owner, 2026-11-15), Claude then Codex: the
   router reads `agent_info` of the Master's conversation for its provider, as the apps'
   usage strip does, and of the provider's first agent in the lanes for the other (this
-  machine's before a project machine's, never another person's), at most each minute or
+  host's before a sandbox's, never another person's), at most each minute or
   when the providers change. `vendetta_kit::live::usage` orders a provider's windows weekly
   first, then 5-hour (of those binding all use): left is 100 less the strip's rounded used
   percent, the window its label ("wk", "5h"). One provider shows both; with several, each

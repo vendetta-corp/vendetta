@@ -1,8 +1,8 @@
 # Coordinator: proxies
 
 The Claude proxy and the git proxy beside the coordinator (Forgejo #53, #54): the owner's
-logins live on the coordinator's computer, and every enrolled worker's agents, machines,
-and people's machines reach them over its link. Shared skills and MCP tools are each
+logins live on the coordinator's host, and every enrolled worker's agents, sandboxes,
+and people's sandboxes reach them over its link. Shared skills and MCP tools are each
 worker's own tools plugin's (`plugins/tools/AGENTS.md`), which runs joined or not. The
 coordinator itself, its link, and its routing: `coordinator.md`, read first. The
 proxies themselves: `plugins/claude-proxy/AGENTS.md`, `plugins/git-proxy/AGENTS.md`.
@@ -20,17 +20,17 @@ These rules are the owner's (2026-11-29): change them only when asked.
   those alone; joined to no coordinator, or to one that runs no proxy, it keeps its own as
   before.
 - Code that runs on both is one copy (owner, 2026-11-29). Who gets what is each worker's:
-  its people, sharing store, resolver, and machines never move. The coordinator asks each
+  its people, sharing store, resolver, and sandboxes never move. The coordinator asks each
   linked worker what its own proxy would ask (`proxy_call`), answered by the same
   handlers, and passes the answer on with ids, people, and folders wrapped as that
   worker's; reports, own names, and reloads go back to the worker they are of.
 - Each worker's target is one on the coordinator (`worker:ID` for its host,
-  `worker:ID/INNER` for each machine and person's machine; person `worker:ID` or
+  `worker:ID/INNER` for each sandbox and person's sandbox; person `worker:ID` or
   `worker:ID/NAME`, limited on its own), its folder `p/KEY`. A pipe a worker opens names
   one of its own targets and a socket of it (`claude.sock`, `git.sock`), and joins that folder's socket only, never another worker's or
   a path the worker names.
 - A worker mirrors each of its targets' folders into the one its own proxy would use
-  (host: `coordinator/proxies/`; machines and people's machines as before): the
+  (host: `coordinator/proxies/`; sandboxes and people's sandboxes as before): the
   `gitconfig` copied whole, sockets bound 0600 in 0700 folders, this account only; the
   tools plugin's `shared/` there is never the mirror's. Across link drops and restarts
   the git sockets stay (`coordinator/proxy-sockets.json`), and a connection while unlinked
@@ -73,9 +73,9 @@ These rules are the owner's (2026-11-29): change them only when asked.
 synthetic Claude login and git token, stand-in API and git host, and an owned worker with
 proxy tables of its own on other logins: alone it runs them, joined they stand by; its
 sockets and their modes, a request with the coordinator's token, git clone and push
-through the `gitconfig`, two people's machines taking Claude and git as its sharing gives
+through the `gitconfig`, two people's sandboxes taking Claude and git as its sharing gives
 them, many connections past a pipe's window, the coordinator down and back, leaving (its
-own proxies serve its people's machines again), and no token on the worker or in a log.
+own proxies serve its people's sandboxes again), and no token on the worker or in a log.
 Each target's source: ana's on the worker's own login while joined (its own Claude proxy
 running for her alone, bo's and the host's on the coordinator's, `claude-proxy status`
 naming each), the coordinator down answering its targets with an API error while ana's
