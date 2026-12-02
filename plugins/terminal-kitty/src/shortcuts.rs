@@ -103,7 +103,7 @@ fn home() -> PathBuf {
 }
 
 /// `path` as an include line writes it: under the home folder with `~`, so a
-/// kitty.conf shared between machines names it on each.
+/// kitty.conf shared between hosts names it on each.
 fn written(path: &Path) -> String {
     match path.strip_prefix(home()) {
         Ok(rest) if !home().as_os_str().is_empty() => format!("~/{}", rest.display()),

@@ -97,7 +97,7 @@ pub struct CreateAgent {
     pub subdir: Option<String>,
     /// The SSH host of `[hosts]` the project's own sandbox is made on,
     /// when this launch makes it; this host when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "host", skip_serializing_if = "Option::is_none")]
     pub on_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_profile: Option<Profile>,

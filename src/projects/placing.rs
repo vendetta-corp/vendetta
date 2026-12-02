@@ -388,17 +388,17 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
     let id = args["project_id"].as_str().unwrap_or_default().to_owned();
     let place = args["place"].as_str().map(str::to_owned);
     let sub = subdir(args["subdir"].as_str())?.map(str::to_owned);
-    let on_host = args["on_host"].as_str().map(str::to_owned);
+    let on_host = args["host"].as_str().map(str::to_owned);
     let check = args["check_only"] == true;
     if let Some(map) = args.as_object_mut() {
-        for field in ["project_id", "place", "subdir", "on_host"] {
+        for field in ["project_id", "place", "subdir", "host"] {
             map.remove(field);
         }
     }
     if id.is_empty() {
         ensure!(
             sub.is_none() && on_host.is_none(),
-            "subdir and on_host are for a launch by project_id"
+            "subdir and host are for a launch by project_id"
         );
         match place.as_deref() {
             None | Some(HOST) => {
@@ -425,7 +425,7 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
         );
         ensure!(
             sub.is_none() && on_host.is_none(),
-            "A chat has no checkout for subdir or on_host"
+            "A chat has no checkout for subdir or host"
         );
         return Ok(Placed::Launch {
             args,
@@ -449,7 +449,7 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
             Decision::Run { place, .. }
                 if on.get(place).is_some_and(|on| on.as_ref() == Some(on_host)) => {}
             _ => bail!(
-                "{}: {place} is not the project's own container on {on_host}",
+                "{}: {place} is not the project's own sandbox on {on_host}",
                 refusals::PLACE_UNKNOWN
             ),
         }

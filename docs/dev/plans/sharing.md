@@ -83,7 +83,7 @@ Who reads it, and what it replaces:
 
 | Reader | Uses | Replaces |
 |---|---|---|
-| Claude proxy targets (`proxy_targets`) | `claude` per target; `shared: {skills, mcp}` per target, clashes removed as today | `instances.json` `claude`; `shared-items.json` (person, `everyone`, `_machines`) |
+| Claude proxy targets (`proxy_targets`) | `claude` per target; `shared: {skills, mcp}` per target, clashes removed as today | `instances.json` `claude`; `shared-items.json` (person, `everyone`, `_sandboxes`) |
 | Git proxy targets (`git_targets`) | `git` per target | `instances.json` `git` |
 | Services for people (`admin_service_call`) | `voice` per person | `instances.json` `services` and the person's `shared.json` |
 | Secrets (`admin_secret_*`, host calls from the admin's sandboxes) | `vault:` and `item:` per target | `--secret-vaults`, `--secret-save-vaults`, `secrets/people.json` |
@@ -405,7 +405,7 @@ state and removes the old files. Run with the worker stopped.
 | `master` | stays in `instances.json` |
 | `shared-items.json` `people.NAME.skills[i]` / `.mcp[i]` | `person:NAME skill:i` / `mcp:i` |
 | `everyone.skills` / `.mcp` | `everyone skill:` / `mcp:` (now also on the admin's projects) |
-| `machines.skills` / `.mcp` (`_machines`) | `project:P skill:` / `mcp:` for each of the admin's sandbox projects now |
+| `sandboxes.skills` / `.mcp` (`_sandboxes`) | `project:P skill:` / `mcp:` for each of the admin's sandbox projects now |
 | `secrets/people.json` `NAME: [{vault}]` | `person:NAME vault:SCHEME://ID` (names resolved to ids by `pass-cli`; `*` expanded to each vault now); `save` dropped |
 
 Then remove `shared-items.json`, `secrets/people.json`, each `people/NAME/state/shared.json`,
