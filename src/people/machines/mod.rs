@@ -24,6 +24,7 @@ pub mod report;
 pub mod route;
 pub mod secrets;
 pub mod sockets;
+pub mod stats;
 pub mod updates;
 
 use anyhow::{Context, Result, ensure};

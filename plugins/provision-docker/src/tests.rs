@@ -388,3 +388,28 @@ fn a_throwaway_run_as_root_names_its_user() {
         ]
     );
 }
+
+#[test]
+fn stats_and_sizes_read_both_runtimes_output() {
+    let docker = "vendetta-groceries\t38.21%\t1.2GiB / 4GiB\nvendetta-billing\t--\t-- / --\n";
+    let stats = parse_stats(docker);
+    assert_eq!(stats[0].0, "vendetta-groceries");
+    assert!((stats[0].1.cpu.unwrap() - 0.3821).abs() < 1e-9);
+    assert_eq!(stats[0].1.memory, Some(1_288_490_189));
+    assert_eq!(stats[0].1.memory_limit, Some(4 * 1024 * 1024 * 1024));
+    assert_eq!(stats[1].1.cpu, None);
+    assert_eq!(stats[1].1.memory, None);
+    let podman = "vendetta-groceries\t212.50%\t1.346GB / 33.3GB\n";
+    let stats = parse_stats(podman);
+    assert!((stats[0].1.cpu.unwrap() - 2.125).abs() < 1e-9);
+    assert_eq!(stats[0].1.memory, Some(1_346_000_000));
+    let sizes =
+        parse_sizes("vendetta-groceries\t3.1GB (virtual 5.2GB)\nother\t0B (virtual 1GB)\nbad\t\n");
+    assert_eq!(
+        sizes,
+        [
+            ("vendetta-groceries".to_owned(), 3_100_000_000),
+            ("other".to_owned(), 0)
+        ]
+    );
+}

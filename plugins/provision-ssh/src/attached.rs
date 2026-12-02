@@ -116,6 +116,19 @@ impl Attached {
                 })
             }
             Request::Endpoint => json!(Endpoint { socket: None }),
+            Request::Stats { running, sized } => {
+                let mut arguments = strings(&["machine", "attached", "stats"]);
+                for name in sized {
+                    arguments.extend(["--sized".to_owned(), name]);
+                }
+                arguments.push("--".into());
+                arguments.extend(running);
+                let out = self.checked(&arguments, "Asking for its machines' figures", deadline)?;
+                json!(
+                    serde_json::from_str::<BTreeMap<String, vendetta_provision::Stats>>(&out)
+                        .context("The box's figures")?
+                )
+            }
             other => bail!(
                 "{}: the box's own Vendetta makes and changes its machines; this computer only attaches to them",
                 other.method()

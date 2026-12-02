@@ -72,6 +72,27 @@ pub fn serve(config: Option<PathBuf>, command: AttachedCommand) -> Result<()> {
             println!("{}", serde_json::to_string(&found)?);
             Ok(())
         }
+        AttachedCommand::Stats { running, sized } => {
+            // Each name is this Vendetta's own machine's, by its container here.
+            let container = |name: &String| {
+                own(&context, name)
+                    .ok()
+                    .map(|machine| (machine.container.clone(), name.clone()))
+            };
+            let running: Vec<(String, String)> = running.iter().filter_map(container).collect();
+            let sized: Vec<(String, String)> = sized.iter().filter_map(container).collect();
+            let found = context.runtime.stats(
+                &running.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+                &sized.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+            )?;
+            let by_name: BTreeMap<&String, &vendetta_provision::Stats> = running
+                .iter()
+                .chain(&sized)
+                .filter_map(|(container, name)| Some((name, found.get(container)?)))
+                .collect();
+            println!("{}", serde_json::to_string(&by_name)?);
+            Ok(())
+        }
         AttachedCommand::Describe => {
             println!("{}", serde_json::to_string(&context.runtime.describe()?)?);
             Ok(())

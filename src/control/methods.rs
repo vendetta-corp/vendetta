@@ -4229,6 +4229,7 @@ mod launch;
 mod links;
 mod overview;
 mod projects;
+mod resources;
 mod schedules;
 mod teams;
 
@@ -4247,6 +4248,7 @@ const METHODS: &[&[Method]] = &[
     links::METHODS,
     overview::METHODS,
     projects::METHODS,
+    resources::METHODS,
     schedules::METHODS,
     teams::METHODS,
 ];

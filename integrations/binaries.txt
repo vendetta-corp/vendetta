@@ -39,6 +39,7 @@ bin vendetta-git-proxy
 bin vendetta-tailscale
 bin vendetta-github
 bin vendetta-dashboard
+bin vendetta-resources
 bin vendetta-diff
 bin vendetta-apps
 bin vendetta-proton-pass

@@ -190,7 +190,7 @@ fn fleet_answer(fleet: &mut BTreeMap<String, Fleet>, answer: &Value, now: i64) {
             .unwrap_or(id);
         let snapshot = serde_json::from_value::<Snapshot>(worker["result"].clone())
             .ok()
-            .filter(|_| worker["result"].is_object())
+            .filter(|_| worker["result"].is_object() && worker["result"]["off"] != true)
             .map(|mut s| {
                 s.name = name.to_owned();
                 s
@@ -366,7 +366,7 @@ mod tests {
         fleet_answer(
             &mut fleet,
             &json!({"workers": [{"id": "w1", "name": "edge", "result": snapshot},
-                {"id": "w2", "name": "studio", "error": "service_unknown"}]}),
+                {"id": "w2", "name": "studio", "result": {"off": true}}]}),
             1000,
         );
         let remote = Remote {

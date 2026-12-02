@@ -146,6 +146,14 @@ pub enum AttachedCommand {
     Containers { names: Vec<String> },
     /// What its machines run, `{os, arch}`, as JSON.
     Describe,
+    /// `{NAME: {cpu, memory, memory_limit, disk}}` of the running ones named, and each
+    /// --sized one's writable layer, as JSON.
+    Stats {
+        #[arg(long)]
+        sized: Vec<String>,
+        #[arg(last = true)]
+        running: Vec<String>,
+    },
     /// A command in the machine: a binary-safe pipe, or with --terminal on one.
     Exec {
         #[arg(long)]

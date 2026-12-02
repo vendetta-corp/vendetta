@@ -16,12 +16,15 @@ use vendetta_protocol::{Client, Heartbeat, Topic};
 use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod page;
+mod resources;
 
 /// The shortest time between two reads.
 const SETTLE: Duration = Duration::from_millis(300);
 /// The longest: ages, runs, and tasks move on by the clock.
 const RECHECK: Duration = Duration::from_secs(60);
 const CALL_TIME: Duration = Duration::from_secs(30);
+/// How often the Resources card's figures are read, while that plugin runs.
+const RESOURCES: Duration = Duration::from_secs(10);
 
 #[derive(Parser)]
 #[command(
@@ -56,11 +59,23 @@ fn managers(client: &Client) -> Result<HashMap<String, Vec<String>>> {
     Ok(serde_json::from_value(teams["managers"].clone()).unwrap_or_default())
 }
 
+/// The Resources plugin's `summary`, or nothing while it does not run.
+fn resources_summary(client: &Client) -> Value {
+    client
+        .call_timeout(
+            "service_call",
+            json!({"service": "resources", "method": "summary", "deadline_ms": 5000}),
+            Duration::from_secs(6),
+        )
+        .unwrap_or(Value::Null)
+}
+
 /// Reads the overview and publishes the page, and the nav entry when its
 /// badge changed.
-fn publish(client: &Client, badge: &mut Option<usize>) -> Result<()> {
+fn publish(client: &Client, badge: &mut Option<usize>, resources: &Value) -> Result<()> {
     let overview: Value = client.call_timeout("overview", json!({}), CALL_TIME)?;
-    let built = page::build(&overview, &managers(client)?);
+    let mut built = page::build(&overview, &managers(client)?);
+    resources::add(&mut built.page, resources);
     client.call_timeout("ui_set_page", built.page, CALL_TIME)?;
     if *badge != Some(built.needs) {
         client.call_timeout(
@@ -88,7 +103,9 @@ fn run() -> Result<()> {
         Topic::Resync,
     ])?;
     let mut badge = None;
-    publish(&client, &mut badge)?;
+    let mut summary = resources_summary(&client);
+    let mut summary_read = Instant::now();
+    publish(&client, &mut badge, &summary)?;
     client.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("dashboard", Duration::from_secs(120));
     let mut read = Instant::now();
@@ -100,11 +117,17 @@ fn run() -> Result<()> {
             client.drain_events()?;
             dirty = true;
         }
+        if summary_read.elapsed() >= RESOURCES {
+            summary_read = Instant::now();
+            let fresh = resources_summary(&client);
+            dirty |= fresh != summary;
+            summary = fresh;
+        }
         let due = (dirty && read.elapsed() >= SETTLE) || read.elapsed() >= RECHECK;
         if due {
             read = Instant::now();
             dirty = false;
-            publish(&client, &mut badge)?;
+            publish(&client, &mut badge, &summary)?;
         }
     }
     Ok(())

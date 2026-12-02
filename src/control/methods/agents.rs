@@ -192,6 +192,13 @@ fn in_pane<'a>(agents: &'a [Value], pane: Option<&str>) -> Vec<&'a Value> {
 }
 
 fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    // `local`: this worker's own, the fleet left out (`worker/fleet.rs`).
+    let mut arguments = arguments;
+    if let Some(object) = arguments.as_object_mut()
+        && object.get("local").is_some_and(Value::is_boolean)
+    {
+        object.remove("local");
+    }
     empty(&arguments)?;
     let (_, panes) = control.snapshot()?;
     let mut agents = Vec::new();
