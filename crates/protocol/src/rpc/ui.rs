@@ -30,6 +30,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<GitLogin>(),
         typed::<GitReport>(),
         typed::<GitTargets>(),
+        typed::<ToolsCaller>(),
         typed::<ToolsOffered>(),
         typed::<ToolsReport>(),
         typed::<ToolsStatus>(),
