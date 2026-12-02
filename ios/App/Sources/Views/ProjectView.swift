@@ -860,7 +860,10 @@ struct ProjectSettingsSheet: View {
                 if !project.places.isEmpty {
                     Section {
                         ForEach(project.places, id: \.place) { option in
-                            PlaceRow(place: option, isDefault: option.place == project.defaultPlace, chosen: option.place == place) {
+                            PlaceRow(
+                                place: option, project: project.name, isDefault: option.place == project.defaultPlace,
+                                chosen: option.place == place
+                            ) {
                                 place = option.place
                             }
                             .accessibilityIdentifier("project-settings-place-\(option.place)")

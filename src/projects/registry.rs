@@ -380,17 +380,11 @@ fn make_room(saved: &mut Saved) {
 }
 
 /// Marks this worker's checkouts whose folder is gone, and forgets those gone
-/// a week. Whether anything changed.
-fn sweep(saved: &mut Saved, now: i64) -> bool {
+/// a week. One in the temporary folder `temp`, a test's or a scratch
+/// clone's, is forgotten once gone. Whether anything changed.
+fn sweep(saved: &mut Saved, now: i64, temp: &Path) -> bool {
     let mut changed = false;
     for record in &mut saved.projects {
-        let before = record.checkouts.len();
-        record.checkouts.retain(|checkout| {
-            !checkout.own_host()
-                || checkout.state == CheckoutState::Present
-                || now - checkout.seen_ms < GONE_FOR_MS
-        });
-        changed |= record.checkouts.len() != before;
         for checkout in &mut record.checkouts {
             if checkout.own_host()
                 && checkout.state == CheckoutState::Present
@@ -400,6 +394,14 @@ fn sweep(saved: &mut Saved, now: i64) -> bool {
                 changed = true;
             }
         }
+        let before = record.checkouts.len();
+        record.checkouts.retain(|checkout| {
+            !checkout.own_host()
+                || checkout.state == CheckoutState::Present
+                || (now - checkout.seen_ms < GONE_FOR_MS
+                    && !Path::new(&checkout.path).starts_with(temp))
+        });
+        changed |= record.checkouts.len() != before;
     }
     changed
 }
@@ -418,6 +420,7 @@ pub(crate) fn records() -> Result<Vec<ProjectRecord>> {
         places.as_deref(),
         coordinated(),
         Some(&named_elsewhere),
+        &std::env::temp_dir(),
     )
 }
 
@@ -449,10 +452,11 @@ fn records_in(
     places: Option<&[String]>,
     coordinated: bool,
     named: Option<&dyn Fn(&str) -> bool>,
+    temp: &Path,
 ) -> Result<Vec<ProjectRecord>> {
     let mut changed = false;
     let saved = update_in(dir, |saved| {
-        changed = sweep(saved, now);
+        changed = sweep(saved, now, temp);
         for record in &mut saved.projects {
             let before = record.checkouts.len();
             record.checkouts.retain(|checkout| {
@@ -715,7 +719,7 @@ fn check_own_place(place: &str) -> Result<()> {
 }
 
 /// Whether this worker joined a coordinator, which then holds the records.
-fn coordinated() -> bool {
+pub(crate) fn coordinated() -> bool {
     crate::worker::coordinator::enrolled()
 }
 
@@ -1091,6 +1095,44 @@ mod tests {
         assert!(output.status.success(), "{args:?}: {output:?}");
     }
 
+    /// A temporary folder no test's checkouts are in.
+    fn no_temp() -> &'static Path {
+        Path::new("/no-temp")
+    }
+
+    #[test]
+    fn a_gone_checkout_in_the_temporary_folder_goes_at_once_and_its_record_with_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let state = base.join("state");
+        let (scratch, kept) = (base.join("scratch/site"), base.join("kept/site"));
+        for repo in [&scratch, &kept] {
+            std::fs::create_dir_all(repo).unwrap();
+            git(repo, &["init", "-q"]);
+            observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
+        }
+        let named = |_: &str| false;
+        std::fs::remove_dir_all(&scratch).unwrap();
+        std::fs::remove_dir_all(&kept).unwrap();
+        // Only `scratch` is in the temporary folder: it goes; `kept`, gone
+        // as an unmounted disk's would be, waits its week.
+        let records =
+            records_in(&state, 2, None, false, Some(&named), &base.join("scratch")).unwrap();
+        let paths: Vec<_> = records
+            .iter()
+            .flat_map(|r| {
+                r.checkouts
+                    .iter()
+                    .map(|c| (c.path.clone(), c.state.clone()))
+            })
+            .collect();
+        assert_eq!(
+            paths,
+            [(kept.to_string_lossy().into_owned(), CheckoutState::Gone)]
+        );
+        assert_eq!(records.len(), 2, "Chats and kept's project: {records:?}");
+    }
+
     #[test]
     fn worktrees_are_checkouts_of_one_record_and_namesakes_are_two() {
         let temp = tempfile::tempdir().unwrap();
@@ -1135,7 +1177,7 @@ mod tests {
             &["remote", "add", "origin", "git@github.com:else/api.git"],
         );
         observe_in(&state, other.to_str().unwrap(), 4).unwrap();
-        let records = records_in(&state, 5, None, false, None).unwrap();
+        let records = records_in(&state, 5, None, false, None, no_temp()).unwrap();
         assert_eq!(records[0].id, CHATS_ID);
         let names: Vec<_> = records
             .iter()
@@ -1151,7 +1193,7 @@ mod tests {
         );
         // A worktree removed reads gone, and a folder in it still finds its project.
         std::fs::remove_dir_all(base.join("a/api-side")).unwrap();
-        let records = records_in(&state, 7, None, false, None).unwrap();
+        let records = records_in(&state, 7, None, false, None, no_temp()).unwrap();
         let api = records.iter().find(|r| r.name == "api").unwrap();
         assert_eq!(
             api.checkouts
@@ -1181,7 +1223,7 @@ mod tests {
                 .all(|record| record.checkouts.iter().all(|c| c.path != parent))
         );
         // A week later it is forgotten.
-        let records = records_in(&state, 8 + GONE_FOR_MS, None, false, None).unwrap();
+        let records = records_in(&state, 8 + GONE_FOR_MS, None, false, None, no_temp()).unwrap();
         assert_eq!(
             records
                 .iter()
@@ -1241,7 +1283,7 @@ mod tests {
         ];
         assert!(merge_in(&state, "lab", &reports, 6).unwrap());
         assert!(!merge_in(&state, "lab", &reports, 7).unwrap());
-        let records = records_in(&state, 8, None, false, None).unwrap();
+        let records = records_in(&state, 8, None, false, None, no_temp()).unwrap();
         let api = records.iter().find(|r| r.id == host.id).unwrap();
         let places: Vec<&str> = api.checkouts.iter().map(|c| c.place.as_str()).collect();
         assert_eq!(places, ["host", "lab"]);
@@ -1257,7 +1299,7 @@ mod tests {
         )
         .unwrap();
         merge_in(&state, "lab", &reports, 7).unwrap();
-        let records = records_in(&state, 8, None, false, None).unwrap();
+        let records = records_in(&state, 8, None, false, None, no_temp()).unwrap();
         let api = records.iter().find(|r| r.id == host.id).unwrap();
         assert_eq!(api.default_place, HOST);
         let other = records
@@ -1270,14 +1312,14 @@ mod tests {
         );
         // What it stops reporting goes; the host's own stay.
         assert!(merge_in(&state, "lab", &reports[..1], 9).unwrap());
-        let records = records_in(&state, 10, None, false, None).unwrap();
+        let records = records_in(&state, 10, None, false, None, no_temp()).unwrap();
         let other = records
             .iter()
             .find(|r| r.id == "git:https://other.dev/o/api")
             .unwrap();
         assert!(other.checkouts.is_empty());
         // A machine no longer configured keeps nothing.
-        let records = records_in(&state, 12, Some(&[]), false, None).unwrap();
+        let records = records_in(&state, 12, Some(&[]), false, None, no_temp()).unwrap();
         assert!(
             records
                 .iter()
@@ -1332,7 +1374,7 @@ mod tests {
         };
         assert!(adopt_in(&state, reply.clone()).unwrap());
         assert!(!adopt_in(&state, reply).unwrap());
-        let records = records_in(&state, 3, Some(&[]), true, None).unwrap();
+        let records = records_in(&state, 3, Some(&[]), true, None, no_temp()).unwrap();
         let api = records.iter().find(|r| r.id == here.id).unwrap();
         assert_eq!(
             (api.name.as_str(), api.default_place.as_str()),
@@ -1351,7 +1393,7 @@ mod tests {
         assert!(!runs_declared_in(&renamed, &here.id, None));
         assert!(runs_declared_in(&renamed, &here.id, Some("zeta")));
         // Alone again: the others' checkouts and places go.
-        let records = records_in(&state, 4, Some(&[]), false, None).unwrap();
+        let records = records_in(&state, 4, Some(&[]), false, None, no_temp()).unwrap();
         let api = records.iter().find(|r| r.id == here.id).unwrap();
         assert!(api.checkouts.iter().all(|c| c.worker.is_empty()));
         assert!(read(&state).unwrap().places.is_empty());
@@ -1383,7 +1425,7 @@ mod tests {
         assert!(merge_in(&state, "lab", &reports, 6).unwrap());
         // The machine goes: none of them has a checkout left.
         let named = |id: &str| id == "local:host:bbbb";
-        let records = records_in(&state, 8, Some(&[]), false, Some(&named)).unwrap();
+        let records = records_in(&state, 8, Some(&[]), false, Some(&named), no_temp()).unwrap();
         let ids: Vec<&str> = records.iter().map(|r| r.id.as_str()).collect();
         // The unnamed local one goes; a named one stays, and a git one,
         // which a launch can clone, stays too.
@@ -1404,7 +1446,7 @@ mod tests {
             git(&repo, &["init", "-q"]);
             observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
         }
-        let records = records_in(&state, 2, None, false, None).unwrap();
+        let records = records_in(&state, 2, None, false, None, no_temp()).unwrap();
         let one = records.iter().find(|r| r.name == "one").unwrap().id.clone();
         let rename = |name| Change {
             name: Some(name),

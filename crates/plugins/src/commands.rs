@@ -136,7 +136,7 @@ pub fn report(plugins: &Plugins, builtins: &[String]) {
 
 /// A command's name: lowercase letters, digits, and hyphens, starting with a
 /// letter, up to 64 characters.
-pub(crate) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_lowercase())

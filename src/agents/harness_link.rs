@@ -230,7 +230,7 @@ pub(crate) fn link(id: &str) -> Result<HarnessLink> {
         #[cfg(test)]
         return Ok(HarnessLink::Remote(loopback::remote(index)?));
         #[cfg(not(test))]
-        unreachable!("the worker has no harness of its own: {index}");
+        bail!("{id} has no harness to call: {index}");
     }
     if !crate::worker::in_worker() {
         ensure!(

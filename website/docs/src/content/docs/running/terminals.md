@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Vendetta works in three setups, with any supported terminal and multiplexer."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/terminals.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-12-02
 lead: false
 ---
 
@@ -69,6 +69,7 @@ Kitty passes a key it does not handle to the tmux in front of it.
 # socket = "/tmp/tmux-1000/default"   # the tmux server; default: tmux's own
 # tab_labels = true                   # title windows after the agents in them
 # tab_label_width = 42                # longest title in a label, in columns
+# program_status = true               # read OSC 7501 program status from pane output
 ```
 
 The worker runs `vendetta-host-tmux`, so tmux works while the worker runs. Without the table, or with
@@ -87,6 +88,20 @@ With `tab_labels`, a window holding agents is titled after them, with their prov
 state icons. Show the label in your theme's window format, as
 [integrations/tmux-tabs.conf](https://github.com/vendetta-sh/vendetta/blob/main/integrations/tmux-tabs.conf) does.
 
+## Program status
+
+A program with no Vendetta harness that reports its own status with OSC 7501 (the
+Program Status Protocol: `idle`, `working`, `done`, `blocked`, `error`) is listed as an
+agent while it runs, titled by its `title`, else its `app`, with its `msg` as the detail.
+`blocked` reads as approval, a question, or waiting for you, by its `kind`. Such an agent
+shows its state only: Vendetta sends it no prompts or answers. A pane whose agent has a
+harness shows that harness's status instead.
+
+Kitty 0.50 or later keeps these records itself. tmux drops them, so with
+`program_status` the tmux host pipes each pane's output to itself (`pipe-pane -O`) and
+reads them there; a pane you already pipe keeps your pipe and is not read, and the host's
+pipes close when it stops.
+
 ## Kitty
 
 ```toml
@@ -99,7 +114,7 @@ host = "kitty"          # where agents go when nothing says otherwise
 [plugins.host-kitty]
 # tab_labels = true     # title tabs after the agents in them, until the plugin stops
 # popup = "auto"        # "panel" or "overlay"
-# sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux; required on macOS
+# sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux (not a Kitty of another state directory); required on macOS
 ```
 
 The host writes the bindings to

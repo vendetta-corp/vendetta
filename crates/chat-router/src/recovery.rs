@@ -14,6 +14,9 @@ pub(super) enum Disposition {
     Expired,
     /// The turn an uncertain interrupt targeted ended, so it can do nothing more.
     TurnEnded,
+    /// An unconfirmed prompt delivery, settled at once: its message says so,
+    /// and the chat takes the next one.
+    Unconfirmed,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -360,6 +363,36 @@ pub(super) fn retire_fence(
         supported(state, &state.topics[index]),
         "Recovery operation cannot be retired"
     );
+    settle(state, index, disposition)
+}
+
+/// Settle an unconfirmed prompt delivery at once, without replay, even while
+/// an update for its chat is being handled: it never blocks the next one.
+/// At capacity, the oldest prompt receipt makes room.
+pub(super) fn release_input(state: &mut State, index: usize) -> Result<()> {
+    let owner_chat = crate::owner_chat(&state.platform);
+    let topic = &mut state.topics[index];
+    ensure!(
+        matches!(topic.pending, Some(Pending::Input { .. })),
+        "No unconfirmed prompt delivery to release"
+    );
+    // Only owner chats keep retired receipts.
+    if !owner_chat {
+        topic.pending = None;
+        return Ok(());
+    }
+    if topic.retired_operations.len() >= MAX_RETIRED_OPERATIONS {
+        let oldest = topic
+            .retired_operations
+            .iter()
+            .position(|receipt| matches!(receipt.pending, Pending::Input { .. }))
+            .context("Retired operation receipts are full")?;
+        topic.retired_operations.remove(oldest);
+    }
+    settle(state, index, Disposition::Unconfirmed)
+}
+
+fn settle(state: &mut State, index: usize, disposition: Disposition) -> Result<()> {
     let offset = state.offset;
     let topic = &mut state.topics[index];
     let pending = topic.pending.take().context("Recovery fence is missing")?;

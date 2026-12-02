@@ -4961,6 +4961,21 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
         app.launch_place(),
         Some(("repo".to_owned(), "/r/wt/feature".to_owned()))
     );
+    // Its New agent dialog pre-fills the main checkout, where the worker
+    // starts it, never the worktree that agent runs in.
+    let hosts = &crate::host::tests::hosts("/unused".into());
+    let n = Event::Key(crossterm::event::KeyEvent::new(
+        KeyCode::Char('n'),
+        KeyModifiers::empty(),
+    ));
+    keys::event(&mut app, n, hosts, &None).unwrap();
+    let screen = rendered(&mut app, 120, 40);
+    let folder = screen.lines().find(|line| line.contains("Folder")).unwrap();
+    assert!(
+        folder.contains("/r/main") && !folder.contains("/r/wt"),
+        "{screen}"
+    );
+    app.launch_dialog = None;
     // A tab whose project is learned later keeps the selection as it moves.
     let projects = std::mem::take(&mut app.teams.projects);
     app.teams.set_projects(Vec::new());

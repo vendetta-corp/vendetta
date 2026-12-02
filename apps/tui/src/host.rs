@@ -102,6 +102,7 @@ pub(crate) mod tests {
                 title: "Terminal title".into(),
                 cwd: "/tmp/project".into(),
                 dead: false,
+                program: None,
                 agents: vec![],
             })
             .collect()

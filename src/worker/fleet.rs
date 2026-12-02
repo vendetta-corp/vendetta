@@ -131,6 +131,17 @@ const OWNER_ONLY: &[&str] = &["answer_agent_approval", "screen", "resume_agent"]
 /// Routes one call, or `None` for this worker to answer alone.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(link) = link() else {
+        // Joined but unlinked: the other workers still show where a project
+        // can start, each unreachable.
+        if name == "list_projects" && crate::projects::registry::coordinated() {
+            let mut listing = control.call_inner(name, args.clone())?;
+            missing_places(
+                &mut listing,
+                &unlinked(),
+                &crate::projects::registry::fleet_places(),
+            );
+            return Ok(Some(listing));
+        }
         return Ok(None);
     };
     match name {
@@ -253,9 +264,6 @@ fn ask(link: &Arc<Link>, method: &str, params: Value, timeout: Duration) -> Resu
     link.lease()?.call(method, params, timeout)
 }
 
-/// The other workers' answers to `method`, as the coordinator merged them:
-/// `(id, name, result)`, a worker unreachable or slow left out. Without the
-/// coordinator, none.
 /// When the coordinator last said no other worker is linked: listings ask
 /// the fleet again only [`ALONE_FOR`] later, or at once when another worker's
 /// event comes. Each listing asked it, a round trip of hundreds of
@@ -263,39 +271,141 @@ fn ask(link: &Arc<Link>, method: &str, params: Value, timeout: Duration) -> Resu
 static ALONE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 const ALONE_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The other workers' answers to `method`, as the coordinator merged them:
+/// `(id, name, result)`, a worker unreachable or slow left out. Without the
+/// coordinator, none.
 pub(crate) fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, Value)> {
+    listed(link, method, args)
+        .map(|(answered, _)| answered)
+        .unwrap_or_default()
+}
+
+/// The fleet's answers to one listing: those that answered, and every other
+/// enrolled worker, linked but failing or not linked at all.
+pub(crate) struct Asked {
+    pub answered: Vec<(String, String, Value)>,
+    pub unanswered: Vec<Unanswered>,
+}
+
+/// An enrolled worker that gave no answer, and why, in the owner's words
+/// (a place row shows its name beside it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unanswered {
+    pub id: String,
+    pub name: String,
+    pub why: String,
+    /// Linked, though its listing failed: a call to it may still go through.
+    pub linked: bool,
+}
+
+/// Asks the fleet `method` as [`fleet`] does, keeping who did not answer:
+/// a linked worker whose call failed, and each enrolled worker the
+/// coordinator last named (`registry::fleet_places`) that is not linked.
+pub(crate) fn asked(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
+    let (answered, mut unanswered) = match listed(link, method, args) {
+        Ok(listed) => listed,
+        Err(error) => {
+            let unanswered = enrolled()
+                .into_iter()
+                .map(|(id, name)| Unanswered {
+                    why: format!("The coordinator did not answer: {error:#}"),
+                    id,
+                    name,
+                    linked: false,
+                })
+                .collect();
+            return Asked {
+                answered: Vec::new(),
+                unanswered,
+            };
+        }
+    };
+    for (id, name) in enrolled() {
+        let heard = answered.iter().any(|(answered, ..)| *answered == id)
+            || unanswered.iter().any(|worker| worker.id == id);
+        if !heard {
+            unanswered.push(Unanswered {
+                why: "Not linked to the coordinator now".into(),
+                id,
+                name,
+                linked: false,
+            });
+        }
+    }
+    Asked {
+        answered,
+        unanswered,
+    }
+}
+
+/// Each answering worker's `(id, name, result)`, and those whose call failed.
+type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
+
+/// The coordinator's `fleet_list`: each linked worker's answer, and those
+/// whose call failed. None while the coordinator last said this worker is
+/// alone.
+fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
     if ALONE
         .lock()
         .unwrap()
         .is_some_and(|since| since.elapsed() < ALONE_FOR)
     {
-        return Vec::new();
+        return Ok(Default::default());
     }
-    let answer = match ask(
+    let answer = ask(
         link,
         "fleet_list",
         json!({"method": method, "params": args}),
         LISTING_TIME,
-    ) {
-        Ok(answer) => answer,
-        Err(error) => {
-            eprintln!("Coordinator: {method} of the fleet: {error:#}");
-            return Vec::new();
+    )
+    .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
+    let workers = answer["workers"].as_array().cloned().unwrap_or_default();
+    *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
+    let (mut answered, mut failed) = (Vec::new(), Vec::new());
+    for worker in workers {
+        let Some(id) = worker["id"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        let name = text(&worker, "name").to_owned();
+        match worker["error"].as_str() {
+            Some(error) => {
+                eprintln!("Coordinator: {method} of {name}: {error}");
+                failed.push(Unanswered {
+                    why: format!("Did not answer: {error}"),
+                    id,
+                    name,
+                    linked: true,
+                });
+            }
+            None => answered.push((id, name, worker["result"].clone())),
         }
-    };
-    let alone = answer["workers"].as_array().is_none_or(Vec::is_empty);
-    *ALONE.lock().unwrap() = alone.then(std::time::Instant::now);
-    answer["workers"]
-        .as_array()
+    }
+    Ok((answered, failed))
+}
+
+/// Every other enrolled worker, `(id, name)`, as the coordinator last named
+/// their places: none while this worker is alone.
+pub(crate) fn enrolled() -> Vec<(String, String)> {
+    let mut workers: Vec<(String, String)> = crate::projects::registry::fleet_places()
         .into_iter()
-        .flatten()
-        .filter(|worker| worker["id"].as_str().is_some())
-        .map(|worker| {
-            (
-                text(worker, "id").to_owned(),
-                text(worker, "name").to_owned(),
-                worker["result"].clone(),
-            )
+        .filter(|place| !place.worker.is_empty() && !place.place.contains('/'))
+        .map(|place| (place.worker, place.place))
+        .collect();
+    workers.sort();
+    workers.dedup_by(|a, b| a.0 == b.0);
+    workers
+}
+
+/// Every enrolled worker as unanswered, for a worker whose link to the
+/// coordinator is down.
+pub(crate) fn unlinked() -> Vec<Unanswered> {
+    enrolled()
+        .into_iter()
+        .map(|(id, name)| Unanswered {
+            why: "This computer cannot reach the coordinator now".into(),
+            id,
+            name,
+            linked: false,
         })
         .collect()
 }
@@ -387,7 +497,21 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
 /// another worker has is listed with its places alone.
 fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
-    for (id, name, result) in fleet(link, "list_projects", args) {
+    let asked = asked(link, "list_projects", args);
+    // A worker that answered but lacks a project (its copy of the records
+    // behind) is still a place of it, as one linked.
+    let mut missing: Vec<Unanswered> = asked
+        .answered
+        .iter()
+        .map(|(id, name, _)| Unanswered {
+            id: id.clone(),
+            name: name.clone(),
+            why: String::new(),
+            linked: true,
+        })
+        .collect();
+    missing.extend(asked.unanswered);
+    for (id, name, result) in asked.answered {
         // A place as that worker names it, as this one does.
         let theirs = |own: &str| {
             if own == vendetta_protocol::rpc::projects::HOST {
@@ -403,7 +527,15 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 .unwrap_or_default()
                 .into_iter()
                 .map(|mut place| {
-                    place["place"] = json!(theirs(text(&place, "place")));
+                    let own = text(&place, "place").to_owned();
+                    // Its machines are sandboxes on it; its own host is a computer.
+                    if own == vendetta_protocol::rpc::projects::HOST {
+                        place["kind"] = json!("host");
+                    } else {
+                        place["kind"] = json!("sandbox");
+                        place["on"] = json!(name);
+                    }
+                    place["place"] = json!(theirs(&own));
                     place["worker"] = json!(id);
                     place
                 })
@@ -429,7 +561,74 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
             }
         }
     }
+    missing_places(
+        &mut listing,
+        &missing,
+        &crate::projects::registry::fleet_places(),
+    );
     Ok(listing)
+}
+
+/// Each enrolled worker given, as a place of every project that lacks it,
+/// with its system and tags as the coordinator last said and its checkout
+/// there when the record knows one. One linked (its listing failed, or
+/// lacked the project) is offered as its own would be: a launch there asks
+/// it directly, and it refuses what it cannot start. One not linked is
+/// refused `worker_unreachable` with why.
+fn missing_places(
+    listing: &mut Value,
+    unanswered: &[Unanswered],
+    known: &[vendetta_protocol::rpc::coordinator::WorkerPlace],
+) {
+    use vendetta_protocol::rpc::projects::refusals::WORKER_UNREACHABLE;
+    for project in listing["projects"].as_array_mut().into_iter().flatten() {
+        let mut added = Vec::new();
+        for worker in unanswered {
+            let listed = project["places"].as_array().is_some_and(|places| {
+                places
+                    .iter()
+                    .any(|place| text(place, "place") == worker.name)
+            });
+            if listed {
+                continue;
+            }
+            let place = known
+                .iter()
+                .find(|place| place.worker == worker.id && place.place == worker.name);
+            let checkout = project["checkouts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|checkout| {
+                    text(checkout, "worker") == worker.id
+                        && text(checkout, "place") == worker.name
+                        && checkout["state"]
+                            .as_str()
+                            .is_none_or(|state| state == "present")
+                })
+                .filter_map(|checkout| checkout["path"].as_str())
+                .min_by_key(|path| path.len());
+            let chats = project["chats"] == true;
+            let mut choice = json!({
+                "place": worker.name,
+                "kind": "host",
+                "worker": worker.id,
+                "os": place.map(|place| place.os.as_str()).unwrap_or_default(),
+                "tags": place.map(|place| place.tags.clone()).unwrap_or_default(),
+                // Only a repository with a remote clones elsewhere.
+                "clonable": worker.linked && !chats && checkout.is_none()
+                    && text(project, "id").starts_with("git:"),
+            });
+            if !worker.linked {
+                choice["reason"] = json!(format!("{WORKER_UNREACHABLE}: {}", worker.why));
+            }
+            if let Some(path) = checkout {
+                choice["checkout"] = json!(path);
+            }
+            added.push(choice);
+        }
+        extend(project, "places", added);
+    }
 }
 
 /// What a launch takes, with every place it can name: this worker's own
@@ -720,5 +919,78 @@ pub fn changed(hooks: &Hooks) {
         Event::Projects,
     ] {
         (hooks.deliver)(&event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::rpc::coordinator::WorkerPlace;
+
+    fn worker(id: &str, name: &str, linked: bool) -> Unanswered {
+        Unanswered {
+            id: id.into(),
+            name: name.into(),
+            why: "Not linked to the coordinator now".into(),
+            linked,
+        }
+    }
+
+    #[test]
+    fn a_worker_that_did_not_answer_is_still_a_place_of_every_project() {
+        let mut listing = json!({"projects": [
+            {"id": "git:example.dev/o/shop", "places": [{"place": "host"}], "checkouts": [
+                {"worker": "w2", "place": "studio", "path": "/home/u/shop/wt", "state": "present"},
+                {"worker": "w2", "place": "studio", "path": "/home/u/shop", "state": "present"}]},
+            {"id": "local:host:ab", "places": [{"place": "host"}], "checkouts": []},
+            {"id": "chats", "chats": true, "places": [{"place": "host"}], "checkouts": []},
+            {"id": "git:example.dev/o/app", "places": [{"place": "host"}, {"place": "mac"}], "checkouts": []},
+        ]});
+        let known = [
+            WorkerPlace {
+                place: "mac".into(),
+                worker: "w1".into(),
+                os: "macos".into(),
+                tags: vec!["m4".into()],
+            },
+            WorkerPlace {
+                place: "mac/box".into(),
+                worker: "w1".into(),
+                os: "linux".into(),
+                tags: Vec::new(),
+            },
+        ];
+        missing_places(
+            &mut listing,
+            &[worker("w1", "mac", true), worker("w2", "studio", false)],
+            &known,
+        );
+        let places = |index: usize| listing["projects"][index]["places"].clone();
+        // Linked though its listing failed: a clone there, as its own would say.
+        assert_eq!(
+            places(0)[1],
+            json!({"place": "mac", "kind": "host", "worker": "w1", "os": "macos", "tags": ["m4"], "clonable": true})
+        );
+        // Not linked: refused, its main checkout named.
+        assert_eq!(
+            places(0)[2],
+            json!({"place": "studio", "kind": "host", "worker": "w2", "os": "", "tags": [], "clonable": false,
+                   "checkout": "/home/u/shop",
+                   "reason": "worker_unreachable: Not linked to the coordinator now"})
+        );
+        // A repository with no remote never clones elsewhere; Chats never clones.
+        assert_eq!(places(1)[1]["clonable"], false);
+        assert_eq!(places(2)[1]["clonable"], false);
+        assert!(places(2)[1].get("reason").is_none());
+        // A worker already listed is not listed again.
+        assert_eq!(
+            places(3)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|place| place["place"] == "mac")
+                .count(),
+            1
+        );
     }
 }

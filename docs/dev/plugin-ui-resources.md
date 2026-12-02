@@ -19,7 +19,8 @@ agents, and machines, as a [plugin page](plugin-ui.md) drawn with `section`, `me
   10 s, disk every 10 minutes: the provisioner's `stats` (`docker`/`podman stats
   --no-stream`, `ps --size`; on an attached box, `vendetta machine attached stats`).
 - **Fleet**: with a coordinator linked, the other workers' `snapshot`s through
-  `fleet_resources`, every 10 s.
+  `fleet_resources`, every 10 s; an enrolled worker that does not answer (not linked, or
+  its call failed) comes `unreachable` and is listed so, even if never seen.
 - The page is published every 2 s; the worker passes on only the nodes that changed, and
   messaging only to devices with the page open.
 - macOS: the host is listed as not supported yet; machines still show.

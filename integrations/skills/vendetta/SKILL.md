@@ -316,6 +316,8 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
   Vendetta keeps for work that belongs to no project, in a folder Vendetta makes;
   the Master lives there too (`list` marks it `master: true`). Never make chat
   folders yourself.
+- `--project` without `--cwd` starts in the project's main checkout, whatever
+  folder you run it from; give `--cwd` to start it in a worktree.
 - Name an agent by the `process_key` or `conversation_key` from `list`. If a
   team command refuses a process key, use the conversation key.
 - An agent you `create` joins your team, muted, making you a manager if you were

@@ -228,6 +228,15 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         entries[0]['updated_ms'] = now + 2000
         update_agent(entries[0])
         journal.write_text(json.dumps(entries))
+        # The chooser keeps the order of the worker's first listing, so it opens
+        # only once the worker's scan has seen this newer turn.
+        def worker_lists_newest_first():
+            listed = rpc.call('list_history')['entries']
+            titles = [entry['title'] for entry in listed if entry.get('project') == name]
+            return titles == [entry['title'] for entry in sorted(entries, key=lambda entry: -entry['updated_ms'])]
+        rpc = owned_worker.Control({**env, 'XDG_STATE_HOME': str(state)}, 'tmux-input-test')
+        wait_for(worker_lists_newest_first, 'the worker did not list the newer turn first', timeout=30)
+        rpc.close()
         open_chooser('[tui.keys]\npreview_enter = ["F4"]\npreview_exit = ["Ctrl+x"]\n')
         tmux('send-keys', '-t', chooser, 'F4')
         wait_for(lambda: f'Terminal · {first}' in screen(), 'remapped enter did not work')

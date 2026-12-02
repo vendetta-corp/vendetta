@@ -199,6 +199,12 @@ before = ["itest"]
 note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { machine = \"b\" } placed on B and kept there across A's restart, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
+run = "python3 tests/coordinator_fleet_places.py"
+paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/control/methods/resources.rs", "src/projects/registry.rs", "src/projects/placing.rs", "crates/protocol/src/rpc/projects.rs", "crates/tmux/src/managed.rs", "tests/coordinator_fleet_places.py"]
+before = ["itest"]
+note = "An owned coordinator, worker A with a checkout and worker mac with none: A offers mac as a place that clones first, a launch there clones and starts on mac, a second starts in the session the first made, and with mac stopped A still offers it refused worker_unreachable and fleet_resources lists it unreachable."
+
+[[test]]
 run = "python3 tests/coordinator_claude.py"
 paths = ["plugins/claude-proxy/src/token.rs", "plugins/claude-proxy/src/main.rs", "src/claude_proxy.rs", "src/worker/credentials.rs", "src/control/server.rs", "src/coordinator/credentials.rs", "tests/coordinator_claude.py", "tests/claude_proxy.py", "tests/coordinator.py"]
 before = ["itest"]
@@ -968,9 +974,21 @@ paths = ["plugins/shortcuts/**", "src/hosts/shortcut.rs", "src/hosts/desktop.rs"
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/program_status.py"
+paths = ["crates/host/src/program.rs", "crates/host/src/rpc.rs", "plugins/host-tmux/**", "src/agents/programs.rs", "src/agents/discovery.rs", "src/agents/harness/registry.rs"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/tmux_keys.py"
 paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/hosts/shortcut.rs"]
 before = ["itest"]
+
+[[test]]
+run = "python3 tests/foreign_state.py"
+paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/projects/registry.rs", "plugins/host-kitty/src/discover.rs", "tests/foreign_state.py"]
+before = ["itest"]
+needs = "a Wayland or X11 display, not a lit monitor"
+exclusive = "desktop"  # the real display
 
 [[test]]
 run = "python3 tests/kitty_host.py"
@@ -1211,6 +1229,12 @@ before = ["debug"]
 run = "python3 tests/plugin_supervision.py"
 paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "crates/harness/src/served/watch.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugins.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py", "src/agents/harness_plugins.rs", "src/agents/declared.rs", "crates/harness/**"]
 before = ["itest", "harness-echo"]
+
+[[test]]
+run = "python3 tests/plugin_install.py"
+note = "vendetta plugin install from a local repository's subfolder, the worker running it, an update and Remove from Settings' Plugins page."
+paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods.rs", "src/people/connections.rs", "examples/plugins/**", "docs/plugins.md", "tests/plugin_install.py", "docs/dev/plugin-install.md"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/plugin_commands.py"

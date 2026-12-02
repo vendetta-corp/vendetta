@@ -21,6 +21,7 @@ use vendetta_protocol::rpc::{
     },
     deletions::AutoDeletePlan,
     launch::ResumeAgent,
+    projects::{HOST, ListProjects},
     teams::{
         AssignAgents, DeleteAgent, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
         SetManagers, SetTeamChoice, Team,
@@ -193,7 +194,8 @@ pub(crate) enum Command {
     /// terminal in a new [launch] terminal window. Without --project or
     /// --cwd, a chat: in Chats, in a folder Vendetta makes, named from --name.
     Create {
-        /// Its working directory (default: the current one with --project;
+        /// Its working directory (default with --project: the project's main
+        /// checkout here, else its worktree seen last, else the current one;
         /// without, a new chat folder).
         #[arg(long)]
         cwd: Option<PathBuf>,
@@ -695,9 +697,17 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 task => task.map(str::to_owned),
             };
             // Neither a project nor a cwd: a chat, in a folder of its own.
+            // A project here starts in its checkout the worker picks, the
+            // main one over a worktree; one with no record, in this folder.
             let cwd = match (cwd, &project) {
                 (Some(cwd), _) => Some(std::path::absolute(cwd)?),
-                (None, Some(_)) => Some(std::env::current_dir()?),
+                (None, Some(project)) => Some(
+                    match place.as_deref().is_none_or(|place| place == HOST) {
+                        true => checkout_here(client, project)?,
+                        false => None,
+                    }
+                    .map_or_else(std::env::current_dir, Ok)?,
+                ),
                 (None, None) => None,
             };
             let profile = profile
@@ -1236,6 +1246,18 @@ fn resumed_by(receipt: &Value, key: &str, agent: &Value) -> bool {
 
 /// The conversation_key of the one live agent or recorded conversation whose
 /// process_key or conversation_key is `reference`: what teams name.
+/// The checkout here a start in the project named `name` takes, as the
+/// worker lists it: the main checkout over a worktree. None for a name no
+/// record has, such as a session label.
+fn checkout_here(client: &Client, name: &str) -> Result<Option<PathBuf>> {
+    Ok(client
+        .request(&ListProjects {})?
+        .projects
+        .into_iter()
+        .find(|listed| !listed.record.chats && listed.record.name == name)
+        .and_then(|listed| listed.checkout_here().map(PathBuf::from)))
+}
+
 fn conversation(client: &Client, reference: &str) -> Result<String> {
     ensure!(
         !reference.trim().is_empty(),

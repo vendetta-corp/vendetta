@@ -1134,6 +1134,36 @@ test('a command whose dialog holds the terminal is told, and the session takes n
   assert.ok(states().length);
 });
 
+// Owner, 2026-12-02: /compact from the app outlasted the helper's deadline and
+// read uncertain. One still running with no dialog is accepted; what comes
+// meanwhile waits held and goes once it has run.
+test('a long command like /compact is accepted while it runs, and prompts sent meanwhile wait for it', async () => {
+  const { bridge, $, calls } = fixture();
+  const run = deferred();
+  let now = 0;
+  const submitted = [];
+  $.clock = { now: async () => now, after: (ms, callback) => { const timer = setTimeout(() => { now += ms; callback(); }, 1); return { cancel: () => clearTimeout(timer) }; } };
+  $.prompt.fill = async () => ({ isFilled: true, text: '' });
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  $.held = heldStore();
+  $.command = { list: async () => [{ name: 'compact' }], run: () => run.promise };
+  const settled = () => calls.filter(c => c.url.endsWith('/settle')).map(c => c.body.status);
+  await bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/compact', require_idle: false }, bridge.socket);
+  assert.deepEqual(settled(), ['accepted']);
+  assert.equal(bridge.pending, null);
+  assert.equal(bridge.canSubmit(), true);
+  // Sent while it compacts: held, accepted as waiting, not yet submitted.
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'after compaction', require_idle: false }, bridge.socket);
+  assert.deepEqual(settled(), ['accepted', 'accepted']);
+  assert.deepEqual(submitted, []);
+  assert.deepEqual((await $.held.get()).value.map(({ text }) => text), ['after compaction']);
+  // Compacted: the held prompt goes to Claude.
+  run.resolve({ context: [] });
+  while (!submitted.length) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.deepEqual(submitted, ['after compaction']);
+  assert.equal(bridge.commandRun, null);
+});
+
 test('a model switch Vendetta did not run is checked as Claude would', async () => {
   const hooks = [];
   register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });

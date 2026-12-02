@@ -7,7 +7,8 @@ Rules for hosts (`crates/host`, `src/hosts/host.rs`, `crates/tmux`, `plugins/hos
 - `crates/host`: `vendetta-host`, what a terminal or multiplexer provides, in neutral terms: the pane model, `Backend`, viewports, a host's `keys` table and `Applied`, which keeps a host's bindings file in step with the config (`keys.rs`), and the socket protocol a host serves (`rpc.rs`).
 - `crates/host/src/client.rs`: `Hosts`, every host of this user behind `Backend`, found over their sockets, routing by the kind in a server identity and showing a pane through whichever viewport can. The worker and the chooser each build one with their own `Settings`: the default host kind, how to raise a desktop window, and, in unit tests, no discovery and an in-process tmux.
 - `src/hosts/host.rs`: the worker's `Hosts`, the client with `[launch] host` and the `Host` trait the core's launch rules run on. `Control` and schedule dispatch use only this. A launch with no place to follow goes to `[launch] host`.
-- `plugins/host-tmux`: the `vendetta-host-tmux` plugin, tmux as a host for the worker's tmux server (`[plugins.host-tmux] socket`): it binds `[plugins.host-tmux.keys]` in that server, and `labels.rs` is its optional tab labels.
+- `plugins/host-tmux`: the `vendetta-host-tmux` plugin, tmux as a host for the worker's tmux server (`[plugins.host-tmux] socket`): it binds `[plugins.host-tmux.keys]` in that server, `labels.rs` is its optional tab labels, and `programs.rs` reads OSC 7501 from each pane's output (`program_status`).
+- `crates/host/src/program.rs`: OSC 7501, the Program Status Protocol: parsing, a terminal's records, and the record a pane carries (`Pane.program`) with the process that reported it. `src/agents/programs.rs` lists such programs as agents of the built-in `program` harness.
 - `plugins/host-kitty`: the `vendetta-host-kitty` plugin, Kitty as a host over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, `shortcuts.rs` keeps `[plugins.host-kitty.keys]` included from kitty.conf and reloaded, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
 - `docs/terminals.md`: the tmux, Kitty, and combined setups. `docs/hosts.md`: the host wire protocol, which changes with `rpc.rs`.
 - `crates/tmux`: the `vendetta-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
@@ -40,6 +41,14 @@ These rules are the owner's: change them only when asked, and add new ones here,
   for a program that never asked; forward it as ESC and the capital. Kitty's `foreground_processes` is empty for a tmux client (its
   parser splits on the space in `tmux: client`), so its kitten reads the foreground
   group itself. A host restarting must not read as agents moving or ending.
+- OSC 7501 under tmux: tmux drops it, so `programs.rs` pipes each pane with no pipe
+  (`pipe-pane -O -o`) to `vendetta-host-tmux tap`, which hands the pipe's descriptor
+  to the plugin and exits: one process reads every pane. Never replace or close a pipe
+  the owner set: the plugin lists its pipes in `$STATE/tmux/program-pipes.json`
+  (never a pane option: setting one redraws every client), closes them as it ends,
+  and replaces a pipe an earlier host left, which tmux keeps until the pane next writes. Never answer the `OSC 7501 ; ?`
+  probe through pane input. A program is listed only while the process that reported
+  runs and is no shell, and never where a harness's agent is.
 - tmux tab labels are opt-in through `[plugins.host-tmux] tab_labels`, independent
   of the HUD or desktop. Publish only the owned per-window `@vendetta-tab-label`; preserve names,
   automatic renaming, layouts, bindings, and theme formats. Clear labels when
@@ -71,6 +80,9 @@ including Num Lock/Caps Lock arrows and Alt+Shift+S. Give it an owned hidden Kit
 loading only `integrations/kitty.conf`, launched with `TMUX` and `KITTY_*` unset: with
 the Kitty host's file loaded, Kitty takes those keys itself and opens panels. Injecting encoded bytes alone does not verify the
 terminal's key handling.
+
+Program status changes also run `python3 tests/program_status.py`, a program reporting
+OSC 7501 in an owned tmux server's pane, listed through an owned worker.
 
 Tab label changes also run `python3 tests/tmux_tabs.py`, which checks the rendered
 status bar on isolated servers without requiring a desktop.

@@ -338,6 +338,7 @@ impl Router {
         timeout: Duration,
         bound_process: Option<&str>,
     ) -> Result<Agent> {
+        self.release_earlier_input(index, sequence)?;
         let topic = &self.state.topics[index];
         ensure!(
             topic.session_known
@@ -491,18 +492,6 @@ impl Router {
             self.state.topics[index].pending.clone(),
             self.state.topics[index].retired_input.clone(),
         );
-        if let Some(Pending::Input { sequence: previous }) = self.state.topics[index].pending {
-            ensure!(
-                previous < sequence && entry["process_key"] == self.state.topics[index].process_key,
-                "Earlier input has no proven exited process; inspect it locally"
-            );
-            // list_history's exited flag uses the existing proven-exit semantics.
-            // The old input remains consumed; only this independent prompt is eligible.
-            self.state.topics[index].retired_input = Some(RetiredInput {
-                process_key: self.state.topics[index].process_key.clone(),
-                sequence: previous,
-            });
-        }
         self.state.topics[index].pending = Some(Pending::Resume {
             sequence,
             previous_process: self.state.topics[index].process_key.clone(),

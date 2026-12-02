@@ -208,6 +208,11 @@ pub fn foreground(pid: u32) -> Option<bool> {
     Some(has_terminal(&info) && info.pbi_pgid == info.e_tpgid)
 }
 
+pub fn foreground_group(pid: u32) -> Option<u32> {
+    let info = bsd(pid)?;
+    (has_terminal(&info) && info.e_tpgid > 0).then_some(info.e_tpgid as u32)
+}
+
 pub fn boot_id() -> Option<String> {
     let mut buffer = [0_u8; 64];
     let mut length = buffer.len();

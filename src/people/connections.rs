@@ -435,6 +435,11 @@ pub(crate) fn republish() -> Result<bool> {
         contributions.push(contribution);
         pages.push(page);
     }
+    // Plugins installed from a Git repository, and the public index's.
+    if let Some((contribution, page)) = crate::plugins::install::page::published() {
+        contributions.push(contribution);
+        pages.push(page);
+    }
     // The MCP gateway's pages, while the tools plugin has reported.
     let tools = crate::tools::page::contributions();
     let on_demand = if tools.is_empty() {

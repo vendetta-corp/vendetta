@@ -311,9 +311,9 @@ struct NewChatScreen: View {
                     pickingPlace = true
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: place.place == ProjectPlace.host ? "desktopcomputer" : "server.rack")
+                        Image(systemName: ProjectPlace.symbol(place))
                             .font(.system(size: 11, weight: .semibold))
-                        Text("On \(ProjectPlace.title(place.place))").lineLimit(1)
+                        Text(ProjectPlace.chip(place, project: session.name)).lineLimit(1)
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Quiet.muted)
                     }
                     .font(.footnote.weight(.medium))
@@ -328,10 +328,7 @@ struct NewChatScreen: View {
                 .accessibilityLabel("Place")
                 .accessibilityValue(ProjectPlace.title(place.place))
                 .accessibilityIdentifier("new-chat-place")
-                Text(refused
-                    ? "Can't start here: \(ProjectPlace.status(place))"
-                    : session.isChats ? ProjectPlace.status(place, chats: true)
-                    : place.checkout == nil ? "Clones \(session.name) there first" : ProjectPlace.status(place))
+                Text(ProjectPlace.note(place, project: session.name, chats: session.isChats))
                     .font(.footnote)
                     .foregroundStyle(refused ? Quiet.alarm : Quiet.muted)
                     .lineLimit(2)
@@ -595,20 +592,23 @@ struct PlacePickerSheet: View {
 
     var body: some View {
         NavigationStack {
+            let groups = ProjectPlace.groups(project.places)
             List {
                 Section {
-                    ForEach(project.places, id: \.place) { option in
-                        PlaceRow(
-                            place: option, isDefault: option.place == project.defaultPlace, chosen: option.place == chosen,
-                            chats: project.isChats
-                        ) {
-                            choose(option.place)
-                            dismiss()
-                        }
-                        .accessibilityIdentifier("new-chat-place-\(option.place)")
-                    }
+                    ForEach(groups.computers, id: \.place) { row($0) }
+                } header: {
+                    if !groups.sandboxes.isEmpty { Text("Computers") }
                 } footer: {
-                    if !project.isChats { Text("Change the default in the project's settings.") }
+                    if !project.isChats && groups.sandboxes.isEmpty { Text("Change the default in the project's settings.") }
+                }
+                if !groups.sandboxes.isEmpty {
+                    Section {
+                        ForEach(groups.sandboxes, id: \.place) { row($0) }
+                    } header: {
+                        Text("Sandboxes").accessibilityIdentifier("new-chat-places-sandboxes")
+                    } footer: {
+                        if !project.isChats { Text("Change the default in the project's settings.") }
+                    }
                 }
             }
             .navigationTitle("Start \(project.name) on")
@@ -616,12 +616,26 @@ struct PlacePickerSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
     }
+
+    private func row(_ option: WireProjectPlace) -> some View {
+        PlaceRow(
+            place: option, project: project.name, isDefault: option.place == project.defaultPlace,
+            chosen: option.place == chosen, chats: project.isChats
+        ) {
+            choose(option.place)
+            dismiss()
+        }
+        .accessibilityIdentifier("new-chat-place-\(option.place)")
+    }
 }
 
-/// A place as the pickers list it: its name, Default, its system and tags,
-/// and its checkout, a clone, or why it refuses, when it cannot be picked.
+/// A place as the pickers list it: its icon and name, Default, where a
+/// sandbox is, its system and tags, and its checkout, a clone, or, quietly,
+/// why it cannot be picked.
 struct PlaceRow: View {
     var place: WireProjectPlace
+    /// The project's name, for a sandbox not made yet.
+    var project: String
     var isDefault: Bool
     var chosen: Bool
     /// A place for a chat in Chats, which needs no checkout.
@@ -635,14 +649,14 @@ struct PlaceRow: View {
             pick()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: place.place == ProjectPlace.host ? "desktopcomputer" : "server.rack")
+                Image(systemName: ProjectPlace.symbol(place))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(starts ? Quiet.ink2 : Quiet.faint)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         // A long name truncates; the badge keeps its word whole.
-                        Text(ProjectPlace.title(place.place)).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
+                        Text(ProjectPlace.name(place, project: project)).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
                             .lineLimit(1).truncationMode(.middle)
                         if isDefault {
                             Text("Default")
@@ -660,8 +674,9 @@ struct PlaceRow: View {
                     if !detail.isEmpty {
                         Text(detail).font(.caption).foregroundStyle(Quiet.muted)
                     }
+                    // A place that cannot take it says why quietly: nothing there to fix.
                     Text(ProjectPlace.status(place, chats: chats)).font(.caption)
-                        .foregroundStyle(starts ? Quiet.muted : Quiet.alarm)
+                        .foregroundStyle(Quiet.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
@@ -691,13 +706,11 @@ struct PlaceButton: View {
             open()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: place.place == ProjectPlace.host ? "desktopcomputer" : "server.rack")
+                Image(systemName: ProjectPlace.symbol(place))
                     .foregroundStyle(.tint).frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("On \(ProjectPlace.title(place.place))").font(.body.weight(.medium)).foregroundStyle(Color.primary)
-                    Text(refused
-                        ? "Can't start here: \(ProjectPlace.status(place))"
-                        : place.checkout == nil ? "Clones \(project.name) there first" : ProjectPlace.status(place))
+                    Text(ProjectPlace.chip(place, project: project.name)).font(.body.weight(.medium)).foregroundStyle(Color.primary)
+                    Text(ProjectPlace.note(place, project: project.name))
                         .font(.caption)
                         .foregroundStyle(refused ? Quiet.alarm : .secondary)
                         .fixedSize(horizontal: false, vertical: true)
