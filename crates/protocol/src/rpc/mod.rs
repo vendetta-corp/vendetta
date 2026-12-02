@@ -6,6 +6,7 @@
 pub mod activity;
 pub mod agents;
 pub mod alerts;
+pub mod control;
 pub mod conversation;
 pub mod coordinator;
 pub mod deletions;
@@ -13,9 +14,12 @@ pub mod desktop;
 pub mod harnesses;
 pub mod launch;
 pub mod overview;
+pub mod people;
+pub mod plugins;
 pub mod projects;
 pub mod schedules;
 pub mod teams;
+pub mod ui;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
