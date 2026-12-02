@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-12-02
+lastUpdated: 2026-12-03
 lead: false
 ---
 
