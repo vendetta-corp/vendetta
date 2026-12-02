@@ -289,6 +289,15 @@ extension MockSocket {
                 record.places = [mac, MockPlace(place: "host", checkout: session.cwd), gpu]
             default: break
             }
+            // MUX_FLEET_PLACES=1: the fleet's other workers, as a worker linked to a coordinator
+            // lists them: mac, with no checkout, clones there first; edge is not linked now.
+            if ProcessInfo.processInfo.environment["MUX_FLEET_PLACES"] == "1" {
+                record.places += [
+                    MockPlace(place: "mac", os: "macos", clonable: true),
+                    MockPlace(
+                        place: "edge", refused: "worker_unreachable", reason: "Not linked to the coordinator now"),
+                ]
+            }
             list.append(record)
         }
         return list

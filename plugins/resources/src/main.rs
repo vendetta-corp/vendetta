@@ -183,7 +183,8 @@ fn remote_loop(client: Client, remote: Arc<Mutex<Remote>>) {
 }
 
 /// Takes the fleet's answer: each linked worker's snapshot, or off; a worker
-/// seen before and missing now is unreachable since then.
+/// seen before and missing now, or one the fleet names `unreachable`, is
+/// unreachable since then.
 fn fleet_answer(fleet: &mut BTreeMap<String, Fleet>, answer: &Value, now: i64) {
     let mut linked = Vec::new();
     for worker in answer["workers"].as_array().into_iter().flatten() {
@@ -194,6 +195,17 @@ fn fleet_answer(fleet: &mut BTreeMap<String, Fleet>, answer: &Value, now: i64) {
             .as_str()
             .filter(|n| !n.is_empty())
             .unwrap_or(id);
+        if worker["unreachable"] == true {
+            let entry = fleet.entry(id.to_owned()).or_insert_with(|| Fleet {
+                name: name.to_owned(),
+                snapshot: None,
+                gone_since: None,
+            });
+            entry.name = name.to_owned();
+            entry.gone_since.get_or_insert(now);
+            linked.push(id.to_owned());
+            continue;
+        }
         let snapshot = serde_json::from_value::<Snapshot>(worker["result"].clone())
             .ok()
             .filter(|_| worker["result"].is_object() && worker["result"]["off"] != true)
@@ -400,5 +412,33 @@ mod tests {
         fleet_answer(&mut fleet, &json!({"workers": []}), 2000);
         fleet_answer(&mut fleet, &json!({"workers": []}), 3000);
         assert_eq!(fleet["w1"].gone_since, Some(2000));
+    }
+
+    #[test]
+    fn an_enrolled_worker_never_heard_is_listed_unreachable_until_it_answers() {
+        let mut fleet = BTreeMap::new();
+        let unheard = json!({"workers": [{"id": "w3", "name": "mac", "unreachable": true}]});
+        fleet_answer(&mut fleet, &unheard, 1000);
+        fleet_answer(&mut fleet, &unheard, 2000);
+        assert_eq!(
+            (fleet["w3"].name.as_str(), fleet["w3"].gone_since),
+            ("mac", Some(1000))
+        );
+        let remote = Remote {
+            fleet: fleet.clone(),
+            ..Remote::default()
+        };
+        let state = views(&Snapshot::default(), &remote)
+            .into_iter()
+            .find(|v| v.snapshot.name == "mac")
+            .map(|v| v.state);
+        assert_eq!(state, Some(State::Unreachable { since_ms: 1000 }));
+        let snapshot = json!({"supported": false});
+        fleet_answer(
+            &mut fleet,
+            &json!({"workers": [{"id": "w3", "name": "mac", "result": snapshot}]}),
+            3000,
+        );
+        assert_eq!(fleet["w3"].gone_since, None);
     }
 }

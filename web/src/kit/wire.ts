@@ -1716,7 +1716,7 @@ export interface HistoryEntry {
 }
 
 /** Why a project's agent cannot start on a place (docs/protocol.md, "Projects"). */
-export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable";
+export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable" | "worker_unreachable";
 
 /**
  * A place a new agent could start on: `host`, this computer, or a project

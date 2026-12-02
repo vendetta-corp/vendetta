@@ -1339,7 +1339,8 @@ checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}
 project record, Chats (`chats: true`) among them; `places` every place a new agent of it
 could start on, `default_place` first, each with its checkout there, else `clonable` when a
 start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
-`place_unknown`, `project_unknown`) and `reason` in words; `checkouts` its checkouts and
+`place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
+coordinator's that does not answer now) and `reason` in words; `checkouts` its checkouts and
 worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_place?}`
 (`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),

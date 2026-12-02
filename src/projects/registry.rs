@@ -715,7 +715,7 @@ fn check_own_place(place: &str) -> Result<()> {
 }
 
 /// Whether this worker joined a coordinator, which then holds the records.
-fn coordinated() -> bool {
+pub(crate) fn coordinated() -> bool {
     crate::worker::coordinator::enrolled()
 }
 

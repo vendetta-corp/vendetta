@@ -40,6 +40,7 @@ public enum ProjectPlace {
         return switch place.refused {
         case .projectNoCheckout: "No checkout there, and it cannot be cloned"
         case .projectUnreachable: "Its remote does not answer from there"
+        case .workerUnreachable: "Not reachable now"
         case .placeUnknown: "No such place"
         case .projectUnknown: "No such project"
         case nil: "No checkout there"

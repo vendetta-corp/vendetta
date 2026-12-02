@@ -58,6 +58,10 @@ describe("project records", () => {
     expect(placeDetail(notes.places![0])).toBe("");
     expect(shop.places!.map(placeStatus)).toEqual(["Clones it there first", "In ~/work/shop", "forge.test does not answer from mac"]);
     expect(placeStatus(notes.places![1])).toBe("No checkout there, and it cannot be cloned");
+    const unlinked: Wire.ProjectPlace = { place: "edge", os: "linux", tags: [], clonable: false, refused: "worker_unreachable" };
+    expect(placeStatus(unlinked)).toBe("Not reachable now");
+    expect(placeStarts(unlinked)).toBe(false);
+    expect(placeDetail({ place: "mac", os: "macos", tags: [], clonable: true })).toBe("macOS");
     expect(shop.places!.map(placeStarts)).toEqual([true, true, false]);
     // Only one's own record with more than one place asks where.
     expect([chats, shop, notes].map(offersPlaces)).toEqual([false, true, true]);

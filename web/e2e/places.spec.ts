@@ -197,6 +197,33 @@ test("a project's name stays in its header on a phone, its actions in one menu",
   await page.screenshot({ path: `test-results/places-header-${test.info().project.name}.png` });
 });
 
+test("every worker of the fleet is a place: one with no checkout clones there first, one not linked says so", async ({ page }) => {
+  await open(page, "#/");
+  await fetch(`${MOCK}/fleet-places`);
+  await project(page, "acme-art.shop");
+  await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
+  const screen = newChat(page);
+  await screen.getByRole("button", { name: "Place: gpu-box" }).click();
+  const sheet = page.getByRole("dialog", { name: "Start acme-art.shop on" });
+  const places = sheet.getByRole("option");
+  await expect(places).toHaveCount(5);
+  await expect(places.nth(3)).toContainText("mac");
+  await expect(places.nth(3)).toContainText("macOS");
+  await expect(places.nth(3)).toContainText("Clones it there first");
+  await expect(places.nth(3)).toBeEnabled();
+  await expect(places.nth(4)).toContainText("edge");
+  await expect(places.nth(4)).toContainText("Not linked to the coordinator now");
+  await expect(places.nth(4)).toBeDisabled();
+  await settled(sheet);
+  await page.screenshot({ path: `test-results/places-fleet-${test.info().project.name}.png` });
+  await places.nth(3).click();
+  await expect(screen.getByRole("button", { name: "Place: mac" })).toBeVisible();
+  await expect(screen.locator(".place-line__note")).toHaveText("Clones acme-art.shop there first");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Build it on the Mac");
+  await screen.getByRole("button", { name: "Start in acme-art.shop" }).click();
+  await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("acme-art.shop"), place: "mac", prompt: "Build it on the Mac" })]);
+});
+
 test("Chats offers each place of the fleet that does not refuse, and starts there by its id", async ({ page }) => {
   await open(page, "#/");
   await fetch(`${MOCK}/chats-places`);

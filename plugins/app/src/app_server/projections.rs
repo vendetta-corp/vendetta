@@ -450,5 +450,6 @@ pub(super) fn refusal_words(refusal: wire::ProjectRefusal) -> &'static str {
             "It has no checkout there, and its repository cannot be cloned there."
         }
         wire::ProjectRefusal::ProjectUnreachable => "Its repository does not answer from there.",
+        wire::ProjectRefusal::WorkerUnreachable => "That computer does not answer now.",
     }
 }

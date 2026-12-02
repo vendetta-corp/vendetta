@@ -1309,7 +1309,7 @@ What the [resources plugin](plugins.md#resources) reads of the worker
 |---|---|---|
 | `machine_stats {disk?}` | supervised plugins and callers no agent runs | `{machines: [{name, state, cpu?, memory?, memory_limit?, disk?}]}`, by name: each linked machine's `state` (`running`, `stopped`, `unreachable`, `unavailable`, `updating`, `absent`), and while it runs `cpu` (a share of its CPU limit, else of this computer's cores), `memory` and its runtime's `memory_limit` in bytes; with `disk: true`, each one's writable layer in bytes, which the runtime is slow to size. One provisioner `stats` call per runtime and box, side by side. |
 | `resources_snapshot {}` | supervised plugins and callers no agent runs | This worker's host as its resources plugin's `snapshot` gives it; `{off: true}` without the plugin. A fleet listing. |
-| `fleet_resources {}` | supervised plugins and callers no agent runs | `{workers: [{id, name, result}]}`: every other linked worker's `resources_snapshot` through the coordinator; none without one. A worker that does not answer is left out. |
+| `fleet_resources {}` | supervised plugins and callers no agent runs | `{workers: [{id, name, result}]}`: every other linked worker's `resources_snapshot` through the coordinator, and `{id, name, unreachable: true}` for each other enrolled worker that does not answer; none without one. |
 
 `list_agents {local: true}` lists this worker's own agents and its machines', the fleet's
 left out.
@@ -1948,7 +1948,12 @@ own values are `worker.pid`, `worker.pane`, `worker.window`, and `worker.session
 showing only. Attaching to or focusing such an agent is refused "runs on WORKER". A worker unreachable or slow to answer is left out; its own entries
 stay unwrapped on itself, and a worker never passes on what it got from the
 coordinator. In `list_projects`, another worker's places join the record they share:
-`WORKER` for its own and `WORKER/PLACE` for its machines'.
+`WORKER` for its own and `WORKER/PLACE` for its machines'. Every enrolled worker is a
+place of every project, even one with no checkout of it, as the coordinator last named
+their places: a project its listing lacks, or one whose listing failed while it is
+linked, gets its checkout there or `clonable` (a `git:` project), and a launch there asks
+it; one not linked, or every one while this worker's link is down, is refused
+`worker_unreachable` with why, its checkout there still named.
 
 A call by such a handle, or by a wrapped `conversation_key`, goes through the
 coordinator to that worker, which runs it as its owner's call; the worker it came from
@@ -1961,7 +1966,8 @@ owner's only. The calls routed: `send_message`, `interrupt_agent`, `close_agent`
 
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
-coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`),
+coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
+linked worker whose call failed as `{id, name, error}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
 `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
 the worker that runs the Master, below), `fleet_schedule {worker, method, params}`

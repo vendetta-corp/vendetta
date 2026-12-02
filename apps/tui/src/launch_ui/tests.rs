@@ -692,7 +692,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("lab · linux · gpu, fast · clones it there · default"),
+        text.contains("lab · Linux · gpu, fast · clones it there · default"),
         "{text}"
     );
     assert!(text.contains("a new clone/src/app on lab"), "{text}");
@@ -701,7 +701,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     press(&mut dialog, KeyCode::Right);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("mac · macos · cannot start: git.example.dev did not")
+        text.contains("mac · macOS · cannot start: git.example.dev did not")
             && text.contains("none on mac"),
         "{text}"
     );
@@ -722,7 +722,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
             "place": "host"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
-    assert!(text.contains("host · linux · /tmp"), "{text}");
+    assert!(text.contains("host · Linux · /tmp"), "{text}");
     // Here with a folder the owner did not type outside it (a machine pane's):
     // its checkout here.
     let mut prefilled = Dialog::new("repo".into(), "/var/lib/vendetta".into(), vec![])
@@ -918,5 +918,23 @@ fn a_worktree_folder_prefills_the_main_checkout_and_a_typed_one_wins() {
     assert_eq!(
         typed.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "cwd": format!("{worktree}/src")})
+    );
+}
+
+#[test]
+fn another_worker_not_linked_says_so_and_a_mac_reads_as_macos() {
+    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap();
+    let mac = choice(serde_json::json!({"place": "mac", "os": "macos", "clonable": true}));
+    assert_eq!(place_words(&mac), "mac · macOS · clones it there");
+    let edge = choice(serde_json::json!({"place": "edge", "os": "linux",
+        "reason": "worker_unreachable: Not linked to the coordinator now"}));
+    assert_eq!(
+        place_words(&edge),
+        "edge · Linux · cannot start: Not linked to the coordinator now"
+    );
+    let bare = choice(serde_json::json!({"place": "edge", "reason": "worker_unreachable"}));
+    assert_eq!(
+        place_words(&bare),
+        "edge · cannot start: that computer does not answer now"
     );
 }

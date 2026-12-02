@@ -21,6 +21,9 @@ pub mod refusals {
     pub const UNREACHABLE: &str = "project_unreachable";
     /// No place has this name.
     pub const PLACE_UNKNOWN: &str = "place_unknown";
+    /// Another worker of the coordinator's that does not answer now: not
+    /// linked, or its listing failed.
+    pub const WORKER_UNREACHABLE: &str = "worker_unreachable";
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
