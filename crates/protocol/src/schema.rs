@@ -1,7 +1,8 @@
 //! The control socket as an OpenRPC document (docs/protocol.md, "Schema"): every
-//! method the worker serves; the arguments and answer of each that wire types
-//! carry; and the frames and events. `vendetta api schema` prints it, and
-//! `docs/schema/control.openrpc.json` is it, kept current by the binary's tests.
+//! method the worker serves with its arguments and answer, from the wire types
+//! the worker reads and writes; and the frames and events. `vendetta api schema`
+//! prints it, and `docs/schema/control.openrpc.json` is it (`schema_file_is_current`).
+//! Rules and checks: docs/dev/schema.md.
 
 use crate::rpc::{self, Request};
 use crate::secrets as s;
