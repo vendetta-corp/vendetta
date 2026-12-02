@@ -1177,6 +1177,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 agentChoice(frame)
                 return
             case "projects":
+                // MUX_PROJECTS_FAIL=N refuses the first N reads.
+                Self.projectReads += 1
+                if Self.projectReads <= Self.projectsFailing {
+                    push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                          "message": "Vendetta couldn't read the projects."])
+                    return
+                }
                 // Every record, most recently used first. A fresh Vendetta with no
                 // project yet (`-UITestNoProjects` or MUX_NO_PROJECTS) lists only Chats.
                 let fresh = ProcessInfo.processInfo.arguments.contains("-UITestNoProjects")
