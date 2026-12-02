@@ -83,6 +83,9 @@ pub enum Command {
         #[command(subcommand)]
         command: SyncCommand,
     },
+    /// Print a token naming this agent, for a filler such as brave-mcp to
+    /// type a value into a page for it (`[secrets] fillers`). Agents only.
+    Caller,
     /// Review and confirm the config's [secrets], its { secret } references,
     /// and new providers.
     Confirm {
@@ -346,7 +349,10 @@ pub fn command(command: Command) -> Result<()> {
                     entry
                         .program
                         .as_ref()
-                        .map(|program| format!(", ran {program}"))
+                        .map(|program| match &entry.origin {
+                            Some(origin) => format!(", {program} on {origin}"),
+                            None => format!(", ran {program}"),
+                        })
                         .unwrap_or_default(),
                     entry
                         .reason
@@ -365,6 +371,10 @@ pub fn command(command: Command) -> Result<()> {
         // Run above.
         Command::Exec(_) | Command::Request(_) | Command::Save(_) | Command::Sync { .. } => {}
         Command::Confirm { hash, json } => confirm(&client, hash, json)?,
+        Command::Caller => {
+            let answer = client.call(wire::SECRET_CALLER, json!({}))?;
+            println!("{}", answer["token"].as_str().unwrap_or_default());
+        }
     }
     Ok(())
 }
@@ -443,6 +453,17 @@ fn pending_text(pending: &wire::PendingConfig, in_force: &wire::Policy) -> Strin
             entry.projects.join(", ")
         };
         line(&mut out, "allow", format!("{} for {projects}", entry.item));
+    }
+    for unit in policy
+        .fillers
+        .iter()
+        .filter(|unit| !in_force.fillers.contains(unit))
+    {
+        line(
+            &mut out,
+            "filler",
+            format!("{unit} may type values agents may read into web pages"),
+        );
     }
     for reference in pending.references.iter().filter(|reference| reference.new) {
         let command = if reference.command.is_empty() {

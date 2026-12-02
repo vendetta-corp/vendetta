@@ -18,10 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::secrets::{
-    DESCRIBE, DescribeArgs, Described, ErrorCode, Item, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE,
-    ProviderState, ProviderStatus, REVEAL, RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs,
-    Saved, SearchArgs, SearchResult, SecretValue, Vault, VaultName,
+    DESCRIBE, DescribeArgs, Described, ErrorCode, Item, ItemUrls, MAX_REFERENCES, MAX_SEARCH,
+    MAX_VALUE, ProviderState, ProviderStatus, REVEAL, RevealArgs, Revealed, SAVE, SEARCH, STATUS,
+    SaveArgs, Saved, SearchArgs, SearchResult, SecretValue, URLS, UrlsArgs, Vault, VaultName,
 };
+use zeroize::Zeroize;
 use zeroize::Zeroizing;
 
 pub const SCHEME: &str = "pass";
@@ -81,6 +82,52 @@ fn option(name: &str, value: &str) -> OsString {
 /// An id or name as a reference or the worker gives it: plain text.
 fn plain(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_TEXT && !text.chars().any(char::is_control)
+}
+
+/// Every string in a `urls` list anywhere in an item's JSON.
+fn collect_urls(value: &Value, urls: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                if key == "urls"
+                    && let Value::Array(list) = inner
+                {
+                    urls.extend(
+                        list.iter()
+                            .filter_map(|url| url.as_str().map(str::to_owned)),
+                    );
+                } else {
+                    collect_urls(inner, urls);
+                }
+            }
+        }
+        Value::Array(list) => list.iter().for_each(|inner| collect_urls(inner, urls)),
+        _ => {}
+    }
+}
+
+/// Every TOTP-code-shaped string (6 to 10 digits) in `item totp`'s JSON.
+fn collect_codes(value: &Value, codes: &mut Vec<String>) {
+    match value {
+        Value::String(text)
+            if (6..=10).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            codes.push(text.clone());
+        }
+        Value::Object(map) => map.values().for_each(|inner| collect_codes(inner, codes)),
+        Value::Array(list) => list.iter().for_each(|inner| collect_codes(inner, codes)),
+        _ => {}
+    }
+}
+
+/// Zeroes every string in `value`: an item's JSON holds its password.
+fn scrub(value: &mut Value) {
+    match value {
+        Value::String(text) => text.zeroize(),
+        Value::Object(map) => map.values_mut().for_each(scrub),
+        Value::Array(list) => list.iter_mut().for_each(scrub),
+        _ => {}
+    }
 }
 
 /// The contract's kind for pass-cli's `item_type`.
@@ -184,6 +231,7 @@ impl Provider {
                 drop(Zeroizing::new(revealed.value.into_inner()));
                 answered
             }
+            URLS => answer(self.urls(args(value)?, deadline, stop)?),
             SAVE => {
                 let mut saving: SaveArgs = args(value)?;
                 let fields = std::mem::take(&mut saving.fields);
@@ -567,15 +615,122 @@ impl Provider {
         {
             return Err(fault::NOT_FOUND);
         }
-        let value = self.view(
-            &args.vault,
-            &args.item,
-            &args.field,
+        let value = match args.field.to_lowercase().as_str() {
+            // The current code, never the seed.
+            "totp" => self.totp(&args.vault, &args.item, &args.reason, deadline, stop)?,
+            // A login keeps its sign-in name as a username or an email.
+            "username" => match self.view(
+                &args.vault,
+                &args.item,
+                "username",
+                &args.reason,
+                deadline,
+                stop,
+            ) {
+                Ok(value) if !value.expose().is_empty() => value,
+                Ok(_) | Err(fault::NO_FIELD) => self.view(
+                    &args.vault,
+                    &args.item,
+                    "email",
+                    &args.reason,
+                    deadline,
+                    stop,
+                )?,
+                Err(other) => return Err(other),
+            },
+            _ => self.view(
+                &args.vault,
+                &args.item,
+                &args.field,
+                &args.reason,
+                deadline,
+                stop,
+            )?,
+        };
+        if value.expose().is_empty() {
+            return Err(fault::NO_FIELD);
+        }
+        Ok(Revealed { value })
+    }
+
+    /// `urls {vault, item}`: the login URLs, read from the item's JSON, every
+    /// other text in it zeroed before it is dropped.
+    fn urls(
+        &mut self,
+        args: UrlsArgs,
+        deadline: Instant,
+        stop: &AtomicBool,
+    ) -> Result<ItemUrls, Fault> {
+        if ![&args.vault, &args.item].iter().all(|text| plain(text)) {
+            return Err(fault::NOT_FOUND);
+        }
+        let mut item = self.item_json(
+            &[
+                arg("item"),
+                arg("view"),
+                option("share-id", &args.vault),
+                option("item-id", &args.item),
+                option("output", "json"),
+            ],
             &args.reason,
             deadline,
             stop,
         )?;
-        Ok(Revealed { value })
+        let mut urls = Vec::new();
+        collect_urls(&item, &mut urls);
+        scrub(&mut item);
+        urls.retain(|url| plain(url));
+        urls.truncate(MAX_URLS);
+        Ok(ItemUrls { urls })
+    }
+
+    /// The item's current TOTP code, from `item totp`.
+    fn totp(
+        &mut self,
+        share: &str,
+        item: &str,
+        reason: &str,
+        deadline: Instant,
+        stop: &AtomicBool,
+    ) -> Result<SecretValue, Fault> {
+        let mut answer = self.item_json(
+            &[
+                arg("item"),
+                arg("totp"),
+                option("share-id", share),
+                option("item-id", item),
+                option("output", "json"),
+            ],
+            reason,
+            deadline,
+            stop,
+        )?;
+        let mut codes = Vec::new();
+        collect_codes(&answer, &mut codes);
+        scrub(&mut answer);
+        codes.dedup();
+        match codes.len() {
+            1 => Ok(SecretValue::new(codes.remove(0))),
+            0 => Err(fault::NO_FIELD),
+            _ => {
+                codes.iter_mut().for_each(Zeroize::zeroize);
+                Err(Fault::failed("the item has more than one TOTP code"))
+            }
+        }
+    }
+
+    /// pass-cli's JSON answer to `args`, read with `reason`; the raw output
+    /// zeroed.
+    fn item_json(
+        &mut self,
+        args: &[OsString],
+        reason: &str,
+        deadline: Instant,
+        stop: &AtomicBool,
+    ) -> Result<Value, Fault> {
+        let stdout = Zeroizing::new(self.read(args, Some(reason), LIST_LIMIT, deadline, stop)?);
+        serde_json::from_slice(&stdout)
+            .map_err(|_| Fault::failed("pass-cli answered in an unknown shape"))
     }
 
     /// `save`: a new login in vault `vault`, its values on pass-cli's stdin.

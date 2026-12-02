@@ -191,11 +191,34 @@ def pass_cli(root, args):
                      and item['id'] == item_id), None)
         if item is None:
             fail('Error retrieving item: Item not found')
+        if 'field' not in named:
+            if named.get('output') != ['json']:
+                violate(root, 'item view: neither a field nor json')
+            login = {name: value for name, value in item['fields'].items()}
+            login['urls'] = item.get('urls', [])
+            print(json.dumps({'item': {'id': item['id'], 'share_id': share_id,
+                                       'content': {'title': item['title'], 'note': '',
+                                                   'content': {'Login': login},
+                                                   'extra_fields': []}}}, indent=2))
+            return
         field = named.get('field', [''])[0].lower()
         found = next((value for name, value in item['fields'].items() if name.lower() == field), None)
         if found is None:
             fail(f'Field does not exist: {field}')
         sys.stdout.write(found + '\n')
+        return
+    if command == 'item totp':
+        need_reason(root, command)
+        if named.get('output') != ['json']:
+            violate(root, 'item totp: not json')
+        item = next((item for item in fixtures['items']
+                     if item['share'] == named.get('share-id', [''])[0]
+                     and item['id'] == named.get('item-id', [''])[0]), None)
+        if item is None:
+            fail('Error retrieving item: Item not found')
+        codes = item.get('totp', {})
+        print(json.dumps({'totp_codes': [{'field': name, 'code': code}
+                                         for name, code in codes.items()]}, indent=2))
         return
     if command == 'item create login':
         need_reason(root, command)
