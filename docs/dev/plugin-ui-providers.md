@@ -8,7 +8,7 @@ What a person connects, and what the admin shares with people, as [plugin UI](pl
 |---|---|---|
 | `connections` | Settings → Connections (both modes): each contribution's page (`on: {page}`) drawn inline by `order`, under "Yours" or "From the admin" by its `provider` node's `origin` | `{secret}` from a secret flow's `submit` |
 | `new_project` | New project: a source per contribution; `on: {action}` lists it, the reply `{items: [{id, title, subtitle?, private?, updated_ms?, clone_url}], cursor?}` | `{query?, cursor?}` |
-| `people` | The admin's People: for each person and "Your container projects", each contribution's page `PREFIX-NAME` (`PREFIX-_machines`) of `on: {page: PREFIX}`, built on request: drawn in the person's card with `inline: true` (nothing when the page has no children), else a row (icon, label) opening it | none |
+| `people` | The admin's People: for each person and "Your sandbox projects", each contribution's page `PREFIX-NAME` (`PREFIX-_machines`) of `on: {page: PREFIX}`, built on request: drawn in the person's card with `inline: true` (nothing when the page has no children), else a row (icon, label) opening it | none |
 
 ## Elements
 

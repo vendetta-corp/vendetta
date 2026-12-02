@@ -140,7 +140,7 @@ with a link to each agent and reply. The managers tell you what matters, grouped
 those links, and answer a status-only one in a line or not at all. Members are told to end a turn only with a finished report, a blocker, or a question, so the prompts stay few. When none of them takes the prompt, or none is running, you get those
 alerts yourself. A muted agent with no manager alerts nobody.
 
-Members ask for approval as any agent Vendetta starts on this computer does (see
+Members ask for approval as any agent Vendetta starts on this host does (see
 [launch arguments](agents.md#launch-arguments)), and a manager never answers one. A
 member waiting on approval is listed as needing approval, and alerts you as well as its
 managers: on the desktop, the HUD, and ntfy, and in its chat in the apps, Telegram, and
@@ -177,7 +177,7 @@ and says what is working.
 Set how to start it:
 
 ```toml
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 socket = "/tmp/tmux-1000/default"  # the tmux server the Master is on
 
 [master.start]
@@ -213,7 +213,7 @@ mode. Set it up as follows:
   `http://127.0.0.1:18765`. Link `auth-broker.token` from `~/.omp`.
 
 **Start with tmux.** To start the Master whenever the tmux server in
-`[plugins.host-tmux] socket` starts or a client attaches to it (`install.sh` installs
+`[plugins.terminal-tmux] socket` starts or a client attaches to it (`install.sh` installs
 `vendetta-master-autostart`):
 
 ```sh

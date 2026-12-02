@@ -86,7 +86,7 @@ vendetta secret grants | revoke ID | status
 - `--file` writes into `$XDG_RUNTIME_DIR/vendetta/secrets/exec-PID-START/` (tmpfs, 0700,
   this user's, gone at logout or reboot), removed when the child exits. A SIGKILLed CLI
   leaves it: the worker removes each directory whose CLI (pid and start time) is gone, at
-  start and every minute. Inside a machine the same holds under the container's runtime
+  start and every minute. Inside a sandbox the same holds under the container's runtime
   directory, swept by its worker.
 - Redaction: the child's stdout and stderr pass through the CLI, which replaces each value
   and its standard and URL-safe base64 with `[secret]`. It is stream-safe: after each read
@@ -118,10 +118,10 @@ sees it (issue #58; the owner's choices, 2026-12-02):
   `vendetta secret caller` (`secret_caller`, agents only) and sends it as the
   `X-Vendetta-Caller` MCP header. The token signs the agent's process key, so it names
   that process alone and ends with it; the tab's `agent` name is never trusted.
-- Through the tools gateway (a machine's agents, or any target the admin shares brave-mcp
+- Through the tools gateway (a sandbox's agents, or any target the admin shares brave-mcp
   with), the helper runs once as the admin and names no one, so its `X-Vendetta-Caller`
   is dropped. The target's `vendetta mcp-bridge`, the agent's child, gets the agent's
-  token instead (in a machine the host signs it, for the agent's machine-wrapped key)
+  token instead (in a sandbox the host signs it, for the agent's sandbox-wrapped key)
   and hands it to the gateway, which has the worker check that it names a live agent
   of that target before the session's calls to a loopback HTTP server carry it. A
   forged token, or one naming another target's agent, is refused, and those calls carry
@@ -223,20 +223,20 @@ as any plugin page: providers and their state; vaults with an "Agents see" switc
 caller without `owner`. The approval card is new in each client, since it lives in a chat
 and Telegram and Discord draw no pages.
 
-## Machines
+## Sandboxes
 
-A container agent's `vendetta secret` talks to its machine's worker, which hands every
+A sandbox agent's `vendetta secret` talks to its sandbox's worker, which hands every
 agent `secret_*` call to the host as a `host_call` and waits the owner's wait plus 40 s;
-the owner's methods and `secret_config` never cross, and nothing in a machine is the owner.
-The host decides for the agent's machine-wrapped key, project the container project, as
-for a host agent: the card names the machine, grants follow the same scopes under that
-key, and the owner approves on the host. Values come back over the link into the machine,
+the owner's methods and `secret_config` never cross, and nothing in a sandbox is the owner.
+The host decides for the agent's sandbox-wrapped key, project the sandbox project, as
+for a host agent: the card names the sandbox, grants follow the same scopes under that
+key, and the owner approves on the host. Values come back over the link into the sandbox,
 where the CLI runs the command with them; `--file` writes under the container's runtime
-directory, swept by its worker. The container never reaches the provider or vault; it
+directory, swept by its worker. The sandbox never reaches the provider or vault; it
 holds only what was granted, for as long as the command runs.
 
-`src/people/machines/secrets.rs` is both ends: the host names the agent from its own
-listing of the machine, never the machine's word; `src/people/secrets/seam.rs` holds the
+`src/people/sandboxes/secrets.rs` is both ends: the host names the agent from its own
+listing of the sandbox, never the sandbox's word; `src/people/secrets/seam.rs` holds the
 calls into the core.
 
 ## People
@@ -245,15 +245,15 @@ calls into the core.
   account: they are its owner; it works as above, and wins over the admin's for its scheme.
 - What the admin gives comes from the sharing store (docs/dev/plans/sharing.md,
   "Passwords"), read through `sharing::resolve`: `vault:` entries give a whole vault,
-  `item:` entries one item, by the provider's ids, to a person, a container project, or
+  `item:` entries one item, by the provider's ids, to a person, a sandbox project, or
   Everyone. `people::secrets::Given` turns the resolved list into vaults and items.
 - Who approves is the owner of the project the agent runs in. On the admin's worker an
-  agent in one of the admin's container projects (a person's through a share included)
+  agent in one of the admin's sandbox projects (a person's through a share included)
   sees the admin's `agent_vaults` plus what `project:NAME` resolves to, and the admin
   decides on the host. In a person's own project, or for them, their worker decides.
 - A person's worker with no plugin for a scheme uses the admin's provider over their link
   (`admin_secret_status/search/describe/reveal/save`), naming the asking agent's
-  container project (`project`, its machine), so the admin answers for
+  sandbox project (`project`, its sandbox), so the admin answers for
   `project:PERSON/NAME`, else for `person:PERSON`: those vaults, an item's vault showing
   that item alone, never the admin's account name. Its `secret_status` lists the
   provider as plugin `admin`; a local plugin for the scheme wins. The admin answers only
@@ -323,7 +323,7 @@ The owner's, 2026-11-18:
    PAT agents use today is the owner's step afterwards; no agent does it.
 3. **Settings**: the Secrets page in the `settings` slot; iOS first (the reference), then
    web, then the chooser.
-4. **Machines and people**: `host_call` forwarding, `admin_secret_*`, the sharing store's vaults and items.
+4. **Sandboxes and people**: `host_call` forwarding, `admin_secret_*`, the sharing store's vaults and items.
 
 ## Files
 

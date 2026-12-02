@@ -2,7 +2,7 @@
 
 Owner request, 2026-11-22: sharing is confusing; make it straightforward. Three concepts:
 a **person** (one address and a pairing code), a **project** (whoever made it owns it; it
-runs in a container; shared whole, either way), and **sharing** (one list: Claude, Git,
+runs in a sandbox; shared whole, either way), and **sharing** (one list: Claude, Git,
 Voice, Skills, MCP servers, Passwords). The design page (`2026-11-22-sharing-redesign`)
 holds the screens; this is the contract the core, passwords, web, iOS, and chooser/docs
 work builds against. The wire is [People and sharing](../../protocol.md#people-and-sharing).
@@ -16,7 +16,7 @@ lock (waits at most 3 s, else `sharing_busy`), reads, applies, and writes throug
 temporary and rename. Readers read the file, cached by mtime and size, never the lock; the
 worker checks it every 2 s and publishes `sharing` when it changed, whoever wrote it. Not
 `instances.json`: an update holds that lock for minutes. Removing a person removes their
-`person:` and `project:PERSON/…` entries; removing a container project, its `project:`
+`person:` and `project:PERSON/…` entries; removing a sandbox project, its `project:`
 entries. A project share ending changes nothing in the store.
 
 ```json
@@ -36,14 +36,14 @@ An entry grants; nothing takes away. At most 4,096 entries; a duplicate is one e
 
 | Target | Means |
 |---|---|
-| `everyone` | Every person, those added later too, and every container project, the admin's included. |
-| `person:NAME` | Every container project NAME made, their Master's included, and their worker (Voice). NAME is in `instances.json`. |
-| `project:NAME` | The admin's container project NAME (`[machines.projects]`, `valid_machine_name`). |
-| `project:PERSON/NAME` | PERSON's container project NAME, as their link lists it. Never their Chats (`sharing_chats`). |
+| `everyone` | Every person, those added later too, and every sandbox project, the admin's included. |
+| `person:NAME` | Every sandbox project NAME made, their Master's included, and their worker (Voice). NAME is in `instances.json`. |
+| `project:NAME` | The admin's sandbox project NAME (`[sandboxes.projects]`, `valid_sandbox_name`). |
+| `project:PERSON/NAME` | PERSON's sandbox project NAME, as their link lists it. Never their Chats (`sharing_chats`). |
 
-A project is its container's name: the admin's `NAME`, a person's `PERSON/NAME`, the same
-pair the proxies' target ids carry (`machine:NAME`, `instance:PERSON/machine:NAME`).
-A host project is no target (`not_container`).
+A project is its sandbox's name: the admin's `NAME`, a person's `PERSON/NAME`, the same
+pair the proxies' target ids carry (`sandbox:NAME`, `instance:PERSON/sandbox:NAME`).
+A host project is no target (`not_sandbox`).
 
 **`what`**
 
@@ -63,12 +63,12 @@ has no apps). `sharing_set` takes names for vaults and items and stores ids, so 
 keeps them; a name matching two is `secrets_ambiguous`. `SCHEME://*` is refused.
 
 **A new person** gets `person:NAME` entries for `claude`, `git`, and `voice`, written in
-`people add`'s `record` step, before their worker or Master's machine starts. Their own Master is a person setting
+`people add`'s `record` step, before their worker or Master's sandbox starts. Their own Master is a person setting
 (`instances.json` `master`, as today), not an entry.
 
 ## The resolver
 
-`sharing::resolve(target) -> Vec<Resolved>` in the admin's worker: for a container,
+`sharing::resolve(target) -> Vec<Resolved>` in the admin's worker: for a sandbox,
 Everyone's entries, then its owner person's (a person's project), then the project's own;
 for a person (Voice, their People screen), Everyone's and theirs. A project's list never
 holds `voice`. Lists are ordered by kind (Claude, Git, Voice, skills, servers, vaults,
@@ -86,7 +86,7 @@ Who reads it, and what it replaces:
 | Claude proxy targets (`proxy_targets`) | `claude` per target; `shared: {skills, mcp}` per target, clashes removed as today | `instances.json` `claude`; `shared-items.json` (person, `everyone`, `_machines`) |
 | Git proxy targets (`git_targets`) | `git` per target | `instances.json` `git` |
 | Services for people (`admin_service_call`) | `voice` per person | `instances.json` `services` and the person's `shared.json` |
-| Secrets (`admin_secret_*`, host calls from the admin's machines) | `vault:` and `item:` per target | `--secret-vaults`, `--secret-save-vaults`, `secrets/people.json` |
+| Secrets (`admin_secret_*`, host calls from the admin's sandboxes) | `vault:` and `item:` per target | `--secret-vaults`, `--secret-save-vaults`, `secrets/people.json` |
 
 Removed outright: the `Mode`/`Capability` flags in `instances.json` (`claude`, `git`,
 `services`, `applied`); `shared.json` in a person's state; `shared-items.json`;
@@ -96,16 +96,16 @@ Removed outright: the `Mode`/`Capability` flags in `instances.json` (`claude`, `
 "Takes from you" switches, the `given` provider nodes on a person's worker); the Claude
 proxy's `people` slot pages (`share-NAME`); the Settings → Sharing screen on web and iOS.
 
-### Claude and git per container
+### Claude and git per sandbox
 
-Every person's machine gets both target folders mounted, always: `proxy_target` makes
+Every person's sandbox gets both target folders mounted, always: `proxy_target` makes
 them whatever is shared. The proxies serve a socket in a folder only while the resolver
-says so for that target, so Git and Claude switch at once. A machine's environment picks
-the proxy or the machine's own Claude login when its container is made (`own_claude`): on
-a person's side `proxy_target {machine}` answers `claude_login: bool` from the resolver,
-asked at each create and recreate (`own_claude` is its negation). Turning Claude on or off for a running machine applies when it
+says so for that target, so Git and Claude switch at once. A sandbox's environment picks
+the proxy or the sandbox's own Claude login when its sandbox is made (`own_claude`): on
+a person's side `proxy_target {sandbox}` answers `claude_login: bool` from the resolver,
+asked at each create and recreate (`own_claude` is its negation). Turning Claude on or off for a running sandbox applies when it
 is next recreated; the resolved item carries `restart: ["PROJECT", …]`, the running
-machines it waits for, and the apps say "Applies when PROJECT restarts".
+sandboxes it waits for, and the apps say "Applies when PROJECT restarts".
 
 ### Voice
 
@@ -118,8 +118,8 @@ treats as none. No restart; no `shared.json`.
 The Claude proxy keeps its folder per target as today, from `shared` in `proxy_targets`.
 After a change to a target's resolved `mcp` set, the admin's worker reloads on its own:
 for each person whose targets changed, `reload_sessions` over their link; for the
-admin's machines, `shared_reload::request` (on `shared-reload-machines`'s fix, which arms
-a request that comes before the machine's pass). Each chat reloads once idle and gets its
+admin's sandboxes, `shared_reload::request` (on `shared-reload-machines`'s fix, which arms
+a request that comes before the sandbox's pass). Each chat reloads once idle and gets its
 note; no button, no `--reload`. A change of skills alone needs none (idle sessions run
 `/reload-plugins` on their own, as now). An unreachable person reloads when their link
 comes back: the admin keeps `pending_reload` per person in memory and asks at the next
@@ -127,7 +127,7 @@ link, once.
 
 ## Passwords
 
-What a `vault:` or `item:` entry gives a container's agents, in policy terms:
+What a `vault:` or `item:` entry gives a sandbox's agents, in policy terms:
 
 - **Visible**: the vault (every item in it) or the item is in the agents' visible set,
   as `agent_vaults` makes a vault visible to the admin's own agents. `secret_search` and
@@ -142,7 +142,7 @@ What a `vault:` or `item:` entry gives a container's agents, in policy terms:
 **Who approves**: the owner of the project the agent runs in. In a person's own project
 (their Master's included), that person, on their worker, through `admin_secret_*` over
 their link. In the admin's project, whoever started the agent (a person through a share
-included), the admin, on the admin's worker, through the machine's `host_call`. The admin
+included), the admin, on the admin's worker, through the sandbox's `host_call`. The admin
 audits every read and save of what they share, with `person` and `project`.
 
 Visibility for an agent in a person's project: their own provider's vaults (theirs, as
@@ -193,8 +193,8 @@ chooser, the owner's terminal) may call every one. The admin's host agents may:
 `sharing_set` for `claude`, `git`, `voice`, `mcp:`, `vault:`, and `item:` is the owner's
 (`owner_only` for an agent): each acts with the owner's credentials (their Claude login,
 git login, voice service, a server running as them, their password manager), which is what
-the old rule, only the owner changes what people take, meant. A machine's agents get
-`machine_unsupported`. On a person's worker, `people_overview` and
+the old rule, only the owner changes what people take, meant. A sandbox's agents get
+`sandbox_unsupported`. On a person's worker, `people_overview` and
 `share`/`unshare`/`leave_share` work (their own view and projects); the rest answer
 `admin_only`. Errors start with a code and `: ` as elsewhere.
 
@@ -206,10 +206,10 @@ One read for People, a person, and each project screen.
 {"me": {"name": "georgi", "display_name": "Georgi", "admin": true,
         "line": "3 projects · 1 shared with Ana",
         "projects": [
-          {"name": "vendetta", "container": true, "state": "running",
+          {"name": "vendetta", "sandbox": true, "state": "running",
            "shared_with": [{"person": "ana", "display_name": "Ana", "share": "s-vendetta-ana"}]},
-          {"name": "xdealer", "container": true, "state": "stopped", "shared_with": []},
-          {"name": "dotfiles", "container": false, "folder": "~/projects/dotfiles", "shared_with": []}]},
+          {"name": "xdealer", "sandbox": true, "state": "stopped", "shared_with": []},
+          {"name": "dotfiles", "sandbox": false, "folder": "~/projects/dotfiles", "shared_with": []}]},
  "everyone": {"sharing": [ITEM, …], "line": "writing-plans"},
  "people": [PERSON, …],
  "projects": {"vendetta": [ITEM, …], "xdealer": [ITEM, …]},
@@ -253,7 +253,7 @@ PERSON:
 - `projects`: theirs (`owner` their name; `shared_with_me` and `share`, the received
   share's id, when shared with the admin), then the admin's shared with them
   (`owner: "me"`, `share` the given share's id). Their Master's
-  project is never listed. `state` as `list_machines`, or `absent`.
+  project is never listed. `state` as `list_sandboxes`, or `absent`.
 - `project_sharing`: each of their projects' resolved list.
 - `sharing`: the resolved person list (Everyone and theirs).
 
@@ -273,24 +273,24 @@ ITEM, one resolved entry:
 - `sources`: where it comes from (`everyone`, `person`, `project`), widest first. `here`:
   set on the target this list belongs to, so its switch turns it off; an item that is not
   `here` is dimmed ("From Everyone", "From Ana").
-- `state`: `ok`, `own` (their machine has its own of that name, which wins; `detail` says
+- `state`: `ok`, `own` (their sandbox has its own of that name, which wins; `detail` says
   where), `unavailable` (the admin's side has none now: no Claude proxy report, a server
   that would not start, a locked provider), or `gone`.
-- `restart`: Claude's running machines that take it at their next recreate. Known gap: what
-  each machine was given at create is kept in memory, so after the admin's worker restarts
-  `restart` stays empty until that machine asks `proxy_target` again.
+- `restart`: Claude's running sandboxes that take it at their next recreate. Known gap: what
+  each sandbox was given at create is kept in memory, so after the admin's worker restarts
+  `restart` stays empty until that sandbox asks `proxy_target` again.
 
-`projects`: each of the admin's container projects' resolved list. `everyone.line` and
+`projects`: each of the admin's sandbox projects' resolved list. `everyone.line` and
 `me.line` ("3 projects · 1 shared with Ana") follow the same rules. `me.projects`: every project of the admin's,
-containers first; a host project carries `folder`, which "Move into a container" passes to
-`container_project_create {from: {existing}}`; the Master's is never listed. `available` says which rows a
+sandboxes first; a host project carries `folder`, which "Move into a sandbox" passes to
+`sandbox_project_create {from: {existing}}`; the Master's is never listed. `available` says which rows a
 Sharing list shows at all (no Claude proxy, no row). JOB as `jobs` gives it.
 
 ### Writes
 
 | Method | Args | Result |
 |---|---|---|
-| `sharing_set` | `{to, what, on}`; `to` and `what` as the store; for a vault or item `what` may name it by name (`vault:pass://Team`, `item:pass://Team/GitHub PAT`) | `{entry: {to, what}, on, reloads: [{name, sessions}]}`. At once, no job. Refuses `sharing_not_here`, `sharing_chats`, `sharing_unknown` (no such person, project, skill, server, vault, or item), `sharing_busy`, `secrets_ambiguous`, `not_container`. Turning on what the admin has not got (`state` not `ok`) is `sharing_unknown`; turning anything off always works. |
+| `sharing_set` | `{to, what, on}`; `to` and `what` as the store; for a vault or item `what` may name it by name (`vault:pass://Team`, `item:pass://Team/GitHub PAT`) | `{entry: {to, what}, on, reloads: [{name, sessions}]}`. At once, no job. Refuses `sharing_not_here`, `sharing_chats`, `sharing_unknown` (no such person, project, skill, server, vault, or item), `sharing_busy`, `secrets_ambiguous`, `not_sandbox`. Turning on what the admin has not got (`state` not `ok`) is `sharing_unknown`; turning anything off always works. |
 | `people_add` | `{name, display_name?}` | A job (`people_add`): today's `instance add` steps, then the defaults. Done once their worker links; `result: {name, connect}`, `connect` as `people_connect`, or `null` when it did not link in time. `exists`, invalid names refused. |
 | `people_connect` | `{name}` | `{url, code, qr, expires_ms, invite, fallback_url?}`: `url` the one address, `code` a new pairing code made by their worker, `qr` the text the QR encodes (`url` with the code), `invite` the text Copy invite copies ("Open URL and enter CODE."), `fallback_url` only in `fix`. |
 | `people_rename` | `{name, display_name}` | `{name, display_name}`. |
@@ -298,12 +298,12 @@ Sharing list shows at all (no Claude proxy, no row). JOB as `jobs` gives it.
 | `people_update` | `{name?}` | A job: restarts them on the admin's install (Update). |
 | `people_remove_plan` | `{name}` | `{plan, lines}` as `instance_remove_plan`. |
 | `people_remove` | `{plan}` | A job, only while the plan is unchanged; ends their entries in the store. |
-| `share` | `{project, person}` | As now (container projects; refuses the Master's). On a person's worker: their own projects. |
+| `share` | `{project, person}` | As now (sandbox projects; refuses the Master's). On a person's worker: their own projects. |
 | `unshare` | `{id}` | As now. |
 | `leave_share` | `{id}` | As now. |
 
 Job kinds rename: `instance_add` → `people_add`, `instance_update` → `people_update`,
-`instance_remove` → `people_remove`; a job's `instance` field and the container project
+`instance_remove` → `people_remove`; a job's `instance` field and the sandbox project
 methods' `instance` argument become `person`; `jobs {}` otherwise unchanged.
 
 ### Pickers' sources
@@ -319,7 +319,7 @@ shared from the overview.
 ### Events
 
 `sharing`: the store or anything a resolved list shows changed (the proxy's report, a
-vault list, a clash, a machine starting); reread `people_overview`. `people`, `shares`,
+vault list, a clash, a sandbox starting); reread `people_overview`. `people`, `shares`,
 and `jobs` stay and also mean reread it. The app plugin passes `sharing` to devices as it
 passes `people`.
 
@@ -334,12 +334,12 @@ generate `web/src/kit/wire.ts` and `Wire.swift`) maps requests to these methods:
 | `people` | `overview` (every device) | `people_overview` |
 | `people` | `add`, `connect`, `rename`, `master`, `update`, `remove_plan`, `remove` | `people_*` (admin devices) |
 | `sharing` (new) | `set`, `sources`, `search` | `sharing_set`, `sharing_sources`, `sharing_search` (admin devices) |
-| `projects` | as now, `args.person` for another person's | `container_project_*`, `machine_*` |
+| `projects` | as now, `args.person` for another person's | `sandbox_project_*`, `sandbox_*` |
 | `shares` | `list`, `share`, `unshare`, `leave` | as now |
 | `jobs` | `list` | `jobs` |
 
 Gone: `people` `instances` and `pair`. The plugin pushes `{type: "people_overview",
-value}` after a worker `sharing`, `people`, `shares`, `jobs`, or `machines` event (an
+value}` after a worker `sharing`, `people`, `shares`, `jobs`, or `sandboxes` event (an
 identical value is not resent), and every 60 s as `people` and `shares` are now; a device
 asks `people {action: "overview"}` when it connects. `people`, `shares`, and `jobs`
 frames stay.
@@ -405,7 +405,7 @@ state and removes the old files. Run with the worker stopped.
 | `master` | stays in `instances.json` |
 | `shared-items.json` `people.NAME.skills[i]` / `.mcp[i]` | `person:NAME skill:i` / `mcp:i` |
 | `everyone.skills` / `.mcp` | `everyone skill:` / `mcp:` (now also on the admin's projects) |
-| `machines.skills` / `.mcp` (`_machines`) | `project:P skill:` / `mcp:` for each of the admin's container projects now |
+| `machines.skills` / `.mcp` (`_machines`) | `project:P skill:` / `mcp:` for each of the admin's sandbox projects now |
 | `secrets/people.json` `NAME: [{vault}]` | `person:NAME vault:SCHEME://ID` (names resolved to ids by `pass-cli`; `*` expanded to each vault now); `save` dropped |
 
 Then remove `shared-items.json`, `secrets/people.json`, each `people/NAME/state/shared.json`,
@@ -419,11 +419,11 @@ else is asked of its owner.
 
 | Member | Branch | Owns |
 |---|---|---|
-| Core | `sharing-core` | `src/people/sharing/` (new: `store.rs`, `resolve.rs`, `overview.rs`, `address.rs`, `cli.rs`), `src/people/instances/` (→ `src/people/people/`, the CLI `people`), `src/people/admin/`, `src/people/capabilities.rs` (removed), `src/people/connections.rs` (people pages removed), `src/people/shared_services.rs`, `src/people/peers/{cli,route,serve,link}.rs`, `src/claude_proxy.rs`, `src/claude_proxy/{shared_tools,shared_reload}.rs`, `src/git_proxy.rs`, `src/proxies.rs`, `src/plugins/tailnet.rs`, `src/people/machines/{cli,mod,runtime}.rs` (own_claude per machine), `plugins/claude-proxy/src/people.rs` (removed), `plugins/app/src/app_server/sharing.rs` (request mapping, `people_overview` frames), `crates/app-wire` and the files it generates (`web/src/kit/wire.ts`, `ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift`), `crates/protocol` (event `Sharing`), `fixtures/kit/people_overview.json` (changes by agreement with web and iOS), `docs/app-protocol.md` (People), `docs/protocol.md`, `docs/dev/people.md`; tests below. |
-| Passwords | `sharing-passwords` | `src/people/secrets/`, `src/people/machines/secrets.rs`, `crates/secrets/` and `src/secrets/` (visibility and approver per target), `docs/secrets.md`, `docs/dev/plans/secrets.md`, `tests/secrets_people.py`, `tests/secrets_machines.py`. Reads the store through `sharing::resolve` (core's), never the file. |
+| Core | `sharing-core` | `src/people/sharing/` (new: `store.rs`, `resolve.rs`, `overview.rs`, `address.rs`, `cli.rs`), `src/people/instances/` (→ `src/people/people/`, the CLI `people`), `src/people/admin/`, `src/people/capabilities.rs` (removed), `src/people/connections.rs` (people pages removed), `src/people/shared_services.rs`, `src/people/peers/{cli,route,serve,link}.rs`, `src/claude_proxy.rs`, `src/claude_proxy/{shared_tools,shared_reload}.rs`, `src/git_proxy.rs`, `src/proxies.rs`, `src/plugins/tailnet.rs`, `src/people/sandboxes/{cli,mod,runtime}.rs` (own_claude per sandbox), `plugins/claude-proxy/src/people.rs` (removed), `plugins/app/src/app_server/sharing.rs` (request mapping, `people_overview` frames), `crates/app-wire` and the files it generates (`web/src/kit/wire.ts`, `ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift`), `crates/protocol` (event `Sharing`), `fixtures/kit/people_overview.json` (changes by agreement with web and iOS), `docs/app-protocol.md` (People), `docs/protocol.md`, `docs/dev/people.md`; tests below. |
+| Passwords | `sharing-passwords` | `src/people/secrets/`, `src/people/sandboxes/secrets.rs`, `crates/secrets/` and `src/secrets/` (visibility and approver per target), `docs/secrets.md`, `docs/dev/plans/secrets.md`, `tests/secrets_people.py`, `tests/secrets_sandboxes.py`. Reads the store through `sharing::resolve` (core's), never the file. |
 | Web | `sharing-web` | `web/src/ui/People*.tsx` (new), `web/src/ui/Sidebar.tsx` (People next to the layout toggle in `.sidebar__nav`, and the phone `Dock`), `web/src/ui/Sharing.tsx`, `Settings.tsx` (its People and Sharing rows go), `Connections.tsx` (`PeoplePickerLink` and the `people` slot go), `web/src/model/slices/sharing.ts`, `web/src/kit/sharing.ts`, `web/src/model/store.ts` routes (`#/people`, `#/people/NAME`, `#/project/NAME/sharing`; `#/sharing` goes), `web/mock/sharing.ts`, `web/e2e/{people,sharing,shared-tools,providers,qa-ui}.spec.ts`, `web/e2e/impact.jsonl`. |
 | iOS | `sharing-ios` | `ios/App/Sources/Views/{PeopleViews,SharingViews,SettingsView,ProviderViews}.swift` (`peoplePages` goes), new `ios/App/Sources/Views/People/`, `ios/App/Sources/Model/{SharingModel,MockSharing,AppModel}.swift` (routes), `ios/Packages/VendettaKit/Sources/VendettaKit/Sharing.swift` (`SharingRequest` cases), `VendettaKitTests/{SharingTests,PeopleFixturesTests}.swift`, isim checks. |
-| Chooser, docs | `sharing-docs` | `apps/tui` (people list), `docs/instances.md` → `docs/people.md` (and links to it), `docs/machines.md`, `docs/voice.md`, `docs/plugins.md`, README, `integrations/skills/vendetta` (`vendetta share`, `vendetta people`), the carry-over script (in `~/projects/vendetta-wt/`, never the repo). |
+| Chooser, docs | `sharing-docs` | `apps/tui` (people list), `docs/instances.md` → `docs/people.md` (and links to it), `docs/sandboxes.md`, `docs/voice.md`, `docs/plugins.md`, README, `integrations/skills/vendetta` (`vendetta share`, `vendetta people`), the carry-over script (in `~/projects/vendetta-wt/`, never the repo). |
 
 Order: web and iOS start at once on the fixture below, with hand-written types until the
 core's first commit, which lands `crates/app-wire`'s types, their generated files, and the
@@ -446,11 +446,11 @@ Existing, changed:
 - `tests/sharing.py`: plus `sharing_set` on each target and kind, `people_overview`'s
   shape against the fixture's keys, a project shared with a person resolving to the
   project's list, the Master's project refused.
-- `tests/machines.py --runtime podman --people`: Claude and Git per project (a person's
+- `tests/sandboxes.py --runtime podman --people`: Claude and Git per project (a person's
   project with Claude while the person has none, and none from a person's list taken away),
   the target folders always mounted.
 - `tests/shared_tools.py`, `tests/claude_shared.py`: picks from the store; Everyone reaching
-  the admin's machines; auto reload after `sharing_set mcp:` with no `instance_reload`.
+  the admin's sandboxes; auto reload after `sharing_set mcp:` with no `instance_reload`.
 - `tests/voice_people.py`: Voice from the store, off refuses at once, no restart.
 - `tests/providers.py`: no `given` nodes on a person's worker.
 - `tests/app_jobs.py`, `tests/sharing_app.py`: job kinds renamed, `sharing` event passed on.
@@ -469,9 +469,9 @@ paths = ["src/people/sharing/**", "src/people/peers/**", "src/plugins/tailnet.rs
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/secrets_machines.py"
-paths = ["src/people/machines/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_machines.py"]
-before = ["itest", "machine"]
+run = "python3 tests/secrets_sandboxes.py"
+paths = ["src/people/sandboxes/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 ```
 

@@ -1,12 +1,12 @@
-# People, sharing, machines, and providers
+# People, sharing, sandboxes, and providers
 
-Rules for people under the admin's account (`src/people/person.rs`, `src/people/members/`), shares (`src/people/peers/`), what the admin gives people and projects (`src/people/sharing/`, `src/people/shared_services.rs`), container machines (`src/people/machines/`), and providers (`src/people/connections.rs`, `plugins/github`).
+Rules for people under the admin's account (`src/people/person.rs`, `src/people/members/`), shares (`src/people/peers/`), what the admin gives people and projects (`src/people/sharing/`, `src/people/shared_services.rs`), sandboxes (`src/people/sandboxes/`), and providers (`src/people/connections.rs`, `plugins/github`).
 
 ## Files
 
 - `src/people/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, people's summaries for the admin (read from their `connections` pages), and `vendetta providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
 - `plugins/github`: the `vendetta-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), its Connections page, their repositories as a `new_project` source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the git proxy serves the admin's git login.
-- `src/people/peers/`: people and shares on this computer: `notes.rs` (notes between the people of a shared chat), `identity.rs`
+- `src/people/peers/`: people and shares on this host: `notes.rs` (notes between the people of a shared chat), `identity.rs`
   (who is who: the admin's registry, a person's `[person]`), `shares.rs`
   (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
   only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
@@ -18,10 +18,10 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   `overview.rs` (`people_overview`, `people_connect`, `sharing_for`), `address.rs` (a person's
   one address and its Fix steps), `reload.rs` (reloads after a server change), and `cli.rs`
   (`vendetta share`, and `vendetta people list|connect|rename`).
-- `src/people/remote.rs`: what `peers/route.rs` and `machines/route.rs` share: handles, wrapping
+- `src/people/remote.rs`: what `peers/route.rs` and `sandboxes/route.rs` share: handles, wrapping
   answers (keys wrapped, unwrappable ones dropped, paths removed), bounded call times, and
   merging listings and the overview. Who may call what stays in each route.
-- `src/people/remote_services.rs`: `service_call` `at`: a host into its machines (`machine-report`'s
+- `src/people/remote_services.rs`: `service_call` `at`: a host into its sandboxes (`sandbox-report`'s
   channel, `reporter` only) and the admin into a person's worker (their link, `person.admin` only),
   as the far worker on behalf of `host` or `admin`, for methods declaring that `remote`. Never
   sideways, written once; a link's end after the write is `service_uncertain`.
@@ -31,9 +31,9 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   (`services::call_as_worker`); a person's worker routes its plugins' calls there for what its
   own plugins do not serve, and fills in what they leave for a method that says `fill`
   (`route`). It names no service: the speech plugin declares voice's methods and bounds.
-- `src/people/machines/`: container machines, their provisioners, boxes, links, and updates: [machines.md](machines.md).
-- `src/people/secrets/` and `src/people/machines/secrets.rs`: passwords for people and
-  machines; rules in docs/dev/plans/secrets.md ("Machines", "People").
+- `src/people/sandboxes/`: sandboxes, their provisioners, SSH hosts, links, and updates: [sandboxes.md](sandboxes.md).
+- `src/people/secrets/` and `src/people/sandboxes/secrets.rs`: passwords for people and
+  sandboxes; rules in docs/dev/plans/secrets.md ("Sandboxes", "People").
 - `src/people/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
   the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `vendetta
   person NAME …`, which the `vendetta-person-{schedule,notify}@NAME` units run.
@@ -49,40 +49,40 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A person is a Vendetta under the admin's account: their workers are the admin's user units
   (`vendetta-person-{schedule,notify}@NAME`) in `people/NAME`, their config the admin's (`[person]`;
   `update` writes its tables again and keeps the rest), and nothing needs root. Their agents run
-  only in their container projects, in the admin's rootless Podman as the image's user,
+  only in their sandbox projects, in the admin's rootless Podman as the image's user,
   `vendetta.NAME.PROJECT`, labelled theirs, within `[people]` limits; every host launch, session,
   host project file, and host plugin of theirs is refused (`contained`). Workers link over one
   socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or
-  what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
-  control socket or another person's. Their Chats is their `chats` container project
-  (`machines::CHATS_MACHINE`), listed everywhere as project Chats: their Master is the agent
+  what it says. A sandbox sees only its own clone, volumes, and target sockets: never a link or
+  control socket or another person's. Their Chats is their `chats` sandbox project
+  (`sandboxes::CHATS_SANDBOX`), listed everywhere as project Chats: their Master is the agent
   in its Master's folder (`master` in its clone), marked `master`, the rest chats in
   `chats/YYYY-MM-DD-ID` there. A launch with no project and no cwd, or naming Chats, starts a
   chat there; the Master starts only in its folder, once, while on; `start_master` starts it
   there. Chats is never shared and is not a slot of theirs. Each person has a Master unless
   the admin turns theirs off (`--master off`, the People switch, which asks first): their
-  config then has no `[master.start]`, their Chats machine is stopped, its chats can be
+  config then has no `[master.start]`, their Chats sandbox is stopped, its chats can be
   resumed, the Master's cannot (it stays in the history). Nothing anywhere treats a chat as
-  the Master. Removal plans list each machine and goes only as planned; `--keep-state` exports
+  the Master. Removal plans list each sandbox and goes only as planned; `--keep-state` exports
   volumes first.
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
-  teams, and machine targets; history: the history and overview; both with the shares; teams;
+  teams, and sandbox targets; history: the history and overview; both with the shares; teams;
   providers: summaries; shares, people, or a resync: everything), at most every 300 ms, and
   all at least every 15 s. A prompts event is passed on only when their prompts
   changed, so two linked workers never bounce one.
 - What the admin gives is one store, `sharing.json`, and one resolver (owner, 2026-11-22):
-  Everyone, a person, or a container project gets Claude, Git, Voice, a skill, an MCP server (all its tools) or one of its tools,
+  Everyone, a person, or a sandbox project gets Claude, Git, Voice, a skill, an MCP server (all its tools) or one of its tools,
   a vault, or an item; a container gets Everyone's, its owner person's, and its own.
   A target's Claude is one entry whose source (`claude@own`, `claude@coordinator`) the
   narrowest level naming one gives (owner, 2026-12-01); the admin's projects and `host`
   take only a source, from their own entry (`plugins/claude-proxy/AGENTS.md`). A new
   person gets Claude, Git, and Voice; nothing takes away. The proxies, Voice, secrets, and the
   overview read the resolver per target; nothing else decides. Claude and Git switch at once
-  (the proxies serve a target's socket only while it gets them; every person's machine mounts
-  both folders); a machine's own Claude login is chosen when its container is made. Agents set
+  (the proxies serve a target's socket only while it gets them; every person's sandbox mounts
+  both folders); a sandbox's own Claude login is chosen when its container is made. Agents set
   skills only; Claude, Git, Voice, servers, and passwords are the owner's (`owner_only`). The
   admin's credentials never leave the admin: the person's side gets a socket or a link method,
-  never a token or key. A person's own skill or server of a name wins in their machine. Their own
+  never a token or key. A person's own skill or server of a name wins in their sandbox. Their own
   Master is a person setting (`instances.json` `master`), not an entry.
 - A provider with `origin: "own"` (GitHub and the like) is per person by design, the opposite of
   what the admin shares: each person connects their own account, its credential stays in their
@@ -102,16 +102,16 @@ These rules are the owner's: change them only when asked, and add new ones here,
   when the admin stops giving it, with no restart. The speech plugin, which holds the
   credentials, serves the calls.
 
-- A container project's `vendetta.toml` (owner, 2026-11-17; read as #40 decided, 2026-11-28):
-  the host reads it from the default branch of the project's repository on this computer, as
+- A sandbox project's `vendetta.toml` (owner, 2026-11-17; read as #40 decided, 2026-11-28):
+  the host reads it from the default branch of the project's repository on this host, as
   every project's (`docs/dev/projects.md`), never the clone; trust and starts are the host's,
-  never a machine's. Declared machine agents get the host's guards and the machine's (`set_declared`).
-  A person's own container projects get them too, trusted by that person; a share never
+  never a sandbox's. Declared sandbox agents get the host's guards and the sandbox's (`set_declared`).
+  A person's own sandbox projects get them too, trusted by that person; a share never
   trusts or resumes one.
 
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,
-  or its machine. They are the one kind of message Vendetta keeps: the sharer's worker
+  or its sandbox. They are the one kind of message Vendetta keeps: the sharer's worker
   holds each chat's (`src/people/peers/notes.rs`, `person-notes/`, 0600, the newest 200, never
   logged) and removes them with the chat; only supervised plugins and a link's person,
   as its socket names them, read or write them. A mention of oneself does nothing.

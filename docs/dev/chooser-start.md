@@ -29,11 +29,11 @@ These rules are the owner's: change them only when asked, and add new ones here.
   one navigated to; a project only when it is chosen itself or a pane without an
   agent), the one shown now second, then by activity; with a query, by name and
   when used (owner, 2026-11-25): names holding it first, the last used of them first.
-- Every container project the worker's `list_machines` names is a project row, agents
-  or none, in both views and in search, with the machine badge and its state when it is
+- Every sandbox project the worker's `list_sandboxes` names is a project row, agents
+  or none, in both views and in search, with the sandbox badge and its state when it is
   not running. Enter on one with no host pane opens New agent in it, as `n` does: there
-  is no session here to open until an agent starts in its machine. The launch review
-  names the place picked and, when that is a machine, the machine and its box or this computer.
+  is no session here to open until an agent starts in its sandbox. The launch review
+  names the place picked and, when that is a sandbox, the sandbox and its host or this host.
 
 - Project headers are records (owner, 2026-11-28; [projects.md](projects.md)): a pane is
   listed under its agent's record, else the record whose checkout here holds its folder,
@@ -51,8 +51,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
   project's `default_place` first, every place with its os, tags, and checkout, clone,
   or refusal. A place launches by `project_id`, `place`, and the folder's `subdir` within its
   checkout here; `host` with a folder outside every checkout here launches by folder as
-  before. A folder launch by a container project's name would start in its machine.
-  On `host`, a folder the owner did not type that is outside its checkout here (a machine's
+  before. A folder launch by a sandbox project's name would start in its sandbox.
+  On `host`, a folder the owner did not type that is outside its checkout here (a sandbox's
   pane's) gives way to that checkout. A
   refused place never reaches the confirmation.
 - The Folder pre-filled from a selection in another checkout here of its record (a

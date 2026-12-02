@@ -11,7 +11,7 @@ type, and send from it, and it keeps its state. It has no network and no storage
 own. The page stays the same between uses; the agent writes each use into its state,
 such as today's session for a gym log, so an update to the app keeps what you entered.
 Agents read and write that state with `vendetta apps state PAGE` and `--set FILE`, the
-same in a container project. Each side writes its own keys: an agent's write keeps the
+same in a sandbox project. Each side writes its own keys: an agent's write keeps the
 keys the page writes, such as the gym log's `log`, as you last saved them.
 
 ## Official apps

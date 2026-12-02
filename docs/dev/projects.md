@@ -8,7 +8,7 @@ what joins agents, checkouts, and the project file to a record.
   re-keys messaging's name-keyed groups to record ids; deleted once it has run.
 - `src/projects/identity.rs`: the checkout a folder is in and its repository's id, read
   from `.git`, `commondir`, and `config`, never by running git. A remote naming another
-  repository on this computer takes that one's id.
+  repository on this host takes that one's id.
 - `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),
   `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
   `list_history` call, and `list_projects` for each open terminal session's own folder,
@@ -30,40 +30,40 @@ what joins agents, checkouts, and the project file to a record.
   (`projects-trust.json`) and one root per project: its main checkout, or a container
   project's clone, whose file is read from its repository here.
 - `src/projects/placement.rs`: an agent's `on` (`Selector`), the places a project has a
-  checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this computer, each
-  configured machine of the same repository, and with a coordinator each other worker's
-  checkout, `WORKER` or `WORKER/MACHINE`, started and resumed through it), and `decide`: keep a placement while its
+  checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this host, each
+  configured sandbox of the same repository, and with a coordinator each other worker's
+  checkout, `WORKER` or `WORKER/SANDBOX`, started and resumed through it), and `decide`: keep a placement while its
   place is there and the selector still matches, else the default or a random match. The
   binding keeps it (`Declared.place`); launches run in its root, and an agent no place
-  matches is `waiting_machine`, the owner alerted once.
+  matches is `waiting_place`, the owner alerted once.
 - Tests: unit, and `tests/projects.py` on an owned worker. The contract is
-docs/protocol.md, "Projects". Read with `agents.md` and, for machines, `people.md`.
+docs/protocol.md, "Projects". Read with `agents.md` and, for sandboxes, `people.md`.
 
 ## Files
 
-- `src/people/machines/places.rs`: a machine as a place. Its own worker's records and
+- `src/people/sandboxes/places.rs`: a sandbox as a place. Its own worker's records and
   entries, where it is `host`, made the host's: checkouts on its place, a `local:host:` id
   as `local:NAME:`, anything naming another place dropped. The link keeps its records in
   `Snapshot::projects`, read again on its `projects` event, and `registry::merge_place` files
   them: its checkouts on its place, a record new here defaulting to it, what it stops
-  reporting forgotten, and a machine no longer configured keeping none. Its wrapped entries
+  reporting forgotten, and a sandbox no longer configured keeping none. Its wrapped entries
   show their record's name (`registry::name_of`).
 - `src/projects/placing.rs`: where a project's agent starts. `decide` reads a record and a
-  place into a run in a checkout, a clone (on the host into `[machines] checkouts`, or the
+  place into a run in a checkout, a clone (on the host into `[sandboxes] checkouts`, or the
   project's own container, named after it), or a refusal, with nothing run: `list_projects`
-  offers its places from it (`kind` host or sandbox; a machine running another project never), and `Control::call_local` turns a `create_agent` by
+  offers its places from it (`kind` host or sandbox; a sandbox running another project never), and `Control::call_local` turns a `create_agent` by
   `project_id` or `place` into a launch in the checkout before routing. Clones are jobs; the
-  launch is asked again once one is done. A machine's clone is always its repository's
+  launch is asked again once one is done. A sandbox's clone is always its repository's
   checkout (`places::Own`), whatever the clone's own origin says.
-- `list_machines`' `os` is the provisioner's `describe`, asked once per machine; `tags` are
-  its box's and its project's (`machine project set --tags`), `host`'s `[worker] tags`.
+- `list_sandboxes`' `os` is the provisioner's `describe`, asked once per sandbox; `tags` are
+  its SSH host's and its project's (`sandbox project set --tags`), `host`'s `[worker] tags`.
 
 ## Behavior to preserve
 
 These rules are the owner's (2026-11-28): change them only when asked.
 
 - A project is a record: one repository, many checkouts, its agents wherever they run.
-  A place is `host` (this worker) or a project machine's name. The worker keeps the
+  A place is `host` (this worker) or a sandbox's name. The worker keeps the
   records until a coordinator does.
 - Identity is the origin's normalized URL, else the default branch's upstream remote's.
   A repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is never
@@ -73,8 +73,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   and surfaces group a project's agents by checkout. A pane's tmux session never names
   its project. A cwd in no repository is in Chats (`chats.md`).
 - A launch on a place with no checkout clones the origin there, through the place's git
-  proxy or providers in a machine, or is refused before anything starts: `local:`, a
-  remote that does not answer from there, or a person's machine given no git.
+  proxy or providers in a sandbox, or is refused before anything starts: `local:`, a
+  remote that does not answer from there, or a person's sandbox given no git.
 - Messaging and the apps key a project's group by its record's id
   (`crates/chat-router` `project_key`), never its name, and rename it with its record;
   Chats is one group by id or name, and another person's shared project stays keyed by
@@ -83,15 +83,15 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `regroup.rs`, `Transport::move_chats`). A group keyed by a name, as a terminal session
   named them before records, whose live agents all belong to one record merges into its
   group whole, ended chats too, and goes (the app's `group_removed`); a mixed one moves only
-  its live chats. Chats, shared projects, and machines' agents stay. Discord moves none.
+  its live chats. Chats, shared projects, and sandboxes' agents stay. Discord moves none.
 - A launch with no place runs on the project's `default_place`, `host` unless set. When a
-  machine's clone of a project is first filed (here, or by its worker at the coordinator), a
-  default still on that worker's `host` moves to the machine: it is a container project now.
+  sandbox's clone of a project is first filed (here, or by its worker at the coordinator), a
+  default still on that worker's `host` moves to the sandbox: it is a sandbox project now.
   A place the owner sets after stays.
 - The project file is read from the pushed `origin/<default branch>` through git objects,
   fetched periodically, never the working tree: a branch or uncommitted edit changes no
   declared agent. Trust is per project id; a new id waits for the owner.
-- A declared agent's `on` selects places by `os`, `tag`, and `machine` (all must match).
-  Every machine reports `os`; owner tags are machine settings. A pick among matches is
+- A declared agent's `on` selects places by `os`, `tag`, and `place` (all must match).
+  Every sandbox reports `os`; owner tags are sandbox settings. A pick among matches is
   random and sticks across restarts until its place is gone or the selector changes. A
-  selector no place matches leaves the agent waiting for a machine, with one alert.
+  selector no place matches leaves the agent waiting for a place, with one alert.

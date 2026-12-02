@@ -122,7 +122,7 @@ epoch seconds, or seconds from now when small). Another 403, 404, 410 → `NotFo
 - Refresh (the page's button) reads every repo not read in the last 30 s and not backing
   off, and reads the projects' remotes again (else every 10 min, every 15 s while no project
   has a repo). `list_tmux_sessions` is asked on a connection of its own: one opened before the
-  tmux host started never lists its sessions.
+  tmux terminal plugin started never lists its sessions.
 - At most 64 repos, and 1,500 rows or 1.5 MiB of them on the page (open items first).
 
 ## Cache on disk (`cache.rs`)
@@ -134,7 +134,7 @@ host's login, and each repo's items, ETag, and last read. No token, body, or com
 is read again 5 min after its cached read, with its ETag, so a `304` keeps the cached items.
 A file of another version, larger than the limit, a link, or bad is ignored; items whose
 link is not https or whose repo differs are dropped. Cached repos no project names are
-dropped once the terminal host has listed its sessions.
+dropped once the terminal plugin has listed its sessions.
 
 ## Projects and repos
 
