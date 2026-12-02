@@ -202,16 +202,27 @@ impl Router {
                 .iter()
                 .map(|(id, name, link)| {
                     let (method, args) = (&method, args.clone());
-                    scope.spawn(move || -> Result<Value> {
-                        let mut result = link.lease()?.call(method, args, LISTING_TIME)?;
-                        WRAPPING.wrap(id, &mut result);
-                        Ok(json!({"id": id, "name": name, "result": result}))
+                    scope.spawn(move || -> Value {
+                        let answer = link
+                            .lease()
+                            .and_then(|mut lease| lease.call(method, args, LISTING_TIME));
+                        match answer {
+                            Ok(mut result) => {
+                                WRAPPING.wrap(id, &mut result);
+                                json!({"id": id, "name": name, "result": result})
+                            }
+                            // Linked but not answering: named, so the caller
+                            // shows it unreachable rather than not at all.
+                            Err(error) => {
+                                json!({"id": id, "name": name, "error": format!("{error:#}")})
+                            }
+                        }
                     })
                 })
                 .collect();
             calls
                 .into_iter()
-                .filter_map(|call| call.join().ok().and_then(Result::ok))
+                .filter_map(|call| call.join().ok())
                 .collect()
         });
         Ok(json!({"workers": workers}))

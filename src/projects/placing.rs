@@ -265,7 +265,17 @@ pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> 
     let machines = &known.machines;
     let (worker_tags, listed) = (&known.worker_tags, &known.links);
     let mut names: Vec<String> = vec![HOST.into()];
-    names.extend(machines.iter().cloned());
+    // A machine runs only its own project: one with no checkout of this one
+    // runs another, and is never a place of it.
+    names.extend(
+        machines
+            .iter()
+            .filter(|machine| {
+                present(record, machine).is_some()
+                    || own_container(record).as_deref() == Some(machine.as_str())
+            })
+            .cloned(),
+    );
     if !record.chats
         && let Some(own) = own_container(record).filter(|own| !names.contains(own))
         && record.id.starts_with("git:")
@@ -287,6 +297,11 @@ pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> 
                 )
             };
             let mut choice = PlaceChoice {
+                kind: if place == HOST {
+                    vendetta_protocol::rpc::projects::PlaceKind::Host
+                } else {
+                    vendetta_protocol::rpc::projects::PlaceKind::Sandbox
+                },
                 place: place.clone(),
                 os,
                 tags,
@@ -637,6 +652,30 @@ mod tests {
         let error = decide(&api, "api", &machines).unwrap_err().to_string();
         assert!(error.starts_with(refusals::UNREACHABLE), "{error}");
         assert_eq!(clone_url(&api).as_deref(), Some("https://h.dev/o/api"));
+    }
+
+    #[test]
+    fn another_projects_sandbox_is_never_listed_and_each_place_says_its_kind() {
+        use vendetta_protocol::rpc::projects::PlaceKind;
+        let known = Known::of(&["lab", "home", "api"]);
+        let api = record(
+            "git:h.dev/o/api",
+            &[("host", "/h/api"), ("lab", "/s/lab/lab")],
+        );
+        let listed: Vec<(String, PlaceKind)> = places(&api, &known)
+            .into_iter()
+            .map(|choice| (choice.place, choice.kind))
+            .collect();
+        // home runs another project; api, its own container place, is listed though
+        // its clone is not filed yet.
+        assert_eq!(
+            listed,
+            [
+                (HOST.to_owned(), PlaceKind::Host),
+                ("lab".to_owned(), PlaceKind::Sandbox),
+                ("api".to_owned(), PlaceKind::Sandbox),
+            ]
+        );
     }
 
     #[test]

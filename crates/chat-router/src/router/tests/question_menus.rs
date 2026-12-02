@@ -389,7 +389,7 @@ fn uncertain_answer_receipt_never_resubmits_or_persists_choices() {
 }
 
 #[test]
-fn uncertain_question_answer_survives_restart_without_replay() {
+fn unconfirmed_question_answer_is_never_replayed_and_never_blocks_the_chat() {
     let (directory, harness, mut router) = fixture("input");
     pending_question(&harness);
     router.tick().unwrap();
@@ -397,21 +397,17 @@ fn uncertain_question_answer_survives_restart_without_replay() {
     let data = button(&harness, "1");
     harness.lock().fail_input = true;
     click(&harness, 1, destination.clone(), &data);
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert!(harness.lock().cleared_keyboards.is_empty());
     assert!(!harness.lock().sent.iter().any(|message| {
         message["text"]
             .as_str()
             .is_some_and(|text| text.contains("Choice: Choice A sentinel"))
     }));
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { .. })
-    ));
+    assert!(router.state.topics[0].pending.is_none());
     drop(router);
     harness.lock().fail_input = false;
     let mut router = reopen(&directory, &harness);
-    click(&harness, 2, destination, &data);
     router.tick().unwrap();
     assert_eq!(native_answers(&harness).len(), 1);
 }

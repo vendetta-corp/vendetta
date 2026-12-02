@@ -716,7 +716,15 @@ fn interrupted_and_uncertain_albums_are_never_replayed_after_restart() {
             quiet_album(&mut router);
             let _ = router.tick();
         }
-        assert!(harness.lock().acknowledgments.is_empty());
+        // An unconfirmed album is marked refused on its messages, never accepted.
+        assert!(
+            harness
+                .lock()
+                .acknowledgments
+                .iter()
+                .all(|(_, _, outcome)| *outcome == InputOutcome::Rejected)
+        );
+        assert_eq!(harness.lock().acknowledgments.is_empty(), !uncertain);
         let count = mutations(&harness).len();
         assert_eq!(count, usize::from(uncertain));
         drop(router);

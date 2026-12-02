@@ -250,7 +250,7 @@ pub(super) fn help() -> String {
         ));
     }
     text.push_str("/new — In a live Telegram topic of an agent that resets from chat (worker or Master), resets the conversation in the same process and topic. Requires idle input with no arguments, native question or approval; uncertain resets are never repeated. Other agents keep their own /new.\n");
-    text.push_str("\nUnknown slash commands are sent literally through normal guarded agent input. Send commands separately from media and replies. Text, voice and photos use normal input; native questions, approvals, identity and uncertain-delivery guards remain active. Root messages require a unique configured Master. Provider approvals remain local. Ordinary exit and Telegram /stop preserve conversations; a new prompt can restore the exact saved conversation. Uncertain operations are never replayed.");
+    text.push_str("\nUnknown slash commands are sent literally through normal guarded agent input. Send commands separately from media and replies. Text, voice and photos use normal input; native question, approval and identity guards remain active. Root messages require a unique configured Master. Provider approvals remain local. Ordinary exit and Telegram /stop preserve conversations; a new prompt can restore the exact saved conversation. Uncertain operations are never replayed.");
     text
 }
 

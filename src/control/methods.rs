@@ -928,6 +928,20 @@ impl Control {
         })
     }
 
+    /// The owner deciding: at their terminal, or through a plugin that relays
+    /// their decisions (the app, Telegram, Discord); any other supervised
+    /// plugin is refused, so one an agent adds can't decide for them.
+    pub(crate) fn require_owner_decision(&self, name: &str) -> Result<()> {
+        if self.supervised_caller() {
+            ensure!(
+                self.relays_owner.as_ref().is_some_and(|check| check()),
+                "owner_only: {name} is the owner's: decide it in the Vendetta app or at your terminal"
+            );
+            return Ok(());
+        }
+        self.require_owner(name)
+    }
+
     pub(crate) fn require_not_agent(&self, name: &str) -> Result<()> {
         self.not_agent_check()
             .map_err(|why| anyhow::anyhow!("{name} is not for agents: {why}"))

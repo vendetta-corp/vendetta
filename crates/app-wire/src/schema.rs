@@ -41,7 +41,7 @@ wire_types! {
     Refusal, Topic, TopicBackground, Pin, HomePin, Home, ToolCall, Subagent, SubagentStatus,
     Avatar, QueueItem, Queue, Features, Harness, HarnessLogo, Harnesses, Snapshot,
     WorkerAddress, WorkerState, Older, OlderResult, Welcome, HistoryEntry, ProjectChoices,
-    ProjectChoice, ProjectPlace, ProjectRefusal, ProjectCheckout, StaleBuild, TopicCheckout,
+    ProjectChoice, ProjectPlace, PlaceKind, ProjectRefusal, ProjectCheckout, StaleBuild, TopicCheckout,
     LaunchChoice, LaunchProvider, LaunchModel, AgentChoiceChange, TeamChoices, UploadKind,
     Upload, UploadStart, UploadChunk, UploadCancel, UploadStatus, CreatedAgent, RetriedStart,
     StartPhase, Start, LaunchOptions, OverviewAgent, OverviewMessage, OverviewTask,

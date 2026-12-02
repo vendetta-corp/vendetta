@@ -204,6 +204,24 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(try opened.get().pathExtension, "bin")
     }
 
+    /// A refused photo Vendetta keeps as media goes again as a photo, never a
+    /// document (owner, 2026-12-02: two sent again showed as "Document 363 KB").
+    func testAKeptPhotoGoesAgainAsAPhotoAndAKeptFileAsADocument() throws {
+        let model = model()
+        let jpeg = try photo().data
+        _ = model.blobs.store(id: "m-kept-photo", data: jpeg, mime: "image/jpeg")
+        _ = model.blobs.store(id: "m-kept-file", data: Data(repeating: 1, count: 64), mime: "application/pdf")
+        var message = Message(id: "1", topic: "t-running", from: .owner, ts: 1, kind: .image, text: "")
+        message.blobs = [Blob(id: "m-kept-photo", mime: "image/jpeg", size: jpeg.count, width: 8, height: 8)]
+        let again = try XCTUnwrap(model.savedAttachments(message))
+        XCTAssertEqual(again.map(\.kind), [.photo])
+        XCTAssertFalse(again[0].uploads)
+        XCTAssertEqual(again[0].data, jpeg)
+        message.kind = .document
+        message.blobs = [Blob(id: "m-kept-file", mime: "application/pdf", size: 64)]
+        XCTAssertEqual(try XCTUnwrap(model.savedAttachments(message)).map(\.kind), [.document])
+    }
+
     func testOneTooLargeToUploadIsRefusedBeforeItIsRead() throws {
         let url = directory.appendingPathComponent("huge.zip")
         FileManager.default.createFile(atPath: url.path, contents: nil)
