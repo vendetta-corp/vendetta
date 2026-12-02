@@ -79,13 +79,16 @@ PACKAGES = ['git', 'tmux', 'build-essential', 'pkg-config', 'clang', 'libasound2
 SHIM = r'''set -eu
 log=/var/log/macshim.log
 : > $log; chmod 666 $log
-aside() { dpkg-divert --quiet --local --rename --divert "/usr/bin/$1.gnu" --add "/usr/bin/$1"; }
+# A tool gone: diverted aside. One wrapped: its GNU binary copied aside, and the wrapper
+# written over the original, which keeps its mode, so no tool is ever missing midway.
+aside() { dpkg-divert --quiet --local --rename --divert "/usr/bin/$1.gnu" --add "/usr/bin/$1" 2>/dev/null; }
+wrap() { cp -p "/usr/bin/$1" "/usr/bin/$1.gnu"; }
 # Not on a stock Mac. (ip, ss, and getent stay: the VM's own boot uses them.)
 for n in timeout nproc setsid flock tac md5sum sha1sum sha256sum sha512sum; do aside $n; done
 note='printf "%s %s <- %s\n" "$0" "$*" "$(tr "\\0" " " < /proc/$PPID/cmdline)" >> /var/log/macshim.log'
 refuse() {  # NAME CASE-PATTERNS...: NAME refusing any argument matching a pattern
   name=$1; shift
-  aside $name
+  wrap $name
   {
     echo '#!/bin/sh'
     echo 'for a in "$@"; do case $a in'
@@ -93,7 +96,6 @@ refuse() {  # NAME CASE-PATTERNS...: NAME refusing any argument matching a patte
     echo 'esac; done'
     echo "exec /usr/bin/$name.gnu \"\$@\""
   } > /usr/bin/$name
-  chmod 755 /usr/bin/$name
 }
 # The owner's Mac refused `chmod 644 --`; its mktemp and install take `--`.
 refuse chmod -- '--' '--?*'
@@ -113,7 +115,7 @@ refuse du '-b'
 refuse touch '-d' '--date*'
 refuse tail '--pid*'
 # BSD sed -i takes the next argument as the backup suffix; head takes no negative count.
-aside sed
+wrap sed
 cat > /usr/bin/sed <<SED
 #!/bin/sh
 case "\${1:-}" in
@@ -124,7 +126,7 @@ case "\${1:-}" in
 esac
 exec /usr/bin/sed.gnu "\$@"
 SED
-aside head
+wrap head
 cat > /usr/bin/head <<HEAD
 #!/bin/sh
 prev=
@@ -134,7 +136,6 @@ for a in "\$@"; do
 done
 exec /usr/bin/head.gnu "\$@"
 HEAD
-chmod 755 /usr/bin/sed /usr/bin/head
 '''
 
 
