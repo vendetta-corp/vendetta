@@ -859,3 +859,64 @@ fn the_review_names_the_place_and_the_machine_and_box_it_is() {
         "Starts Claude in a new clone on lab, made first. Enter confirms."
     );
 }
+
+#[test]
+fn a_worktree_folder_prefills_the_main_checkout_and_a_typed_one_wins() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("repo");
+    let worktree = root.path().join("repo-wt/feature");
+    std::fs::create_dir_all(main.join("src")).unwrap();
+    std::fs::create_dir_all(worktree.join("src")).unwrap();
+    std::fs::create_dir_all(worktree.join("only-here")).unwrap();
+    let (main, worktree) = (main.display().to_string(), worktree.display().to_string());
+    // The worktree was seen last; the worker still starts here in the main one.
+    let projects: Vec<ListedProject> = serde_json::from_value(serde_json::json!([
+        {"id": "git:https://git.example.dev/u/repo", "name": "repo",
+         "checkouts": [{"place": "host", "path": main, "seen_ms": 1},
+                       {"place": "host", "path": worktree, "seen_ms": 2, "worktree": true}],
+         "places": [{"place": "host", "os": "linux", "checkout": main}]}
+    ]))
+    .unwrap();
+    let opened = |folder: String| {
+        Dialog::new("repo".into(), folder, vec![])
+            .with_projects(projects.clone())
+            .at_main_checkout()
+    };
+    // The focused agent runs in the worktree: the main checkout, at the same
+    // folder within it when it has one.
+    let id = "git:https://git.example.dev/u/repo";
+    for (folder, expected, subdir) in [
+        (worktree.clone(), main.clone(), None),
+        (
+            format!("{worktree}/src"),
+            format!("{main}/src"),
+            Some("src"),
+        ),
+        (format!("{worktree}/only-here"), main.clone(), None),
+        (format!("{main}/src"), format!("{main}/src"), Some("src")),
+    ] {
+        let dialog = opened(folder);
+        assert_eq!(dialog.cwd, expected);
+        let mut expected =
+            serde_json::json!({"provider": "claude", "project_id": id, "place": "host"});
+        if let Some(subdir) = subdir {
+            expected["subdir"] = subdir.into();
+        }
+        assert_eq!(dialog.arguments().unwrap(), expected);
+    }
+    // A worktree the owner types starts there, by its folder.
+    let mut typed = opened(worktree.clone());
+    let folder = typed
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Folder)
+        .unwrap();
+    typed.field = folder;
+    // Editing marks the folder typed; then the worktree's own folder.
+    press(&mut typed, KeyCode::Backspace);
+    typed.cwd = format!("{worktree}/src");
+    assert_eq!(
+        typed.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "cwd": format!("{worktree}/src")})
+    );
+}
