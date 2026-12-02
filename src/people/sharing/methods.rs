@@ -7,9 +7,10 @@ use super::catalog::{self, State};
 use super::resolve::resolve_in;
 use super::store::{self, Entry, To, What};
 use crate::control::methods::Control;
-use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
 use vendetta_protocol::Event;
+use vendetta_protocol::rpc::people as wire;
 
 fn publish(events: &[Event]) {
     if let Some(peers) = crate::people::peers::peers() {
@@ -152,9 +153,9 @@ fn allowed(control: &Control, what: &What) -> Result<()> {
 /// login`), named on `to`'s own entry. Claude stays as it was: a target
 /// that gets it from a wider entry, or always has it, gets one of its own
 /// naming the source; `default` there needs none.
-fn set_login(control: &mut Control, to: To, login: &str) -> Result<Value> {
+fn set_login(control: &mut Control, to: To, login: String) -> Result<Value> {
     allowed(control, &What::Claude(None))?;
-    let source = match login {
+    let source = match login.as_str() {
         "default" => None,
         other => Some(super::Login::parse(other)?),
     };
@@ -182,21 +183,32 @@ fn set_login(control: &mut Control, to: To, login: &str) -> Result<Value> {
     if changed {
         publish(&[Event::Sharing, Event::ProxyTargets, Event::People]);
     }
-    Ok(json!({"entry": {"to": to.to_string(), "what": what.to_string()}, "login": login}))
+    answer(wire::SharingSetAnswer::Login {
+        entry: wire::SharingEntry {
+            to: to.to_string(),
+            what: what.to_string(),
+        },
+        login,
+    })
+}
+
+fn answer(answer: impl serde::Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(answer)?)
 }
 
 /// Turns one entry on or off: at once, no job.
 pub(super) fn set(control: &mut Control, args: &Value) -> Result<Value> {
-    let to = To::parse(args["to"].as_str().context("to is required")?)?;
-    let what = What::parse(args["what"].as_str().context("what is required")?)?;
-    if let Some(login) = args["login"].as_str() {
+    let args: wire::SharingSet = serde_json::from_value(args.clone())?;
+    let to = To::parse(&args.to)?;
+    let what = What::parse(&args.what)?;
+    if let Some(login) = args.login {
         ensure!(
             what == What::Claude(None),
             "sharing_unknown: login is Claude's: what is \"claude\""
         );
         return set_login(control, to, login);
     }
-    let on = args["on"].as_bool().context("on is true or false")?;
+    let on = args.on.context("on is true or false")?;
     allowed(control, &what)?;
     check(&to, &what)?;
     let what = if on {
@@ -223,66 +235,80 @@ pub(super) fn set(control: &mut Control, args: &Value) -> Result<Value> {
     if changed {
         publish(&[Event::Sharing, Event::ProxyTargets, Event::People]);
     }
-    Ok(json!({"entry": {"to": to.to_string(), "what": what.to_string()}, "on": on}))
+    answer(wire::SharingSetAnswer::Switched {
+        entry: wire::SharingEntry {
+            to: to.to_string(),
+            what: what.to_string(),
+        },
+        on,
+    })
 }
 
 /// `sharing_sources {kind, to}`: every skill, server, or vault the admin
 /// has, each with whether `to` gets it and from where.
 pub(super) fn sources(args: &Value) -> Result<Value> {
-    let kind = args["kind"].as_str().context("kind is required")?;
-    let to = To::parse(args["to"].as_str().context("to is required")?)?;
+    let args: wire::SharingSources = serde_json::from_value(args.clone())?;
+    let to = To::parse(&args.to)?;
     let resolved = resolve_in(&store::read(&super::admin_state())?, &to);
-    let sources_of = |what: &What| -> Vec<super::Source> {
+    let sources_of = |what: &What| -> Vec<wire::SharingSource> {
         resolved
             .iter()
             .find(|item| &item.what == what)
-            .map(|item| item.sources.clone())
+            .map(|item| {
+                item.sources
+                    .iter()
+                    .copied()
+                    .map(super::overview::source)
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let mut items = Vec::new();
+    let running = |running: bool| {
+        if running {
+            wire::SourcesPlugin::Running
+        } else {
+            wire::SourcesPlugin::Unavailable
+        }
+    };
     let plugin;
-    match kind {
-        "skill" | "mcp" => {
-            let key = if kind == "skill" { "skills" } else { "mcp" };
+    match args.kind {
+        wire::SourcesKind::Skill | wire::SourcesKind::Mcp => {
+            let skill = args.kind == wire::SourcesKind::Skill;
+            let key = if skill { "skills" } else { "mcp" };
             let reported = crate::tools::shared::reported(key);
-            plugin = if reported.is_some() {
-                "running"
-            } else {
-                "unavailable"
-            };
+            plugin = running(reported.is_some());
             for item in reported.into_iter().flatten() {
                 let Some(name) = item["name"].as_str() else {
                     continue;
                 };
-                let what = if kind == "skill" {
+                let what = if skill {
                     What::Skill(name.to_owned())
                 } else {
                     What::Mcp(name.to_owned())
                 };
                 let shown = catalog::shown(&what, &to);
                 let state = match (item["state"].as_str(), shown.state) {
-                    (_, State::Own) => "own",
-                    (Some("refused"), _) => "refused",
-                    (Some("failed"), _) => "failed",
-                    _ => "ok",
+                    (_, State::Own) => wire::SourceState::Own,
+                    (Some("refused"), _) => wire::SourceState::Refused,
+                    (Some("failed"), _) => wire::SourceState::Failed,
+                    _ => wire::SourceState::Ok,
                 };
                 let sources = sources_of(&what);
-                let mut entry = json!({"what": what.to_string(), "title": name,
-                    "detail": shown.detail, "state": state, "on": !sources.is_empty(),
-                    "sources": sources});
-                if let Some(reason) = item["reason"].as_str() {
-                    entry["reason"] = json!(reason);
-                }
-                items.push(entry);
+                items.push(wire::SourceItem {
+                    what: what.to_string(),
+                    title: name.to_owned(),
+                    detail: shown.detail,
+                    state,
+                    reason: item["reason"].as_str().map(str::to_owned),
+                    on: !sources.is_empty(),
+                    sources,
+                });
             }
         }
-        "vault" => {
+        wire::SourcesKind::Vault => {
             let served = crate::secrets::providers::served();
-            plugin = if served.is_empty() {
-                "unavailable"
-            } else {
-                "running"
-            };
+            plugin = running(!served.is_empty());
             for (scheme, _) in served {
                 let Some(vaults) = catalog::vaults(&scheme) else {
                     continue;
@@ -293,28 +319,34 @@ pub(super) fn sources(args: &Value) -> Result<Value> {
                         vault: vault.id.clone(),
                     };
                     let sources = sources_of(&what);
-                    items.push(json!({"what": what.to_string(), "title": vault.name,
-                        "detail": "", "state": "ok", "on": !sources.is_empty(),
-                        "sources": sources}));
+                    items.push(wire::SourceItem {
+                        what: what.to_string(),
+                        title: vault.name,
+                        detail: String::new(),
+                        state: wire::SourceState::Ok,
+                        reason: None,
+                        on: !sources.is_empty(),
+                        sources,
+                    });
                 }
             }
         }
-        _ => bail!("kind is skill, mcp, or vault"),
     }
-    Ok(json!({"plugin": plugin, "items": items}))
+    answer(wire::SourcesAnswer { plugin, items })
 }
 
 /// `sharing_search {query, to, limit?}`: the admin's items by title, for the
 /// owner only. Metadata, never a value.
 pub(super) fn search(control: &Control, args: &Value) -> Result<Value> {
+    let args: wire::SharingSearch = serde_json::from_value(args.clone())?;
     control
         .require_owner_or_worker("sharing_search")
         .map_err(|_| anyhow::anyhow!("owner_only: only you search your passwords, not an agent"))?;
-    let query = args["query"].as_str().unwrap_or_default().trim();
-    let to = To::parse(args["to"].as_str().context("to is required")?)?;
-    let limit = args["limit"].as_u64().unwrap_or(20).clamp(1, 50) as usize;
+    let query = args.query.trim();
+    let to = To::parse(&args.to)?;
+    let limit = args.limit.unwrap_or(20).clamp(1, 50) as usize;
     if query.is_empty() {
-        return Ok(json!({"items": []}));
+        return answer(wire::SearchAnswer::default());
     }
     ensure!(query.len() <= 256, "Search for 1 to 256 bytes");
     let resolved = resolve_in(&store::read(&super::admin_state())?, &to);
@@ -339,10 +371,14 @@ pub(super) fn search(control: &Control, args: &Value) -> Result<Value> {
                 item: item.id.clone(),
             };
             let on = resolved.iter().any(|resolved| resolved.what == what);
-            items.push(json!({"what": what.to_string(), "title": item.title,
-                "detail": item.vault.name, "on": on}));
+            items.push(wire::SearchItem {
+                what: what.to_string(),
+                title: item.title,
+                detail: item.vault.name,
+                on,
+            });
         }
     }
     items.truncate(limit);
-    Ok(json!({ "items": items }))
+    answer(wire::SearchAnswer { items })
 }

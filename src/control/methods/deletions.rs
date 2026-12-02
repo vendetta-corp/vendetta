@@ -148,7 +148,9 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
     );
     control.require_kept_deletion(name, &fresh)?;
     crate::agents::deletion::carry_out(&fresh, &control.host, control.caller())?;
-    Ok(json!({}))
+    Ok(serde_json::to_value(
+        vendetta_protocol::rpc::deletions::HistoryDeleted {},
+    )?)
 }
 
 /// What the next auto-delete pass would delete, and why the rest

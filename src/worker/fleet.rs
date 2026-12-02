@@ -147,7 +147,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(None)
         }
         "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
-        "list_machines" => listing(control, &link, name, args, "machines", false).map(Some),
+        "list_machines" => machines(control, &link, args).map(Some),
         "overview" => overview(control, &link, args).map(Some),
         "list_projects" => projects(control, &link, args).map(Some),
         "create_agent" => create(control, &link, args),
@@ -362,6 +362,31 @@ fn listing(
     }
     extend(&mut listing, list, added);
     Ok(listing)
+}
+
+/// This worker's machines, then each other linked worker's, marked with it.
+fn machines(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    use vendetta_protocol::rpc::people as wire;
+    let mut listing: wire::MachineList =
+        serde_json::from_value(control.call_inner("list_machines", args.clone())?)?;
+    for (id, name, result) in fleet(link, "list_machines", args) {
+        let Ok(theirs) = serde_json::from_value::<wire::MachineList>(result) else {
+            continue;
+        };
+        listing.machines.extend(
+            theirs
+                .machines
+                .into_iter()
+                .map(|machine| wire::MachineEntry {
+                    worker: Some(wire::MachineWorker {
+                        id: id.clone(),
+                        name: name.clone(),
+                    }),
+                    ..machine
+                }),
+        );
+    }
+    Ok(serde_json::to_value(listing)?)
 }
 
 fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {

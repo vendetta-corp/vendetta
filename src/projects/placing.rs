@@ -540,7 +540,9 @@ fn clone_on_host(record: &ProjectRecord, url: &str, into: &Path) -> Result<Value
             return None;
         }
         let located = super::registry::locate(&folder.display().to_string());
-        (located.id == expected).then(|| json!({"checkout": folder}))
+        (located.id == expected).then(|| jobs::JobResult::Cloned {
+            checkout: folder.to_string_lossy().into_owned(),
+        })
     })?;
     Ok(serde_json::to_value(job)?)
 }

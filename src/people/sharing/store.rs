@@ -255,16 +255,17 @@ impl What {
     }
 
     /// Its kind's name, as the apps' items carry it.
-    pub(crate) fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> vendetta_protocol::rpc::people::SharingKind {
+        use vendetta_protocol::rpc::people::SharingKind;
         match self {
-            Self::Claude(_) => "claude",
-            Self::Git => "git",
-            Self::Voice => "voice",
-            Self::Skill(_) => "skill",
-            Self::Mcp(_) => "mcp",
-            Self::Tool { .. } => "tool",
-            Self::Vault { .. } => "vault",
-            Self::Item { .. } => "item",
+            Self::Claude(_) => SharingKind::Claude,
+            Self::Git => SharingKind::Git,
+            Self::Voice => SharingKind::Voice,
+            Self::Skill(_) => SharingKind::Skill,
+            Self::Mcp(_) => SharingKind::Mcp,
+            Self::Tool { .. } => SharingKind::Tool,
+            Self::Vault { .. } => SharingKind::Vault,
+            Self::Item { .. } => SharingKind::Item,
         }
     }
 

@@ -3838,10 +3838,21 @@ impl Control {
         self.host.master_receipt(location)
     }
 
-    fn master_result(project: &str, pane: &Pane, created: bool) -> Value {
-        json!({"target":format!("{}:{}.{}", pane.session, pane.window, pane.id),
-            "tmux_session_id":pane.session, "window":pane.window, "pane":pane.id,
-            "server_key":pane.server, "project":project, "created":created})
+    fn master_result(
+        project: &str,
+        pane: &Pane,
+        created: bool,
+    ) -> Result<vendetta_protocol::rpc::people::MasterStarted> {
+        Ok(vendetta_protocol::rpc::people::MasterStarted {
+            target: format!("{}:{}.{}", pane.session, pane.window, pane.id),
+            tmux_session_id: pane.session.clone(),
+            window: pane.window.clone(),
+            pane: pane.id.clone(),
+            server_key: pane.server.clone(),
+            project: Some(project.to_owned()),
+            created,
+            receipt: Default::default(),
+        })
     }
 
     /// Calls a typed method ([`vendetta_protocol::rpc`]) as [`Self::call`] does.

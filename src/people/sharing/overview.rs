@@ -14,17 +14,21 @@ use std::{
     sync::{Mutex, OnceLock},
     time::Duration,
 };
+use vendetta_protocol::rpc::people as wire;
 
 /// What turning a person's Master off asks first.
 pub(crate) const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Their Chats container stops with it; their other chats there can be resumed. Turning it on again starts a new Master.";
 
 pub(super) fn route(control: &mut Control, name: &str, args: &Value) -> Result<Value> {
-    let _ = args;
-    match name {
-        "people_overview" if crate::people::admin::is_admin() => overview(control),
-        "people_overview" => person_view(control),
+    let wire::PeopleOverviewRequest {} = serde_json::from_value(args.clone())?;
+    let overview = match name {
+        "people_overview" if crate::people::admin::is_admin() => {
+            wire::PeopleOverview::Admin(overview(control)?)
+        }
+        "people_overview" => wire::PeopleOverview::Person(person_view(control)?),
         _ => bail!("Unknown sharing method {name}"),
-    }
+    };
+    Ok(serde_json::to_value(overview)?)
 }
 
 /// Each person's projects as their link last listed them: names and machine
@@ -118,79 +122,107 @@ fn own_source(to: &To) -> Source {
     }
 }
 
+fn login_source(login: super::Login) -> wire::LoginSource {
+    match login {
+        super::Login::Own => wire::LoginSource::Own,
+        super::Login::Coordinator => wire::LoginSource::Coordinator,
+    }
+}
+
+pub(super) fn source(source: Source) -> wire::SharingSource {
+    match source {
+        Source::Everyone => wire::SharingSource::Everyone,
+        Source::Person => wire::SharingSource::Person,
+        Source::Project => wire::SharingSource::Project,
+    }
+}
+
+fn state(state: catalog::State) -> wire::SharingState {
+    match state {
+        catalog::State::Ok => wire::SharingState::Ok,
+        catalog::State::Own => wire::SharingState::Own,
+        catalog::State::Unavailable => wire::SharingState::Unavailable,
+        catalog::State::Gone => wire::SharingState::Gone,
+    }
+}
+
 /// Claude's source as a list's Claude item carries it: what it uses now,
 /// the source named on this list's own entry (`here`), the worker's
 /// default, and whether the apps offer the choice (joined to a
 /// coordinator, or a source named).
-fn login(store: &Store, to: &To) -> Value {
+fn login(store: &Store, to: &To) -> wire::SharingLogin {
     let default = crate::claude_proxy::default_login();
     let named = super::resolve::claude_source(&resolve_in(store, to));
     let here = store.on(to).find_map(|what| match what {
         super::What::Claude(source) => *source,
         _ => None,
     });
-    json!({
-        "uses": named.unwrap_or(default),
-        "here": here,
-        "default": default,
-        "choose": crate::worker::proxies::joined() || named.is_some(),
-    })
+    wire::SharingLogin {
+        uses: login_source(named.unwrap_or(default)),
+        here: here.map(login_source),
+        default: login_source(default),
+        choose: crate::worker::proxies::joined() || named.is_some(),
+    }
 }
 
 /// Your own agents' or project's Claude, which they always have: an item
 /// only for its source, while there is a choice to make.
-fn always_claude(store: &Store, to: &To) -> Option<Value> {
+fn always_claude(store: &Store, to: &To) -> Option<wire::SharingItem> {
     let login = login(store, to);
-    if login["choose"] != true {
+    if !login.choose {
         return None;
     }
-    let uses = if login["uses"] == "coordinator" {
-        super::Login::Coordinator
-    } else {
-        super::Login::Own
+    let uses = match login.uses {
+        wire::LoginSource::Coordinator => super::Login::Coordinator,
+        wire::LoginSource::Own => super::Login::Own,
     };
     let shown = catalog::shown(&super::What::Claude(Some(uses)), to);
-    Some(json!({
-        "what": "claude", "kind": "claude", "title": shown.title,
-        "detail": shown.detail, "sources": [], "here": false, "always": true,
-        "state": shown.state.name(), "restart": [], "login": login,
-    }))
+    Some(wire::SharingItem {
+        what: "claude".into(),
+        kind: wire::SharingKind::Claude,
+        title: shown.title,
+        detail: shown.detail,
+        sources: Vec::new(),
+        here: false,
+        state: state(shown.state),
+        restart: Vec::new(),
+        always: true,
+        login: Some(login),
+    })
 }
 
 /// One resolved entry as the apps draw it.
-fn item(resolved: &Resolved, to: &To, restart: &[String], store: &Store) -> Value {
+fn item(resolved: &Resolved, to: &To, restart: &[String], store: &Store) -> wire::SharingItem {
     let shown = catalog::shown(&resolved.what, to);
-    let mut item = json!({
-        "what": resolved.what.to_string(),
-        "kind": resolved.what.kind(),
-        "title": shown.title,
-        "detail": shown.detail,
-        "sources": resolved.sources,
-        "here": resolved.sources.contains(&own_source(to)),
-        "state": shown.state.name(),
-        "restart": if matches!(resolved.what, super::What::Claude(_)) { restart } else { &[] },
-    });
-    if matches!(resolved.what, super::What::Claude(_)) {
-        item["login"] = login(store, to);
+    let claude = matches!(resolved.what, super::What::Claude(_));
+    wire::SharingItem {
+        what: resolved.what.to_string(),
+        kind: resolved.what.kind(),
+        title: shown.title,
+        detail: shown.detail,
+        sources: resolved.sources.iter().copied().map(source).collect(),
+        here: resolved.sources.contains(&own_source(to)),
+        state: state(shown.state),
+        restart: if claude { restart.to_vec() } else { Vec::new() },
+        always: false,
+        login: claude.then(|| login(store, to)),
     }
-    item
 }
 
 /// A target's list, ordered by kind, then title.
-fn list(store: &Store, to: &To, restart: &[String]) -> Vec<Value> {
+fn list(store: &Store, to: &To, restart: &[String]) -> Vec<wire::SharingItem> {
     let always = !super::resolve::takes(to, &super::What::Claude(None));
-    let mut items: Vec<(u8, String, Value)> = resolve_in(store, to)
+    let mut items: Vec<(u8, String, wire::SharingItem)> = resolve_in(store, to)
         .iter()
         // Your own agents' and projects' Claude is the item below.
         .filter(|resolved| !(always && matches!(resolved.what, super::What::Claude(_))))
         .map(|resolved| {
-            let value = item(resolved, to, restart, store);
-            let title = value["title"].as_str().unwrap_or_default().to_lowercase();
-            (resolved.what.rank(), title, value)
+            let item = item(resolved, to, restart, store);
+            (resolved.what.rank(), item.title.to_lowercase(), item)
         })
         .collect();
     items.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    let mut items: Vec<Value> = items.into_iter().map(|(_, _, value)| value).collect();
+    let mut items: Vec<wire::SharingItem> = items.into_iter().map(|(_, _, item)| item).collect();
     if always && let Some(claude) = always_claude(store, to) {
         items.insert(0, claude);
     }
@@ -199,11 +231,11 @@ fn list(store: &Store, to: &To, restart: &[String]) -> Vec<Value> {
 
 /// What People prints under a name: the first three titles, `N more`, then
 /// `N project(s)`, joined by " · ".
-pub(crate) fn line(sharing: &[Value], projects: usize) -> String {
+pub(crate) fn line(sharing: &[wire::SharingItem], projects: usize) -> String {
     let mut parts: Vec<String> = sharing
         .iter()
         .take(3)
-        .filter_map(|item| item["title"].as_str().map(str::to_owned))
+        .map(|item| item.title.clone())
         .collect();
     if sharing.len() > 3 {
         parts.push(format!("{} more", sharing.len() - 3));
@@ -253,30 +285,37 @@ fn home_relative(folder: &str) -> String {
     }
 }
 
+/// A state as a person's link or a share reports it.
+fn container_state(state: &str) -> wire::ContainerState {
+    serde_json::from_value(json!(state)).unwrap_or(wire::ContainerState::Unreachable)
+}
+
 /// This person's projects: container ones (from the machines), then host
 /// ones the agents and history name, never Chats.
-fn my_projects(control: &mut Control, given: &[Value]) -> (Vec<Value>, BTreeMap<String, String>) {
+fn my_projects(
+    control: &mut Control,
+    given: &[wire::GivenShare],
+) -> (Vec<wire::MyProject>, BTreeMap<String, wire::ContainerState>) {
     let chats = |name: &str| name.eq_ignore_ascii_case(vendetta_protocol::CHATS);
-    let machines = control
+    let machines: wire::MachineList = control
         .call_local("list_machines", json!({}))
+        .ok()
+        .and_then(|machines| serde_json::from_value(machines).ok())
         .unwrap_or_default();
-    let mut states = BTreeMap::new();
-    for machine in machines["machines"].as_array().into_iter().flatten() {
-        if let Some(name) = machine["name"].as_str() {
-            states.insert(
-                name.to_owned(),
-                machine["state"].as_str().unwrap_or("absent").to_owned(),
-            );
-        }
-    }
+    let states: BTreeMap<String, wire::ContainerState> = machines
+        .machines
+        .into_iter()
+        .map(|machine| (machine.name, machine.state))
+        .collect();
     let containers = super::methods::admin_projects();
-    let shared_with = |project: &str| -> Vec<Value> {
+    let shared_with = |project: &str| -> Vec<wire::SharedWith> {
         given
             .iter()
-            .filter(|share| share["project"] == project)
-            .map(|share| {
-                json!({"person": share["person"], "display_name": share["name"],
-                       "share": share["id"]})
+            .filter(|share| share.project == project)
+            .map(|share| wire::SharedWith {
+                person: share.person.clone(),
+                display_name: share.name.clone(),
+                share: share.id.clone(),
             })
             .collect()
     };
@@ -285,9 +324,13 @@ fn my_projects(control: &mut Control, given: &[Value]) -> (Vec<Value>, BTreeMap<
         if chats(name) {
             continue;
         }
-        let state = states.get(name).cloned().unwrap_or_else(|| "absent".into());
-        projects.push(json!({"name": name, "container": true, "state": state,
-                             "shared_with": shared_with(name)}));
+        projects.push(wire::MyProject {
+            name: name.clone(),
+            container: true,
+            state: Some(states.get(name).copied().unwrap_or_default()),
+            folder: None,
+            shared_with: shared_with(name),
+        });
     }
     let mut hosts: BTreeMap<String, String> = BTreeMap::new();
     let agents = control
@@ -308,38 +351,34 @@ fn my_projects(control: &mut Control, given: &[Value]) -> (Vec<Value>, BTreeMap<
         }
     }
     for (name, folder) in hosts {
-        projects.push(json!({"name": name, "container": false, "folder": folder,
-                             "shared_with": []}));
+        projects.push(wire::MyProject {
+            name,
+            container: false,
+            state: None,
+            folder: Some(folder),
+            shared_with: Vec::new(),
+        });
     }
     (projects, states)
 }
 
 /// `me.line`: "3 projects · 1 shared with Ana".
-fn me_line(projects: &[Value]) -> String {
+fn me_line(projects: &[wire::MyProject]) -> String {
     let mut parts = Vec::new();
     match projects.len() {
         0 => {}
         1 => parts.push("1 project".to_owned()),
         count => parts.push(format!("{count} projects")),
     }
-    let shared: Vec<&Value> = projects
+    let shared: Vec<&wire::MyProject> = projects
         .iter()
-        .filter(|project| {
-            project["shared_with"]
-                .as_array()
-                .is_some_and(|with| !with.is_empty())
-        })
+        .filter(|project| !project.shared_with.is_empty())
         .collect();
     if !shared.is_empty() {
         let mut names: Vec<String> = shared
             .iter()
-            .flat_map(|project| {
-                project["shared_with"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .filter_map(|with| with["display_name"].as_str().map(str::to_owned))
+            .flat_map(|project| project.shared_with.iter())
+            .map(|with| with.display_name.clone())
             .collect();
         names.sort();
         names.dedup();
@@ -368,8 +407,16 @@ fn account(providers: &[Value]) -> Option<String> {
     (!accounts.is_empty()).then(|| accounts.join(" · "))
 }
 
+fn address_state(state: &str) -> wire::AddressState {
+    match state {
+        "live" => wire::AddressState::Live,
+        "fix" => wire::AddressState::Fix,
+        _ => wire::AddressState::Offline,
+    }
+}
+
 /// The admin's view: People, Everyone, and each project's list.
-fn overview(control: &mut Control) -> Result<Value> {
+fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
     let state = super::admin_state();
     let store = store::read(&state)?;
     let peers = crate::people::peers::peers();
@@ -377,11 +424,9 @@ fn overview(control: &mut Control) -> Result<Value> {
         Some(peers) => peers.directory(),
         None => crate::people::peers::identity::directory(&state, None)?,
     };
-    let shares = crate::people::peers::route::list_shares().unwrap_or_default();
-    let given: Vec<Value> = shares["given"].as_array().cloned().unwrap_or_default();
-    let received: Vec<Value> = shares["received"].as_array().cloned().unwrap_or_default();
-    let jobs = control.call_local("jobs", json!({}))?["jobs"].take();
-    let (my_projects, my_states) = my_projects(control, &given);
+    let shares = crate::people::peers::route::list_shares();
+    let jobs = crate::people::admin::jobs::list();
+    let (my_projects, my_states) = my_projects(control, &shares.given);
     let registry = crate::people::members::registry::Store::peek(&state)?;
     let tailnet = crate::plugins::tailnet::status();
     let mine = crate::people::sharing::build();
@@ -403,23 +448,30 @@ fn overview(control: &mut Control) -> Result<Value> {
             .is_some_and(|link| link.state() == crate::people::peers::link::State::Linked);
         // Their newest add, while it has not finished.
         let setup = jobs
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|job| job["kind"] == "people_add" && job["target"] == name.as_str())
-            .filter(|job| job["state"] != "done");
+            .iter()
+            .find(|job| job.kind == wire::JobKind::PeopleAdd && job.target == *name)
+            .filter(|job| job.state != wire::JobState::Done);
         use crate::people::members::registry::State as Registered;
         let status = match instance.state {
-            Registered::Removing => "removing",
-            Registered::Adding => "setting_up",
-            Registered::Ready if setup.is_some() => "setting_up",
-            Registered::Ready if linked => "online",
-            Registered::Ready => "offline",
+            Registered::Removing => wire::PersonStatus::Removing,
+            Registered::Adding => wire::PersonStatus::SettingUp,
+            Registered::Ready if setup.is_some() => wire::PersonStatus::SettingUp,
+            Registered::Ready if linked => wire::PersonStatus::Online,
+            Registered::Ready => wire::PersonStatus::Offline,
         };
-        let setup = (status == "setting_up").then(|| match setup {
-            Some(job) => json!({"job": job["id"], "step": job["step"], "state": job["state"],
-                                "error": job["error"]}),
-            None => json!({"job": "", "step": instance.failed_step, "state": "failed"}),
+        let setup = (status == wire::PersonStatus::SettingUp).then(|| match setup {
+            Some(job) => wire::PersonSetup {
+                job: job.id.clone(),
+                step: job.step.clone(),
+                state: job.state,
+                error: job.error.clone(),
+            },
+            None => wire::PersonSetup {
+                job: String::new(),
+                step: instance.failed_step.clone(),
+                state: wire::JobState::Failed,
+                error: None,
+            },
         });
         let outdated = link
             .as_ref()
@@ -442,108 +494,143 @@ fn overview(control: &mut Control) -> Result<Value> {
             .filter(|(project, _)| project != crate::people::machines::CHATS_MACHINE)
             .collect();
         let mut projects = Vec::new();
-        let mut project_sharing = serde_json::Map::new();
+        let mut project_sharing = BTreeMap::new();
         for (project, project_state) in &theirs {
-            let share = received.iter().find(|share| {
-                share["person"] == name.as_str() && share["project"] == project.as_str()
+            let share = shares
+                .received
+                .iter()
+                .find(|share| share.person == *name && share.project == *project);
+            projects.push(wire::PersonProject {
+                name: project.clone(),
+                owner: name.clone(),
+                shared_with_me: Some(share.is_some()),
+                share: share.map(|share| share.id.clone()),
+                state: container_state(project_state),
             });
-            let mut entry = json!({"name": project, "owner": name,
-                                   "shared_with_me": share.is_some(), "state": project_state});
-            if let Some(share) = share {
-                entry["share"] = share["id"].clone();
-            }
-            projects.push(entry);
             let to = To::Project {
                 owner: Some(name.clone()),
                 name: project.clone(),
             };
             let restart = claude_restart(&store, name, &theirs, Some(project));
-            project_sharing.insert(project.clone(), json!(list(&store, &to, &restart)));
+            project_sharing.insert(project.clone(), list(&store, &to, &restart));
         }
         // A project of theirs shared with this one that their link has not listed.
-        for share in received
-            .iter()
-            .filter(|share| share["person"] == name.as_str())
-        {
-            let project = share["project"].as_str().unwrap_or_default();
-            if !theirs.iter().any(|(listed, _)| listed == project) {
-                projects.push(
-                    json!({"name": project, "owner": name, "shared_with_me": true,
-                    "share": share["id"],
-                    "state": if share["state"] == "linked" { "running" } else { "unreachable" }}),
-                );
+        for share in shares.received.iter().filter(|share| share.person == *name) {
+            if !theirs.iter().any(|(listed, _)| *listed == share.project) {
+                projects.push(received_project(share));
             }
         }
-        for share in given
-            .iter()
-            .filter(|share| share["person"] == name.as_str())
-        {
-            let project = share["project"].as_str().unwrap_or_default();
-            projects.push(json!({"name": project, "owner": "me", "share": share["id"],
-                "state": my_states.get(project).cloned().unwrap_or_else(|| "absent".into())}));
+        for share in shares.given.iter().filter(|share| share.person == *name) {
+            projects.push(given_project(share, &my_states));
         }
         let restart = claude_restart(&store, name, &theirs, None);
         let sharing = list(&store, &To::Person(name.clone()), &restart);
-        people.push(json!({
-            "name": name,
-            "display_name": display,
-            "status": status,
-            "setup": setup,
-            "outdated": outdated,
-            "master": instance.master,
-            "master_off_confirm": MASTER_OFF_CONFIRM,
-            "address": address.value(),
-            "fix": address.fix,
-            "account": account(&providers),
-            "line": line(&sharing, theirs.len()),
-            "projects": projects,
-            "project_sharing": project_sharing,
-            "sharing": sharing,
-        }));
+        people.push(wire::OverviewPerson {
+            name: name.clone(),
+            display_name: display.clone(),
+            status,
+            setup,
+            outdated,
+            master: instance.master,
+            master_off_confirm: MASTER_OFF_CONFIRM.into(),
+            address: wire::Address {
+                state: address_state(address.state),
+                url: address.url.clone(),
+            },
+            fix: address
+                .fix
+                .clone()
+                .and_then(|fix| serde_json::from_value(fix).ok()),
+            account: account(&providers),
+            line: line(&sharing, theirs.len()),
+            projects,
+            project_sharing,
+            sharing,
+        });
     }
     let everyone = list(&store, &To::Everyone, &[]);
-    let mut projects = serde_json::Map::new();
+    let mut projects = BTreeMap::new();
     for project in &my_projects {
-        if project["container"] == true
-            && let Some(name) = project["name"].as_str()
-        {
+        if project.container {
             let to = To::Project {
                 owner: None,
-                name: name.to_owned(),
+                name: project.name.clone(),
             };
-            projects.insert(name.to_owned(), json!(list(&store, &to, &[])));
+            projects.insert(project.name.clone(), list(&store, &to, &[]));
         }
     }
     let available = catalog::available();
     let me = &directory.me;
-    Ok(json!({
-        "me": {"name": me.name, "display_name": me.display_name, "admin": me.admin,
-               "line": me_line(&my_projects), "projects": my_projects},
-        "everyone": {"line": line(&everyone, 0), "sharing": everyone},
+    Ok(wire::AdminOverview {
+        me: wire::OverviewMe {
+            name: me.name.clone(),
+            display_name: me.display_name.clone(),
+            admin: me.admin,
+            line: me_line(&my_projects),
+            projects: my_projects,
+        },
+        everyone: wire::EveryoneSharing {
+            line: line(&everyone, 0),
+            sharing: everyone,
+        },
         // The agents this worker starts on its own computer.
-        "host": {"sharing": list(&store, &To::Host, &[])},
-        "people": people,
-        "projects": projects,
-        "available": {"claude": available.claude, "git": available.git,
-                      "voice": available.voice, "skills": available.skills,
-                      "passwords": available.passwords},
-        "jobs": jobs,
-    }))
+        host: wire::SharingList {
+            sharing: list(&store, &To::Host, &[]),
+        },
+        people,
+        projects,
+        available: wire::SharingAvailable {
+            claude: available.claude,
+            git: available.git,
+            voice: available.voice,
+            skills: available.skills,
+            passwords: available.passwords,
+        },
+        jobs,
+    })
+}
+
+/// A project another person shares with this one.
+fn received_project(share: &wire::ReceivedShare) -> wire::PersonProject {
+    wire::PersonProject {
+        name: share.project.clone(),
+        owner: share.person.clone(),
+        shared_with_me: Some(true),
+        share: Some(share.id.clone()),
+        state: match share.state {
+            vendetta_protocol::SharedState::Linked => wire::ContainerState::Running,
+            vendetta_protocol::SharedState::Unreachable => wire::ContainerState::Unreachable,
+        },
+    }
+}
+
+/// A project of this person's shared with another.
+fn given_project(
+    share: &wire::GivenShare,
+    states: &BTreeMap<String, wire::ContainerState>,
+) -> wire::PersonProject {
+    wire::PersonProject {
+        name: share.project.clone(),
+        owner: "me".into(),
+        shared_with_me: None,
+        share: Some(share.id.clone()),
+        state: states.get(&share.project).copied().unwrap_or_default(),
+    }
 }
 
 /// `sharing_for {}` on the admin's worker, for a person over their link:
 /// what the admin gives them and each of their projects, titles and states
 /// only, nothing `here`.
-pub(crate) fn sharing_for(person: &str) -> Result<Value> {
+pub(crate) fn sharing_for(person: &str) -> Result<wire::SharingFor> {
     let store = store::read(&super::admin_state())?;
     let theirs = projects_of(person);
-    let read_only = |items: Vec<Value>| -> Vec<Value> {
+    let read_only = |items: Vec<wire::SharingItem>| -> Vec<wire::SharingItem> {
         items
             .into_iter()
             .map(|mut item| {
-                item["here"] = json!(false);
-                if item.get("login").is_some() {
-                    item["login"]["choose"] = json!(false);
+                item.here = false;
+                if let Some(login) = &mut item.login {
+                    login.choose = false;
                 }
                 item
             })
@@ -551,7 +638,7 @@ pub(crate) fn sharing_for(person: &str) -> Result<Value> {
     };
     let restart = claude_restart(&store, person, &theirs, None);
     let sharing = read_only(list(&store, &To::Person(person.to_owned()), &restart));
-    let mut project_sharing = serde_json::Map::new();
+    let mut project_sharing = BTreeMap::new();
     for (project, _) in &theirs {
         if project == crate::people::machines::CHATS_MACHINE {
             continue;
@@ -561,27 +648,25 @@ pub(crate) fn sharing_for(person: &str) -> Result<Value> {
             name: project.clone(),
         };
         let restart = claude_restart(&store, person, &theirs, Some(project));
-        project_sharing.insert(
-            project.clone(),
-            json!(read_only(list(&store, &to, &restart))),
-        );
+        project_sharing.insert(project.clone(), read_only(list(&store, &to, &restart)));
     }
-    Ok(json!({"sharing": sharing, "project_sharing": project_sharing}))
+    Ok(wire::SharingFor {
+        sharing,
+        project_sharing,
+    })
 }
 
 /// A person's own view: their projects, what the admin gives them (over the
 /// link), and everyone else with the projects shared each way.
-fn person_view(control: &mut Control) -> Result<Value> {
+fn person_view(control: &mut Control) -> Result<wire::PersonOverview> {
     let peers =
         crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
     let directory = peers.directory();
-    let shares = crate::people::peers::route::list_shares().unwrap_or_default();
-    let given: Vec<Value> = shares["given"].as_array().cloned().unwrap_or_default();
-    let received: Vec<Value> = shares["received"].as_array().cloned().unwrap_or_default();
-    let (projects, states) = my_projects(control, &given);
+    let shares = crate::people::peers::route::list_shares();
+    let (projects, states) = my_projects(control, &shares.given);
     let admin_person = directory.people.iter().find(|person| person.admin);
     let admin = admin_person.map(|person| {
-        let given = peers
+        let given: wire::SharingFor = peers
             .links
             .get(&person.name)
             .filter(|link| link.state() == crate::people::peers::link::State::Linked)
@@ -589,11 +674,16 @@ fn person_view(control: &mut Control) -> Result<Value> {
                 link.call(&peers, "sharing_for", json!({}), Duration::from_secs(20))
                     .ok()
             })
-            .unwrap_or_else(|| json!({"sharing": [], "project_sharing": {}}));
-        json!({"name": person.name, "display_name": person.display_name,
-               "sharing": given["sharing"], "project_sharing": given["project_sharing"]})
+            .and_then(|given| serde_json::from_value(given).ok())
+            .unwrap_or_default();
+        wire::AdminSharing {
+            name: person.name.clone(),
+            display_name: person.display_name.clone(),
+            sharing: given.sharing,
+            project_sharing: given.project_sharing,
+        }
     });
-    let people: Vec<Value> = directory
+    let people = directory
         .people
         .iter()
         .map(|person| {
@@ -601,39 +691,48 @@ fn person_view(control: &mut Control) -> Result<Value> {
                 .links
                 .get(&person.name)
                 .is_some_and(|link| link.state() == crate::people::peers::link::State::Linked);
-            let mut shared = Vec::new();
-            for share in received
+            let mut shared: Vec<wire::PersonProject> = shares
+                .received
                 .iter()
-                .filter(|share| share["person"] == person.name.as_str())
-            {
-                shared.push(json!({"name": share["project"], "owner": person.name,
-                    "shared_with_me": true, "share": share["id"],
-                    "state": if share["state"] == "linked" { "running" } else { "unreachable" }}));
+                .filter(|share| share.person == person.name)
+                .map(received_project)
+                .collect();
+            shared.extend(
+                shares
+                    .given
+                    .iter()
+                    .filter(|share| share.person == person.name)
+                    .map(|share| given_project(share, &states)),
+            );
+            wire::PersonViewPerson {
+                name: person.name.clone(),
+                display_name: person.display_name.clone(),
+                status: if linked {
+                    wire::PersonStatus::Online
+                } else {
+                    wire::PersonStatus::Offline
+                },
+                projects: shared,
             }
-            for share in given
-                .iter()
-                .filter(|share| share["person"] == person.name.as_str())
-            {
-                let project = share["project"].as_str().unwrap_or_default();
-                shared.push(json!({"name": project, "owner": "me", "share": share["id"],
-                    "state": states.get(project).cloned().unwrap_or_else(|| "absent".into())}));
-            }
-            json!({"name": person.name, "display_name": person.display_name,
-                   "status": if linked { "online" } else { "offline" }, "projects": shared})
         })
         .collect();
     let me = &directory.me;
-    Ok(json!({
-        "me": {"name": me.name, "display_name": me.display_name, "admin": me.admin,
-               "line": me_line(&projects), "projects": projects},
-        "admin": admin,
-        "people": people,
-    }))
+    Ok(wire::PersonOverview {
+        me: wire::OverviewMe {
+            name: me.name.clone(),
+            display_name: me.display_name.clone(),
+            admin: me.admin,
+            line: me_line(&projects),
+            projects,
+        },
+        admin,
+        people,
+    })
 }
 
 /// `people_connect`: a new pairing code made by their Vendetta, and the one
 /// address it works at.
-pub(crate) fn connect(name: &str) -> Result<Value> {
+pub(crate) fn connect(name: &str) -> Result<wire::Connect> {
     let peers =
         crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
     let link = peers
@@ -656,31 +755,41 @@ pub(crate) fn connect(name: &str) -> Result<Value> {
             target,
             true,
         );
-        let code = answer["code"].as_str().unwrap_or_default().to_owned();
-        answer["url"] = json!(address.url);
-        answer["qr"] = json!(format!("{}#pair={code}", address.url));
-        answer["invite"] = json!(format!("Open {} and enter {code}.", address.url));
-        if let Some(fallback) = address.fallback {
-            answer["fallback_url"] = json!(fallback);
-        }
+        let code = &answer.code;
+        answer.qr = format!("{}#pair={code}", address.url);
+        answer.invite = format!("Open {} and enter {code}.", address.url);
+        answer.url = address.url;
+        answer.fallback_url = address.fallback;
     }
     Ok(answer)
 }
 
 /// Their worker's pairing code as the apps hand it over.
-pub(crate) fn connect_answer(paired: &Value) -> Value {
+pub(crate) fn connect_answer(paired: &Value) -> wire::Connect {
     let url = paired["web_url"].as_str().unwrap_or_default();
     let code = paired["code"].as_str().unwrap_or_default();
-    json!({"url": url, "code": code, "qr": paired["qr"], "expires_ms": paired["expires_ms"],
-           "invite": format!("Open {url} and enter {code}.")})
+    wire::Connect {
+        url: url.to_owned(),
+        code: code.to_owned(),
+        qr: paired["qr"].as_str().unwrap_or_default().to_owned(),
+        expires_ms: paired["expires_ms"].as_i64().unwrap_or_default(),
+        invite: format!("Open {url} and enter {code}."),
+        fallback_url: None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn titled(titles: &[&str]) -> Vec<Value> {
-        titles.iter().map(|title| json!({"title": title})).collect()
+    fn titled(titles: &[&str]) -> Vec<wire::SharingItem> {
+        titles
+            .iter()
+            .map(|title| wire::SharingItem {
+                title: (*title).into(),
+                ..Default::default()
+            })
+            .collect()
     }
 
     #[test]
@@ -702,11 +811,14 @@ mod tests {
 
     #[test]
     fn my_line_counts_projects_and_who_they_are_shared_with() {
-        let projects = [
-            json!({"shared_with": [{"display_name": "Ana"}]}),
-            json!({"shared_with": []}),
-            json!({"shared_with": []}),
-        ];
+        let ana = wire::MyProject {
+            shared_with: vec![wire::SharedWith {
+                display_name: "Ana".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let projects = [ana, Default::default(), Default::default()];
         assert_eq!(me_line(&projects), "3 projects · 1 shared with Ana");
     }
 
