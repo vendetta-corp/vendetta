@@ -1,0 +1,382 @@
+/*
+ * MARK: Plugin pages' figures (docs/dev/plugin-ui.md, "Figures"): meters, sparklines, tables,
+ * and sections with a title line of their own. Labels are sans, figures mono with tabular
+ * digits. No tone is the neutral ink; `ask` the warning's colour, `alarm` past it, `muted` dim.
+ */
+
+.ui-meter,
+.ui-spark,
+.ui-table-wrap {
+  --fig-ink: var(--q-ink-2);
+  --fig-track: var(--q-paper-3);
+  min-width: 0;
+  margin: 0;
+}
+:is(.ui-meter, .ui-spark, .ui-table-wrap).is-ask {
+  --fig-ink: var(--tone-ask);
+}
+:is(.ui-meter, .ui-spark, .ui-table-wrap).is-alarm {
+  --fig-ink: var(--tone-alarm);
+}
+:is(.ui-meter, .ui-spark, .ui-table-wrap).is-ok {
+  --fig-ink: var(--tone-live);
+}
+:is(.ui-meter, .ui-spark, .ui-table-wrap).is-muted {
+  --fig-ink: var(--q-faint);
+}
+
+/* A meter: title and figure on a line, a thin bar, a caption under it. */
+.ui-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ui-meter__line,
+.ui-spark__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-width: 0;
+  line-height: 1.3;
+}
+.ui-meter__title,
+.ui-spark__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-ink-2);
+  font-size: var(--q-row-secondary);
+}
+.ui-meter__figure,
+.ui-spark__figure {
+  flex: none;
+  margin-left: auto;
+  color: var(--q-ink);
+  font: 400 var(--q-row-secondary) / 1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:is(.ui-meter, .ui-spark):is(.is-ask, .is-alarm) :is(.ui-meter__figure, .ui-spark__figure) {
+  color: var(--fig-ink);
+}
+.ui-meter.is-muted .ui-meter__figure,
+.ui-spark.is-muted .ui-spark__figure {
+  color: var(--q-muted);
+}
+.ui-meter__bar {
+  position: relative;
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fig-track);
+  overflow: hidden;
+}
+.ui-meter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--fig-ink);
+  transition: width var(--dur-long) var(--ease-out);
+}
+.ui-meter__caption,
+.ui-spark__caption {
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Compact: a fixed width each, so a row of them lines up; the title and figure over a short bar. */
+.ui-meter.is-compact {
+  flex: none;
+  width: 64px;
+  gap: 4px;
+}
+.ui-meter.is-compact .ui-meter__line {
+  gap: 4px;
+}
+.ui-meter.is-compact .ui-meter__title {
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+}
+.ui-meter.is-compact .ui-meter__figure {
+  font-size: var(--q-meta);
+}
+.ui-meter.is-compact .ui-meter__bar {
+  height: 3px;
+}
+
+/* A sparkline: title, caption, and figure on a line above a calm line with a faint fill. */
+.ui-spark {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ui-spark__caption {
+  flex: none;
+}
+.ui-spark__svg {
+  display: block;
+  width: 100%;
+  height: 40px;
+  overflow: visible;
+}
+.ui-spark__base {
+  stroke: var(--q-rule);
+  stroke-width: 1;
+}
+.ui-spark__stroke {
+  fill: none;
+  stroke: var(--fig-ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ui-spark__fill {
+  fill: var(--fig-ink);
+  opacity: 0.1;
+  stroke: none;
+}
+/* Bars: one per point, side by side, each on its own faint track. */
+.ui-spark__bars {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  height: 40px;
+}
+.ui-spark__bar {
+  position: relative;
+  flex: 1 1 0;
+  max-width: 14px;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--q-paper-2);
+  overflow: hidden;
+}
+.ui-spark__barfill {
+  position: absolute;
+  inset: auto 0 0;
+  min-height: 1px;
+  background: var(--fig-ink);
+  transition: height var(--dur-long) var(--ease-out);
+}
+
+/* A grid of figures: room between columns, as iOS's. */
+.ui-grid:has(> .ui-meter, > .ui-spark) {
+  column-gap: var(--space-lg);
+  row-gap: var(--space-md);
+}
+
+/* A table: ruled rows, figures end-aligned in mono. */
+.ui-table-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ui-table__title {
+  margin: 0;
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+  font-weight: 600;
+}
+.ui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--q-row-secondary);
+  line-height: 1.3;
+}
+.ui-table th {
+  padding: 4px 0 6px;
+  color: var(--q-faint);
+  font-size: var(--q-meta);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.ui-table td {
+  height: var(--q-ruled-row);
+  padding: 0;
+  color: var(--q-ink-2);
+  white-space: nowrap;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.ui-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.ui-table :is(th, td) + :is(th, td) {
+  padding-left: var(--space-md);
+}
+.ui-table .is-end {
+  text-align: right;
+}
+.ui-table td.is-end,
+.ui-table td.is-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+/* The leading column takes what is left and cuts long names short. */
+.ui-table .is-lead {
+  width: 100%;
+  max-width: 0;
+}
+.ui-table td.is-lead {
+  color: var(--q-ink);
+}
+.ui-table__cell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-table td.ui-faint {
+  color: var(--q-faint);
+}
+.ui-table td.is-ask {
+  color: var(--tone-ask);
+}
+.ui-table td.is-alarm {
+  color: var(--tone-alarm);
+}
+.ui-table td.is-ok {
+  color: var(--tone-live);
+}
+.ui-table tr.is-muted td,
+.ui-table td.is-muted {
+  color: var(--q-faint);
+}
+.ui-table__empty {
+  margin: 0;
+  padding: 6px 0;
+  color: var(--q-muted);
+  font-size: var(--q-row-secondary);
+}
+
+/* A section with a title line: a state dot, its title, the subtitle beside it, trailing meters at the end. */
+.ui-section.has-line {
+  gap: 0;
+}
+.ui-section__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 48px;
+  padding: 6px 0;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.ui-section.has-line > .ui-section__head > .ui-section__title {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--q-ink);
+  font-size: var(--q-row-title);
+  font-weight: 600;
+}
+.ui-section.has-line .ui-section__toggle {
+  gap: 6px;
+  min-height: 28px;
+}
+/* The whole line opens it. */
+.ui-section.has-line button.ui-section__toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.ui-section.has-line button.ui-section__toggle:focus-visible {
+  outline: 0;
+}
+.ui-section.has-line button.ui-section__toggle:focus-visible::after {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+  border-radius: var(--q-chip-radius);
+}
+.ui-section.has-line .ui-section__head:has(button.ui-section__toggle):hover {
+  background: var(--color-hover);
+}
+.ui-section__toggle.is-still {
+  cursor: default;
+}
+.ui-section.has-line .ui-section__chevron {
+  flex: none;
+  color: var(--q-faint);
+}
+.ui-section__chevron.is-space {
+  display: inline-block;
+  width: 14px;
+}
+.ui-section__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-section__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--q-faint);
+}
+.ui-section__dot.is-ask {
+  background: var(--tone-ask);
+}
+.ui-section__dot.is-alarm {
+  background: var(--tone-alarm);
+}
+.ui-section__dot.is-ok {
+  background: var(--tone-live);
+}
+.ui-section__dot.is-accent {
+  background: var(--color-accent);
+}
+.ui-section.has-line.is-muted > .ui-section__head > .ui-section__title {
+  color: var(--q-muted);
+}
+.ui-section__subtitle {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-muted);
+  font-size: var(--q-row-secondary);
+}
+.ui-section__trailing {
+  display: flex;
+  flex: none;
+  gap: var(--space-md);
+  margin-left: auto;
+}
+.ui-section__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding: var(--space-md) 0 var(--space-lg) 20px;
+}
+/* Narrow: the subtitle under the title, the meters below them, all from the title's start. */
+.ui-section.has-line.is-narrow > .ui-section__head {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding: 8px 0 10px;
+}
+.ui-section.has-line.is-narrow > .ui-section__head > .ui-section__title {
+  flex: 1 0 100%;
+}
+.ui-section.has-line.is-narrow > .ui-section__head > :is(.ui-section__subtitle, .ui-section__trailing) {
+  margin-left: 20px;
+}
+.ui-section.has-line.is-narrow > .ui-section__head > .ui-section__subtitle {
+  flex: 1 0 calc(100% - 20px);
+  white-space: normal;
+}
+.ui-section.has-line.is-narrow > .ui-section__head > .ui-section__trailing {
+  margin-top: 6px;
+}
+.ui-section.has-line.is-narrow > .ui-section__body {
+  padding-left: 0;
+}

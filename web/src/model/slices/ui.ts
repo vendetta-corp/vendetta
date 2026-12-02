@@ -63,6 +63,9 @@ export function targetOf(plugin: string, on: UiOn): UiTarget | undefined {
       return { kind: "route", route: { kind: "settings" } };
     case "home":
       return { kind: "route", route: { kind: "home" } };
+    // Another plugin's page, as its `nav` entry opens it.
+    case "plugin_page":
+      return text("plugin") && text("page") ? { kind: "route", route: { kind: "plugin", plugin: text("plugin")!, page: text("page")! } } : undefined;
     case "page_view": {
       const view = pageViewOf(on.navigate);
       return view ? { kind: "route", route: { kind: "page_view", page: view.page, ...(view.preview ? { preview: true } : {}), ...(view.topic ? { topic: view.topic } : {}) } } : undefined;

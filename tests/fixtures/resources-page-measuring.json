@@ -1,34 +1,39 @@
 {
- "page": "resources",
- "title": "Resources",
- "root": "top",
- "nodes": {
-  "top": {
-   "kind": "stack",
-   "axis": "column",
-   "children": [
-    "head",
-    "hosts"
-   ]
+  "nodes": {
+    "head": {
+      "kind": "header",
+      "subtitle": "1 host",
+      "title": "Resources"
+    },
+    "host:arch": {
+      "children": [],
+      "kind": "section",
+      "subtitle": "Measuring…",
+      "title": "arch"
+    },
+    "hosts": {
+      "axis": "column",
+      "children": [
+        "host:arch"
+      ],
+      "kind": "stack"
+    },
+    "notices": {
+      "children": [],
+      "kind": "list",
+      "style": "notices"
+    },
+    "top": {
+      "axis": "column",
+      "children": [
+        "head",
+        "notices",
+        "hosts"
+      ],
+      "kind": "stack"
+    }
   },
-  "head": {
-   "kind": "header",
-   "title": "Resources",
-   "subtitle": "1 host"
-  },
-  "hosts": {
-   "kind": "stack",
-   "axis": "column",
-   "children": [
-    "host:arch"
-   ]
-  },
-  "host:arch": {
-   "kind": "section",
-   "title": "arch",
-   "subtitle": "Measuring\u2026",
-   "collapsed": false,
-   "children": []
-  }
- }
+  "page": "resources",
+  "root": "top",
+  "title": "Resources"
 }

@@ -21,6 +21,7 @@ import { DiffFileNode, DiffHostProvider, type DiffHost, FileTreeNode, OpenFilesP
 import { UsagePart } from "./UsagePart";
 import { PagePreview } from "./PagePreview";
 import { AskDialog } from "./Ask";
+import { MeterView, SparklineView, TableView } from "./Figures";
 import { ForwardDialog, copyToClipboard } from "./Forward";
 import { ProviderElement } from "./Provider";
 import { uiBusyKey } from "../../model/slices/ui";
@@ -576,6 +577,12 @@ function Node({ k }: { k: string }) {
     }
     case "toggle_row":
       return <ToggleRow k={k} node={node} />;
+    case "meter":
+      return <MeterView node={node} />;
+    case "sparkline":
+      return <SparklineView node={node} />;
+    case "table":
+      return <TableView node={node} narrow={c.narrow} />;
     default:
       return null;
   }
@@ -729,15 +736,46 @@ function drawsSomething(c: PageContext, key: string): boolean {
   return !kids.length || shownChildren(c, node).some((k) => drawsSomething(c, k));
 }
 
+/** The sections open on this page on this device, by key: a `collapsed` one stays open as left. */
+const openKey = (plugin: string, page: string) => `ui:${plugin}:${page}:open`;
+function sectionOpen(plugin: string, page: string, key: string): boolean {
+  const kept = readLocal<unknown>(openKey(plugin, page), null);
+  return Array.isArray(kept) && kept.includes(key);
+}
+function keepSectionOpen(plugin: string, page: string, key: string, open: boolean) {
+  const kept = readLocal<unknown>(openKey(plugin, page), null);
+  const keys = new Set(Array.isArray(kept) ? kept.filter((k): k is string => typeof k === "string") : []);
+  if (open) keys.add(key);
+  else keys.delete(key);
+  writeLocal(openKey(plugin, page), keys.size ? [...keys] : null);
+}
+
 function SectionNode({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
   // `collapsed`: closed until its title is pressed, on this device only.
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(() => sectionOpen(c.plugin, c.pageId, k));
+  const setOpen = (next: (open: boolean) => boolean) =>
+    setOpenState((was) => {
+      const now = next(was);
+      keepSectionOpen(c.plugin, c.pageId, k, now);
+      return now;
+    });
   // A child layout with nothing left to draw counts as hidden, so a section of emptied grids goes too.
   const keys = shownChildren(c, node).filter((key) => drawsSomething(c, key));
-  if (!keys.length && childrenOf(c.page, node).length) return null;
   const title = text(node.title);
+  const subtitle = text(node.subtitle);
+  const trailing = shownChildren(c, node, "trailing");
+  // A subtitle keeps its title line when nothing under it draws: an unreachable host's, say.
+  if (!keys.length && childrenOf(c.page, node).length && !subtitle) return null;
   const rows = keys.length > 0 && keys.every((key) => c.page.nodes[key].kind === "toggle_row");
+  const body = rows ? (
+    <div className="ui-toggles" role="list" aria-label={title || undefined}>
+      <Children node={node} />
+    </div>
+  ) : (
+    <Children node={node} />
+  );
+  if (subtitle || trailing.length || toneClass(node.tone)) return <SectionLine k={k} node={node} keys={keys} trailing={trailing} open={open} onToggle={() => setOpen((o) => !o)} body={body} />;
   if (node.collapsed === true && title) {
     return (
       <section className={cx("ui-section", "is-collapsible", open && "is-open")} aria-label={title}>
@@ -747,13 +785,7 @@ function SectionNode({ k, node }: { k: string; node: UiNode }) {
             {title}
           </button>
         </h2>
-        {open && (rows ? (
-          <div className="ui-toggles" role="list" aria-label={title}>
-            <Children node={node} />
-          </div>
-        ) : (
-          <Children node={node} />
-        ))}
+        {open && body}
       </section>
     );
   }
@@ -765,12 +797,64 @@ function SectionNode({ k, node }: { k: string; node: UiNode }) {
           {node.count === "visible" && <span className="ui-section__count num">{c.vis.counts[k] ?? keys.length}</span>}
         </h2>
       )}
-      {rows ? (
-        <div className="ui-toggles" role="list" aria-label={title || undefined}>
-          <Children node={node} />
+      {body}
+    </section>
+  );
+}
+
+const TONES: ReadonlySet<string> = new Set(["ask", "alarm", "ok", "accent", "muted"]);
+
+/**
+ * A section with a title line of its own: a state dot (`tone`), the title, its `subtitle` beside
+ * it (under it when narrow), and its `trailing` compact meters at the line's end (below when
+ * narrow), shown open or not. `collapsed` opens it from the line; one with nothing to open is
+ * the line alone.
+ */
+function SectionLine({ k, node, keys, trailing, open, onToggle, body }: { k: string; node: UiNode; keys: string[]; trailing: string[]; open: boolean; onToggle: () => void; body: React.ReactNode }) {
+  const c = usePage();
+  const title = text(node.title);
+  const subtitle = text(node.subtitle);
+  const tone = typeof node.tone === "string" && TONES.has(node.tone) ? node.tone : undefined;
+  const folds = node.collapsed === true;
+  const opens = folds && keys.length > 0;
+  const shown = keys.length > 0 && (!folds || open);
+  const id = useId();
+  const name = (
+    <>
+      {tone && <span className={cx("ui-section__dot", `is-${tone}`)} aria-hidden />}
+      <span className="ui-section__name">{title}</span>
+    </>
+  );
+  return (
+    <section className={cx("ui-section", "has-line", opens && "is-collapsible", shown && "is-open", tone && `is-${tone}`, c.narrow && "is-narrow")} aria-label={title || undefined} data-section={k}>
+      <div className="ui-section__head">
+        <h2 className="ui-section__title">
+          {opens ? (
+            <button type="button" className="ui-section__toggle" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>
+              <ChevronRight size={14} aria-hidden className="ui-section__chevron" />
+              {name}
+            </button>
+          ) : (
+            <span className="ui-section__toggle is-still">
+              {/* Beside others that open, its title lines up with theirs. */}
+              {folds && <span className="ui-section__chevron is-space" aria-hidden />}
+              {name}
+            </span>
+          )}
+        </h2>
+        {subtitle && <p className="ui-section__subtitle">{subtitle}</p>}
+        {trailing.length > 0 && (
+          <div className="ui-section__trailing">
+            {trailing.map((key) => (
+              <Node key={key} k={key} />
+            ))}
+          </div>
+        )}
+      </div>
+      {shown && (
+        <div id={id} className="ui-section__body">
+          {body}
         </div>
-      ) : (
-        <Children node={node} />
       )}
     </section>
   );
