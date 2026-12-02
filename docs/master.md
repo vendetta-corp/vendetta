@@ -206,7 +206,9 @@ the built-in default. The launcher behaves as follows:
 mode. Set it up as follows:
 
 - Install [integrations/vendetta-auth-broker.service](../integrations/vendetta-auth-broker.service)
-  as a systemd user unit, which shares model logins; the launcher starts it. The
+  as a systemd user unit, which shares model logins; the launcher starts it. On macOS,
+  `install.sh` places it as the launchd agent `dev.vendetta.auth-broker`, which the
+  launcher enables and starts. The
   profile's `agent/config.yml` points `auth.broker.url` at
   `http://127.0.0.1:18765`. Link `auth-broker.token` from `~/.omp`.
 

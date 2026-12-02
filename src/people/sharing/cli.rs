@@ -303,6 +303,11 @@ pub fn share(args: Share) -> Result<()> {
         }
         return Ok(());
     }
+    let tools = items.iter().any(|what| {
+        ["skill:", "mcp:", "tool:"]
+            .iter()
+            .any(|kind| what.starts_with(kind))
+    });
     // Each in order, stopping at the first refusal, saying what was done.
     for what in items {
         match client.call_timeout(
@@ -325,7 +330,52 @@ pub fn share(args: Share) -> Result<()> {
             Err(error) => refused(&error),
         }
     }
+    if tools {
+        served(&client, SERVED)?;
+    }
     Ok(())
+}
+
+/// How long `vendetta share` waits for the tools plugin to serve a change.
+const SERVED: Duration = Duration::from_secs(30);
+
+/// Returns once the tools plugin serves every target's skills and tools as
+/// picked now, so an agent started next has them; says so when the plugin
+/// does not run, and which targets it could not serve.
+fn served(client: &Client, limit: Duration) -> Result<()> {
+    use vendetta_protocol::rpc::ui::{PluginState, ToolsState};
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        let status: ToolsState = serde_json::from_value(client.call("tools_status", json!({}))?)?;
+        if status.plugin != PluginState::Running {
+            println!(
+                "The tools plugin is not running: skills and MCP tools reach agents once \
+                 [plugins.tools] runs (`vendetta tools status`)."
+            );
+            return Ok(());
+        }
+        if status.pending.is_empty() {
+            for target in status
+                .targets
+                .iter()
+                .filter(|target| target.state == "error")
+            {
+                eprintln!(
+                    "{}: {}",
+                    target.id,
+                    target.error.as_deref().unwrap_or("not served")
+                );
+            }
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            bail!(
+                "tools_pending: the tools plugin does not serve this to {} yet; see `vendetta tools status`",
+                status.pending.join(", ")
+            );
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// `vendetta people list [--json]`: one block per person.

@@ -4,9 +4,12 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import platform
 import signal
 import subprocess
 import sys
+import time
+import urllib.request
 
 
 def session_arguments(agent_dir, workspace, state_dir, explicit=None):
@@ -63,6 +66,41 @@ def session_arguments(agent_dir, workspace, state_dir, explicit=None):
     return ['--resume', max(candidates)[2]] if candidates else []
 
 
+BROKER = 'http://127.0.0.1:18765'
+BROKER_LABEL = 'dev.vendetta.auth-broker'
+
+
+def start_auth_broker(home, system=None, ready_s=30):
+    """Start the shared model logins' broker as the computer's service manager runs it:
+    systemd's user unit, whose start waits until it answers, or on macOS the launchd
+    agent install.sh placed disabled, enabled here, loaded, and started, then waited on."""
+    if (system or platform.system()) != 'Darwin':
+        subprocess.run(['systemctl', '--user', 'start', 'vendetta-auth-broker.service'], check=True)
+        return
+    domain = f'gui/{os.getuid()}'
+    service = f'{domain}/{BROKER_LABEL}'
+    plist = home / 'Library/LaunchAgents' / f'{BROKER_LABEL}.plist'
+    if not plist.is_file():
+        raise RuntimeError(f'{plist} is missing; rerun install.sh')
+    subprocess.run(['launchctl', 'enable', service], check=True)
+    loaded = subprocess.run(['launchctl', 'print', service],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    if not loaded:
+        subprocess.run(['launchctl', 'bootstrap', domain, str(plist)], check=True)
+    # Without -k: one already running stays.
+    subprocess.run(['launchctl', 'kickstart', service], check=True)
+    deadline = time.monotonic() + ready_s
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    while True:
+        try:
+            with direct.open(f'{BROKER}/v1/healthz', timeout=2):
+                return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
+
+
 def main():
     os.umask(0o077)
     home = Path.home()
@@ -93,11 +131,11 @@ def main():
             extra = extra[:index] + extra[index + 2:]
         resume = session_arguments(
             agent_dir, workspace, state_dir / 'vendetta/notifications', explicit)
-        subprocess.run(['systemctl', '--user', 'start', 'vendetta-auth-broker.service'], check=True)
+        start_auth_broker(home)
         # The program the worker's config runs omp through, else omp.
         program = json.loads(os.environ.pop('VENDETTA_HARNESS_PROGRAM', '["omp"]'))
         env = dict(os.environ, OMP_PROFILE='vendetta-master',
-                   OMP_AUTH_BROKER_URL='http://127.0.0.1:18765')
+                   OMP_AUTH_BROKER_URL=BROKER)
         env.pop('PI_CONFIG_FILES', None)
         instructions = ('You are the dedicated Vendetta master. Coordinate coding agents with the vendetta agent CLI; see vendetta agent --help. '
                         'Your role is session orchestration, not doing the delegated work yourself. Route substantive '

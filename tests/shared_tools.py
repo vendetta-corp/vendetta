@@ -360,8 +360,14 @@ def main():
             share(georgi, 'person:ana', item)
         refused = share(georgi, 'person:ana', 'skill:leaky', error=True)
         assert refused.startswith('sharing_unknown'), refused
-        wait(lambda: skills_of(ana_plugin) == ['notes'] and set(mcp_of(ana_plugin) or {}) == {'vendetta'},
-             lambda: f'ana did not get her picks: {skills_of(ana_plugin)} {mcp_of(ana_plugin)}\n{log()}')
+        # Once no target is pending, as `vendetta share` waits, her picks are in place.
+        wait(lambda: georgi.call('tools_status').get('pending', []) == [],
+             lambda: f'targets pending: {georgi.call("tools_status")}\n{log()}')
+        assert skills_of(ana_plugin) == ['notes'] and set(mcp_of(ana_plugin) or {}) == {'vendetta'}, \
+            f'served before ana got her picks: {skills_of(ana_plugin)} {mcp_of(ana_plugin)}'
+        served = next(t['served'] for t in georgi.call('tools_status')['targets']
+                      if t['id'] == 'instance:ana/machine:shop')
+        assert served['skills'] == ['notes'] and sorted(served['mcp']) == ['stand', 'web'], served
         assert 'Take notes well' in (ana_plugin / 'skills/notes/SKILL.md').read_text()
         plugin_text = ''.join(path.read_text() for path in ana_plugin.rglob('*') if path.is_file())
         for secret in (MARK, BEARER, str(STAND_IN), str(port)):
@@ -382,8 +388,8 @@ def main():
         target_text = b''.join(path.read_bytes() for path in ana_shop.rglob('*') if path.is_file())
         for secret in (MARK, BEARER):
             assert secret.encode() not in target_text, f'{secret} reached ana\'s target'
-        print('PASS a picked skill is copied into ana\'s machine target and picked servers\' tools reach her '
-              'gateway, run as the admin with the admin\'s environment and headers, which never reach her side')
+        print('PASS a picked skill is copied into ana\'s machine target, in place once the status has no '
+              'target pending, and picked servers\' tools reach her gateway, run as the admin with the admin\'s environment and headers, which never reach her side')
 
         in_use = lambda: next((t.get('mcp_in_use') for t in georgi.call('tools_status')['targets']
                                if t['id'] == 'instance:ana/machine:shop'), None)

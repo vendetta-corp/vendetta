@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -9,6 +10,39 @@ function logicalProject(cwd: string): string {
     if (existsSync(join(directory, ".git"))) return basename(directory);
     if (dirname(directory) === directory) return basename(cwd);
   }
+}
+
+/** Where the kernel's process data comes from: Linux's /proc, read directly, or
+ * elsewhere (macOS) the worker's own reading, `vendetta process-identity`. Tests
+ * point it elsewhere. */
+export const kernel = { proc: "/proc", argv: ["vendetta", "process-identity"] };
+
+/** This boot and when each process started, as the worker identifies processes;
+ * empty strings for what cannot be read, such as a process that is gone. */
+export function processIdentity(pids: Array<number | string>): { boot: string; starts: Map<string, string> } {
+  const ids = pids.map(String).filter(pid => /^[1-9]\d*$/.test(pid));
+  const starts = new Map(ids.map(pid => [pid, ""]));
+  let boot = "";
+  if (existsSync(join(kernel.proc, "self/stat"))) {
+    try { boot = readFileSync(join(kernel.proc, "sys/kernel/random/boot_id"), "utf8").trim(); } catch { /* Unknown boot. */ }
+    for (const pid of ids) {
+      try {
+        const stat = readFileSync(join(kernel.proc, pid, "stat"), "utf8");
+        starts.set(pid, stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19] ?? "");
+      } catch { /* Gone. */ }
+    }
+    return { boot, starts };
+  }
+  try {
+    const answer = JSON.parse(execFileSync(kernel.argv[0], [...kernel.argv.slice(1), ...ids],
+      { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }));
+    if (typeof answer?.boot === "string") boot = answer.boot;
+    for (const pid of ids) {
+      const start = answer?.starts?.[pid];
+      if (typeof start === "string") starts.set(pid, start);
+    }
+  } catch { /* No vendetta on PATH: nothing known. */ }
+  return { boot, starts };
 }
 
 export type Identity = { provider: string; pid: number; process_start: string; session_id: string };

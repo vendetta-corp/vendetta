@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
+import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -43,8 +43,7 @@ function managedProject(owner: string, metadata: string, rootPid: string): strin
       || typeof saved.start !== "string" || !saved.start
       || typeof saved.project !== "string" || !saved.project
       || /[\u0000-\u001f\u007f-\u009f]/.test(saved.project)) return;
-    const stat = readFileSync(`/proc/${rootPid}/stat`, "utf8");
-    const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    const start = processIdentity([rootPid]).starts.get(rootPid);
     if (start && start === saved.start) return saved.project;
   } catch { /* Invalid provenance is never a logical project. */ }
 }
@@ -469,29 +468,43 @@ export default function vendetta(pi: ExtensionAPI) {
     }
   }
 
+  function ownStart(): string {
+    return processIdentity([process.pid]).starts.get(String(process.pid)) ?? "";
+  }
+
   function root(ctx: ExtensionContext): boolean {
     return host[ownerKey] === owner && ctx.sessionManager.getSessionId() === session;
   }
 
+  // This boot and each tmux server's start, read once: on macOS each read runs vendetta.
+  let bootId = "";
+  const serverStarts = new Map<string, string>();
   function journal(signal: Signal) {
-    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    if (!boot) return;
     // Inside tmux, the journal also records where the agent is shown.
     let server = "", pane = "", tmuxSession = "", socket = "";
     const tmux = process.env.TMUX;
+    let socketAndPid = "", serverPid = "";
     if (tmux && process.env.TMUX_PANE && tmux.includes(",")) {
-      const socketAndPid = tmux.slice(0, tmux.lastIndexOf(","));
-      const serverPid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
-      if (/^\d+$/.test(serverPid)) {
-        const serverStat = readFileSync(`/proc/${serverPid}/stat`, "utf8");
-        const serverStart = serverStat.slice(serverStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
-        if (serverStart) {
-          server = `${socketAndPid},${serverStart},${boot}`;
-          pane = process.env.TMUX_PANE;
-          tmuxSession = "$" + tmux.slice(tmux.lastIndexOf(",") + 1);
-          socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
-        }
-      }
+      socketAndPid = tmux.slice(0, tmux.lastIndexOf(","));
+      serverPid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
+      if (!/^\d+$/.test(serverPid)) serverPid = "";
+    }
+    if (!bootId || (serverPid && !serverStarts.has(serverPid))) {
+      const known = processIdentity(serverPid ? [serverPid] : []);
+      bootId ||= known.boot;
+      const start = known.starts.get(serverPid);
+      if (start) serverStarts.set(serverPid, start);
+    }
+    const boot = bootId;
+    if (!boot) return;
+    if (serverPid) {
+      // A server gone before its start was read: no journal entry, as before.
+      const serverStart = serverStarts.get(serverPid);
+      if (!serverStart) return;
+      server = `${socketAndPid},${serverStart},${boot}`;
+      pane = process.env.TMUX_PANE!;
+      tmuxSession = "$" + tmux!.slice(tmux!.lastIndexOf(",") + 1);
+      socket = socketAndPid.slice(0, socketAndPid.lastIndexOf(","));
     }
     const signature = `${server}:${pane}:${session}:${signal.activity}`;
     if (signature === historyLast) return;
@@ -543,8 +556,8 @@ export default function vendetta(pi: ExtensionAPI) {
   function publish() {
     if (!session) return;
     try {
-      const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
-      const process_start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+      const process_start = processStart || ownStart();
+      if (!process_start) return;
       const activity: Activity = approvals.size ? "approval" : questions.size ? "input" : active ? "working" : phase;
       const state = activity === "approval" ? "approval" : activity === "working" ? "running"
         : activity === "limited" ? "limited"
@@ -570,10 +583,7 @@ export default function vendetta(pi: ExtensionAPI) {
     session = ctx.sessionManager.getSessionId();
     context = ctx;
     imageReserved = false;
-    try {
-      const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
-      processStart = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19] ?? "";
-    } catch { processStart = ""; }
+    processStart = ownStart();
     cwd = ctx.cwd;
     sessionFile = ctx.sessionManager.getSessionFile() ?? "";
     active = !ctx.isIdle();
