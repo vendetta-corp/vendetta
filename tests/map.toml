@@ -619,7 +619,7 @@ note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=
 
 [[test]]
 run = "ios/scripts/kit-test.sh"
-paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
+paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**", "tests/fixtures/resources-*.json"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "Swift"
 note = "CI runs the app's tests and builds an unsigned IPA."
@@ -681,6 +681,12 @@ run = "ios/scripts/isim-home-pins.sh --build"
 paths = ["ios/App/Sources/Views/HomePinViews.swift", "ios/App/Sources/Model/HomePinsModel.swift", "ios/App/Sources/Views/AppPageView.swift", "ios/App/Sources/Views/PageViews.swift", "ios/App/Sources/Views/PinnedPages.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/RootView.swift", "ios/App/Sources/Model/MockApps.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/Packages/VendettaKit/Sources/HomePins/**", "ios/scripts/isim-home-pins.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Home Screen pins in isim, one case at a time under MemoryMax=6G (ISIM_MEMORY_MAX); CASES picks some; SHOTS=DIR keeps the screenshots. isim draws no widgets: their data is HomePinsTests."
+
+[[test]]
+run = "ios/scripts/isim-resources.sh --build"
+paths = ["ios/App/Sources/Views/PluginFigureViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Views/Quiet.swift", "ios/App/Sources/Views/HomeViews.swift", "ios/App/Sources/Model/MockResources.swift", "ios/App/Sources/Model/MockResourcesFixture.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/PluginFigures.swift", "ios/scripts/isim-resources.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "The Resources page in isim, one case at a time under MemoryMax=6G; CASES picks some; SHOTS=DIR keeps the screenshots."
 
 [[test]]
 run = "ios/scripts/isim-apps-page.sh --build"
@@ -1349,6 +1355,10 @@ note = "check:sync fails when the docs/ pages the docs site copies changed: run 
 [[test]]
 run = "python3 ios/scripts/mock-app-pages.py --check"
 paths = ["marketplace/**", "ios/scripts/mock-app-pages.py", "ios/App/Sources/Model/MockAppPages.swift"]
+
+[[test]]
+run = "python3 ios/scripts/resources-fixture.py --check"
+paths = ["tests/fixtures/resources-*.json", "ios/scripts/resources-fixture.py", "ios/App/Sources/Model/MockResourcesFixture.swift"]
 
 [[test]]
 run = "python3 tests/removed_worktree.py"

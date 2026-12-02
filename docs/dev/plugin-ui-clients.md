@@ -7,8 +7,10 @@ kit's `ui_apply`/`ui_visible` in VendettaKit's `PluginUI.swift`): the header in 
 navigation bar (title, subtitle, search, trailing buttons; on a phone the search drawer
 and a Filter button with the bar in a sheet); `lanes` as columns from 900 points, else
 pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
-as its card; `nav` in the home screen's floating menu (`FloatingMenu` in `Quiet.swift`) with its badge, the menu's button showing the badges' total while closed, and wide, the `home` page as the
-detail when nothing is open; `chat_menu` in a chat's row and header menus. On a phone, a
+as its card; `nav` in the home screen's floating menu (`FloatingMenu` in `Quiet.swift`) with its badge, the menu's button showing the badges' total while closed, an entry's
+`status` in its badge's place (`DockStatus`: the figure in mono in its tone, a dot of the tone for `ask` and `alarm`)
+and its badge left out of the total, and wide, the `home` page as the
+detail when nothing is open; `plugin_page` pushes that plugin's page as its `nav` entry does; `chat_menu` in a chat's row and header menus. On a phone, a
 page without lanes leads with the header's subtitle and puts the header's buttons in the
 bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
 switch (a spinner while `busy`, `confirm_off` asked before off), and `ask` a confirmation
@@ -16,7 +18,21 @@ dialog. Settings → Connections opens every `connections` page while it shows; 
 lists each `new_project` source; People draws each `inline` `people` contribution's page
 in the person's card, opened while People shows, and links each other per person. iOS
 draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs.md`), a
-`stack` row of buttons wrapping where it has no room. A `row`'s `icon` is a symbol on a quiet tile before its words
+`stack` row of buttons wrapping where it has no room. Figures (`PluginFigureViews.swift`, read by the
+kit's `UiMeter`, `UiSparkline`, `UiTable` in `PluginFigures.swift`): a `meter` is its title and mono
+figure over a 4-point bar (the track a rule, the fill its tone, else ink), its caption under it; `compact`
+76 points wide over a 3-point bar. A `sparkline` is a 40-point line, 1.5 points, with a fill at a tenth of
+its colour, gaps where points are `null`; `bars` a 28-point bar per point on its track, at most 24 points
+each. A `table` is a `Grid`: labels in small muted sans, start cells sans, end cells footnote mono,
+hairlines between rows, the first column taking what is left and cutting its words, `narrow: false`
+columns hidden in a compact size class, a `muted` row grey, `empty` under a rule. A section with a
+`subtitle`, `tone`, or `trailing` has a title line of its own (`UiSectionHead`): a chevron when it opens,
+a 7-point dot of its tone (a blank one where a sibling section has a dot, so titles line up), the title in
+ink, the subtitle beside it, its gauges at the end; in a compact size class the subtitle and gauges go
+under the title; with nothing to open, no chevron. A document's `notices` list is a line per notice, its
+kicker in its tone after a rule of that tone. The mock serves the resources plugin with
+`MUX_RESOURCES` (`MockResources.swift`, from `MockResourcesFixture.swift`, which
+`ios/scripts/resources-fixture.py` writes from `tests/fixtures/resources-*.json`); `ios/scripts/isim-resources.sh` drives it. A `row`'s `icon` is a symbol on a quiet tile before its words
 and its `text` a line under the title, two at most; its words carry `ui-row-open-KEY` beside
 the row's own identifier, since isim gives a page's first control the page's. A `grid` measures
 its room: tiles once two columns fit (`min_width`), else a ruled list; a grid whose tiles have

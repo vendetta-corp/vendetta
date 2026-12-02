@@ -753,6 +753,26 @@ struct DockItem: Identifiable, Hashable {
     var badge = 0
     /// The count is only how many, not something asking: grey, not amber.
     var plainBadge = false
+    /// A plugin's short figure in the badge's place, such as the busiest host's CPU; its badge then counts for nothing.
+    var status: UiStatus? = nil
+}
+
+/// A place's status: its figure in mono, in its tone, a dot of that tone before it when it asks.
+struct DockStatus: View {
+    var status: UiStatus
+
+    var body: some View {
+        let tone = status.tone == "muted" ? Quiet.muted : (UiTone.color(status.tone) ?? Quiet.ink2)
+        HStack(spacing: 5) {
+            if status.dot { Circle().fill(tone).frame(width: 6, height: 6) }
+            Text(status.text)
+                .font(Quiet.Fonts.count).monospacedDigit()
+                .foregroundStyle(tone)
+                .contentTransition(.numericText())
+                .animation(.dashboardMove, value: status.text)
+        }
+        .fixedSize()
+    }
 }
 
 /// A count: amber where it asks for the owner, grey where it only counts.
@@ -840,7 +860,11 @@ struct FloatingMenu: ViewModifier {
             select(item)
         } label: {
             HStack(spacing: 10) {
-                if item.badge > 0 { DockBadge(count: item.badge, plain: item.plainBadge) }
+                if let status = item.status {
+                    DockStatus(status: status)
+                } else if item.badge > 0 {
+                    DockBadge(count: item.badge, plain: item.plainBadge)
+                }
                 Text(item.label)
                     .font(Quiet.Fonts.rowTitle)
                     .foregroundStyle(Quiet.ink)
@@ -856,14 +880,14 @@ struct FloatingMenu: ViewModifier {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.label)
-        .accessibilityValue(item.badge > 0 ? "\(item.badge)" : "")
+        .accessibilityValue(item.status?.text ?? (item.badge > 0 ? "\(item.badge)" : ""))
         .accessibilityIdentifier(item.identifier ?? "menu-\(item.id)")
         .accessibilityAddTraits(item.id == selected ? .isSelected : [])
     }
 
     private var button: some View {
-        // Closed, the counts that ask for the owner, else the plain ones.
-        let asking = items.filter { !$0.plainBadge }.map(\.badge).reduce(0, +)
+        // Closed, the counts that ask for the owner, else the plain ones; a place showing a status counts for none.
+        let asking = items.filter { !$0.plainBadge && $0.status == nil }.map(\.badge).reduce(0, +)
         let counted = items.filter(\.plainBadge).map(\.badge).reduce(0, +)
         return Button {
             Haptics.select()
