@@ -21,9 +21,11 @@
 # a check that runs rootless Podman (`dirs = "real"` in tests/map.toml). A check fails when its
 # workers leave sockets or locks in the real runtime folder's vendetta/.
 #
-# iOS simulator/Swift has its own lock; web e2e runs up to VENDETTA_WEB_SLOTS (2) at once, each
-# on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT, E2E_WEB_PORT and E2E_WEBKIT_PORT
-# unless they are set.
+# iOS checks (isim, swift, xcodebuild) run up to VENDETTA_IOS_SLOTS (3) at once across checkouts,
+# one at a time per checkout: each checkout builds into and runs from its own target/ios-linux,
+# and every isim process has its own device data and memory cap. Web e2e runs up to
+# VENDETTA_WEB_SLOTS (2) at once, each on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT,
+# E2E_WEB_PORT and E2E_WEBKIT_PORT unless they are set.
 set -u
 # Every check runs in the user's vendetta_tests.slice, at a quarter of the CPU and IO weight of
 # the agents and the desktop beside it and never more than half the cores in all, so a machine
@@ -89,7 +91,28 @@ if [ "${1:-}" = "--integration" ]; then
     done
   fi
   if [ "$lock" = ios ]; then
-    exec flock "$dir/$lock" "$@"
+    # One iOS check at a time per checkout: its build, device data, and results share the
+    # checkout's target/ios-linux (or LINUX_CHECK_OUT).
+    top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+    exec 7>"$dir/ios-checkout-$(printf %s "${LINUX_CHECK_OUT:-$top}" | md5sum | cut -c1-16)"
+    flock 7
+    # Every holder takes `ios` shared, so a tests/slot from before slots (exclusive on `ios`)
+    # never runs beside one; while one of those waits for it, new checks let it go first.
+    ios=$dir/ios
+    : >>"$ios"
+    ino=$(stat -c %i "$ios")
+    exec 6<"$ios"
+    # By inode alone: on btrfs /proc/locks names another device than stat does.
+    while grep -Eq -- "-> FLOCK +ADVISORY +WRITE +[0-9]+ [0-9a-f]+:[0-9a-f]+:$ino " /proc/locks \
+      || ! flock -n -s 6; do sleep 3; done
+    n=${VENDETTA_IOS_SLOTS:-3}
+    while :; do
+      for i in $(seq 1 "$n"); do
+        flock -n -E 200 "$dir/ios-slot$i" "$@"; rc=$?
+        [ "$rc" -ne 200 ] && exit "$rc"
+      done
+      sleep 3
+    done
   fi
   set -- "${own[@]}" "$@"
   if [ "$exclusive" = 1 ]; then
