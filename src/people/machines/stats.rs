@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use vendetta_protocol::MachineState;
 
+/// Each runtime's machines and what it read of them.
+type Read = Vec<(Vec<Arc<Link>>, HashMap<String, vendetta_provision::Stats>)>;
+
 /// A machine's state as the page words it.
 fn state(state: Option<MachineState>) -> &'static str {
     match state {
@@ -39,35 +42,34 @@ pub(crate) fn machine_stats(disk: bool) -> Result<Value> {
         }
     }
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as f64;
-    let read: Vec<(Vec<Arc<Link>>, HashMap<String, vendetta_provision::Stats>)> =
-        std::thread::scope(|scope| {
-            let calls: Vec<_> = groups
-                .into_iter()
-                .map(|(runtime, members)| {
-                    scope.spawn(move || {
-                        let running: Vec<String> = members
+    let read: Read = std::thread::scope(|scope| {
+        let calls: Vec<_> = groups
+            .into_iter()
+            .map(|(runtime, members)| {
+                scope.spawn(move || {
+                    let running: Vec<String> = members
+                        .iter()
+                        .filter(|l| l.known().state == Some(MachineState::Running))
+                        .map(|l| l.machine.container.clone())
+                        .collect();
+                    let sized: Vec<String> = if disk {
+                        members
                             .iter()
-                            .filter(|l| l.known().state == Some(MachineState::Running))
                             .map(|l| l.machine.container.clone())
-                            .collect();
-                        let sized: Vec<String> = if disk {
-                            members
-                                .iter()
-                                .map(|l| l.machine.container.clone())
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
-                        let found = runtime.stats(&running, &sized).unwrap_or_else(|error| {
-                            eprintln!("Machines: their figures: {error:#}");
-                            HashMap::new()
-                        });
-                        (members, found)
-                    })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let found = runtime.stats(&running, &sized).unwrap_or_else(|error| {
+                        eprintln!("Machines: their figures: {error:#}");
+                        HashMap::new()
+                    });
+                    (members, found)
                 })
-                .collect();
-            calls.into_iter().filter_map(|c| c.join().ok()).collect()
-        });
+            })
+            .collect();
+        calls.into_iter().filter_map(|c| c.join().ok()).collect()
+    });
     let mut machines: Vec<Value> = read
         .into_iter()
         .flat_map(|(members, found)| {
