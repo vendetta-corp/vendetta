@@ -437,7 +437,7 @@ test.describe("sharing lists", () => {
     const claude = sharing(page).getByRole("switch", { name: "Claude" });
     await claude.click();
     await expect(claude).not.toBeChecked();
-    expect(sent.find((f) => f.type === "sharing" && f.action === "set")?.args).toEqual({ to: "person:ana", what: "claude", on: false });
+    expect(sent.find((f) => f.type === "sharing" && f.action === "set")?.args).toEqual({ to: "person:ana", what: "claude@own", on: false });
     await expect(page.getByRole("navigation", { name: "People" }).getByRole("button", { name: /^Ana/ })).toContainText("Git · Voice · humanizer · 3 more");
     // On for everyone: Boris's Claude stays on, dimmed, and is turned off where it was set.
     await page.goto("/#/people/everyone");
@@ -549,7 +549,7 @@ test.describe("project sharing", () => {
   test("their project: what comes from them dimmed, extras for it alone, and Leave", async ({ page }) => {
     await open(page, "#/people/ana/pinebox");
     const screen = page.getByRole("article", { name: "pinebox sharing" });
-    await expect(screen.locator(".people-chips .q-chip.is-dim")).toHaveText(["Claude", "Git", "humanizer", "writing-plans", "Team", "GitHub PAT"]);
+    await expect(screen.locator(".people-chips .q-chip.is-dim")).toHaveText(["Git", "humanizer", "writing-plans", "Team", "GitHub PAT"]);
     await expect(screen.getByRole("button", { name: "MCP servers: 1" })).toContainText("gateway");
     await screen.getByRole("button", { name: "Add Skills or Passwords" }).click();
     await dialog(page).getByRole("button", { name: "Passwords" }).click();

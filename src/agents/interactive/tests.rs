@@ -29,6 +29,7 @@ fn agent() -> Agent {
         bridge_stale_ms: None,
         limit_resets_ms: None,
         auth_failed: None,
+        background: None,
     }
 }
 

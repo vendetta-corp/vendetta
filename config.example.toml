@@ -144,6 +144,10 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
+# Optional: the apps' Resources page: CPU, memory, disks, network, agents, and machines
+# of this computer and every worker linked to your coordinator, with a card on the
+# Overview. See docs/plugins.md#resources.
+# [plugins.resources]
 # [plugins.forges]
 # Issues and pull requests from your projects' repositories, beside the Overview.
 # See docs/plugins.md#forges.
@@ -619,15 +623,22 @@ ephemeral_after = "30m" # 1m to 6d
 # [worker]
 # tags = ["desk"]
 
+# Where targets' Claude login comes from when People names no source for them
+# (docs/coordinator.md, Where each Claude login comes from): "auto", the coordinator's
+# while joined to one that runs the Claude proxy, else this worker's; "own"; or
+# "coordinator".
+# [claude]
+# login = "auto"
+
 # The coordinator this worker joined (docs/coordinator.md): `vendetta coordinator join`
 # writes it, and `leave` removes it. Without it, this worker works alone. With it,
 # Telegram, Discord, forges, and the Personal Hub run only on the worker holding their
 # lease; your own plugin opts in with `lease = "chat"` (and its `owner_id`),
 # "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
 # Claude and git proxies, this worker's agents, machines, and people's machines use its
-# logins, and this worker runs no proxy of its own: [plugins.claude-proxy] and
-# [plugins.git-proxy] here wait unused until it leaves; [plugins.tools] keeps running
-# (docs/coordinator.md, Claude and git from the coordinator).
+# logins, and [plugins.git-proxy] here waits unused until it leaves; [plugins.claude-proxy]
+# runs only for targets that take this worker's own login ([claude] login, People);
+# [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"
 

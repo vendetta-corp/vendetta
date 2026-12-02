@@ -20,15 +20,20 @@ export type Person = Wire.OverviewPerson & {
   project_sharing: Record<string, Item[]>;
 };
 
-export type Overview = Omit<Wire.PeopleOverview, "people" | "projects" | "jobs" | "admin"> & {
+export type LoginSource = Wire.LoginSource;
+export type Login = Wire.SharingLogin;
+
+export type Overview = Omit<Wire.PeopleOverview, "people" | "projects" | "jobs" | "admin" | "host"> & {
   people: Person[];
   /** My container projects' resolved lists. */
   projects: Record<string, Item[]>;
   jobs: Job[];
   admin?: Wire.AdminSharing & { project_sharing: Record<string, Item[]> };
+  /** The agents this worker starts on its own computer. */
+  host?: { sharing: Item[] };
 };
 
-/** A store target: `everyone`, `person:NAME`, `project:NAME` (mine), `project:PERSON/NAME`. */
+/** A store target: `everyone`, `host` (this worker's own agents), `person:NAME`, `project:NAME` (mine), `project:PERSON/NAME`. */
 export type Target = string;
 export const personTarget = (name: string): Target => `person:${name}`;
 export const projectTarget = (project: string, owner?: string): Target => (owner ? `project:${owner}/${project}` : `project:${project}`);
@@ -41,6 +46,7 @@ const ADDRESS: Wire.AddressState[] = ["live", "fix", "offline"];
 const CONTAINER: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
 const SOURCE_STATES: Wire.SourceState[] = ["ok", "refused", "failed", "own", "locked"];
 const JOB_STATES: Wire.JobState[] = ["running", "done", "failed"];
+const LOGIN_SOURCES: LoginSource[] = ["own", "coordinator"];
 
 const strs = (value: unknown): string[] => arr(value).flatMap((v) => (typeof v === "string" ? [v] : []));
 const sources = (value: unknown): Wire.SharingSource[] => strs(value).filter((s): s is Wire.SharingSource => SOURCES.includes(s as Wire.SharingSource));
@@ -55,8 +61,31 @@ export function parseItems(value: unknown): Item[] {
     if (!what || !KINDS.includes(kind)) return [];
     const detail = str(f.detail);
     const restart = strs(f.restart);
-    return [{ what, kind, title: str(f.title) ?? what, ...(detail ? { detail } : {}), sources: sources(f.sources), here: bool(f.here) ?? false, state: one(f.state, ITEM_STATES, "ok"), ...(restart.length ? { restart } : {}) }];
+    const login = kind === "claude" ? parseLogin(f.login) : undefined;
+    return [
+      {
+        what,
+        kind,
+        title: str(f.title) ?? what,
+        ...(detail ? { detail } : {}),
+        sources: sources(f.sources),
+        here: bool(f.here) ?? false,
+        state: one(f.state, ITEM_STATES, "ok"),
+        ...(restart.length ? { restart } : {}),
+        ...(f.always === true ? { always: true } : {}),
+        ...(login ? { login } : {}),
+      },
+    ];
   });
+}
+
+/** A Claude item's `login`; one naming a source this client does not know is left out, so no choice is offered. */
+function parseLogin(value: unknown): Login | undefined {
+  const f = obj(value);
+  const known = (v: unknown) => LOGIN_SOURCES.includes(v as LoginSource);
+  if (!known(f.uses) || !known(f.default)) return undefined;
+  if (f.here !== undefined && f.here !== null && !known(f.here)) return undefined;
+  return { uses: f.uses as LoginSource, ...(known(f.here) ? { here: f.here as LoginSource } : {}), default: f.default as LoginSource, choose: f.choose === true };
 }
 
 function parseLists(value: unknown): Record<string, Item[]> {
@@ -158,9 +187,11 @@ export function parseOverview(value: unknown): Overview | undefined {
   const available = obj(f.available);
   const admin = obj(f.admin);
   const adminName = str(admin.name);
+  const host = obj(f.host);
   return {
     me: { name, display_name: str(me.display_name) ?? name, admin: bool(me.admin) ?? false, line: str(me.line) ?? "", projects: arr(me.projects).flatMap(parseMyProject) },
     ...(f.everyone ? { everyone: { sharing: parseItems(everyone.sharing), line: str(everyone.line) ?? "" } } : {}),
+    ...(f.host ? { host: { sharing: parseItems(host.sharing) } } : {}),
     people: arr(f.people).flatMap(parsePerson),
     projects: parseLists(f.projects),
     ...(f.available
@@ -186,6 +217,23 @@ export function parseSources(value: unknown): SourceEntry[] {
     return [{ what, title: str(f.title) ?? what, ...(detail ? { detail } : {}), state: one(f.state, SOURCE_STATES, "ok"), ...(reason ? { reason } : {}), on: bool(f.on) ?? false, sources: sources(f.sources) }];
   });
 }
+
+// MARK: Claude's login source
+
+/** "This worker" or "Coordinator". */
+export const loginTitle = (source: LoginSource): string => (source === "own" ? "This worker" : "Coordinator");
+
+/** The source menu's label: the one chosen here, else "Default · This worker". */
+export const loginShown = (login: Login): string => (login.here ? loginTitle(login.here) : `Default · ${loginTitle(login.uses)}`);
+
+/** The menu's default entry: "Default (Coordinator)". */
+export const loginDefaultTitle = (login: Login): string => `Default (${loginTitle(login.default)})`;
+
+/** Claude's source choice, when there is one to make. */
+export const loginChoice = (item: Item | undefined): Login | undefined => (item?.kind === "claude" && item.login?.choose ? item.login : undefined);
+
+/** The item a basic row shows: Claude from any source (`claude@own`) is Claude's. */
+export const basicItem = (items: Item[], kind: "claude" | "git" | "voice"): Item | undefined => items.find((i) => (kind === "claude" ? i.kind === "claude" : i.what === kind));
 
 // MARK: Words
 

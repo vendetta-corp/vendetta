@@ -136,6 +136,18 @@ impl Providers for Fixture {
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
     }
+    fn urls(
+        &self,
+        _: &str,
+        args: &UrlsArgs,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<Vec<String>> {
+        Ok(match args.item.as_str() {
+            "i-gh" => vec!["https://github.com/login".into()],
+            _ => Vec::new(),
+        })
+    }
     fn save(&self, _: &str, args: &SaveArgs, _: &super::Asker, _: &AtomicBool) -> Result<Item> {
         assert!(args.fields.values().all(|value| value.expose() == VALUE));
         self.calls
@@ -1405,4 +1417,108 @@ fn a_confirmed_provider_stays_confirmed_while_it_restarts() {
             .config_pending
             .is_none()
     );
+}
+
+fn fill(origin: &str) -> Fill {
+    Fill {
+        reference: SecretRef::parse("test://Agents/GitHub PAT").unwrap(),
+        origin: origin.into(),
+        reason: Some("sign in".into()),
+        wait_ms: Some(0),
+        request: None,
+    }
+}
+
+#[test]
+fn a_fill_reads_only_for_a_page_on_the_items_site_under_the_agents_grants() {
+    let setup = setup();
+    // No grant yet: the owner's card names the page.
+    let asked = setup
+        .secrets
+        .fill(&agent("c1"), &fill("https://github.com/session"), &stop());
+    assert_eq!(code(asked), Some(ErrorCode::Pending));
+    let requests = setup.secrets.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].command.as_deref(),
+        Some("type_secret https://github.com")
+    );
+    decide(&setup, &requests[0].id, true, Some(Scope::Session));
+    let (value, granted) = setup
+        .secrets
+        .fill(&agent("c1"), &fill("https://github.com/session"), &stop())
+        .unwrap();
+    assert_eq!(value.expose(), VALUE);
+    assert!(matches!(granted, GrantedBy::Grant { .. }));
+    // A look-alike page is refused before any card or read.
+    let reads = setup.calls.lock().unwrap().reveal;
+    for page in [
+        "https://github.com.example.test/login",
+        "http://github.com/login",
+        "about:blank",
+    ] {
+        let refused = setup.secrets.fill(&agent("c1"), &fill(page), &stop());
+        assert_eq!(code(refused), Some(ErrorCode::Origin), "{page}");
+    }
+    assert_eq!(setup.calls.lock().unwrap().reveal, reads);
+    assert!(setup.secrets.requests().is_empty());
+    // An item listing no URLs fills nowhere.
+    let mut key = fill("https://github.com/");
+    key.reference = SecretRef::parse("test://Agents/Deploy key/private_key").unwrap();
+    assert_eq!(
+        code(setup.secrets.fill(&agent("c1"), &key, &stop())),
+        Some(ErrorCode::Origin)
+    );
+    // Both are audited with the page's origin, never a value.
+    let (entries, _) = setup.secrets.audit_page(None, Some(3)).unwrap();
+    assert_eq!(entries[0].outcome, "secrets_origin");
+    assert_eq!(entries[0].program.as_deref(), Some(FILL_PROGRAM));
+    let read = entries
+        .iter()
+        .chain(setup.secrets.audit_page(None, None).unwrap().0.iter())
+        .find(|entry| entry.action == AuditAction::Reveal && entry.outcome == "ok")
+        .cloned()
+        .unwrap();
+    assert_eq!(read.origin.as_deref(), Some("https://github.com"));
+    assert_eq!(read.program.as_deref(), Some(FILL_PROGRAM));
+    assert!(!stored(&setup).contains(VALUE));
+    // YOLO lets another agent fill at once; visibility still holds.
+    setup
+        .secrets
+        .set_app_policy(&Who::Owner, toml::from_str("yolo = true").unwrap())
+        .unwrap();
+    let (_, granted) = setup
+        .secrets
+        .fill(&agent("c2"), &fill("https://github.com/"), &stop())
+        .unwrap();
+    assert_eq!(granted, GrantedBy::Yolo);
+    let mut private = fill("https://bank.example.test/");
+    private.reference = SecretRef::parse("test://Private/Bank").unwrap();
+    assert_eq!(
+        code(setup.secrets.fill(&agent("c2"), &private, &stop())),
+        Some(ErrorCode::NotFound)
+    );
+}
+
+#[test]
+fn a_filler_unit_applies_once_the_owner_confirms_it() {
+    let setup = setup();
+    assert!(!setup.secrets.filler("brave-mcp.service"));
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "[secrets]\n",
+        "[secrets]\nfillers = [\"brave-mcp.service\"]\n",
+    );
+    assert!(!setup.secrets.filler("brave-mcp.service"));
+    let pending = setup.secrets.policy_view().unwrap().config_pending.unwrap();
+    assert_eq!(pending.policy.fillers, ["brave-mcp.service"]);
+    setup.secrets.confirm(&Who::Owner, &pending.hash).unwrap();
+    assert!(setup.secrets.filler("brave-mcp.service"));
+    assert!(!setup.secrets.filler("other.service"));
+    // A caller token names its process, and only this worker's key signs one.
+    let token = setup.secrets.caller_token("boot:7:99").unwrap();
+    assert_eq!(
+        setup.secrets.caller_process(&token).as_deref(),
+        Some("boot:7:99")
+    );
+    assert_eq!(setup.secrets.caller_process("vc1.x.y"), None);
 }

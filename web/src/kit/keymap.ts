@@ -269,6 +269,8 @@ export type Overrides = Partial<Record<BindingId, string[]>>;
 export interface NavEntry {
   id: NavId;
   title: string;
+  /** The letter its plugin asks for (a contribution's `key`), taken ahead of the title's when free. */
+  key?: string;
 }
 
 /**
@@ -451,8 +453,9 @@ export function rowIndex(key: string, pages: readonly string[]): number | undefi
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
 /**
- * Plugin screens' letters, by id: the first free letter of the title, else the alphabet's last
- * free letter, decided once and kept, as `kept` says, when more arrive. New ones go in id order,
+ * Plugin screens' letters, by id: the letter the plugin asks for (`key`) when it is free, else the
+ * first free letter of the title, else the alphabet's last free letter, decided once and kept, as
+ * `kept` says, when more arrive; asked-for letters go before any title's. New ones go in id order,
  * so which wins a letter never depends on where an entry is listed. `taken` holds the letters
  * bound elsewhere. None once every letter is taken.
  */
@@ -469,6 +472,12 @@ export function navLetters(navs: readonly NavEntry[], taken: ReadonlySet<string>
   }
   // Letters kept for entries not here now stay theirs, should they come back.
   for (const [id, k] of Object.entries(kept)) if (!navs.some((n) => n.id === id)) used.add(k);
+  for (const n of sorted) {
+    const k = n.key?.toLowerCase();
+    if (out[n.id] || !k || !LETTERS.includes(k) || k.length !== 1 || used.has(k)) continue;
+    out[n.id] = k;
+    used.add(k);
+  }
   for (const n of sorted) {
     if (out[n.id]) continue;
     const letter = [...n.title.toLowerCase()].find((l) => LETTERS.includes(l) && !used.has(l)) ?? [...LETTERS].reverse().find((l) => !used.has(l));

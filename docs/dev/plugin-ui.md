@@ -21,7 +21,7 @@ app doesn't know is skipped.
 | `connections`, `new_project`, `people` | Connections, New project, People: [Plugin UI: providers](plugin-ui-providers.md) | as there |
 | `settings` | [Settings](plugin-ui-settings.md) | none |
 
-A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`.
+A contribution: `{id, slot, label, icon?, badge?, status?, key?, home?, modes?, order?, when?, on}`.
 
 - `icon` `{symbol}` from the providers' list plus `grid`, `plus`, `team`, `list`, `bell`,
   `check`, `image`, `table`, `form`, `chart`, `cards`, `calendar`, `columns`,
@@ -31,6 +31,11 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
   The first such wins; without one (the dashboard plugin off), home is the chat list.
 - `modes`: `simple`, `advanced`; default both. `order` sorts within a slot (then id).
 - `when` (`chat_menu`): `{live?: bool}` narrows which chats show it.
+- `status` (`nav`): `{text, tone?}`, at most 12 characters, drawn where a count goes, as
+  a figure (mono, tabular), in its tone; `ask` or `alarm` adds a dot of that tone before it.
+  With both, `status` is drawn and `badge` left out of the count total.
+- `key` (`nav`): one lowercase letter the web's keyboard binds the entry to when no other
+  binding has it, ahead of the letters it picks from the label.
 - `on`, what a click does: a page, an app page (`navigate`), an action, a filter, a web
   link, or the clipboard: [Plugin UI: what a click does](plugin-ui-on.md).
 
@@ -51,7 +56,7 @@ and `required: true`.
 | `lane` | `id`, `title`, `tab_title?`, `tab_count?` (false: its narrow tab shows no count), `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
 | `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty and no `empty`. In a lane, compact; elsewhere, whole rows under its title |
 | `grid` | `min_width` (in characters) | cells; fewer columns when narrow; `row` cells are tiles (one column: a ruled list); nothing when no cell passes the filter |
-| `sections` / `section` | `title`, `collapsed?` | titled groups; a section in a section is a quieter label; nothing when no child draws; `collapsed: true` draws only its title until the owner opens it (on that device) |
+| `sections` / `section` | `title`, `collapsed?`, `subtitle?`, `tone?`, `trailing?` (keys) | titled groups; a section in a section is a quieter label; nothing when no child draws, unless it has a `subtitle` (then its title line alone, with nothing to open); `collapsed: true` draws only its title line until the owner opens it (on that device). `subtitle` is a quieter line beside the title (under it when narrow), `tone` a state dot before the title, `trailing` nodes (compact `meter`s) drawn on the title line whether open or not, below the title when narrow |
 | `tabs` / `tab` | `title` | one shown |
 
 ### Elements
@@ -69,7 +74,12 @@ and `required: true`.
 | `empty` | `title`, `text?` |
 | `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on, aria?}]` (`aria`: its accessible name, `{title}` the agent's), `team?: [keys]` (below) |
 | `usage` | none: the app's usage summary |
+| `meter` | `title`, `value` (0 to 1), `text?`, `caption?`, `tone?`, `style?` (`compact`) |
+| `sparkline` | `title?`, `points` (at most 240 numbers or `null`), `max?`, `style?` (`line`, `bars`), `text?`, `caption?`, `tone?` |
+| `table` | `title?`, `columns: [{label, align?: start\|end, narrow?: false}]` (at most 8), `rows: [{cells, tone?}]` (at most 64), `empty?` |
 | `provider`, `toggle_row` | [Plugin UI: providers](plugin-ui-providers.md) |
+
+How `meter`, `sparkline`, and `table` draw: [Plugin UI: resources](plugin-ui-resources.md#figure-elements).
 
 Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.md).
 

@@ -619,7 +619,7 @@ note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=
 
 [[test]]
 run = "ios/scripts/kit-test.sh"
-paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
+paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**", "tests/fixtures/resources-*.json"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "Swift"
 note = "CI runs the app's tests and builds an unsigned IPA."
@@ -645,6 +645,12 @@ run = "ios/scripts/isim-composer-queue.sh --build"
 paths = ["ios/App/Sources/Views/Composer.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/scripts/isim-composer-queue.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Each case is its own isim process under MemoryMax=8G, all at once."
+
+[[test]]
+run = "ios/scripts/isim-background.sh --build"
+paths = ["ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Agents.swift", "ios/scripts/isim-background.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "One driven isim process under MemoryMax=8G (ISIM_MEMORY_MAX)."
 
 [[test]]
 run = "ios/scripts/isim-force-stop.sh --build"
@@ -689,6 +695,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Home Screen pins in isim, one case at a time under MemoryMax=6G (ISIM_MEMORY_MAX); CASES picks some; SHOTS=DIR keeps the screenshots. isim draws no widgets: their data is HomePinsTests."
 
 [[test]]
+run = "ios/scripts/isim-resources.sh --build"
+paths = ["ios/App/Sources/Views/PluginFigureViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Views/Quiet.swift", "ios/App/Sources/Views/HomeViews.swift", "ios/App/Sources/Model/MockResources.swift", "ios/App/Sources/Model/MockResourcesFixture.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/PluginFigures.swift", "ios/scripts/isim-resources.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "The Resources page in isim, one case at a time under MemoryMax=6G; CASES picks some; SHOTS=DIR keeps the screenshots."
+
+[[test]]
 run = "ios/scripts/isim-apps-page.sh --build"
 paths = ["ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Model/MockApps.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/PluginUI.swift", "ios/scripts/isim-apps-page.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
@@ -704,7 +716,7 @@ note = "The marketplace's previews in isim, one case at a time under MemoryMax=6
 run = "ios/scripts/isim-people.sh --build"
 paths = ["ios/App/Sources/Views/PeopleViews.swift", "ios/App/Sources/Views/People/**", "ios/App/Sources/Model/SharingModel.swift", "ios/App/Sources/Model/MockSharing.swift", "ios/App/Sources/Model/MockPeopleFixture.swift", "fixtures/kit/people_overview.json", "ios/scripts/isim-people.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
-note = "Two batches of six isim processes, each under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
+note = "Two batches of isim processes (six, then seven), each under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
 
 [[test]]
 run = "ios/scripts/isim-chats.sh --build"
@@ -1246,6 +1258,12 @@ before = ["itest"]
 note = "vendetta secret exec and save as agents run them, with the stand-in password manager (tests/stand_in_secrets.py). A check the worker does not serve is PENDING, which fails unless SECRETS_ALLOW_PENDING=1."
 
 [[test]]
+run = "python3 tests/secrets_fill.py"
+paths = ["src/secrets/**", "crates/secrets/**", "crates/protocol/src/secrets.rs", "src/control/server.rs", "tests/stand_in_secrets.py", "tests/secrets_fill.py"]
+before = ["itest"]
+note = "secret_caller and secret_fill, as brave-mcp's type_secret uses them, with a filler in a transient systemd user unit of the test's own."
+
+[[test]]
 run = "python3 tests/secrets_roles.py"
 paths = ["src/secrets/**", "crates/secrets/**", "crates/protocol/src/secrets.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/control/server.rs", "tests/secrets_roles.py"]
 before = ["itest"]
@@ -1266,6 +1284,12 @@ before = ["itest"]
 run = "python3 tests/agent_scopes.py"
 paths = ["plugins/scopes/**", "crates/protocol/src/wire.rs", "src/control/server.rs", "tests/agent_scopes.py"]
 before = ["itest"]
+
+[[test]]
+run = "python3 tests/resources.py"
+paths = ["plugins/resources/**", "plugins/dashboard/src/resources.rs", "src/control/methods/resources.rs", "src/worker/fleet.rs", "src/coordinator/route.rs", "tests/resources.py"]
+before = ["itest"]
+note = "Agents by scope need systemd's user manager; skipped without."
 
 [[test]]
 run = "python3 tests/desktop_alerts.py"
@@ -1361,6 +1385,10 @@ note = "check:sync fails when the docs/ pages the docs site copies changed: run 
 [[test]]
 run = "python3 ios/scripts/mock-app-pages.py --check"
 paths = ["marketplace/**", "ios/scripts/mock-app-pages.py", "ios/App/Sources/Model/MockAppPages.swift"]
+
+[[test]]
+run = "python3 ios/scripts/resources-fixture.py --check"
+paths = ["tests/fixtures/resources-*.json", "ios/scripts/resources-fixture.py", "ios/App/Sources/Model/MockResourcesFixture.swift"]
 
 [[test]]
 run = "python3 tests/removed_worktree.py"

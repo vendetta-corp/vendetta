@@ -208,6 +208,17 @@ fn confirm(page: &mut Builder, confirmed: &Policy, pending: &PendingConfig) -> S
             format!("{} · read without asking", allow_detail(entry)),
         ));
     }
+    for unit in pending
+        .policy
+        .fillers
+        .iter()
+        .filter(|unit| !confirmed.fillers.contains(unit))
+    {
+        rows.push((
+            line(unit),
+            "Types secrets agents may read into web pages".into(),
+        ));
+    }
     for reference in pending.references.iter().filter(|reference| reference.new) {
         let mut detail = format!("Reads {}", reference.reference);
         if !reference.command.is_empty() {
@@ -702,6 +713,7 @@ fn outcome_word(outcome: &str) -> String {
         "secrets_too_large" => "too large",
         "secrets_unavailable" => "unavailable",
         "secrets_failed" => "failed",
+        "secrets_origin" => "not the item's site",
         other => return line(other),
     };
     words.into()
@@ -720,6 +732,9 @@ fn activity_row(entry: &AuditEntry) -> Value {
     }
     if let Some(program) = &entry.program {
         spans.push(json!({"text": line(program), "mono": true}));
+    }
+    if let Some(origin) = &entry.origin {
+        spans.push(json!({"text": line(origin), "mono": true}));
     }
     if let Some(reason) = &entry.reason {
         spans.push(json!({"text": format!("“{}”", line(reason)), "faint": true}));

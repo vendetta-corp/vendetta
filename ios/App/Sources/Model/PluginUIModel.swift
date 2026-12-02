@@ -200,6 +200,9 @@ extension AppModel {
             case "project": fields["name"].map { open(.project($0)) }
             case "settings": open(.settings)
             case "page_view": PageView(fields: fields).map(openPageView)
+            // Another plugin's page, as its nav entry opens it.
+            case "plugin_page":
+                if let other = fields["plugin"], let page = fields["page"] { open(.plugin(plugin: other, page: page)) }
             case "home":
                 if wide { selection = nil } else { path = [] }
             default: return false

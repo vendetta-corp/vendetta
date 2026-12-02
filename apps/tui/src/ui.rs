@@ -1907,6 +1907,7 @@ impl App {
                         updated_ms: 0,
                         title: String::new(),
                         tab: String::new(),
+                        background: Vec::new(),
                     })
                 })?;
             open_project(hosts.socket(), entry)

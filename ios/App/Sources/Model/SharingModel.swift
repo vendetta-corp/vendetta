@@ -135,9 +135,10 @@ extension AppModel {
     }
 
     /// One thing shared or not with `target`; the overview that follows shows it.
+    /// Claude from any source (`claude@own`) is one: off sends the item's own `what`.
     @discardableResult
     func setSharing(_ target: ShareTarget, _ what: String, on: Bool) async -> Bool {
-        let key = "set:\(target.to)|\(what)"
+        let key = Self.sharingKey(target, what)
         sharingBusy.insert(key)
         defer { sharingBusy.remove(key) }
         let outcome = await change(.sharingSet(to: target.to, what: what, on: on))
@@ -148,7 +149,27 @@ extension AppModel {
         return false
     }
 
-    func sharingBusy(_ target: ShareTarget, _ what: String) -> Bool { sharingBusy.contains("set:\(target.to)|\(what)") }
+    func sharingBusy(_ target: ShareTarget, _ what: String) -> Bool { sharingBusy.contains(Self.sharingKey(target, what)) }
+
+    private static func sharingKey(_ target: ShareTarget, _ what: String) -> String {
+        "set:\(target.to)|\(what.hasPrefix("claude@") ? "claude" : what)"
+    }
+
+    /// Where `target`'s Claude login comes from: a source, or nil for the worker's default.
+    @discardableResult
+    func setClaudeLogin(_ target: ShareTarget, _ source: WireLoginSource?) async -> Bool {
+        let key = "login:\(target.to)"
+        sharingBusy.insert(key)
+        defer { sharingBusy.remove(key) }
+        let outcome = await change(.sharingLogin(to: target.to, source: source))
+        if case .done = outcome {
+            await refreshOverview()
+            return true
+        }
+        return false
+    }
+
+    func claudeLoginBusy(_ target: ShareTarget) -> Bool { sharingBusy.contains("login:\(target.to)") }
 
     /// What a picker offers for `target`.
     func sharingSources(_ row: ShareRow, _ target: ShareTarget) async -> Result<WireSharingSources, SharingError> {

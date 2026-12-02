@@ -355,6 +355,35 @@ fn app_chats_show_since_when_a_status_went_stale() {
 }
 
 #[test]
+fn app_chats_show_background_work_since_their_turn_ended() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("background").is_none());
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["background"] = json!({"jobs": 2, "since_ms": 3_000});
+    router.tick().unwrap();
+    assert_eq!(
+        app_topic(&hub)["background"],
+        json!({"jobs": 2, "since_ms": 3_000})
+    );
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["background"]["jobs"] == 2
+        }),
+        "every device hears of it"
+    );
+    // Its jobs ended: the turn's end is the chat's state again.
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().agents[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("background");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("background").is_none());
+}
+
+#[test]
 fn app_chats_show_since_when_a_stop_has_not_ended_their_agent() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
     router.tick().unwrap();

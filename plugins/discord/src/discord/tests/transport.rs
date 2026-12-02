@@ -30,6 +30,7 @@ fn messages_into_a_muted_agents_channel_suppress_notifications() {
         limit_resets_ms: None,
         stopping_ms: None,
         stale_build: None,
+        background: None,
     }]);
     client.send(&destination(), &text).unwrap();
     let image = Image::from_bytes(png()).unwrap();
@@ -106,6 +107,7 @@ fn an_approval_into_a_muted_agents_channel_sounds_unless_its_turn_is_quiet() {
         limit_resets_ms: None,
         stopping_ms: None,
         stale_build: None,
+        background: None,
     }]);
     client.set_alerting(true);
     client.send(&destination(), &text).unwrap();

@@ -394,6 +394,37 @@ final class SharingTests: XCTestCase {
         XCTAssertTrue(RequestRetry.isRead(SharingRequest.overview.fields))
         XCTAssertTrue(RequestRetry.isRead(SharingRequest.sharingSources(kind: "skill", to: "everyone").fields))
         XCTAssertFalse(RequestRetry.isRead(SharingRequest.sharingSet(to: "everyone", what: "git", on: true).fields))
+        XCTAssertEqual(
+            SharingRequest.sharingLogin(to: "person:ana", source: .coordinator).fields,
+            ["type": "sharing", "action": "login", "args": ["to": "person:ana", "login": "coordinator"]])
+        XCTAssertEqual(
+            SharingRequest.sharingLogin(to: "host", source: nil).fields,
+            ["type": "sharing", "action": "login", "args": ["to": "host", "login": "default"]])
+        XCTAssertFalse(RequestRetry.isRead(SharingRequest.sharingLogin(to: "host", source: .own).fields))
+    }
+
+    /// Claude items carry their login's source; the host's agents and my own projects have
+    /// an `always` Claude item; a `login` answer reads as `SharingLoginResult`.
+    func testClaudeItemsCarryTheirLoginSource() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../fixtures/kit/people_overview.json").standardized
+        let fixture = try JSON.parse(String(contentsOf: url, encoding: .utf8))
+        let overview = try fixture["overview"].decode(WirePeopleOverview.self)
+        let ana = try XCTUnwrap(overview.people.first { $0.name == "ana" }?.sharing?.first { $0.kind == .claude })
+        XCTAssertEqual(ana.what, "claude@own")
+        XCTAssertEqual(ana.login, WireSharingLogin(uses: .own, here: .own, default: .coordinator, choose: true))
+        XCTAssertNil(ana.always)
+        let host = try XCTUnwrap(overview.host?.sharing.first { $0.kind == .claude })
+        XCTAssertEqual(host.always, true)
+        XCTAssertEqual(host.login?.here, .own)
+        let mine = try XCTUnwrap(overview.projects?["vendetta"]?.first)
+        XCTAssertEqual(mine.kind, .claude)
+        XCTAssertEqual(mine.always, true)
+        XCTAssertNil(mine.login?.here)
+        XCTAssertEqual(mine.login?.uses, .coordinator)
+        let answer: JSON = ["entry": ["to": "person:ana", "what": "claude@coordinator"], "login": "coordinator"]
+        let result = try answer.decode(WireSharingLoginResult.self)
+        XCTAssertEqual(result.entry.what, "claude@coordinator")
     }
 
     /// The app plugin pushes `people_overview` whole and answers `sharing` with `sharing_result`.

@@ -723,6 +723,14 @@ public func limitResets(_ resetsMs: Int64?, now: Date = Date()) -> String? {
     return words.isEmpty ? nil : words
 }
 
+/// Background work keeping an ended turn running, as its chat says it in
+/// place of a turn's timer: "Background · 2 jobs · 12m", since the turn ended.
+public func backgroundLine(_ work: WireTopicBackground, now: Date = Date()) -> String {
+    wordsBackground(
+        jobs: work.jobs, sinceMs: work.since_ms > 0 ? work.since_ms : nil,
+        nowMs: Int64(now.timeIntervalSince1970 * 1000))
+}
+
 /// A limited agent's state as its row says it: "Usage limit · Resets in 2h
 /// 10m", or "Usage limit" alone when the reset time is unknown.
 public func limitedLine(_ resetsMs: Int64?, now: Date = Date()) -> String {

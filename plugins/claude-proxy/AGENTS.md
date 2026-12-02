@@ -4,11 +4,16 @@ Rules for `plugins/claude-proxy` (the admin's Claude login) and `src/claude_prox
 
 ## Files
 
-- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it; `login.rs` draws its report as Settings' Claude Login page (`claude-login`). `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
-- `src/claude_proxy.rs`: every target (the admin's machines, people's machines, and a joined
-  worker's host), with what the resolver gives each; the Claude proxy serves the login to
-  those that get it and makes every target's folder, which a machine mounts. The tools
-  plugin takes the same targets (`tools_targets`).
+- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `src/claude_proxy.rs`: every target (the admin's machines, people's machines, and the
+  host's agents while they take the coordinator's login), with what the resolver gives each
+  and where its login comes from (`login`: the entry's source, else `[claude] login`); the
+  Claude proxy serves the login to those of its side that get it and makes their folders,
+  which a machine mounts. It keeps each side's report apart and merges them in
+  `claude_login`. The tools plugin takes the same targets (`tools_targets`).
+- `src/claude_login.rs`: Settings' Claude Login page (`claude-login`), which the worker
+  publishes as plugin `vendetta` from `claude_login`: the default, both logins, and each
+  target with its source.
 
 ## Behavior to preserve
 
@@ -35,10 +40,21 @@ These rules are the owner's: change them only when asked, and add new ones here,
   file; machines keep their own network for the agents' work.
 - On a coordinator (owner, #53, #54, `docs/dev/coordinator-proxies.md`) the plugin runs as
   shipped, the login on the coordinator's computer, with each
-  worker's targets as that worker gives them (its host, machines, and people's machines,
-  what is shared resolved there); each worker mirrors its targets' folders and carries
-  their sockets over its link as bytes only, and runs no Claude proxy of its own while
-  joined. Only the coordinator's proxy refreshes the login.
+  worker's targets that take the coordinator's login as that worker gives them (its host,
+  machines, and people's machines, what is shared resolved there); each worker carries
+  their sockets over its link as bytes only. Only the coordinator's proxy refreshes its
+  login.
+- Each target's login has one source (owner, 2026-12-01): this worker's or the
+  coordinator's, never another worker's, so one place refreshes each login. The target's
+  `claude@own` or `claude@coordinator` entry names it (a project's, else its person's, else
+  Everyone's; the admin's projects and `host` only their own), else `[claude] login`
+  (`auto`: the coordinator's while joined to one that runs the proxy, else this worker's).
+  A joined worker's own plugin runs while any target takes its login, for those alone, and
+  stands by otherwise. The host's agents on this worker's login use its `claude` login
+  directly, with no proxy. A coordinator-sourced target the coordinator cannot serve now
+  (not joined, link down, no proxy there) is answered by the worker with an API error
+  naming why (503, which Claude retries); this worker's targets keep working. Nothing is
+  copied into a machine: it reaches either login only through its socket.
 - The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git
   proxy, and the git proxy without it. It carries no skills or MCP tools either: those are
   each worker's own tools plugin's, which runs whether or not a coordinator runs the login.

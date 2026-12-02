@@ -197,6 +197,11 @@ extension MockSocket {
         }
         // Checklist's Claude runs an older build than a launch starts now, until restarted.
         if let build = staleBuilds[id], restarted[id] == nil, topic["state"] != "exited" { topic["stale_build"] = build }
+        // MUX_BACKGROUND names a running chat whose turn ended twelve minutes ago with two
+        // background jobs still running.
+        if id == ProcessInfo.processInfo.environment["MUX_BACKGROUND"], topic["state"] == "running" {
+            topic["background"] = ["jobs": 2, "since_ms": .number((Date().timeIntervalSince1970 * 1000).rounded() - 12 * 60_000)]
+        }
         // Its agent ran on after the owner's Stop.
         if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }

@@ -15,6 +15,7 @@ import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges
 import { resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
 import { resetTools, toolsAct, toolsContributions, toolsHooks, toolsPage, toolsRoute } from "./tools";
 import { appsAction, appsContributions, appsPageOf, resetApps } from "./apps";
+import { resetResources, resourcesContributions, resourcesHooks, resourcesOverview, resourcesPage, resourcesRoute } from "./resources";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
 const LANES = [
@@ -42,6 +43,7 @@ export function resetUi() {
   resetSecrets();
   resetTools();
   resetApps();
+  resetResources();
 }
 
 const keyOf = (a: J): string => a.conversation_key || a.id;
@@ -147,6 +149,12 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
   nodes.head = { kind: "header", title: "Overview", subtitle: verdict(o), search: true, search_label: "Search agents", trailing: ["new"] };
   nodes.new = { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", show: "wide", on: { navigate: { new_agent: {} } } };
   const notices: string[] = [];
+  // The resources plugin's warnings lead, as plugins/dashboard puts them (mock/resources.ts).
+  const hosts = resourcesOverview();
+  for (const [key, node] of hosts.notices) {
+    nodes[key] = node;
+    notices.push(key);
+  }
   for (const s of o.schedules.problems) {
     const key = `notice:schedule:${s.id}`;
     nodes[key] = { kind: "notice", kicker: PROBLEM[s.problem ?? "failed"], text: s.prompt || s.id, tone: "alarm", ...(s.project ? { project: { name: s.project } } : {}), on: { navigate: { schedule: { id: s.id } } } };
@@ -188,7 +196,8 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
     coming.push(key);
   }
   nodes.coming = { kind: "list", title: "Coming up", show: "narrow", children: coming };
-  nodes.strip = { kind: "stack", axis: "row", style: "strip", show: "wide", title: "Coming up", children: ["strip:next", "strip:today", "usage"] };
+  nodes.strip = { kind: "stack", axis: "row", style: "strip", show: "wide", title: "Coming up", children: ["strip:next", "strip:today", ...hosts.strip.map(([key]) => key), "usage"] };
+  for (const [key, node] of hosts.strip) nodes[key] = node;
   nodes["strip:next"] = {
     kind: "row",
     kicker: "Next",
@@ -229,6 +238,7 @@ export function contributions(): J[] {
     ...connections.contributions(),
     ...settingsContributions(),
     ...toolsContributions(),
+    ...resourcesContributions(),
   ];
 }
 
@@ -243,6 +253,7 @@ function build(plugin: string, page: string) {
   if (plugin === "diff") return diffPage(page);
   if (plugin === "forges") return forgesPage(page);
   if (plugin === "apps") return appsPageOf(page);
+  if (plugin === "resources") return resourcesPage(page);
   // The worker's own Settings page (mock/secrets.ts).
   if (plugin === "vendetta" && page === "secrets") return secretsPage();
   // The worker's MCP gateway pages (mock/tools.ts).
@@ -304,6 +315,7 @@ diffHooks.changed = worldChanged;
 connections.hooks.changed = worldChanged;
 secretsHooks.changed = worldChanged;
 toolsHooks.changed = worldChanged;
+resourcesHooks.changed = worldChanged;
 
 /** The `on` a `ui_action` runs: the node's (a page's) or the contribution's, its `actions[item]`, then its `ask.choices[choice]`. */
 function publishedOn(frame: J): J | undefined {
@@ -387,7 +399,7 @@ export function handleUi(ws: any, frame: J): boolean {
   }
 }
 
-/** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/forges?problem=1|0`, and `/ui-actions` lists the actions taken. */
+/** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/forges?problem=1|0`, `/resources?on=1&variant=…&move=0` (mock/resources.ts), and `/ui-actions` lists the actions taken. */
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
   if (url.pathname === "/ui-opened") return Response.json(uiOpened);
@@ -397,6 +409,10 @@ export function uiRoute(url: URL): Response | undefined {
   if (secrets) return secrets;
   const diff = diffRoute(url);
   if (diff) return diff;
+  if (resourcesRoute(url)) {
+    worldChanged();
+    return new Response("ok");
+  }
   if (forgesRoute(url)) {
     worldChanged();
     return new Response("ok");

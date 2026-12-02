@@ -35,6 +35,7 @@ fn team_fixture() -> App {
         bridge_stale_ms: None,
         limit_resets_ms: None,
         auth_failed: None,
+        background: None,
     };
     let mut fixture = panes();
     let mut other = fixture[2].clone();
@@ -1183,6 +1184,7 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
         bridge_stale_ms: None,
         limit_resets_ms: None,
         auth_failed: None,
+        background: None,
     };
     let mut fixture = panes();
     fixture[0].agents.push(agent(200, "s-0", "Fix it"));
@@ -1582,6 +1584,7 @@ fn agents_are_found_by_the_state_the_legend_names() {
                 bridge_stale_ms: None,
                 limit_resets_ms: None,
                 auth_failed: None,
+                background: None,
             });
     }
     for (query, found, hidden) in [
@@ -1624,6 +1627,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
                 bridge_stale_ms: None,
                 limit_resets_ms: None,
                 auth_failed: None,
+                background: None,
             });
         make_master(&mut app, agent);
         app.focus_master();
@@ -1736,6 +1740,7 @@ fn tracked_panes() -> Vec<Pane> {
                 bridge_stale_ms: None,
                 limit_resets_ms: None,
                 auth_failed: None,
+                background: None,
             });
             pane
         })
@@ -2694,6 +2699,7 @@ fn activity(pane: &Pane, state: State, time: i64) -> vendetta_protocol::history:
         cwd: pane.cwd.clone(),
         session_file: String::new(),
         exited: false,
+        background: Vec::new(),
     }
 }
 
@@ -3265,6 +3271,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
             bridge_stale_ms: None,
             limit_resets_ms: None,
             auth_failed: None,
+            background: None,
         });
         app.panes.push(pane);
     }
@@ -3769,6 +3776,7 @@ fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
         bridge_stale_ms: None,
         limit_resets_ms: None,
         auth_failed: None,
+        background: None,
     });
     app.rebuild();
     assert_eq!(app.rows.len(), 2);
@@ -3809,6 +3817,7 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
                 bridge_stale_ms: None,
                 limit_resets_ms: None,
                 auth_failed: None,
+                background: None,
             });
     }
     app.panes.reverse();
@@ -4119,6 +4128,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
         bridge_stale_ms: None,
         limit_resets_ms: None,
         auth_failed: None,
+        background: None,
     };
     app.unplaced = vec![
         agent(901, &cwd, State::Input),

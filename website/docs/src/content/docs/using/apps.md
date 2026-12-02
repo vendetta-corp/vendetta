@@ -2,7 +2,7 @@
 title: "iOS and web apps"
 description: "The iOS app and the web client show Master and each project's agents as chats: live state, replies as they stream, questions as native cards, voice notes and read-aloud replies, photos, videos,…"
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/apps.md"
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-02
 lead: false
 ---
 
@@ -398,8 +398,9 @@ typing somewhere else; opening one from the keyboard leaves it out, so the next 
 Each sidebar screen has a letter: Overview (O), Calendar (C), Tasks (T), Schedules (R),
 Sharing (E), Settings (S), Master (M), Chats (L), History (H), the Tree (U) and Projects (P)
 layouts, New agent (N), Select agents (X), Talk to Master (V), Command (K), and Mark all as
-read (Shift+R). A plugin's screen takes the first free letter of its name, or else the last
-free letter, and keeps it as more plugins arrive. Every list numbers its rows the same way:
+read (Shift+R). A plugin's screen takes the letter its plugin asks for when it is free
+(Resources: F), else the first free letter of its name, or else the last free letter, and
+keeps it as more plugins arrive. Every list numbers its rows the same way:
 1–9 open the first nine, then A and a digit the next nine (A1–A9), then B, Q, W, Y, and Z.
 Those six letters belong to no screen. A letter waits a moment for its digit. Backspace or
 Alt+Left goes back: out of a project in the list, then off the screen. `/` goes to the search.

@@ -2,7 +2,7 @@
 // read as both apps read it.
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
-import { shownAddress, ofKind, parseConnect, parseOverview, parseSources, personTarget, projectTarget } from "./people";
+import { basicItem, loginChoice, loginDefaultTitle, loginShown, shownAddress, ofKind, parseConnect, parseItems, parseOverview, parseSources, personTarget, projectTarget } from "./people";
 
 const fixture = Object.values(import.meta.glob<Record<string, unknown>>("../../../fixtures/kit/people_overview.json", { eager: true, import: "default" }))[0] as Record<string, any>;
 
@@ -68,6 +68,41 @@ describe("people overview", () => {
     expect(personTarget("ana")).toBe("person:ana");
     expect(projectTarget("vendetta")).toBe("project:vendetta");
     expect(projectTarget("pinebox", "ana")).toBe("project:ana/pinebox");
+  });
+});
+
+describe("Claude's login source", () => {
+  const o = parseOverview(fixture.overview)!;
+
+  it("reads each Claude item's login, the always items, and the host's list", () => {
+    const ana = basicItem(o.people[0].sharing, "claude")!;
+    expect(ana).toMatchObject({ what: "claude@own", here: true, login: { uses: "own", here: "own", default: "coordinator", choose: true } });
+    expect(basicItem(o.people[0].project_sharing.pinebox, "claude")).toMatchObject({ here: false, login: { uses: "own" } });
+    expect(basicItem(o.people[0].project_sharing.pinebox, "claude")?.login?.here).toBeUndefined();
+    expect(o.host?.sharing).toEqual([expect.objectContaining({ what: "claude", always: true, login: { uses: "own", here: "own", default: "coordinator", choose: true } })]);
+    expect(o.projects.vendetta[0]).toMatchObject({ kind: "claude", always: true });
+    expect(o.people[0].sharing.find((i) => i.kind === "git")?.login).toBeUndefined();
+  });
+
+  it("words the menu as iOS: the choice here, else the default and what it uses", () => {
+    expect(loginShown({ uses: "own", here: "own", default: "coordinator", choose: true })).toBe("This worker");
+    expect(loginShown({ uses: "coordinator", default: "coordinator", choose: true })).toBe("Default · Coordinator");
+    expect(loginShown({ uses: "own", default: "own", choose: true })).toBe("Default · This worker");
+    expect(loginDefaultTitle({ uses: "own", here: "coordinator", default: "own", choose: true })).toBe("Default (This worker)");
+    expect(loginDefaultTitle({ uses: "own", here: "own", default: "coordinator", choose: true })).toBe("Default (Coordinator)");
+  });
+
+  it("offers the choice only on a Claude item that says so; an unknown source offers none", () => {
+    const [chosen, none, git, odd] = parseItems([
+      { what: "claude@own", kind: "claude", title: "Claude", here: true, login: { uses: "own", here: "own", default: "own", choose: true } },
+      { what: "claude", kind: "claude", title: "Claude", here: true, login: { uses: "own", default: "own", choose: false } },
+      { what: "git", kind: "git", title: "Git", here: true, login: { uses: "own", default: "own", choose: true } },
+      { what: "claude", kind: "claude", title: "Claude", here: true, login: { uses: "elsewhere", default: "own", choose: true } },
+    ]);
+    expect(loginChoice(chosen)?.here).toBe("own");
+    expect(loginChoice(none)).toBeUndefined();
+    expect(git.login).toBeUndefined();
+    expect(loginChoice(odd)).toBeUndefined();
   });
 });
 

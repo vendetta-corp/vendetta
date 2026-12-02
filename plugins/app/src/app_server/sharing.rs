@@ -117,6 +117,10 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                     json!({"to": text("to")?, "what": text("what")?,
                            "on": args["on"].as_bool().context("Missing on")?}),
                 ),
+                "login" => (
+                    "sharing_set",
+                    json!({"to": text("to")?, "what": "claude", "login": text("login")?}),
+                ),
                 "sources" => (
                     "sharing_sources",
                     json!({"kind": text("kind")?, "to": text("to")?}),
@@ -564,6 +568,18 @@ mod tests {
         .unwrap();
         assert_eq!(method, "container_project_create");
         assert_eq!(args, json!({"from": {"new": "soup"}}));
+    }
+
+    #[test]
+    fn a_claude_source_is_the_admins_to_choose() {
+        let args = json!({"to": "person:ana", "login": "coordinator"});
+        assert!(call("sharing", "login", &args, false).is_err());
+        let (method, sent) = call("sharing", "login", &args, true).unwrap();
+        assert_eq!(method, "sharing_set");
+        assert_eq!(
+            sent,
+            json!({"to": "person:ana", "what": "claude", "login": "coordinator"})
+        );
     }
 
     #[test]

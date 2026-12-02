@@ -20,7 +20,7 @@ struct SharingRows: View {
     var body: some View {
         SectionLabel(title: title).quietSettingsRow(separator: false)
         if let intro { Text(intro).peopleNote() }
-        ForEach(ShareRow.rows(for: target).filter { $0.shown(model.peopleOverview?.available) }) { row in
+        ForEach(Self.rows(target, items).filter { $0.shown(model.peopleOverview?.available) }) { row in
             if row.isSwitch {
                 ShareSwitchRow(target: target, row: row, items: items, owner: owner)
             } else {
@@ -28,29 +28,63 @@ struct SharingRows: View {
             }
         }
     }
+
+    /// The target's rows, with Claude first on a list that always has it (my own project's).
+    static func rows(_ target: ShareTarget, _ items: [SharingItem]) -> [ShareRow] {
+        let rows = ShareRow.rows(for: target)
+        let always = items.contains { $0.kind == .claude && $0.isAlways }
+        return always && !rows.contains(.claude) ? [.claude] + rows : rows
+    }
 }
 
-/// Claude, Git, or Voice: on or off here, or on from elsewhere.
+/// Claude, Git, or Voice: on or off here, or on from elsewhere. Claude, while there is a
+/// choice, also says where its login comes from; where it is always on, only that.
 struct ShareSwitchRow: View {
     @Environment(AppModel.self) private var model
     var target: ShareTarget
     var row: ShareRow
     var items: [SharingItem]
     var owner: String?
+    @ScaledMetric(relativeTo: .body) private var column: CGFloat = 24
 
     var body: some View {
-        let what = row.rawValue
         let item = row.items(items).first
         let from = item?.from(owner: owner)
-        Toggle(isOn: Binding(get: { item != nil }, set: { on in Task { await model.setSharing(target, what, on: on) } })) {
-            ShareRowLabel(
-                row: row, subtitle: [from, item?.stateLine ?? item?.detail ?? Self.subtitle(row)].compactMap { $0 }.joined(separator: " · "),
-                dimmed: from != nil)
+        let subtitle = [from, item?.stateLine ?? item?.detail ?? Self.subtitle(row)].compactMap { $0 }.joined(separator: " · ")
+        if let item, item.isAlways {
+            HStack(spacing: 8) {
+                ShareRowLabel(row: row, subtitle: subtitle)
+                Spacer(minLength: 8)
+                if let login = item.loginChoice { ClaudeLoginMenu(target: target, login: login) }
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("share-\(row.rawValue)")
+            .quietSettingsRow()
+        } else {
+            // Off names the item as it is kept (`claude@own`); on asks for plain Claude.
+            let off = item?.what ?? row.rawValue
+            VStack(alignment: .leading, spacing: 0) {
+                Toggle(
+                    isOn: Binding(get: { item != nil }, set: { on in Task { await model.setSharing(target, on ? row.rawValue : off, on: on) } })
+                ) {
+                    ShareRowLabel(row: row, subtitle: subtitle, dimmed: from != nil)
+                }
+                .disabled(from != nil || model.sharingBusy(target, row.rawValue))
+                .padding(.vertical, 2)
+                .accessibilityIdentifier("share-\(row.rawValue)")
+                if let login = item?.loginChoice {
+                    HStack(spacing: 8) {
+                        Text("Login from").font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
+                        Spacer(minLength: 8)
+                        ClaudeLoginMenu(target: target, login: login)
+                    }
+                    .padding(.leading, column + Quiet.Metrics.markGap)
+                    .padding(.bottom, 10)
+                }
+            }
+            .quietSettingsRow()
         }
-        .disabled(from != nil || model.sharingBusy(target, what))
-        .padding(.vertical, 2)
-        .accessibilityIdentifier("share-\(row.rawValue)")
-        .quietSettingsRow()
     }
 
     static func subtitle(_ row: ShareRow) -> String {
@@ -107,6 +141,52 @@ struct SharePickerRow: View {
         if row == .mcp && !shown.isEmpty { parts.append("Acts as you") }
         if row == .passwords && !shown.isEmpty { parts.append(approver.map { "\($0) approves reads" } ?? "You approve reads") }
         return parts.isEmpty ? "None shared" : parts.joined(separator: " · ")
+    }
+}
+
+/// Where a target's Claude login comes from: this worker, the coordinator, or the worker's
+/// default, the current one checked. Picking one asks the worker at once.
+struct ClaudeLoginMenu: View {
+    @Environment(AppModel.self) private var model
+    var target: ShareTarget
+    var login: WireSharingLogin
+
+    var body: some View {
+        let busy = model.claudeLoginBusy(target)
+        Menu {
+            choice(WireLoginSource.own.title, .own)
+            choice(WireLoginSource.coordinator.title, .coordinator)
+            choice(login.defaultTitle, nil)
+        } label: {
+            HStack(spacing: 4) {
+                Text(login.shown).lineLimit(1)
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                }
+            }
+            .font(Quiet.Fonts.rowSecondary)
+            .foregroundStyle(Quiet.ink2)
+            .contentShape(Rectangle())
+        }
+        // Its own target in a row that holds the switch too.
+        .buttonStyle(.borderless)
+        .disabled(busy)
+        .accessibilityLabel("Claude login")
+        .accessibilityValue(login.shown)
+        .accessibilityIdentifier("share-claude-login")
+    }
+
+    /// One entry; the chosen one is checked and asks nothing.
+    private func choice(_ title: String, _ source: WireLoginSource?) -> some View {
+        let chosen = login.here == source
+        return Button {
+            guard !chosen else { return }
+            Task { await model.setClaudeLogin(target, source) }
+        } label: {
+            if chosen { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 }
 
@@ -414,8 +494,12 @@ struct ProjectSharingView: View {
     private func theirs(_ project: WirePersonProject, person: SharingPerson) -> some View {
         let target = ShareTarget.project(owner: person.name, name: project.name)
         let list = model.sharingList(target)
-        let inherited = list.filter { !$0.here }
-        let present = ShareRow.rows(for: target).filter { row in row.items(list).contains(where: \.here) }
+        // Claude from them shows as a row while its source can be chosen here.
+        let claudeRow = list.contains { !$0.here && $0.loginChoice != nil }
+        let inherited = list.filter { !$0.here && !(claudeRow && $0.kind == .claude) }
+        let present = ShareRow.rows(for: target).filter { row in
+            row.items(list).contains(where: \.here) || (row == .claude && claudeRow)
+        }
         SectionLabel(title: "From \(person.display_name)").quietSettingsRow(separator: false)
         Text("Everything \(person.display_name) has applies here.").peopleNote()
         ChipFlow(labels: inherited.map(\.title))

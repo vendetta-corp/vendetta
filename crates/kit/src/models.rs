@@ -172,6 +172,12 @@ pub struct Topic {
     /// never saved.
     #[serde(default)]
     pub limit_resets_ms: Option<i64>,
+    /// While running only for background work its ended turn left: how many
+    /// jobs, and when the turn ended. Live state, never saved.
+    #[serde(default)]
+    pub background_jobs: Option<u32>,
+    #[serde(default)]
+    pub background_since_ms: Option<i64>,
     /// When the owner's Stop reached its agent, while it runs on. Live
     /// state, never saved.
     #[serde(default)]
@@ -236,6 +242,14 @@ impl Topic {
             limit_resets_ms: topic
                 .limit_resets_ms
                 .filter(|_| state == AgentState::Limited),
+            background_jobs: topic
+                .background
+                .filter(|_| state == AgentState::Running)
+                .map(|work| work.jobs),
+            background_since_ms: topic
+                .background
+                .filter(|_| state == AgentState::Running)
+                .map(|work| work.since_ms),
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
             deletes_ms: topic

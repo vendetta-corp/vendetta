@@ -392,6 +392,7 @@ impl Runtime {
             Request::Endpoint => json!(Endpoint {
                 socket: self.endpoint(deadline),
             }),
+            Request::Stats { running, sized } => json!(self.stats(&running, &sized, deadline)?),
             Request::ExecCommand {
                 name,
                 user,
@@ -459,6 +460,46 @@ impl Runtime {
                 self.kind.program(),
                 output.stderr.trim()
             );
+        }
+        Ok(found)
+    }
+
+    /// Each running container's CPU and memory, and the writable layer of
+    /// each sized one: `stats` takes about a second, as the runtime samples
+    /// CPU twice; `ps --size` walks each layer, so the core asks rarely.
+    fn stats(
+        &self,
+        running: &[String],
+        sized: &[String],
+        deadline: Duration,
+    ) -> Result<BTreeMap<String, vendetta_provision::Stats>> {
+        let mut found: BTreeMap<String, vendetta_provision::Stats> = BTreeMap::new();
+        if !running.is_empty() {
+            let mut arguments = strings(&[
+                "stats",
+                "--no-stream",
+                "--format",
+                "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}",
+            ]);
+            arguments.extend(running.iter().cloned());
+            let output = self.output(&arguments, deadline)?;
+            for (name, stats) in parse_stats(&output.stdout) {
+                if running.contains(&name) {
+                    found.insert(name, stats);
+                }
+            }
+        }
+        if !sized.is_empty() {
+            let output = self.checked(
+                &strings(&["ps", "--all", "--size", "--format", "{{.Names}}\t{{.Size}}"]),
+                "Sizing the containers",
+                deadline,
+            )?;
+            for (name, disk) in parse_sizes(&output) {
+                if sized.contains(&name) {
+                    found.entry(name).or_default().disk = Some(disk);
+                }
+            }
         }
         Ok(found)
     }
@@ -656,6 +697,46 @@ fn enable_restart(kind: Kind, person: bool) -> Result<()> {
 }
 
 /// `image inspect`'s lines of id, tags, and layers.
+/// `stats`' lines, `NAME\tCPU%\tUSED / LIMIT`; Docker writes binary units,
+/// Podman decimal ones, and either `--` for a figure it has not read.
+fn parse_stats(text: &str) -> Vec<(String, vendetta_provision::Stats)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            let name = parts.next()?.trim().trim_start_matches('/').to_owned();
+            let cpu = parts
+                .next()?
+                .trim()
+                .strip_suffix('%')
+                .and_then(|p| p.trim().parse::<f64>().ok())
+                .map(|p| p / 100.0);
+            let (used, limit) = parts.next()?.split_once('/')?;
+            (!name.is_empty()).then(|| {
+                (
+                    name,
+                    vendetta_provision::Stats {
+                        cpu,
+                        memory: vendetta_provision::size(used),
+                        memory_limit: vendetta_provision::size(limit),
+                        disk: None,
+                    },
+                )
+            })
+        })
+        .collect()
+}
+
+/// `ps --size`'s lines, `NAME\tSIZE (virtual SIZE)`: the writable layer.
+fn parse_sizes(text: &str) -> Vec<(String, u64)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, size) = line.split_once('\t')?;
+            let layer = size.split('(').next()?;
+            Some((name.trim().to_owned(), vendetta_provision::size(layer)?))
+        })
+        .collect()
+}
+
 fn parse_images(text: &str) -> Vec<ImageEntry> {
     text.lines()
         .filter_map(|line| {

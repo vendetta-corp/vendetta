@@ -309,6 +309,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         bridge_stale_ms: None,
         limit_resets_ms: None,
         auth_failed: None,
+        background: None,
     });
     let processes = [
         (100, (1, "fish".into())),

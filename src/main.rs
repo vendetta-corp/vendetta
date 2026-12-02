@@ -3,6 +3,7 @@
 
 mod agents;
 mod chooser;
+mod claude_login;
 mod claude_proxy;
 mod config;
 mod control;
@@ -343,7 +344,7 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
     // A proxy this worker's coordinator runs for it keeps its status
     // command with no table here.
     for name in worker::proxies::PLUGINS {
-        if worker::proxies::elsewhere(name) && !config.plugins.contains_key(*name) {
+        if worker::proxies::offered(name) && !config.plugins.contains_key(*name) {
             config
                 .plugins
                 .insert((*name).to_owned(), toml::from_str("")?);
@@ -523,6 +524,7 @@ fn main() -> Result<()> {
     )?;
     agents::harnesses::configure(&config.harnesses);
     agents::terminal::configure(&config.launch);
+    claude_proxy::configure(&config.claude);
     agents::relay::configure(&config.teams);
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;

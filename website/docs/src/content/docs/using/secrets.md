@@ -2,7 +2,7 @@
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/secrets.md"
-lastUpdated: 2026-11-23
+lastUpdated: 2026-12-02
 lead: false
 ---
 
@@ -143,7 +143,8 @@ vendetta secret audit           # newest first: reads, saves, requests, decision
 ```
 
 The audit names the agent, its project, the item and field, how it was allowed, the
-program that got the value (never its arguments), and the agent's reason. Settings →
+program that got the value (never its arguments) or the page a fill typed into, and the
+agent's reason. Settings →
 Secrets → Activity shows the same.
 
 ## What agents run
@@ -161,6 +162,22 @@ vendetta secret save --vault Agents --title "CI token" --from -- ./mint-token.sh
 `exec` hands the value to the command in an environment variable, on stdin, or in a
 private file removed when it ends, and replaces it with `[secret]` in what the command
 prints. `save` puts a new token in your vault without the agent seeing it.
+
+## Filling a page in Brave
+
+Agents that drive your Brave through brave-mcp sign in with `type_secret`: brave-mcp
+types the password, username, or current TOTP code into the page, and the agent gets
+only "filled". Turn it on once:
+
+```toml
+[secrets]
+fillers = ["brave-mcp.service"]
+```
+
+then confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on
+a site the item's URLs list: `https://accounts.google.com` matches an item for
+`https://workspace.google.com`, a look-alike domain gets nothing. Each fill takes the
+same grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`.
 
 Your own `vendetta secret exec`, in a terminal you see, needs no card in the vaults agents
 see and is audited as yours; in any other vault it shows you a card first. A script or

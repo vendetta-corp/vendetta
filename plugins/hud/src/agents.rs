@@ -250,6 +250,7 @@ mod tests {
             quiet: false,
             declared: None,
             stopping_ms: None,
+            background: None,
         }
     }
 

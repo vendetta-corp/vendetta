@@ -430,6 +430,11 @@ pub(crate) fn republish() -> Result<bool> {
         contributions.push(contribution);
         pages.push(page);
     }
+    // Claude Login: where each target's login comes from.
+    if let Some((contribution, page)) = crate::claude_login::published() {
+        contributions.push(contribution);
+        pages.push(page);
+    }
     // The MCP gateway's pages, while the tools plugin has reported.
     let tools = crate::tools::page::contributions();
     let on_demand = if tools.is_empty() {

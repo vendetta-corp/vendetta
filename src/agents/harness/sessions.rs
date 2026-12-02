@@ -108,6 +108,7 @@ pub(crate) mod tests {
             title: String::new(),
             project: String::new(),
             tab: String::new(),
+            background: Vec::new(),
         }
     }
 

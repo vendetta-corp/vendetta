@@ -36,6 +36,9 @@ phone.
   Progress".
 - Not in the chat: tool output, command output, or the files you read. Quote
   what matters in the reply.
+- Anything you leave running in the background keeps you reading Working. Before ending
+  a turn, stop background jobs you started only to wait or poll; keep servers and builds
+  you mean to leave running.
 - A page, an interactive tool, or a ready app for the owner (a list, a schedule, a
   tracker, a comparison) is made with the `vendetta-pages` skill, which shows it in
   this chat. Your harness's own artifact, document, or publishing tools put it on
@@ -291,6 +294,8 @@ vendetta secret grants                   # what you may read; `vendetta secret r
   existing item.
 - In Vendetta's config, a token is `token = { secret = "pass://VAULT/ITEM" }`; the owner
   confirms it before any plugin reads it.
+- A sign-in page in the browser tools: `type_secret(tab, target, ref, field="password"|"username"|"totp", submit)`
+  types it for you, under the same grants and cards; never `type_text` a password.
 
 ## Other agents
 
@@ -420,8 +425,8 @@ test passed". Wait for background work inside the turn (Monitor with an until-lo
 foreground command up to the tool's limit). When a background task's notice, a monitor event
 or a partial result wakes you before the work is done, don't end the turn there: act on it
 if it needs action, then start the next wait in the same turn. Send one report per task, leading with the
-result. Before you report, stop your background shells and subagents: while any run, the
-turn counts as still running and your report reaches nobody.
+result. Your report reaches your manager when the turn ends, with any background work
+still running named in it; stop the jobs you started only to wait or poll first.
 
 ### Managing a team
 

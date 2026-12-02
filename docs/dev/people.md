@@ -72,7 +72,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   changed, so two linked workers never bounce one.
 - What the admin gives is one store, `sharing.json`, and one resolver (owner, 2026-11-22):
   Everyone, a person, or a container project gets Claude, Git, Voice, a skill, an MCP server (all its tools) or one of its tools,
-  a vault, or an item; a container gets Everyone's, its owner person's, and its own. A new
+  a vault, or an item; a container gets Everyone's, its owner person's, and its own.
+  A target's Claude is one entry whose source (`claude@own`, `claude@coordinator`) the
+  narrowest level naming one gives (owner, 2026-12-01); the admin's projects and `host`
+  take only a source, from their own entry (`plugins/claude-proxy/AGENTS.md`). A new
   person gets Claude, Git, and Voice; nothing takes away. The proxies, Voice, secrets, and the
   overview read the resolver per target; nothing else decides. Claude and Git switch at once
   (the proxies serve a target's socket only while it gets them; every person's machine mounts

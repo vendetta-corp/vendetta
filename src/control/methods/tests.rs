@@ -625,6 +625,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         bridge_stale_ms: None,
         limit_resets_ms: None,
         auth_failed: None,
+        background: None,
     };
     let mut recorded = crate::agents::harness::sessions::tests::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
@@ -689,7 +690,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 117);
+    assert_eq!(seen.len(), 120);
 }
 
 #[test]

@@ -216,6 +216,7 @@ mod tests {
             auth_failed: None,
             stale_build: None,
             stopping_ms: None,
+            background: None,
         }
     }
 

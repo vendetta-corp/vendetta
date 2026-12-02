@@ -27,6 +27,12 @@ project, test helpers outside a test function) runs them all. It needs, on this 
   6.4.2), LLVM 23's `ld64.lld` (`IOS_LD`), and rustup's `aarch64-apple-ios`.
 - For `--isim`: isim and `~/.local/share/vendetta-ios/tools` (`isim_shim.py`, `isim_kit.sh`).
 
+`tests/slot` runs iOS checks up to `VENDETTA_IOS_SLOTS` (3) at once across checkouts and one at a
+time per checkout, whose checks share its `target/ios-linux` (or `LINUX_CHECK_OUT`): the build,
+device data, and results. Between checkouts isim shares nothing but the impact records, written
+whole by rename; each isim process keeps its own device data, control FIFO, and web engine socket,
+under its scope's memory cap.
+
 The `scripts/isim-*.sh` scenarios drive the app on its own mock: `--build` builds it as `--isim`
 does and into the same folder (`scripts/isim-build.sh`), and every case starts at once, each its
 own isim process with its own device data. isim's frames and the in-app mock share the main

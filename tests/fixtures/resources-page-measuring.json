@@ -1,0 +1,39 @@
+{
+  "nodes": {
+    "head": {
+      "kind": "header",
+      "subtitle": "1 host",
+      "title": "Resources"
+    },
+    "host:arch": {
+      "children": [],
+      "kind": "section",
+      "subtitle": "Measuring…",
+      "title": "arch"
+    },
+    "hosts": {
+      "axis": "column",
+      "children": [
+        "host:arch"
+      ],
+      "kind": "stack"
+    },
+    "notices": {
+      "children": [],
+      "kind": "list",
+      "style": "notices"
+    },
+    "top": {
+      "axis": "column",
+      "children": [
+        "head",
+        "notices",
+        "hosts"
+      ],
+      "kind": "stack"
+    }
+  },
+  "page": "resources",
+  "root": "top",
+  "title": "Resources"
+}

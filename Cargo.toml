@@ -1,7 +1,7 @@
 [workspace]
 members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/desktop-alerts", "plugins/scopes", "plugins/claude-proxy", "plugins/tools", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp", "plugins/provision-docker", "plugins/provision-podman", "plugins/provision-ssh"]
+default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/desktop-alerts", "plugins/scopes", "plugins/claude-proxy", "plugins/tools", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/resources", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp", "plugins/provision-docker", "plugins/provision-podman", "plugins/provision-ssh"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -23,6 +23,7 @@ percent-encoding = "2"
 png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
 ring = "0.17"
+psl = "2"
 curve25519-dalek = "4.1"
 regex = "1"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }

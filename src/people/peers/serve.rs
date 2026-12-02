@@ -1033,7 +1033,7 @@ impl Session {
                 owner: Some(self.person.name.clone()),
                 name: machine.to_owned(),
             },
-            &crate::people::sharing::What::Claude,
+            &crate::people::sharing::What::Claude(None),
         );
         crate::people::sharing::overview::record_claude(&self.person.name, machine, claude_login);
         Ok(json!({

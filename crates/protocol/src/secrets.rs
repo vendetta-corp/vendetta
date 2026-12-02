@@ -18,6 +18,9 @@ pub const SEARCH: &str = "search";
 pub const DESCRIBE: &str = "describe";
 pub const REVEAL: &str = "reveal";
 pub const SAVE: &str = "save";
+/// `urls {vault, item}`: the login URLs an item lists, for a fill's origin
+/// check. A provider that lists none answers `secrets_failed`.
+pub const URLS: &str = "urls";
 
 /// The worker's methods.
 pub const SECRET_STATUS: &str = "secret_status";
@@ -34,6 +37,8 @@ pub const SECRET_POLICY: &str = "secret_policy";
 pub const SECRET_POLICY_SET: &str = "secret_policy_set";
 pub const SECRET_POLICY_CONFIRM: &str = "secret_policy_confirm";
 pub const SECRET_CONFIG: &str = "secret_config";
+pub const SECRET_CALLER: &str = "secret_caller";
+pub const SECRET_FILL: &str = "secret_fill";
 /// The event (topic `secrets`).
 pub const EVENT: &str = "secrets";
 
@@ -119,6 +124,9 @@ pub enum ErrorCode {
     /// The request expired undecided, or its grant ended.
     #[serde(rename = "secrets_expired")]
     Expired,
+    /// A fill's page is not on a site the item lists.
+    #[serde(rename = "secrets_origin")]
+    Origin,
     /// Any other provider failure, worded without the provider's own output.
     #[serde(rename = "secrets_failed")]
     Failed,
@@ -138,6 +146,7 @@ impl ErrorCode {
             Self::Denied => "secrets_denied",
             Self::Pending => "secrets_pending",
             Self::Expired => "secrets_expired",
+            Self::Origin => "secrets_origin",
             Self::Failed => "secrets_failed",
         }
     }
@@ -307,6 +316,22 @@ pub struct Saved {
     pub item: Item,
 }
 
+/// `urls {vault, item}`, by the ids `describe` gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UrlsArgs {
+    pub vault: String,
+    pub item: String,
+    /// The provider's audit context, as `reveal`'s.
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemUrls {
+    pub urls: Vec<String>,
+}
+
 // ---- The worker's methods ----
 
 /// `secret_status {}`: each provider and the vaults the caller may use
@@ -465,6 +490,39 @@ pub struct SecretRevealAnswer {
 pub struct RevealedValue {
     pub reference: SecretRef,
     pub value: SecretValue,
+}
+
+/// `secret_caller {}`: a token naming the calling agent's process, which a
+/// filler (`[secrets] fillers`) hands back in `secret_fill`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallerAnswer {
+    pub token: String,
+}
+
+/// `secret_fill {caller, reference, origin, ...}`: one value for a filler to
+/// type into the page at `origin` for the agent `caller` names, under that
+/// agent's grants, once `origin` is on a site the item lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretFillArgs {
+    pub caller: String,
+    pub reference: SecretRef,
+    /// The page's URL or origin; only its scheme and host are used.
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretFillAnswer {
+    pub value: SecretValue,
+    pub granted: GrantedBy,
 }
 
 /// `secret_save {scheme, vault, title, fields, ...}`: a new item. The values
@@ -680,6 +738,9 @@ pub struct AuditEntry {
     /// The program `exec` ran (its file name alone, never its arguments).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// A fill's page, as `SCHEME://HOST[:PORT]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// `ok`, or the error's code.
@@ -754,6 +815,10 @@ pub struct Policy {
     /// platform's own `secret_approvals`, wins.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub approvals: BTreeMap<String, bool>,
+    /// systemd user units whose processes may call `secret_fill`, such as
+    /// `brave-mcp.service`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fillers: Vec<String>,
 }
 
 /// An item agents read without asking: every field, or the one its reference

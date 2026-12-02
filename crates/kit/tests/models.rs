@@ -241,3 +241,37 @@ fn a_limited_chat_says_when_its_usage_limit_resets_and_sorts_after_work() {
         assert_eq!(words::limit_resets(resets, 0), said, "{resets:?}");
     }
 }
+
+#[test]
+fn a_chat_running_only_for_background_work_says_so_since_its_turn_ended() {
+    use vendetta_kit::words;
+    let topic = |state: &str| {
+        let wire: vendetta_app_wire::Topic = serde_json::from_value(json!({
+            "id": "t1", "title": "Refactor", "state": state,
+            "background": {"jobs": 2, "since_ms": 1_000},
+            "read": "0", "created_ms": 1, "master": false, "manager": false, "muted": false,
+            "kept": false, "ephemeral": false, "reload_pending": false, "pins": [], "tools": []}))
+        .unwrap();
+        Topic::from_wire(wire)
+    };
+    let running = topic("running");
+    assert_eq!(
+        (running.background_jobs, running.background_since_ms),
+        (Some(2), Some(1_000))
+    );
+    // Only while running: any other state is its own.
+    let idle = topic("idle");
+    assert_eq!(
+        (idle.background_jobs, idle.background_since_ms),
+        (None, None)
+    );
+    let minute = 60_000;
+    for (jobs, since, said) in [
+        (2, Some(1_000), "Background · 2 jobs · 12m"),
+        (1, Some(1_000), "Background · 1 job · 12m"),
+        (1, Some(12 * minute), "Background · 1 job · just now"),
+        (0, None, "Background"),
+    ] {
+        assert_eq!(words::background(jobs, since, 12 * minute + 1_000), said);
+    }
+}

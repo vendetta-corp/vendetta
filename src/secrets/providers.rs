@@ -143,6 +143,21 @@ pub(crate) fn save(
     )
 }
 
+pub(crate) fn urls(
+    scheme: &str,
+    args: &vendetta_protocol::secrets::UrlsArgs,
+    stop: &AtomicBool,
+) -> Result<Vec<String>> {
+    let found: vendetta_protocol::secrets::ItemUrls = call(
+        scheme,
+        vendetta_protocol::secrets::URLS,
+        args,
+        Duration::ZERO,
+        stop,
+    )?;
+    Ok(found.urls)
+}
+
 pub(crate) fn reveal(scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<Revealed> {
     let revealed: Revealed = call(scheme, REVEAL, args, Duration::ZERO, stop)?;
     if revealed.value.expose().len() > vendetta_protocol::secrets::MAX_VALUE {

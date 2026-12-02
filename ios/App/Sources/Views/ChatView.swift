@@ -403,7 +403,8 @@ struct ChatView: View {
                         WorkingBar(
                             working: running || resuming, progress: feed.progress, width: chatWidth,
                             queued: feed.queued && (running || resuming) ? topic : nil, turn: { feed.messages },
-                            label: running ? "Working" : AgentState.starting.label
+                            label: running ? "Working" : AgentState.starting.label,
+                            background: running ? info?.background : nil
                         ) {
                             if (running || resuming) && model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, compact: true)
@@ -1833,6 +1834,9 @@ struct WorkingBar<Accessory: View>: View {
     var turn: () -> [Message] = { [] }
     /// What the line says while working: "Starting…" while a conversation resumes.
     var label = "Working"
+    /// Running only for background work its ended turn left: the line says so,
+    /// with the worker's time since the turn ended, never a turn's timer.
+    var background: WireTopicBackground? = nil
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
     @AppStorage("progressExpanded") private var expanded = false
@@ -1893,17 +1897,27 @@ struct WorkingBar<Accessory: View>: View {
                     HStack(spacing: 6) {
                         if working {
                             StateGlyph(state: .running, size: 8)
-                            // The words never break; the item gives way first.
-                            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
-                                .fixedSize()
-                            separator
-                            // How long the turn has taken, each second.
-                            TimelineView(.periodic(from: .now, by: 1)) { context in
-                                Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
-                                    .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                            if let background {
+                                // Its jobs and how long since its turn ended, by the worker: the same on every open.
+                                TimelineView(.periodic(from: .now, by: 15)) { context in
+                                    Text(backgroundLine(background, now: context.date))
+                                        .font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
+                                        .fixedSize()
+                                }
+                                .accessibilityIdentifier("working-background")
+                            } else {
+                                // The words never break; the item gives way first.
+                                Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
                                     .fixedSize()
+                                separator
+                                // How long the turn has taken, each second.
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
+                                        .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                                        .fixedSize()
+                                }
+                                .accessibilityIdentifier("working-elapsed")
                             }
-                            .accessibilityIdentifier("working-elapsed")
                             if progress != nil { separator }
                         } else if progress != nil {
                             Text("Progress").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)

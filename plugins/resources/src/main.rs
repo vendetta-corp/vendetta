@@ -1,0 +1,404 @@
+//! The Resources page (docs/dev/plugin-ui-resources.md): this host's CPU,
+//! memory, disks, network, agents, and processes, its machines, and every
+//! linked worker's host through the coordinator. Samples every 2 s and
+//! publishes the page, its nav entry, and the `resources` service: `snapshot`
+//! (this host, for the fleet) and `summary` (every host, for the Overview).
+use anyhow::{Context, Result, ensure};
+use clap::Parser;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
+
+mod format;
+mod host;
+mod page;
+mod sample;
+mod snapshot;
+
+use page::{HostView, State};
+use snapshot::{MachineUsage, Snapshot};
+
+/// The fast sample and the page's publication.
+const SAMPLE: Duration = Duration::from_secs(2);
+/// Disks, agents, processes, a history point; machines and the fleet. An
+/// owned test worker shortens it with `VENDETTA_TEST_RESOURCES_SLOW_MS`.
+fn slow_pass() -> Duration {
+    std::env::var("VENDETTA_TEST_RESOURCES_SLOW_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(Duration::from_secs(10), Duration::from_millis)
+}
+/// A machine's disk, which the runtime is slow to size.
+const MACHINE_DISK: Duration = Duration::from_secs(600);
+const CALL_TIME: Duration = Duration::from_secs(8);
+
+#[derive(Parser)]
+#[command(
+    name = "vendetta-resources",
+    version,
+    about = "The Vendetta apps' Resources page; started by the notification worker"
+)]
+struct Cli {
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
+    #[arg(long)]
+    config: Option<PathBuf>,
+}
+
+/// `[plugins.resources]`: nothing of its own yet.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[serde(rename = "enabled", default)]
+    _enabled: Option<bool>,
+    #[serde(rename = "command", default)]
+    _command: Option<Vec<String>>,
+}
+
+fn main() {
+    vendetta_protocol::run_main("vendetta-resources", run);
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// This computer's name, as the page titles its host.
+fn hostname() -> String {
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is writable for its length.
+    let ok = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
+    let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+    let name = String::from_utf8_lossy(&buffer[..end]).into_owned();
+    let name = name.split('.').next().unwrap_or_default().to_owned();
+    if ok && !name.is_empty() {
+        name
+    } else {
+        "This computer".into()
+    }
+}
+
+/// What the background thread reads from the worker.
+#[derive(Default)]
+struct Remote {
+    agents: Option<Vec<host::Agent>>,
+    machines: Vec<MachineUsage>,
+    /// Other workers by id: their name and what they last said.
+    fleet: BTreeMap<String, Fleet>,
+}
+
+struct Fleet {
+    name: String,
+    /// The last snapshot, or none when the plugin is off there.
+    snapshot: Option<Snapshot>,
+    /// When it was last linked; set while it is not.
+    gone_since: Option<i64>,
+}
+
+/// This worker's own agents: running here, not in a machine or elsewhere.
+fn agents(client: &Client) -> Result<Vec<host::Agent>> {
+    let listed = client.call_timeout("list_agents", json!({"local": true}), CALL_TIME)?;
+    Ok(listed["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["machine"].is_null() && a["worker"].is_null() && a["shared"].is_null())
+        .filter_map(|a| {
+            let pid = a["pid"].as_u64().filter(|pid| *pid > 0)? as u32;
+            let title =
+                vendetta_app_wire::clean_title(a["title"].as_str().unwrap_or_default(), None);
+            let project = a["project_name"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .or_else(|| a["project"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let title = if title.is_empty() {
+                a["provider"].as_str().unwrap_or("Agent").to_owned()
+            } else {
+                title
+            };
+            Some(host::Agent {
+                pid,
+                title,
+                project,
+            })
+        })
+        .collect())
+}
+
+/// Reads agents, machines, and the fleet every [`slow_pass`], on its own
+/// connection, so a slow answer never holds up the page or a service call.
+fn remote_loop(client: Client, remote: Arc<Mutex<Remote>>) {
+    let heartbeat = Heartbeat::new("resources: worker reads", Duration::from_secs(120));
+    let mut disk_at: Option<Instant> = None;
+    let mut disks: BTreeMap<String, u64> = BTreeMap::new();
+    loop {
+        heartbeat.beat();
+        let started = Instant::now();
+        match agents(&client) {
+            Ok(list) => remote.lock().unwrap().agents = Some(list),
+            Err(error) => eprintln!("vendetta-resources: agents: {error:#}"),
+        }
+        let with_disk = disk_at.is_none_or(|at| at.elapsed() >= MACHINE_DISK);
+        match client.call_timeout(
+            "machine_stats",
+            json!({"disk": with_disk}),
+            Duration::from_secs(30),
+        ) {
+            Ok(answer) => {
+                let mut machines: Vec<MachineUsage> =
+                    serde_json::from_value(answer["machines"].clone()).unwrap_or_default();
+                if with_disk {
+                    disk_at = Some(Instant::now());
+                    disks = machines
+                        .iter()
+                        .filter_map(|m| Some((m.name.clone(), m.disk?)))
+                        .collect();
+                }
+                for machine in &mut machines {
+                    machine.disk = machine.disk.or_else(|| disks.get(&machine.name).copied());
+                }
+                remote.lock().unwrap().machines = machines;
+            }
+            Err(error) => eprintln!("vendetta-resources: machines: {error:#}"),
+        }
+        match client.call_timeout("fleet_resources", json!({}), Duration::from_secs(30)) {
+            Ok(answer) => fleet_answer(&mut remote.lock().unwrap().fleet, &answer, now_ms()),
+            Err(error) => eprintln!("vendetta-resources: fleet: {error:#}"),
+        }
+        if client.closed() {
+            return;
+        }
+        std::thread::sleep(slow_pass().saturating_sub(started.elapsed()));
+    }
+}
+
+/// Takes the fleet's answer: each linked worker's snapshot, or off; a worker
+/// seen before and missing now is unreachable since then.
+fn fleet_answer(fleet: &mut BTreeMap<String, Fleet>, answer: &Value, now: i64) {
+    let mut linked = Vec::new();
+    for worker in answer["workers"].as_array().into_iter().flatten() {
+        let Some(id) = worker["id"].as_str() else {
+            continue;
+        };
+        let name = worker["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(id);
+        let snapshot = serde_json::from_value::<Snapshot>(worker["result"].clone())
+            .ok()
+            .filter(|_| worker["result"].is_object() && worker["result"]["off"] != true)
+            .map(|mut s| {
+                s.name = name.to_owned();
+                s
+            });
+        linked.push(id.to_owned());
+        fleet.insert(
+            id.to_owned(),
+            Fleet {
+                name: name.to_owned(),
+                snapshot,
+                gone_since: None,
+            },
+        );
+    }
+    for (id, entry) in fleet.iter_mut() {
+        if !linked.contains(id) && entry.gone_since.is_none() {
+            entry.gone_since = Some(now);
+        }
+    }
+}
+
+/// Every host as the page shows it: this one first, then the others by name.
+fn views(this: &Snapshot, remote: &Remote) -> Vec<HostView> {
+    let mut own = this.clone();
+    own.machines = remote.machines.clone();
+    let mut others: Vec<HostView> = remote
+        .fleet
+        .values()
+        .map(|entry| match (&entry.snapshot, entry.gone_since) {
+            (_, Some(since_ms)) => HostView {
+                snapshot: Snapshot {
+                    name: entry.name.clone(),
+                    ..Snapshot::default()
+                },
+                state: State::Unreachable { since_ms },
+            },
+            (Some(snapshot), None) => HostView {
+                snapshot: snapshot.clone(),
+                state: State::Live,
+            },
+            (None, None) => HostView {
+                snapshot: Snapshot {
+                    name: entry.name.clone(),
+                    ..Snapshot::default()
+                },
+                state: State::Off,
+            },
+        })
+        .collect();
+    others.sort_by(|a, b| a.snapshot.name.cmp(&b.snapshot.name));
+    std::iter::once(HostView {
+        snapshot: own,
+        state: State::Live,
+    })
+    .chain(others)
+    .collect()
+}
+
+/// The `resources` service: `snapshot` for the worker (the fleet's calls),
+/// `summary` for plugins (the Overview).
+fn declaration() -> Value {
+    json!([{"name": "resources", "methods": [
+        {"name": "snapshot", "deadline_ms": 5000, "max_calls": 4, "max_result": 262_144},
+        {"name": "summary", "callers": ["plugin", "owner"], "deadline_ms": 5000, "max_calls": 4},
+    ]}])
+}
+
+fn answer(call: &ServiceCall, this: &Snapshot, remote: &Remote) -> Result<Value> {
+    match call.method.as_str() {
+        "snapshot" => {
+            let mut own = this.clone();
+            own.machines = remote.machines.clone();
+            Ok(serde_json::to_value(own)?)
+        }
+        "summary" => Ok(
+            json!({"hosts": views(this, remote).iter().map(HostView::summary).collect::<Vec<_>>()}),
+        ),
+        other => anyhow::bail!("resources has no method {other}"),
+    }
+}
+
+fn serve(client: &Client, call: u64, this: &Snapshot, remote: &Mutex<Remote>) {
+    let Ok(taken) = client
+        .call("service_take", json!({"call": call}))
+        .and_then(|taken| Ok(serde_json::from_value::<ServiceCall>(taken)?))
+    else {
+        return;
+    };
+    let result = answer(&taken, this, &remote.lock().unwrap());
+    let reply = match result {
+        Ok(result) => json!({"call": call, "result": result}),
+        Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+    };
+    // A caller gone by now is no fault of this plugin's.
+    let _ = client.call("service_reply", reply);
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "resources")?;
+    config.settings.context("Configure [plugins.resources]")?;
+    let client = Client::from_env("resources")?;
+    client.subscribe(&[Topic::ServiceCalls, Topic::Resync])?;
+    client.call("set_services", json!({"services": declaration()}))?;
+    let remote = Arc::new(Mutex::new(Remote::default()));
+    {
+        let reads = Client::from_env("resources")?;
+        let remote = remote.clone();
+        std::thread::Builder::new()
+            .name("worker reads".into())
+            .spawn(move || remote_loop(reads, remote))?;
+    }
+    let mut host = host::Host::new(hostname());
+    host.sample();
+    host.slow(None);
+    let mut nav = Value::Null;
+    publish(&client, &host, &remote, &mut nav)?;
+    client.call("report_health", json!({"state": "running"}))?;
+    let heartbeat = Heartbeat::new("resources", Duration::from_secs(120));
+    let (mut sampled, mut slow) = (Instant::now(), Instant::now());
+    while !terminating() {
+        heartbeat.beat();
+        ensure!(!client.closed(), "Control connection closed");
+        if let Some(Event::ServiceCall { call, .. }) =
+            client.next_event(Duration::from_millis(250))?
+        {
+            serve(&client, call, &host.snapshot, &remote);
+        }
+        if sampled.elapsed() >= SAMPLE {
+            sampled = Instant::now();
+            host.sample();
+            if slow.elapsed() >= slow_pass() {
+                slow = Instant::now();
+                let agents = remote.lock().unwrap().agents.clone();
+                host.slow(agents.as_deref());
+            }
+            publish(&client, &host, &remote, &mut nav)?;
+        }
+    }
+    Ok(())
+}
+
+/// Publishes the page, and the nav entry when its status changed.
+fn publish(
+    client: &Client,
+    host: &host::Host,
+    remote: &Mutex<Remote>,
+    nav: &mut Value,
+) -> Result<()> {
+    let hosts = views(&host.snapshot, &remote.lock().unwrap());
+    client.call_timeout("ui_set_page", page::build(&hosts, now_ms()), CALL_TIME)?;
+    let entry = page::contribution(&hosts);
+    if *nav != entry {
+        client.call_timeout(
+            "ui_set_contributions",
+            json!({"contributions": [entry.clone()]}),
+            CALL_TIME,
+        )?;
+        *nav = entry;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_that_leaves_the_fleet_is_unreachable_since_then_and_off_says_so() {
+        let mut fleet = BTreeMap::new();
+        let snapshot = json!({"name": "ignored", "supported": true, "cores": 4, "cpu": 0.1});
+        fleet_answer(
+            &mut fleet,
+            &json!({"workers": [{"id": "w1", "name": "edge", "result": snapshot},
+                {"id": "w2", "name": "studio", "result": {"off": true}}]}),
+            1000,
+        );
+        let remote = Remote {
+            fleet,
+            ..Remote::default()
+        };
+        let this = Snapshot {
+            name: "arch".into(),
+            supported: true,
+            ..Snapshot::default()
+        };
+        let names: Vec<(String, State)> = views(&this, &remote)
+            .into_iter()
+            .map(|v| (v.snapshot.name, v.state))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("arch".into(), State::Live),
+                ("edge".into(), State::Live),
+                ("studio".into(), State::Off)
+            ]
+        );
+        let mut fleet = remote.fleet;
+        fleet_answer(&mut fleet, &json!({"workers": []}), 2000);
+        fleet_answer(&mut fleet, &json!({"workers": []}), 3000);
+        assert_eq!(fleet["w1"].gone_since, Some(2000));
+    }
+}

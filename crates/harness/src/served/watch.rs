@@ -113,6 +113,7 @@ impl Reader {
             background: Vec::new(),
             limit_resets_ms: status.limit_resets_ms,
             auth_failed: None,
+            background_since_ms: None,
         };
         if record.write(directory).is_ok() {
             self.written = Some(status);

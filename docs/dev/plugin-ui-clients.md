@@ -7,8 +7,10 @@ kit's `ui_apply`/`ui_visible` in VendettaKit's `PluginUI.swift`): the header in 
 navigation bar (title, subtitle, search, trailing buttons; on a phone the search drawer
 and a Filter button with the bar in a sheet); `lanes` as columns from 900 points, else
 pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
-as its card; `nav` in the home screen's floating menu (`FloatingMenu` in `Quiet.swift`) with its badge, the menu's button showing the badges' total while closed, and wide, the `home` page as the
-detail when nothing is open; `chat_menu` in a chat's row and header menus. On a phone, a
+as its card; `nav` in the home screen's floating menu (`FloatingMenu` in `Quiet.swift`) with its badge, the menu's button showing the badges' total while closed, an entry's
+`status` in its badge's place (`DockStatus`: the figure in mono in its tone, a dot of the tone for `ask` and `alarm`)
+and its badge left out of the total, and wide, the `home` page as the
+detail when nothing is open; `plugin_page` pushes that plugin's page as its `nav` entry does; `chat_menu` in a chat's row and header menus. On a phone, a
 page without lanes leads with the header's subtitle and puts the header's buttons in the
 bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
 switch (a spinner while `busy`, `confirm_off` asked before off), and `ask` a confirmation
@@ -16,7 +18,22 @@ dialog. Settings → Connections opens every `connections` page while it shows; 
 lists each `new_project` source; People draws each `inline` `people` contribution's page
 in the person's card, opened while People shows, and links each other per person. iOS
 draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs.md`), a
-`stack` row of buttons wrapping where it has no room. A `row`'s `icon` is a symbol on a quiet tile before its words
+`stack` row of buttons wrapping where it has no room. Figures (`PluginFigureViews.swift`, read by the
+kit's `UiMeter`, `UiSparkline`, `UiTable` in `PluginFigures.swift`): a `meter` is its title and mono
+figure over a 4-point bar (the track a rule, the fill its tone, else ink), its caption under it; `compact`
+76 points wide over a 3-point bar. A `sparkline` is a 40-point line, 1.5 points, with a fill at a tenth of
+its colour, gaps where points are `null`; `bars` a 28-point bar per point on its track, at most 24 points
+each. A `table` lines its columns up by each one's widest cell as drawn, never narrower after, so a
+changing figure moves nothing: labels in small muted sans, start cells sans, end cells footnote mono,
+hairlines between rows, the first column taking what is left and cutting its words, `narrow: false`
+columns hidden in a compact size class, a `muted` row grey, `empty` under a rule. A section with a
+`subtitle`, `tone`, or `trailing` has a title line of its own (`UiSectionHead`): a chevron when it opens,
+a 7-point dot of its tone (a blank one where a sibling section has a dot, so titles line up), the title in
+ink, the subtitle beside it, its gauges at the end; in a compact size class the subtitle and gauges go
+under the title; with nothing to open, no chevron. A document's `notices` list is a line per notice, its
+kicker in its tone after a rule of that tone. The mock serves the resources plugin with
+`MUX_RESOURCES` (`MockResources.swift`, from `MockResourcesFixture.swift`, which
+`ios/scripts/resources-fixture.py` writes from `tests/fixtures/resources-*.json`); `ios/scripts/isim-resources.sh` drives it. A `row`'s `icon` is a symbol on a quiet tile before its words
 and its `text` a line under the title, two at most; its words carry `ui-row-open-KEY` beside
 the row's own identifier, since isim gives a page's first control the page's. A `grid` measures
 its room: tiles once two columns fit (`min_width`), else a ruled list; a grid whose tiles have
@@ -76,4 +93,30 @@ between fields pass over it), sent as `context.fields` (a switch's `"true"` or `
 opens the page's web link (the worker's `app_address`, else its file in the pages folder)
 with the system's opener when there is a display, the line saying so or giving the link;
 `{chat: {}}` without a topic, and `o` (`open_chat`), open the agent of the node's
-`chat_key` conversation. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+`chat_key` conversation. Figures (`plugin_page/figures.rs`): a `meter` is its title and figure over a bar
+of eighth blocks on a track, `compact` a fixed 18 columns so a row of them lines up; a grid
+of figures stands side by side, as many columns as `min_width` allows; a `line` sparkline is
+three rows rising in eighths, its top in the line's colour over a fainter fill, `null` a blank
+column, `bars` one bar per point a column apart; a `table` aligns its columns, end-aligned
+ones flush right, drops `narrow: false` columns below 100 columns, and dims `muted` rows. A
+section with a `subtitle`, `tone`, or `trailing` is a heading: a tone dot, the subtitle and
+compact meters on the title line (under it below 100 columns or when they do not fit), its
+children indented beneath; with no child it takes no focus. A `nav` entry's `status` follows
+its tab's label in its tone, a dot before `ask` and `alarm`, in the badge's place;
+`plugin_page` opens that plugin's page, Esc coming back. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+
+## The web
+
+The web draws the figures in `web/src/ui/plugin/Figures.tsx`, read by `web/src/kit/figures.ts`,
+styled in `web/src/styles/figures.css`, at iOS's sizes: a `meter` as a 4 px bar under its title and
+mono figure (`compact` 76 px wide over a 3 px bar), a `sparkline` as a 40 px SVG line with a fill at a
+tenth of its colour and a break at each `null`, `bars` 28 px tall and at most 24 px each, a `table` as an
+HTML table with `narrow: false` columns left out on a phone. A page without lanes draws its `notices`
+as a line each, the kicker in its tone after a rule of that tone. A `section` with a `subtitle`, `tone`, or `trailing` has a title line of
+its own (`SectionLine` in `PluginPage.tsx`): chevron, tone dot, title, subtitle, and trailing
+meters at the end, the subtitle and meters under the title on a phone; the whole line opens a
+`collapsed` one, kept open per page on the device (`ui:PLUGIN:PAGE:open`). Sibling lines keep
+the chevron's and dot's places so their titles line up. A `nav` entry's `status` takes the
+count's place in the sidebar and the phone's dock. The mock's `resources` plugin
+(`web/mock/resources.ts`) serves the fixtures, on with `MOCK_RESOURCES=1` (or `measuring`,
+`single`) or `/resources?on=1&variant=…&move=0`.

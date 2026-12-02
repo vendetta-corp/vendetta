@@ -18,10 +18,20 @@ alone it runs them; joined they wait in standby, and its people's machines
 (ana and bo, added by the real `vendetta people add`) take the coordinator's
 proxies through the folders the worker mirrors: ana's Claude and git with the
 coordinator's logins, bo, whose Git is off, Claude only. Left, the worker's
-own proxies serve ana's machine again."""
+own proxies serve ana's machine again.
+
+Each target's login has a source (`claude@own`, `claude@coordinator`, else the
+worker's `[claude] login`): ana's Claude set to this worker's while joined
+starts the worker's own Claude proxy for her machine alone, bo's staying the
+coordinator's; `vendetta claude-proxy status` names each one's source. The
+coordinator down, bo's machine and the host's agents get an API error saying
+it is unreachable while ana's keeps working; back on the default, the
+worker's own proxy stands by again; and, left, the host's agents set to the
+coordinator's get one saying this worker is not joined."""
 import contextlib
 import http.client
 import http.server
+import json
 import os
 from pathlib import Path
 import stat
@@ -67,6 +77,17 @@ def answers(socket):
         return count_tokens(socket)[0]
     except (OSError, http.client.HTTPException):
         return None
+
+
+def refused(socket):
+    """The API error message a refused request gets, or None when it is answered otherwise."""
+    try:
+        code, body = count_tokens(socket)
+    except (OSError, http.client.HTTPException):
+        return None
+    if code != 503:
+        return None
+    return json.loads(body)['error']['message']
 
 
 def tree(pid):
@@ -142,7 +163,7 @@ def main():
         stack.callback(git_host.shutdown)
         environ = {key: value for key, value in os.environ.items()
                    if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
-        timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
+        timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300'}
 
         def environment(name):
             env = {**environ, **timers, 'XDG_STATE_HOME': str(temp / name / 'state'),
@@ -333,6 +354,37 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         print('PASS its people\'s machines take the coordinator\'s Claude and git through the worker\'s mirrored '
               'folders, as its sharing gives them: ana both, bo with Git off Claude only')
 
+        # Ana's Claude from this worker's own login while joined; bo's stays the coordinator's.
+        shared = base.cli(env, config, 'share', 'person:ana', '--claude-login', 'own')
+        assert shared.returncode == 0 and 'from this worker' in shared.stdout, shared
+        waiting.wait(lambda: 'vendetta-claude' in own_proxies(worker.pid),
+                     lambda: f'a target on this worker\'s login did not start its proxy: {children(worker.pid)}', 30)
+        assert 'vendetta-git-pr' not in own_proxies(worker.pid), children(worker.pid)
+        before = len(proxy.seen)
+        waiting.wait(lambda: answers(shop / 'claude.sock') == 200 and len(proxy.seen) > before
+                     and proxy.seen[-1]['authorization'] == f'Bearer {WORKER_CLAUDE_TOKEN}',
+                     lambda: f'ana\'s machine is not on the worker\'s own login: {proxy.seen[before:][-1:]}', 30)
+        assert answers(bo_shop / 'claude.sock') == 200
+        assert proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}', proxy.seen[-1:]
+        assert answers(claude_socket) == 200
+        assert proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}', proxy.seen[-1:]
+
+        def sources():
+            return {t['id']: t.get('login') for t in control.call('claude_login')['targets']}
+        waiting.wait(lambda: sources().get('instance:ana/machine:shop') == 'own'
+                     and sources().get('instance:bo/machine:shop') == 'coordinator'
+                     and sources().get('host') == 'coordinator',
+                     lambda: f'claude_login names the wrong sources: {sources()}', 30)
+        status = base.cli(env, config, 'claude-proxy', 'status')
+        assert status.returncode == 0, status
+        lines = {line.split()[0]: line.split()[1] for line in status.stdout.splitlines()
+                 if line.startswith('  ')}
+        assert lines.get('instance:ana/machine:shop') == 'own', status.stdout
+        assert lines.get('instance:bo/machine:shop') == 'coordinator', status.stdout
+        assert 'Default source: auto (the coordinator)' in status.stdout, status.stdout
+        print('PASS ana\'s Claude from this worker\'s login while joined, its own proxy running for her alone; '
+              'bo\'s and the host\'s from the coordinator; the status names each source')
+
         coordinator_pid = coordinator.pid
 
         def load():
@@ -376,12 +428,29 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         started = time.monotonic()
         code = answers(claude_socket)
         assert code != 200 and time.monotonic() - started < 5, code
-        print('PASS the coordinator down, a connection ends at once and the sockets stay')
+        assert 'unreachable' in (refused(claude_socket) or ''), refused(claude_socket)
+        assert 'unreachable' in (refused(bo_shop / 'claude.sock') or ''), refused(bo_shop / 'claude.sock')
+        before = len(proxy.seen)
+        assert answers(shop / 'claude.sock') == 200
+        assert proxy.seen[-1]['authorization'] == f'Bearer {WORKER_CLAUDE_TOKEN}', proxy.seen[before:]
+        print('PASS the coordinator down, its targets get an API error saying so at once, the sockets stay, '
+              'and ana\'s on this worker\'s login keeps working')
 
         coordinator = start_coordinator()
         waiting.wait(lambda: control.call('coordinator_status')['state'] == 'linked', 'did not relink', 60)
         waiting.wait(lambda: answers(claude_socket) == 200, 'no answer after the relink', 30)
         print('PASS relinked, the same sockets carry connections again')
+
+        # Back on the default: the coordinator's for ana too, the worker's own proxy standing by.
+        shared = base.cli(env, config, 'share', 'person:ana', '--claude-login', 'default')
+        assert shared.returncode == 0, shared
+        waiting.wait(lambda: own_proxies(worker.pid) == [],
+                     lambda: f'on the default, the worker still runs its Claude proxy: {children(worker.pid)}', 30)
+        before = len(proxy.seen)
+        waiting.wait(lambda: answers(shop / 'claude.sock') == 200 and len(proxy.seen) > before
+                     and proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}',
+                     'ana\'s machine is not back on the coordinator\'s login', 30)
+        print('PASS ana back on the default takes the coordinator\'s login, the worker\'s own proxy in standby')
 
         left = base.cli(env, config, 'coordinator', 'leave')
         assert left.returncode == 0, left
@@ -395,6 +464,16 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
                      and proxy.seen[-1]['authorization'] == f'Bearer {WORKER_CLAUDE_TOKEN}',
                      'ana\'s machine is not served by the worker\'s own proxy again', 30)
         print('PASS left, the worker serves no proxy of the coordinator\'s, and its own serve ana\'s machine again')
+
+        # Left, the host's agents set to the coordinator's login: refused, saying why.
+        shared = base.cli(env, config, 'share', 'host', '--claude-login', 'coordinator')
+        assert shared.returncode == 0, shared
+        waiting.wait(lambda: 'not joined' in (refused(claude_socket) or ''),
+                     lambda: f'no refusal for a coordinator login while not joined: {refused(claude_socket)}', 30)
+        shared = base.cli(env, config, 'share', 'host', '--claude-login', 'default')
+        assert shared.returncode == 0, shared
+        waiting.wait(lambda: not claude_socket.exists(), 'the host\'s socket stayed on its own login', 30)
+        print('PASS not joined, a target set to the coordinator\'s login gets an API error saying so')
 
         for token in (CLAUDE_TOKEN, GIT_TOKEN, WORKER_GIT_TOKEN):
             held = [str(path) for path in (temp / 'worker').rglob('*') if path.is_file()

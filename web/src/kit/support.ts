@@ -172,6 +172,11 @@ export function limitResets(resetsMs: number | undefined, now = Date.now()): str
   return resetsMs === undefined ? undefined : kit.wordsLimitResets(BigInt(Math.trunc(resetsMs)), BigInt(Math.trunc(now))) || undefined;
 }
 
+/** Background work keeping an ended turn running, as its chat says it: "Background · 2 jobs · 12m", since the turn ended. */
+export function backgroundWords(jobs: number, sinceMs: number | undefined, now = Date.now()): string {
+  return kit.wordsBackground(jobs, sinceMs, now);
+}
+
 /**
  * When auto-delete removes a stopped conversation, as its row says it: in days,
  * in hours under a day, in minutes under an hour; nothing without a time.

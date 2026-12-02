@@ -57,6 +57,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         conversation: None,
         fleet_key: None,
         limit_resets_ms: None,
+        background: None,
     }
 }
 

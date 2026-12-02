@@ -287,6 +287,7 @@ mod tests {
             bridge_stale_ms: None,
             limit_resets_ms: None,
             auth_failed: None,
+            background: None,
         };
         let mut shell = master_pane();
         shell.active = true;
@@ -379,6 +380,7 @@ mod tests {
             bridge_stale_ms: None,
             limit_resets_ms: None,
             auth_failed: None,
+            background: None,
         };
         let pane = |id: &str, agent: Option<&Agent>| {
             let mut pane = master_pane();

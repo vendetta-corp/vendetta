@@ -99,10 +99,38 @@ impl fmt::Display for To {
     }
 }
 
+/// Where a target's Claude login comes from: this worker's own proxy (or,
+/// for its own agents, their own login), or the coordinator's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Login {
+    Own,
+    Coordinator,
+}
+
+impl Login {
+    pub(crate) fn parse(text: &str) -> Result<Self> {
+        match text {
+            "own" => Ok(Self::Own),
+            "coordinator" => Ok(Self::Coordinator),
+            _ => bail!("sharing_unknown: Claude's source is own or coordinator, not {text:?}"),
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Own => "own",
+            Self::Coordinator => "coordinator",
+        }
+    }
+}
+
 /// What an entry gives.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum What {
-    Claude,
+    /// The Claude login, from the source named (`claude@own`,
+    /// `claude@coordinator`), else the worker's `[claude] login`.
+    Claude(Option<Login>),
     Git,
     Voice,
     Skill(String),
@@ -152,8 +180,9 @@ fn valid_reference(text: &str) -> bool {
 impl What {
     pub(crate) fn parse(text: &str) -> Result<Self> {
         Ok(match text {
-            "claude" => Self::Claude,
+            "claude" => Self::Claude(None),
             "git" => Self::Git,
+            _ if text.starts_with("claude@") => Self::Claude(Some(Login::parse(&text[7..])?)),
             "voice" => Self::Voice,
             _ => {
                 let (kind, rest) = text.split_once(':').with_context(|| {
@@ -228,7 +257,7 @@ impl What {
     /// Its kind's name, as the apps' items carry it.
     pub(crate) fn kind(&self) -> &'static str {
         match self {
-            Self::Claude => "claude",
+            Self::Claude(_) => "claude",
             Self::Git => "git",
             Self::Voice => "voice",
             Self::Skill(_) => "skill",
@@ -239,10 +268,18 @@ impl What {
         }
     }
 
+    /// Whether it is the same grant as `other`: Claude from any source is one.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Claude(_), Self::Claude(_)) => true,
+            _ => self == other,
+        }
+    }
+
     /// Lists' order: Claude, Git, Voice, skills, servers, tools, vaults, items.
     pub(crate) fn rank(&self) -> u8 {
         match self {
-            Self::Claude => 0,
+            Self::Claude(_) => 0,
             Self::Git => 1,
             Self::Voice => 2,
             Self::Skill(_) => 3,
@@ -257,7 +294,8 @@ impl What {
 impl fmt::Display for What {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Claude => f.write_str("claude"),
+            Self::Claude(None) => f.write_str("claude"),
+            Self::Claude(Some(login)) => write!(f, "claude@{}", login.name()),
             Self::Git => f.write_str("git"),
             Self::Voice => f.write_str("voice"),
             Self::Skill(name) => write!(f, "skill:{name}"),
@@ -342,29 +380,49 @@ impl Store {
         self.entries.contains(entry)
     }
 
-    /// Adds `entry` unless it is there. Returns whether it was added.
+    /// Adds `entry` unless it is there; a target's Claude is one entry, its
+    /// source the latest. Returns whether the store changed.
     pub(crate) fn add(&mut self, entry: Entry) -> bool {
         if self.has(&entry) {
             return false;
         }
-        self.entries.push(entry);
+        match self
+            .entries
+            .iter_mut()
+            .find(|kept| kept.to == entry.to && kept.what.same(&entry.what))
+        {
+            Some(kept) => *kept = entry,
+            None => self.entries.push(entry),
+        }
         true
     }
 
-    /// Removes `entry`. Returns whether it was there.
+    /// Removes `entry`, Claude from whichever source. Returns whether it was there.
     pub(crate) fn remove(&mut self, entry: &Entry) -> bool {
         let before = self.entries.len();
-        self.entries.retain(|kept| kept != entry);
+        self.entries
+            .retain(|kept| !(kept.to == entry.to && kept.what.same(&entry.what)));
         self.entries.len() != before
     }
 
-    /// Turns one entry on or off. Returns whether the store changed.
+    /// Turns one entry on or off. Returns whether the store changed. Your
+    /// own agents and projects always have Claude: plain `claude` on them
+    /// clears the source chosen, leaving the worker's default.
     pub(crate) fn set(&mut self, entry: Entry, on: bool) -> Result<bool> {
-        if !on {
+        if !on
+            || (entry.what == What::Claude(None) && !super::resolve::takes(&entry.to, &entry.what))
+        {
             return Ok(self.remove(&entry));
         }
         if self.has(&entry) {
             return Ok(false);
+        }
+        if self
+            .entries
+            .iter()
+            .any(|kept| kept.to == entry.to && kept.what.same(&entry.what))
+        {
+            return Ok(self.add(entry));
         }
         ensure!(
             self.entries.len() < MAX_ENTRIES,
@@ -482,7 +540,7 @@ pub(crate) fn change<T>(state: &Path, edit: impl FnOnce(&mut Store) -> Result<T>
 /// A new person's entries: Claude, Git, and Voice.
 pub(crate) fn defaults(state: &Path, person: &str) -> Result<()> {
     change(state, |store| {
-        for what in [What::Claude, What::Git, What::Voice] {
+        for what in [What::Claude(None), What::Git, What::Voice] {
             store.set(
                 Entry {
                     to: To::Person(person.to_owned()),
@@ -642,5 +700,25 @@ mod tests {
         drop(held);
         change(&state, |store| store.set(entry.clone(), false)).unwrap();
         assert!(!read(&state).unwrap().has(&entry));
+    }
+
+    #[test]
+    fn a_targets_claude_is_one_entry_its_source_the_latest() {
+        let mut store = Store::default();
+        let entry = |what: &str| Entry::parse("person:ana", what).unwrap();
+        assert!(store.set(entry("claude"), true).unwrap());
+        assert!(store.set(entry("claude@coordinator"), true).unwrap());
+        assert_eq!(store.entries, [entry("claude@coordinator")]);
+        assert!(!store.set(entry("claude@coordinator"), true).unwrap());
+        // Off takes Claude from whichever source.
+        assert!(store.set(entry("claude@own"), false).unwrap());
+        assert!(store.entries.is_empty());
+        // Your own agents always have Claude: plain `claude` clears the source.
+        let host = |what: &str| Entry::parse("host", what).unwrap();
+        assert!(store.set(host("claude@own"), true).unwrap());
+        assert!(store.set(host("claude"), true).unwrap());
+        assert!(store.entries.is_empty());
+        assert_eq!(What::parse("claude@own").unwrap().to_string(), "claude@own");
+        assert!(What::parse("claude@worker2").is_err());
     }
 }
