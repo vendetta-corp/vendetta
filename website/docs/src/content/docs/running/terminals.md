@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Vendetta works in three setups, with any supported terminal and multiplexer."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/terminals.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-12-02
 lead: false
 ---
 
@@ -99,7 +99,7 @@ host = "kitty"          # where agents go when nothing says otherwise
 [plugins.host-kitty]
 # tab_labels = true     # title tabs after the agents in them, until the plugin stops
 # popup = "auto"        # "panel" or "overlay"
-# sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux; required on macOS
+# sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux (not a Kitty of another state directory); required on macOS
 ```
 
 The host writes the bindings to
