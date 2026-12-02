@@ -14,12 +14,12 @@ agents, and machines, as a [plugin page](plugin-ui.md) drawn with `section`, `me
 - **Agents**, every 10 s: each listed agent of this worker's, by its `vendetta-agent-*`
   scope's cgroup (`cpu.stat`, `memory.current`), read through `/proc/PID/cgroup`; an agent
   outside a scope is left out. **Processes**: the five busiest of `/proc/*/stat`.
-- **Machines**: the worker's `machine_stats` ([protocol](../protocol.md#resources)), every
-  10 s while watched, 60 s otherwise; disk every 10 minutes.
+- **Machines**: the worker's `machine_stats` ([protocol](../protocol.md#resources)) every
+  10 s; disk every 10 minutes.
 - **Fleet**: with a coordinator linked, the other workers' `snapshot`s through
-  `fleet_resources`, every 10 s while watched, 60 s otherwise.
-- **Watched**: the page was read since the plugin last set it (`ui_set_page`'s `read_ms`):
-  some device or chooser has it open. Then it publishes every 2 s, else every 10 s.
+  `fleet_resources`, every 10 s.
+- The page is published every 2 s; the worker passes on only the nodes that changed, and
+  messaging only to devices with the page open.
 - macOS: the host is listed as not supported yet; machines still show.
 
 Every read is bounded (a file, a 4 KiB cgroup value, a call's deadline) and runs in the
@@ -28,7 +28,7 @@ watched main loop.
 ## Nav
 
 `nav` contribution `resources`: label "Resources", icon `chart`, `key: "f"`, `order` 40,
-`on {page: "resources"}`, `status` the busiest host's CPU (`"34%"`), `tone: ask` while any
+`on {page: "resources"}`, `status` the busiest host's CPU over the last 10 s (`"34%"`), `tone: ask` while any
 host has a warning. Set again only when its text or tone changes.
 
 ## Nodes
@@ -48,9 +48,10 @@ host has a warning. Set again only when its text or tone changes.
 | `procs:HOST` | `table` "Processes": Process, CPU, Memory; the 5 busiest |
 | `machines:HOST` | `section` "Machines" (nested): `mt:HOST` `table` Machine, State, CPU, Memory, Disk (`narrow: false`); stopped rows `muted`, a figure not read yet "—" |
 
-An unreachable or unsupported host has only its title line and subtitle; its machines
-still show when read. Before the first sample the page is the header and each host
-"Measuring…".
+An unreachable host has only its title line, subtitle "Unreachable since 14:02", tone
+`muted`; an unsupported one its title line and its machines when read. Before the first
+sample each host is its title line, "Measuring…". A host's section is `collapsed` only
+when the page lists more than one.
 
 ## Figures
 
@@ -76,3 +77,10 @@ Tone `ask` on the host, its gauge, and a notice:
 `strip:resources` to its `strip`: a `row` "Hosts" whose spans are each host's name and
 "CPU 34% · RAM 61% · Disk 84%", toned `ask` with a warning, `on {navigate: {plugin_page: {plugin: "resources", page: "resources"}}}`; and `notice:resources:HOST:KIND` notices for
 the warnings, before the others.
+
+## Fixtures
+
+`tests/fixtures/resources-page.json` (four hosts: warnings, fine, macOS, unreachable),
+`resources-page-measuring.json`, and `resources-nav.json` are what the plugin's page
+builder makes (`cargo test -p vendetta-resources` checks them); the web and iOS mocks and
+the chooser's tests draw them.

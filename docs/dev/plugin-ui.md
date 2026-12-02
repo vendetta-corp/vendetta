@@ -56,7 +56,7 @@ and `required: true`.
 | `lane` | `id`, `title`, `tab_title?`, `tab_count?` (false: its narrow tab shows no count), `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
 | `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty and no `empty`. In a lane, compact; elsewhere, whole rows under its title |
 | `grid` | `min_width` (in characters) | cells; fewer columns when narrow; `row` cells are tiles (one column: a ruled list); nothing when no cell passes the filter |
-| `sections` / `section` | `title`, `collapsed?`, `subtitle?`, `tone?`, `trailing?` (keys) | titled groups; a section in a section is a quieter label; nothing when no child draws; `collapsed: true` draws only its title line until the owner opens it (on that device). `subtitle` is a quieter line beside the title (under it when narrow), `tone` a state dot before the title, `trailing` nodes (compact `meter`s) drawn on the title line whether open or not, below the title when narrow |
+| `sections` / `section` | `title`, `collapsed?`, `subtitle?`, `tone?`, `trailing?` (keys) | titled groups; a section in a section is a quieter label; nothing when no child draws, unless it has a `subtitle` (then its title line alone, with nothing to open); `collapsed: true` draws only its title line until the owner opens it (on that device). `subtitle` is a quieter line beside the title (under it when narrow), `tone` a state dot before the title, `trailing` nodes (compact `meter`s) drawn on the title line whether open or not, below the title when narrow |
 | `tabs` / `tab` | `title` | one shown |
 
 ### Elements

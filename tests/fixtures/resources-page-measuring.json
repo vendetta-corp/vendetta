@@ -1,0 +1,34 @@
+{
+ "page": "resources",
+ "title": "Resources",
+ "root": "top",
+ "nodes": {
+  "top": {
+   "kind": "stack",
+   "axis": "column",
+   "children": [
+    "head",
+    "hosts"
+   ]
+  },
+  "head": {
+   "kind": "header",
+   "title": "Resources",
+   "subtitle": "1 host"
+  },
+  "hosts": {
+   "kind": "stack",
+   "axis": "column",
+   "children": [
+    "host:arch"
+   ]
+  },
+  "host:arch": {
+   "kind": "section",
+   "title": "arch",
+   "subtitle": "Measuring\u2026",
+   "collapsed": false,
+   "children": []
+  }
+ }
+}
