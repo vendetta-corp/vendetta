@@ -11,6 +11,7 @@ use std::path::Path;
 pub mod client;
 pub mod key;
 pub mod keys;
+pub mod program;
 pub mod rpc;
 
 pub use key::KeyPress;
@@ -416,6 +417,7 @@ mod tests {
             title: "t".into(),
             cwd: "/".into(),
             dead: false,
+            program: None,
             agents: vec![],
         };
         let pin = Pin {

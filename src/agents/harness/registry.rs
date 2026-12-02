@@ -8,11 +8,30 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use vendetta_harness::{Capabilities, Plugin, detect};
 use vendetta_protocol::{Declaration, ProviderId};
 
-/// The harnesses of this process: none in the worker, whose harnesses are
-/// its plugins'; its tests' fixtures, served over loopback sockets.
+/// The harnesses of this process: in the worker only [`PROGRAM`], every
+/// other its plugins'; its tests' fixtures too, served over loopback sockets.
 #[cfg(not(test))]
 fn fixtures() -> Vec<&'static dyn Plugin> {
-    Vec::new()
+    vec![program()]
+}
+
+/// Programs no harness knows that report their own status with OSC 7501
+/// (`src/agents/programs.rs`): a declaration alone, every capability absent.
+pub(crate) const PROGRAM: &str = "program";
+
+fn program() -> &'static dyn Plugin {
+    let declaration = serde_json::from_value(serde_json::json!({
+        "id": PROGRAM,
+        "name": "Program",
+        "icon": {"glyph": "\u{f489}", "fallback": "Program", "color": "#8a8f98"},
+        "capabilities": [],
+        "detect": {"names": []},
+    }))
+    .expect("the program declaration");
+    Box::leak(Box::new(Declared {
+        id: PROGRAM,
+        declaration,
+    }))
 }
 
 /// The harness the tests of what the worker does for a harness with a native
@@ -43,6 +62,7 @@ fn fixtures() -> Vec<&'static dyn Plugin> {
             declaration,
         })),
         &Strict,
+        program(),
     ]
 }
 
@@ -278,7 +298,7 @@ mod tests {
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {
         let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
-        assert_eq!(ids, ["fixture", BRIDGED, STRICT]);
+        assert_eq!(ids, ["fixture", BRIDGED, STRICT, PROGRAM]);
         for harness in all() {
             assert_eq!(harness.plugin.id(), harness.id().as_str());
             assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
@@ -375,7 +395,14 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["fixture", BRIDGED, STRICT, "gemini", "not-a-provider"]
+            [
+                "fixture",
+                BRIDGED,
+                STRICT,
+                PROGRAM,
+                "gemini",
+                "not-a-provider"
+            ]
         );
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
@@ -393,9 +420,9 @@ mod tests {
             vec![declaration("gemini", &["fixture-agent"])],
             &BTreeMap::new(),
         );
-        assert!(std::ptr::eq(again[3], found));
+        assert!(std::ptr::eq(again[all().len()], found));
         let changed = with_declared(vec![declaration("gemini", &["renamed"])], &BTreeMap::new());
-        assert!(!std::ptr::eq(changed[3], found));
+        assert!(!std::ptr::eq(changed[all().len()], found));
         assert_eq!(
             with_declared(Vec::new(), &BTreeMap::new()).len(),
             all().len()

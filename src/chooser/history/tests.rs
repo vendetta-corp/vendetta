@@ -286,6 +286,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
         title: "π > New conversation".into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
+        program: None,
         agents: vec![crate::agents::discovery::Agent {
             provider: "fixture".parse().unwrap(),
             title: "New conversation".into(),
@@ -763,6 +764,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
         title: "Restored conversation".into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
+        program: None,
         agents: vec![crate::agents::discovery::Agent {
             provider: archived.provider.parse().unwrap(),
             title: "Restored conversation".into(),
@@ -976,6 +978,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
         title: crate::chooser::titles::host_name().into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
+        program: None,
         agents: vec![crate::agents::discovery::Agent {
             provider: crate::agents::harness::registry::BRIDGED.parse().unwrap(),
             title: String::new(),

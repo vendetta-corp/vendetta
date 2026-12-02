@@ -331,6 +331,19 @@ pub fn foreground(pid: u32) -> Option<bool> {
     Some(fields.len() > 5 && fields[2] == fields[5] && fields[4] != "0")
 }
 
+pub fn foreground_group(pid: u32) -> Option<u32> {
+    let fields = stat(pid)?;
+    if fields.get(4).is_none_or(|tty| *tty == "0") {
+        return None;
+    }
+    fields
+        .get(5)?
+        .parse::<i64>()
+        .ok()
+        .and_then(|group| u32::try_from(group).ok())
+        .filter(|group| *group > 0)
+}
+
 pub fn boot_id() -> Option<String> {
     Some(
         fs::read_to_string("/proc/sys/kernel/random/boot_id")
