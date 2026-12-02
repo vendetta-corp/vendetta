@@ -383,6 +383,24 @@ final class ChatScrollTests: XCTestCase {
         }
     }
 
+    /// A chat opens on its newest messages holding about two screens of text,
+    /// at least two, and grows by a few screens at a time from there.
+    func testAChatOpensOnItsNewestScreensOfText() {
+        let long = String(repeating: "A long Markdown reply. ", count: 90)
+        let messages: [Message] = (0..<100).map { (n: Int) -> Message in
+            let owner = n % 2 == 0
+            return Message(id: String(n), topic: "t", from: owner ? .owner : .agent, ts: Int64(n), text: owner ? "Go on." : long)
+        }
+        XCTAssertEqual(ChatView.filling(messages, from: 0, text: ChatView.openingText), 3)
+        XCTAssertEqual(ChatView.filling(messages, from: 3, text: ChatView.growingText), 8)
+        // Short messages fill the screen in more of them; a chat of one shows it.
+        let short: [Message] = (0..<100).map { (n: Int) -> Message in
+            Message(id: String(n), topic: "t", from: .agent, ts: Int64(n), text: "ok")
+        }
+        XCTAssertEqual(ChatView.filling(short, from: 0, text: ChatView.openingText), 15)
+        XCTAssertEqual(ChatView.filling(Array(short.prefix(1)), from: 0, text: ChatView.openingText), 2)
+    }
+
     /// A lazy chat opens at its very end, its last rows at their real heights.
     func testALazyChatOpensAtItsEnd() {
         let chat = LazyChat(rows: 300)

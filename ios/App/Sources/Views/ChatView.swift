@@ -10,13 +10,31 @@ struct ChatView: View {
     @State private var replyItem: ProgressReply?
     @State private var chatWidth: CGFloat = 0
     /// How many of the newest rows are laid out, a folded run one of them;
-    /// earlier ones load on request.
-    @State private var shown = ChatView.opening
+    /// earlier ones load on request. Until set, the chat's opening (`window`).
+    @State private var shown = 0
     static let page = 60
-    /// A chat opens on its newest few, enough to fill the screen, and lays out
-    /// the rest of its first page once it shows: laying out a whole page held
-    /// the chat back from opening.
-    static let opening = 15
+    /// A chat opens on its newest messages holding about this much text, two
+    /// screens of long replies, and lays out the rest of its first page this
+    /// much at a time once it shows: the stack lays out every row it holds, and
+    /// fifteen long Markdown replies held the chat back from showing.
+    static let openingText = 3000
+    static let growingText = 8000
+
+    /// How many rows are laid out: those set, or the opening's.
+    private var window: Int { shown > 0 ? shown : Self.filling(messages, from: 0, text: Self.openingText) }
+
+    /// How many messages, back from the `from`th newest, hold about `text` of text; at least two.
+    static func filling(_ messages: [Message], from: Int, text: Int) -> Int {
+        var total = 0
+        var count = 0
+        var index = messages.count - 1 - from
+        while index >= 0 && total < text {
+            total += max(messages[index].text.count, 200)
+            count += 1
+            index -= 1
+        }
+        return max(count, 2)
+    }
     /// Laying out the rest of the first page; meanwhile the chat stays at its end.
     @State private var growing = true
     @State private var confirmStop = false
@@ -106,7 +124,7 @@ struct ChatView: View {
         // The window, each response on its own, albums, a question's resolved
         // pages as one card, folded runs, and the running turn's status, which
         // shows in a bar above the composer, not in the list.
-        let drawn = feed.rows(options(rows: shown)) { model.rows(topic, $0) }
+        let drawn = feed.rows(options(rows: window)) { model.rows(topic, $0) }
         let messages = drawn.shown
         let threads = drawn.threads
         let found = matches(in: messages)
@@ -126,7 +144,7 @@ struct ChatView: View {
                 LazyVStack(spacing: 2) {
                     if drawn.earlier {
                         Button {
-                            shown += Self.page
+                            shown = window + Self.page
                         } label: {
                             Label("Show earlier messages", systemImage: "arrow.up.circle")
                                 .font(.subheadline.weight(.medium))
@@ -275,7 +293,7 @@ struct ChatView: View {
                 guard previous != nil, !puller.following else { return }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
-                withTransaction(transaction) { shown += 1 }
+                withTransaction(transaction) { shown = window + 1 }
             }
             .onChange(of: messages.last?.text) { _, _ in
                 // A growing last message (live progress) keeps the bottom in view.
@@ -899,9 +917,9 @@ extension ChatView {
         // first page, laid out at once: rows laid out above it afterwards, as
         // a chat just opened grows, would move it.
         let needed = max(
-            model.rowCount(topic, from: index - 3, options(rows: shown)),
+            model.rowCount(topic, from: index - 3, options(rows: window)),
             Self.page)
-        if needed > shown {
+        if needed > window {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) { shown = needed }
@@ -941,8 +959,8 @@ extension ChatView {
     /// above, and what shows stays where it is.
     func loadOlder() {
         guard model.hasOlder(topic), !model.loadingOlder(topic) else { return }
-        let total = model.rowCount(topic, from: 0, options(rows: shown))
-        guard total <= shown else { return }
+        let total = model.rowCount(topic, from: 0, options(rows: window))
+        guard total <= window else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { shown = total + Self.page }
@@ -958,13 +976,14 @@ extension ChatView {
             // After the chat slides in.
             try? await Task.sleep(nanoseconds: 450_000_000)
             // Until the window holds every row, or a page of them.
-            while shown < Self.page && model.rowCount(topic, from: 0, options(rows: shown)) > shown {
+            while window < Self.page && model.rowCount(topic, from: 0, options(rows: window)) > window {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
-                withTransaction(transaction) { shown = min(Self.page, shown + Self.opening) }
+                let more = Self.filling(messages, from: window, text: Self.growingText)
+                withTransaction(transaction) { shown = min(Self.page, window + more) }
                 try? await Task.sleep(nanoseconds: 40_000_000)
             }
-            shown = max(shown, Self.page)
+            shown = max(window, Self.page)
             try? await Task.sleep(nanoseconds: 300_000_000)
             growing = false
             puller.growingAbove = false
