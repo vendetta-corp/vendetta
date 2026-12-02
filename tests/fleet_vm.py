@@ -601,6 +601,10 @@ git -C /tmp/app push -q origin main
                      lambda: 'vm\'s tools plugin never ran:\n' + vt('tools status', check=False).stdout, timeout=60)
         shared = vt('share host --mcp cstand@coordinator', check=False, tty=True)
         assert shared.returncode == 0, f'share host --mcp cstand@coordinator failed:\n{shared.stdout}\n{shared.stderr}'
+        # The plugin hands the gateway to the worker's own agents a moment later; Claude
+        # loads a plugin's servers when it starts.
+        waiting.wait(lambda: vm.ssh('grep -q \'"vendetta"\' ~/.local/state/vendetta/tools/host/shared/plugin/.mcp.json',
+                                    check=False).returncode == 0, 'vm\'s agents never got the gateway', timeout=60)
         done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
                   timeout=180)
         assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
