@@ -77,7 +77,7 @@ function moved(key: string, node: J, tick: number): J {
       shifted.push(last);
       shifted.shift();
     }
-    const text = typeof node.text === "string" && /%$/.test(node.text) ? `${Math.round(last ?? 0)}%` : typeof node.text === "string" && /MB\/s$/.test(node.text) ? `${(last ?? 0).toFixed(1)} MB/s` : node.text;
+    const text = typeof node.text === "string" && /%$/.test(node.text) ? `${Math.round(last ?? 0)}%` : typeof node.text === "string" && /B\/s$/.test(node.text) ? rate(last ?? 0) : node.text;
     return { ...node, points: shifted, text };
   }
   if (node.kind === "table" && Array.isArray(node.rows)) {
@@ -91,6 +91,9 @@ function moved(key: string, node: J, tick: number): J {
   }
   return node;
 }
+
+/** Bytes a second as the plugin words them: MB/s with one decimal, KB/s under 1 MB/s. */
+const rate = (bytes: number) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB/s` : `${Math.round(bytes / 1e3)} KB/s`);
 
 /** The page now, as the plugin publishes it. */
 export function resourcesPage(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
