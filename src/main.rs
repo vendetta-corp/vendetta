@@ -278,6 +278,11 @@ enum Action {
     /// Inside a machine: the host worker's link to this machine's worker.
     #[command(hide = true)]
     MachineReport,
+    /// This boot and each PID's start, as the worker identifies processes,
+    /// as JSON `{boot, starts: {PID: START}}`, a start empty for one gone: what a
+    /// harness extension that has no other way to the kernel's process data asks.
+    #[command(hide = true)]
+    ProcessIdentity { pids: Vec<u32> },
     /// Install a harness plugin's integration (`vendetta install ID`): its
     /// observer hooks, extension, or launcher.
     Install {
@@ -472,6 +477,10 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::MachineReport)) {
         return people::machines::report::run();
+    }
+    if let Some(Action::ProcessIdentity { pids }) = &cli.command {
+        println!("{}", vendetta_protocol::process::identity(pids));
+        return Ok(());
     }
     if let Some(Action::Alert {
         text,
