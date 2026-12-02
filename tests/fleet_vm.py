@@ -325,10 +325,9 @@ class Model:
             name = next((tool for tool in tools if tool.endswith('__cping')), None)
             if name:
                 return model.tool('toolu_cping', name, {})
-            # Claude defers MCP tools: their names are listed, loaded through ToolSearch.
-            deferred = re.findall(r'mcp__[A-Za-z0-9_-]+__cping', text)
-            if deferred and newest == 'USE-TOOL' and 'ToolSearch' in tools:
-                return model.tool('toolu_search', 'ToolSearch', {'query': f'select:{deferred[-1]}'})
+            # Claude defers MCP tools: a model finds them through ToolSearch, which loads them.
+            if newest == 'USE-TOOL' and 'ToolSearch' in tools:
+                return model.tool('toolu_search', 'ToolSearch', {'query': 'cping'})
             return 'NO-CPING-TOOL among ' + ' '.join(tools)
         if newest.startswith('VM-PING-'):
             return 'VM-PONG-' + newest.removeprefix('VM-PING-')
@@ -613,24 +612,18 @@ git -C /tmp/app push -q origin main
         assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
         tools_agent = key_of(json.loads(done.stdout))
         answered(tools_agent, 'VM-PONG-tools')
-        offered = next(request for request in reversed(stand_in.requests)
-                       if request['last'] == 'VM-PING-tools' and request['tools'])
-        # Loaded or deferred, the tool is named in what Claude sends.
-        named = re.findall(r'mcp__[A-Za-z0-9_-]+__cping', offered['text'])
-        assert named, f'vm\'s agent was offered no cping tool: {offered["tools"]}'
-        cping = named[-1]
-        server = cping.rsplit('__', 1)[0]
-        # The owner allows the gateway's tools once, as in Claude's own settings.
-        vm.ssh(f'''python3 - <<'EOF'
+        # The owner allows the gateway's tools once, in Claude's own settings: plugin `shared`,
+        # server `vendetta`.
+        vm.ssh('''python3 - <<'EOF'
 import json, pathlib
 path = pathlib.Path.home() / '.claude/settings.json'
-settings = json.loads(path.read_text()) if path.exists() else {{}}
-settings.setdefault('permissions', {{}}).setdefault('allow', []).append({server!r})
+settings = json.loads(path.read_text()) if path.exists() else {}
+settings.setdefault('permissions', {}).setdefault('allow', []).append('mcp__plugin_shared_vendetta')
 path.write_text(json.dumps(settings))
 EOF''')
         vt(f'agent send {shlex.quote(tools_agent)} USE-TOOL')
         answered(tools_agent, f'TOOL-SAW STAND-RESULT-cping-{MARK}')
-        print(f'PASS vm\'s agent calls the coordinator\'s MCP tool {cping} through the tools gateway')
+        print('PASS vm\'s agent finds and calls the coordinator\'s MCP tool through the tools gateway')
 
         # Restart (#55): a new process, the same conversation, still answering.
         old = pid
