@@ -112,7 +112,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_history.py"
-paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "src/chooser/history.rs", "src/agents/lifecycle.rs", "src/agents/deletion.rs", "src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "src/chooser/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
+paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "src/chooser/history.rs", "src/agents/lifecycle.rs", "src/agents/discovery.rs", "crates/protocol/src/state.rs", "src/agents/deletion.rs", "src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "src/chooser/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
 before = ["itest"]
 
 [[test]]
@@ -123,7 +123,7 @@ note = "Add `--socket` for an owned-session animation check on the live server a
 
 [[test]]
 run = "python3 tests/tmux_input.py"
-paths = ["apps/tui/src/preview.rs", "apps/tui/src/ui.rs", "apps/tui/src/keys.rs", "crates/tmux/src/input.rs"]
+paths = ["apps/tui/src/preview.rs", "apps/tui/src/ui.rs", "apps/tui/src/keys.rs", "crates/tmux/src/input.rs", "src/agents/discovery.rs", "src/chooser/history.rs", "tests/tmux_input.py"]
 before = ["itest"]
 note = "Also with `--socket` on the live server after installing its documented extended-key settings. Never type into user panes."
 
@@ -1308,7 +1308,7 @@ note = "No plugin acts for the owner on secrets, whatever its table claims or na
 
 [[test]]
 run = "python3 tests/secrets_page.py"
-paths = ["crates/secrets/src/page.rs", "crates/secrets/src/page/**", "src/control/server.rs", "tests/secrets_page.py"]
+paths = ["crates/secrets/src/page.rs", "crates/secrets/src/page/**", "src/control/server.rs", "crates/protocol/src/rpc/ui.rs", "crates/plugins/src/ui.rs", "tests/secrets_page.py"]
 before = ["itest"]
 note = "The Secrets settings page refuses agents and plugins. PENDING fails unless SECRETS_ALLOW_PENDING=1."
 

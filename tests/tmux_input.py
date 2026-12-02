@@ -104,10 +104,13 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         project = temp / name
         project.mkdir()
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
+        state = temp / 'state'
+        # The fixtures report to the owned worker's state; another state's agents are never listed.
+        reports = ('-e', f'XDG_STATE_HOME={state}')
         first = tmux(*startup, 'new-session', '-d', '-s', name, '-c', str(project), '-n', 'first', '-x', '180', '-y', '48',
-                     '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(received))
+                     *reports, '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(received))
         owned = True
-        second = tmux('new-window', '-d', '-t', name + ':', '-c', str(project), '-n', 'second', '-P', '-F', '#{pane_id}',
+        second = tmux('new-window', '-d', '-t', name + ':', '-c', str(project), '-n', 'second', *reports, '-P', '-F', '#{pane_id}',
                       'python3', str(fixture), str(other))
         if not args.socket:
             tmux('set-option', '-s', 'extended-keys', 'on')
@@ -118,7 +121,6 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         server = tmux('display-message', '-p', '#{socket_path},#{pid}')
         server += ',' + start(server.rsplit(',', 1)[1])
         server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-        state = temp / 'state'
         history = state / 'vendetta/history'
         history.mkdir(parents=True)
         history.parent.chmod(0o700)
@@ -252,7 +254,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         tmux('send-keys', '-t', chooser, 'F4')
         wait_for(lambda: f'Terminal · {first}' in screen(), 'second entry failed')
         replacement = temp / 'replacement'
-        tmux('respawn-pane', '-k', '-t', first, 'python3', str(fixture), str(replacement))
+        tmux('respawn-pane', '-k', '-t', first, *reports, 'python3', str(fixture), str(replacement))
         raw(b'z')
         # A subsequent agent scan may clear the transient error message. The
         # lasting contract is leaving input mode and never typing in its replacement.

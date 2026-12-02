@@ -33,10 +33,10 @@ def main():
                 raise secrets_world.Pending('the Secrets settings page')
             assert page.get('error') is None, page
             node = page['result']['nodes']['yolo']
-            choices = [choice for choice in ((node.get('ask') or {}).get('choices') or [])]
             press = {'plugin': 'vendetta', 'page': 'secrets', 'node': 'yolo'}
-            if choices:
-                press['choice'] = choices[0].get('id', choices[0]) if isinstance(choices[0], dict) else choices[0]
+            # A node with an ask is pressed through one of its choices, by index, as the apps do.
+            if (node.get('ask') or {}).get('choices'):
+                press['choice'] = 0
             assert a1.call('ui_page', {'plugin': 'vendetta', 'page': 'secrets'}, error=True).startswith('owner_only')
             for caller in (plain, approver):
                 frame = caller.call('ui_page', {'plugin': 'vendetta', 'page': 'secrets'})
