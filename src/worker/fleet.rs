@@ -338,14 +338,13 @@ pub(crate) fn asked(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
     }
 }
 
+/// Each answering worker's `(id, name, result)`, and those whose call failed.
+type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
+
 /// The coordinator's `fleet_list`: each linked worker's answer, and those
 /// whose call failed. None while the coordinator last said this worker is
 /// alone.
-fn listed(
-    link: &Arc<Link>,
-    method: &str,
-    args: &Value,
-) -> Result<(Vec<(String, String, Value)>, Vec<Unanswered>)> {
+fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
     if ALONE
         .lock()
         .unwrap()

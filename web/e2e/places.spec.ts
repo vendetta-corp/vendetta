@@ -198,9 +198,8 @@ test("a project's name stays in its header on a phone, its actions in one menu",
 });
 
 test("every worker of the fleet is a place: one with no checkout clones there first, one not linked says so", async ({ page }) => {
-  await open(page, "#/");
-  await fetch(`${MOCK}/fleet-places`);
   await project(page, "acme-art.shop");
+  await fetch(`${MOCK}/fleet-places`);
   await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
   const screen = newChat(page);
   await screen.getByRole("button", { name: "Place: gpu-box" }).click();

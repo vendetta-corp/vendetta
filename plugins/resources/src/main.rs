@@ -425,7 +425,7 @@ mod tests {
             ("mac", Some(1000))
         );
         let remote = Remote {
-            fleet: fleet.clone(),
+            fleet,
             ..Remote::default()
         };
         let state = views(&Snapshot::default(), &remote)
@@ -433,6 +433,7 @@ mod tests {
             .find(|v| v.snapshot.name == "mac")
             .map(|v| v.state);
         assert_eq!(state, Some(State::Unreachable { since_ms: 1000 }));
+        let mut fleet = remote.fleet;
         let snapshot = json!({"supported": false});
         fleet_answer(
             &mut fleet,
