@@ -76,4 +76,14 @@ between fields pass over it), sent as `context.fields` (a switch's `"true"` or `
 opens the page's web link (the worker's `app_address`, else its file in the pages folder)
 with the system's opener when there is a display, the line saying so or giving the link;
 `{chat: {}}` without a topic, and `o` (`open_chat`), open the agent of the node's
-`chat_key` conversation. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+`chat_key` conversation. Figures (`plugin_page/figures.rs`): a `meter` is its title and figure over a bar
+of eighth blocks on a track, `compact` a fixed 18 columns so a row of them lines up; a grid
+of figures stands side by side, as many columns as `min_width` allows; a `line` sparkline is
+three rows rising in eighths, its top in the line's colour over a fainter fill, `null` a blank
+column, `bars` one bar per point a column apart; a `table` aligns its columns, end-aligned
+ones flush right, drops `narrow: false` columns below 100 columns, and dims `muted` rows. A
+section with a `subtitle`, `tone`, or `trailing` is a heading: a tone dot, the subtitle and
+compact meters on the title line (under it below 100 columns or when they do not fit), its
+children indented beneath; with no child it takes no focus. A `nav` entry's `status` follows
+its tab's label in its tone, a dot before `ask` and `alarm`, in the badge's place;
+`plugin_page` opens that plugin's page, Esc coming back. It skips `usage`, `connections`, `new_project`, `people`, and animation.
