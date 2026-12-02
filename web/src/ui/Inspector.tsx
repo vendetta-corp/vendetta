@@ -1,6 +1,6 @@
 // The agent beside its chat on wide screens: status, terminal, Progress, queue,
 // and photos. Narrow screens show status and terminal in a dialog.
-import { AudioLines, Eye, ListOrdered, OctagonX, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
+import { AudioLines, Eye, ListOrdered, OctagonX, RefreshCw, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { machineDown, stateLabel, unreachableWorker } from "../kit/models";
@@ -17,7 +17,7 @@ import { ProgressList } from "./Progress";
 import { TeamView } from "./TeamView";
 import { UsagePanel } from "./Usage";
 import { InspectorChanges } from "./InspectorChanges";
-import { forceStopConfirmation, useStopControl } from "./chatActions";
+import { forceStopConfirmation, restartAgent, restartable, useStopControl } from "./chatActions";
 
 /** A read-only copy of an agent's terminal screen. */
 export function TerminalView({ text }: { text: string }) {
@@ -96,6 +96,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const stopping = useApp((s) => !!topic && s.stopping.has(topic));
   const forcing = useApp((s) => !!topic && s.forceStopping.has(topic));
   const stopControl = useStopControl(info?.stoppingMs);
+  const restarting = useApp((s) => !!topic && s.restarting.has(topic));
   // Another worker's while the app is direct: its last state is no longer known.
   const away = useApp((s) => !!unreachableWorker(info, s.endpoints, s.savedWorker(info)));
   const [queueOpen, setQueueOpen] = useState(false);
@@ -182,6 +183,11 @@ export function Inspector({ topic }: { topic?: string }) {
         {voiceOn && !info.start && (
           <Button size="sm" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)}>
             Voice
+          </Button>
+        )}
+        {restartable(info, away) && (
+          <Button size="sm" icon={<RefreshCw size={15} />} busy={restarting} onClick={() => void restartAgent(topic!, setConfirm)}>
+            Restart
           </Button>
         )}
         {info.state !== "exited" && !info.start && !away && stopControl.phase === "stopping" && (

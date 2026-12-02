@@ -1305,3 +1305,31 @@ describe("Home Screen pins", () => {
     expect(store.toast).toMatchObject({ text: "That is not a page", error: true });
   });
 });
+
+describe("restarting an agent", () => {
+  it("sends restart, reading as busy until the reply, and says Restarted", async () => {
+    const { store, sent, receive } = connected();
+    const done = store.restartAgent("t1");
+    expect(store.restarting.has("t1")).toBe(true);
+    expect(sent[0]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1" } });
+    expect(sent[0].args).not.toHaveProperty("force");
+    receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: true, value: { resending: 1 } });
+    expect(await done).toEqual({ kind: "done", value: { resending: 1 } });
+    expect(store.restarting.size).toBe(0);
+    expect(store.toast).toMatchObject({ text: "Restarted", error: false });
+  });
+
+  it("leaves a busy refusal to the caller to ask about, and shows any other", async () => {
+    const { store, sent, receive } = connected();
+    const busy = store.restartAgent("t1");
+    receive({ type: "agents_result", request: sent[0].request, action: "restart", ok: false, uncertain: false, message: "busy: It is working on a turn." });
+    expect(await busy).toMatchObject({ kind: "failed", message: "busy: It is working on a turn." });
+    expect(store.toast).toBeUndefined();
+    const forced = store.restartAgent("t1", true);
+    expect(sent[1]).toMatchObject({ type: "agents", action: "restart", args: { topic: "t1", force: true } });
+    receive({ type: "agents_result", request: sent[1].request, action: "restart", ok: false, uncertain: false, message: "No live agent has this conversation." });
+    expect(await forced).toMatchObject({ kind: "failed" });
+    expect(store.toast).toMatchObject({ text: "No live agent has this conversation.", error: true });
+    expect(sent).toHaveLength(2);
+  });
+});

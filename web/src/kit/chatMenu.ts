@@ -21,6 +21,7 @@ export type ChatAction =
   | "teamChoices"
   | "stopManaging"
   | "start"
+  | "restart"
   | "stop"
   | "delete";
 
@@ -67,9 +68,9 @@ export interface ChatMenuOptions {
 
 /** What a chat offers none of while its agent starts, as iOS's `ChatMenu.startingHidden`. */
 /** What a chat offers none of while its worker is out of reach. */
-export const UNREACHABLE_HIDDEN: ReadonlySet<ChatAction> = new Set<ChatAction>(["terminal", "stop"]);
+export const UNREACHABLE_HIDDEN: ReadonlySet<ChatAction> = new Set<ChatAction>(["terminal", "restart", "stop"]);
 
-export const STARTING_HIDDEN: ReadonlySet<ChatAction> = new Set<ChatAction>(["interrupt", "voice", "stop"]);
+export const STARTING_HIDDEN: ReadonlySet<ChatAction> = new Set<ChatAction>(["interrupt", "voice", "restart", "stop"]);
 
 /** What Simple mode's menus keep: opening it, a voice note, muting, marking it read, renaming, starting, stopping, and deleting. */
 const SIMPLE: ReadonlySet<ChatAction> = new Set<ChatAction>(["open", "voice", "mute", "read", "rename", "start", "stop", "delete"]);
@@ -102,6 +103,7 @@ const SHARED: Record<ChatAction, ChatActionOfShare | "always" | "never"> = {
   teamChoices: "never",
   stopManaging: "never",
   start: "never",
+  restart: "never",
   stop: "never",
   delete: "never",
 };
@@ -154,7 +156,8 @@ function menuActions({ window = false, interrupt = false, unread = false, master
     ...team,
     RULE,
     ...(declared && startable ? (["start"] as const) : []),
-    ...(live ? (["stop"] as const) : []),
+    // Restart resumes the conversation on the harness build a launch starts now.
+    ...(live ? (["restart", "stop"] as const) : []),
     ...(master ? [] : (["delete"] as const)),
   ];
 }

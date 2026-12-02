@@ -147,6 +147,8 @@ export interface Topic {
   limitResetsMs?: number;
   /** When the owner's Stop reached its agent, while that process runs on: Stopping, then Force stop. Live state, never saved. */
   stoppingMs?: number;
+  /** Its agent runs an older build of its harness than a launch starts now, with each version where known: Restart moves it. Live state, never saved. */
+  staleBuild?: Wire.StaleBuild;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
   conversation?: string;
   /** Its conversation as every endpoint of the fleet names it, by which a switch of endpoints finds it again. */

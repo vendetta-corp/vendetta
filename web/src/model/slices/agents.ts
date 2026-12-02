@@ -14,6 +14,7 @@ import { parseColors, recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
+import { restartOffersForce } from "../../kit/restart";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
 import type { VoiceNote } from "../recorder";
 import { uploads as uploaded } from "../upload";
@@ -524,6 +525,25 @@ export class AgentsSlice {
     this.forceStopping = busy;
     if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} The agent may have stopped; check its chat before trying again.`, true);
+    this.changed();
+    return outcome;
+  }
+
+  /** Stops a chat's agent and resumes its conversation in the same chat on the harness
+   *  build a launch starts now; messages it still held are sent again once it takes input.
+   *  A `busy:` refusal (it works, or a question or approval is open) shows no toast: the
+   *  caller asks, then sends it again with `force`. Never resent. */
+  async restartAgent(this: AppStore, topic: string, force = false): Promise<RequestOutcome> {
+    this.restarting = new Set(this.restarting).add(topic);
+    this.changed();
+    const outcome = await this.call("agents", "restart", force ? { topic, force: true } : { topic }, 60);
+    const restarting = new Set(this.restarting);
+    restarting.delete(topic);
+    this.restarting = restarting;
+    if (outcome.kind === "done") this.showToast("Restarted");
+    else if (outcome.kind === "failed") {
+      if (!restartOffersForce(outcome.message)) this.showToast(outcome.message, true);
+    } else this.showToast(`${outcome.message} The agent may have restarted; check its chat before trying again.`, true);
     this.changed();
     return outcome;
   }
