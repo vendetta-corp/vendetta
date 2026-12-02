@@ -25,6 +25,7 @@ required-features = ["bindgen"]
 
 [dependencies]
 vendetta-app-wire = { path = "../app-wire" }
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
