@@ -648,7 +648,8 @@ EOF''')
                     return agent
             return None
         again = waiting.wait(new_pid, 'the restarted agent never came back', timeout=120)
-        vt(f'agent wait {shlex.quote(key_of(again))} --state idle --timeout 60', check=False, timeout=90)
+        waited = vt(f'agent wait {shlex.quote(key_of(again))} --state idle --timeout 60', check=False, timeout=90)
+        assert waited.returncode == 0, f'the restarted agent never read idle:\n{waited.stdout}\n{waited.stderr}'
         vt(f'agent send {shlex.quote(key_of(again))} VM-PING-restarted')
         answered(key_of(again), 'VM-PONG-restarted')
         print('PASS agent restart: a new process resumes the conversation and answers')
