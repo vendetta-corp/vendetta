@@ -209,8 +209,9 @@ vendetta secret audit         # what was read, asked, and decided
 
 - **Discovery:** agents are found among your processes by the rules each harness
   declares (its plugin's, [Plugins](/running/plugins/#writing-a-harness)). Process ancestry
-  places each in its tmux pane; agents outside tmux are grouped by git project,
-  unless their `XDG_STATE_HOME` or `HOME` names another Vendetta state directory.
+  places each in its tmux pane; agents outside tmux are grouped by git project.
+  An agent whose `XDG_STATE_HOME` or `HOME` names another Vendetta state directory
+  is never listed, in any terminal, and neither is a Kitty started that way.
 - **Status:** integrations write small status records to `~/.local/state/vendetta`.
   A record counts only while its process is alive with the same provider and start
   time, so a reused PID never inherits stale state. Native bridges' sockets live there
