@@ -309,6 +309,63 @@ fn bound_from(entry: &Entry, source: Source) -> Result<Vec<(TopicRef, Place)>> {
     Ok(topics)
 }
 
+/// Exited entries for the processes chats are still bound to under
+/// `conversation`, which no live agent or history entry knows any more: each
+/// built from its process key, so the normal deletion path deletes its chats.
+/// A process still running, a machine's, or another worker's is left out.
+pub(crate) fn orphaned(conversation: &str) -> Result<Vec<Entry>> {
+    orphaned_from(conversation, &|conversation| {
+        ask_services_for(conversation, None)
+    })
+}
+
+fn orphaned_from(
+    conversation: &str,
+    source: &dyn Fn(&str) -> Result<Vec<BoundTopic>>,
+) -> Result<Vec<Entry>> {
+    let session = match vendetta_protocol::conversation_identity(conversation) {
+        Some((_, session)) => session,
+        // A conversation without a session is its process.
+        None if vendetta_protocol::process_identity(conversation).is_some() => "",
+        None => return Ok(Vec::new()),
+    };
+    let mut processes: Vec<String> = source(conversation)?
+        .into_iter()
+        .map(|topic| topic.process_key)
+        .collect();
+    processes.sort();
+    processes.dedup();
+    Ok(processes
+        .iter()
+        .filter_map(|process| {
+            let (boot, provider, pid, start) = vendetta_protocol::process_identity(process)?;
+            let entry = Entry {
+                boot: boot.into(),
+                server: String::new(),
+                managed: false,
+                pane: String::new(),
+                tmux_session: String::new(),
+                provider: provider.into(),
+                pid,
+                process_start: start.into(),
+                session_id: session.into(),
+                cwd: String::new(),
+                session_file: String::new(),
+                session_profile_id: None,
+                exited: true,
+                state: crate::agents::discovery::State::Unknown,
+                activity: None,
+                detail: String::new(),
+                updated_ms: 0,
+                title: String::new(),
+                project: String::new(),
+                tab: String::new(),
+            };
+            (entry.conversation() == conversation && entry.process_exited()).then_some(entry)
+        })
+        .collect())
+}
+
 /// How long a plugin has to say what it bound.
 const BOUND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -316,7 +373,15 @@ const BOUND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 /// plans deletions. A service that fails fails the plan, so no chat is left
 /// out unseen.
 fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
-    let args = serde_json::json!({"conversation_key": conversation, "process_key": process});
+    ask_services_for(conversation, Some(process))
+}
+
+/// [`ask_services`], or without a process, the conversation's chats under any.
+fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<BoundTopic>> {
+    let mut args = serde_json::json!({"conversation_key": conversation});
+    if let Some(process) = process {
+        args["process_key"] = process.into();
+    }
     let serving = |listed: &serde_json::Value| -> Vec<(String, String)> {
         listed["services"]
             .as_array()
@@ -510,7 +575,40 @@ mod tests {
             },
             platform: platform.into(),
             name: name.into(),
+            process_key: String::new(),
         }
+    }
+
+    #[test]
+    fn chats_of_a_conversation_no_record_knows_become_exited_entries() {
+        let gone = entry();
+        let mut running = entry();
+        running.pid = std::process::id();
+        running.process_start = vendetta_protocol::process::process_start(running.pid);
+        let conversation = conversation(&gone);
+        let bound = |process: String, thread: &str| BoundTopic {
+            process_key: process,
+            ..topic(thread, "app", "Owned")
+        };
+        let chats = vec![
+            bound(process(&gone), "a"),
+            bound(process(&gone), "b"),
+            // A process still running keeps its chat.
+            bound(process(&running), "c"),
+            // Not a host process key.
+            bound("garbage".into(), "d"),
+        ];
+        let source = |asked: &str| {
+            assert_eq!(asked, conversation);
+            Ok(chats.clone())
+        };
+        let found = orphaned_from(&conversation, &source).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].exited && found[0].same_agent(&gone));
+        assert_eq!(super::conversation(&found[0]), conversation);
+        assert_eq!(super::process(&found[0]), process(&gone));
+        // Not a conversation or process key: nothing is asked.
+        assert!(orphaned_from("x", &|_| panic!("asked")).unwrap().is_empty());
     }
 
     #[test]

@@ -814,7 +814,12 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         })?,
         Command::AutoDelete { dry_run: _ } => typed(AutoDeletePlan {})?,
         Command::Delete { agent } => typed(DeleteAgent {
-            agent: conversation(client, &agent)?,
+            agent: match conversation(client, &agent) {
+                Ok(conversation) => conversation,
+                // One no listing knows may still have chats: the worker looks.
+                Err(_) if vendetta_protocol::conversation_identity(&agent).is_some() => agent,
+                Err(error) => return Err(error),
+            },
         })?,
         Command::Options => typed(LaunchOptions {})?,
         Command::Resume { conversation } => typed(ResumeAgent {

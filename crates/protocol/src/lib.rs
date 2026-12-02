@@ -62,9 +62,9 @@ pub use harness::{
 };
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
-    conversation_key, key_provider, machine_identity, machine_key, machine_name, peer_identity,
-    peer_key, process_identity, process_key, serialized_key, valid_machine_name, valid_person_name,
-    worker_identity, worker_key,
+    conversation_identity, conversation_key, key_provider, machine_identity, machine_key,
+    machine_name, peer_identity, peer_key, process_identity, process_key, serialized_key,
+    valid_machine_name, valid_person_name, worker_identity, worker_key,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{

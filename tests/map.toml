@@ -498,6 +498,12 @@ paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/a
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/orphan_chat_delete.py"
+paths = ["src/control/methods.rs", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "crates/protocol/src/services.rs", "tests/orphan_chat_delete.py"]
+before = ["itest"]
+note = "A chat whose conversation the history no longer lists reads exited and is deleted with its agent, live or exited."
+
+[[test]]
 run = "python3 tests/kept_deletion.py"
 paths = ["src/control/methods/deletions.rs", "src/agents/deletion.rs", "src/agents/kept.rs", "src/control/server.rs", "crates/chat-router/src/reset.rs", "tests/kept_deletion.py"]
 before = ["itest"]

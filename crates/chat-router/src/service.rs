@@ -108,12 +108,11 @@ fn serve(
                     .filter(|key| !key.is_empty())
                     .with_context(|| format!("bound_topics needs {name}"))
             };
-            let topics = bound(
-                directory,
-                &[platform],
-                key("conversation_key")?,
-                key("process_key")?,
-            )?;
+            // Without a process key, every chat of the conversation.
+            let process = taken.args["process_key"]
+                .as_str()
+                .filter(|key| !key.is_empty());
+            let topics = bound(directory, &[platform], key("conversation_key")?, process)?;
             Ok(json!({"topics": topics}))
         })(),
         other => Err(anyhow::anyhow!("No method {other}")),
@@ -147,13 +146,14 @@ struct Binding {
 }
 
 /// Every topic, Discord channel, and app chat bound to this exact
-/// conversation and process, in a stable order. Reads metadata only: never
-/// credentials, and never a messaging service.
+/// conversation and process, or with no `process`, to the conversation under
+/// any process, in a stable order. Reads metadata only: never credentials,
+/// and never a messaging service.
 pub(crate) fn bound(
     directory: &Path,
     platforms: &[&str],
     conversation: &str,
-    process: &str,
+    process: Option<&str>,
 ) -> Result<Vec<BoundTopic>> {
     let files = match fs::read_dir(directory) {
         Ok(files) => files,
@@ -183,7 +183,7 @@ pub(crate) fn bound(
             // A resumed conversation with another process is not this one.
             if binding.deleted
                 || binding.conversation_key != conversation
-                || binding.process_key != process
+                || process.is_some_and(|process| binding.process_key != process)
             {
                 continue;
             }
@@ -206,6 +206,7 @@ pub(crate) fn bound(
                 destination,
                 platform: platform.into(),
                 name,
+                process_key: binding.process_key,
             });
         }
     }
@@ -280,7 +281,7 @@ mod tests {
         );
         // Not a checkpoint of a platform that binds chats.
         write(directory.path(), "messaging-other-1-2.json", json!({}));
-        let found = bound(directory.path(), &ALL, "c", "p").unwrap();
+        let found = bound(directory.path(), &ALL, "c", Some("p")).unwrap();
         assert_eq!(
             found
                 .iter()
@@ -289,9 +290,22 @@ mod tests {
             [("app", "Chat title"), ("telegram", "Owned")]
         );
         assert_eq!(found[1].destination.thread.as_deref(), Some("7"));
-        assert!(bound(directory.path(), &ALL, "x", "p").unwrap().is_empty());
+        assert_eq!(found[1].process_key, "p");
+        // Without a process: the conversation's chats under any process.
+        let any = bound(directory.path(), &ALL, "c", None).unwrap();
+        assert_eq!(
+            any.iter()
+                .map(|topic| (topic.name.as_str(), topic.process_key.as_str()))
+                .collect::<Vec<_>>(),
+            [("Chat title", "p"), ("Owned", "p"), ("Resumed", "other")]
+        );
         assert!(
-            bound(&directory.path().join("missing"), &ALL, "c", "p")
+            bound(directory.path(), &ALL, "x", Some("p"))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            bound(&directory.path().join("missing"), &ALL, "c", Some("p"))
                 .unwrap()
                 .is_empty()
         );
@@ -307,9 +321,9 @@ mod tests {
                 {"conversation_key": "c", "process_key": "p",
                  "destination": {"channel": "200", "thread": null}, "name": "x"}]}),
         );
-        assert!(bound(directory.path(), &ALL, "c", "p").is_err());
+        assert!(bound(directory.path(), &ALL, "c", Some("p")).is_err());
         let path = directory.path().join("messaging-discord-1-2.json");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(bound(directory.path(), &ALL, "c", "p").is_err());
+        assert!(bound(directory.path(), &ALL, "c", Some("p")).is_err());
     }
 }
