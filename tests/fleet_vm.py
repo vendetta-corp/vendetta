@@ -312,7 +312,10 @@ class Model:
         with self.lock:
             self.requests.append({'last': newest, 'tools': tools, 'text': text})
             with open(self.log, 'a') as out:
-                out.write(json.dumps({'newest': newest, 'tools': tools[:80]}) + '\n')
+                at = text.find('cping')
+                out.write(json.dumps({'newest': newest, 'tools': tools[:80], 'mcp': sorted(set(re.findall(
+                    r'mcp__[A-Za-z0-9_-]+', text)))[:20], 'cping': text[max(0, at - 400):at + 80] if at >= 0 else None})
+                          + '\n')
         if not tools:
             # Claude's own side requests, such as a session's title, which quote the prompt.
             return 'Fleet test'
