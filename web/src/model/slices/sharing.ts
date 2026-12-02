@@ -5,7 +5,7 @@ import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
 import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type RemovalPlan, parseContainerBoxes, parseContainerProjects, parseJobs, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
 import type { NotePerson } from "../../kit/wire";
-import { type Connect, type SourceEntry, type Target, parseConnect, parseOverview, parseSources } from "../../kit/people";
+import { type Connect, type LoginSource, type SourceEntry, type Target, parseConnect, parseOverview, parseSources } from "../../kit/people";
 import type { AppStore, RequestOutcome } from "../store";
 
 export class SharingSlice {
@@ -154,9 +154,19 @@ export class SharingSlice {
     this.changed();
   }
 
-  /** Shares `what` on `to`, or stops it; the pushed overview shows the outcome. */
+  /**
+   * Shares `what` on `to`, or stops it; the pushed overview shows the outcome.
+   * Claude from any source (`claude@own`) is one: off sends the item's own `what`, its row waits as Claude's.
+   */
   async sharingSet(this: AppStore, to: Target, what: string, on: boolean): Promise<boolean> {
-    const outcome = await this.sharing("sharing", "set", { to, what, on }, `set:${to}:${what}`);
+    const outcome = await this.sharing("sharing", "set", { to, what, on }, `set:${to}:${what.startsWith("claude@") ? "claude" : what}`);
+    if (outcome.kind === "done") void this.refreshOverview();
+    return outcome.kind === "done";
+  }
+
+  /** Where `to`'s Claude login comes from: a source, or undefined for the worker's default. */
+  async sharingLogin(this: AppStore, to: Target, source: LoginSource | undefined): Promise<boolean> {
+    const outcome = await this.sharing("sharing", "login", { to, login: source ?? "default" }, `login:${to}`);
     if (outcome.kind === "done") void this.refreshOverview();
     return outcome.kind === "done";
   }

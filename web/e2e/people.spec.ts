@@ -232,6 +232,55 @@ test("renaming a person changes their name everywhere People shows it", async ({
   await expect(page.getByRole("article", { name: "Anna" })).toBeVisible();
 });
 
+test("Claude's login source: pick Coordinator for Ana and it sticks; own agents and projects show only the menu", async ({ page }) => {
+  const sent: Record<string, any>[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(JSON.parse(f.payload))));
+  await open(page, "#/people/ana");
+  const sharing = page.getByRole("article", { name: "Ana" }).getByRole("region", { name: "Sharing" });
+  const claude = sharing.getByTestId("share-claude");
+  await expect(claude.getByRole("switch", { name: "Claude" })).toBeChecked();
+  await expect(claude).toContainText("Login from");
+  const menu = claude.getByTestId("share-claude-login");
+  await expect(menu).toHaveText("This worker");
+  await menu.click();
+  const items = page.getByRole("menu", { name: "Claude login" }).getByRole("menuitem");
+  await expect(items).toHaveText(["This worker", "Coordinator", "Default (Coordinator)"]);
+  await shot(page, "claude-login-menu");
+  // Re-picking the current one sends nothing.
+  await items.filter({ hasText: /^This worker$/ }).click();
+  await menu.click();
+  await items.filter({ hasText: /^Coordinator$/ }).click();
+  await expect(menu).toHaveText("Coordinator");
+  await expect(claude).toContainText("Your login, from the coordinator");
+  expect(sent.filter((f) => f.type === "sharing" && f.action === "login").map((f) => f.args)).toEqual([{ to: "person:ana", login: "coordinator" }]);
+  await page.reload();
+  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await expect(page.getByRole("article", { name: "Ana" }).getByTestId("share-claude-login")).toHaveText("Coordinator");
+
+  // Her project has Claude from her: dimmed, no switch to turn, the menu its own.
+  await page.goto("/#/people/ana/pinebox");
+  const pinebox = page.getByRole("article", { name: "pinebox sharing" });
+  await expect(pinebox.getByTestId("share-claude")).toContainText("From Ana · Your login, from the coordinator");
+  await expect(pinebox.getByRole("switch", { name: "Claude" })).toBeDisabled();
+  await expect(pinebox.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
+
+  // My container project: Claude first, the menu where a switch would be.
+  await page.goto("/#/project/vendetta/sharing");
+  const mine = page.getByRole("article", { name: "vendetta sharing" });
+  await expect(mine.getByRole("region", { name: "Sharing" }).locator(".q-grow__title").first()).toHaveText("Claude");
+  await expect(mine.getByRole("switch")).toHaveCount(0);
+  await expect(mine.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
+
+  // Your agents here, after the people: the host's source.
+  const host = page.getByRole("region", { name: "Your agents here" });
+  await expect(host.getByText("Agents this worker starts on its own computer.")).toBeVisible();
+  await host.getByTestId("share-claude-login").click();
+  await page.getByRole("menu", { name: "Claude login" }).getByRole("menuitem", { name: "Default (Coordinator)" }).click();
+  await expect(host.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
+  expect(sent.filter((f) => f.type === "sharing" && f.action === "login").at(-1)?.args).toEqual({ to: "host", login: "default" });
+  await shot(page, "claude-login");
+});
+
 test("a device that is not the admin's sees what the admin gives, read-only, and no Add person", async ({ page }) => {
   await open(page, "#/people", ["/features?admin=false"]);
   await expect(page.getByRole("button", { name: "Add person" })).toHaveCount(0);

@@ -4,7 +4,7 @@
 // a phone, one at a time.
 import { ChevronRight, Container, Copy, Download, FolderGit2, KeyRound, Plus, QrCode as QrIcon, UserRound, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { type Item, type Overview, type Person, type PickerKind, ofKind, personTarget, plural, projectTarget, shownAddress } from "../kit/people";
+import { type Item, type Overview, type Person, type PickerKind, basicItem, loginChoice, ofKind, personTarget, plural, projectTarget, shownAddress } from "../kit/people";
 import { type Job, type RemovalPlan, jobSteps, peopleJobs } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, SectionLabel, SkeletonRows, Spinner, Switch, cx } from "./common";
@@ -142,6 +142,16 @@ function PeopleList({ overview, error, view, onAdd }: { overview?: Overview; err
             Add person
           </Button>
         </div>
+      )}
+      {overview.me.admin && overview.host?.sharing.some((i) => i.kind === "claude") && (
+        // The admin's own agents: their Claude's source, while there is a choice.
+        <section className="people-host" aria-label="Your agents here">
+          <SectionLabel title="Your agents here" />
+          <p className="q-caption">Agents this worker starts on its own computer.</p>
+          <div className="q-group">
+            <BasicRow kind="claude" target="host" items={overview.host.sharing} />
+          </div>
+        </section>
       )}
       {overview.me.admin && secrets && (
         <>
@@ -585,12 +595,14 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
   const group = useApp((s) => Object.values(s.state.groups).find((g) => g.name === project && g.sharedBy === owner.display_name));
   if (!entry) return <Empty title="Not found">{owner.display_name} has no project called {project}.</Empty>;
   const admin = overview.me.admin;
-  const from = items.filter((i) => !i.here);
+  // Claude from them shows as a row while its source can be chosen here.
+  const claudeRow = items.some((i) => !i.here && !!loginChoice(i));
+  const from = items.filter((i) => !i.here && !(claudeRow && i.kind === "claude"));
   const extra = items.filter((i) => i.here);
   const target = projectTarget(project, owner.name);
-  const basics = THEIR_BASICS.filter((k) => extra.some((i) => i.what === k));
+  const basics = THEIR_BASICS.filter((k) => !!basicItem(extra, k) || (k === "claude" && claudeRow));
   const pickers = (["skill", "mcp", "pass"] as const).filter((k) => ofKind(extra, k).length);
-  const offer = [...THEIR_BASICS.filter((k) => !items.some((i) => i.what === k)), ...(["skill", "mcp", "pass"] as const).filter((k) => !pickers.includes(k))];
+  const offer = [...THEIR_BASICS.filter((k) => !basicItem(items, k)), ...(["skill", "mcp", "pass"] as const).filter((k) => !pickers.includes(k))];
   return (
     <article className="person-screen" aria-label={`${project} sharing`}>
       <Head

@@ -25,7 +25,15 @@ export interface PeopleDeps {
 const KIND_ORDER = ["claude", "git", "voice", "skill", "mcp", "vault", "item"];
 const BASIC_TITLE: Record<string, string> = { claude: "Claude", git: "Git", voice: "Voice" };
 const BASIC_DETAIL: Record<string, string> = { claude: "Your login, through you", git: "git.example.dev, github.com", voice: "Transcription and reading aloud" };
-const kindOf = (what: string) => (what.includes(":") ? what.slice(0, what.indexOf(":")) : what);
+const kindOf = (what: string) => (isClaude(what) ? "claude" : what.includes(":") ? what.slice(0, what.indexOf(":")) : what);
+/** The worker's `[claude] login` in the mock: the coordinator's. */
+const DEFAULT_LOGIN = "coordinator";
+/** Claude from any source: `claude`, `claude@own`, `claude@coordinator`. */
+const isClaude = (what: string) => what === "claude" || what.startsWith("claude@");
+const claudeSource = (what: string | undefined) => (what?.startsWith("claude@") ? what.slice(7) : undefined);
+/** The host's agents and my own container projects always have my Claude: only its source is listed. */
+const alwaysClaude = (to: string) => to === "host" || (to.startsWith("project:") && !to.slice(8).includes("/"));
+const claudeDetail = (login: J) => (login.uses === "own" ? "Your login, from this worker" : "Your login, from the coordinator");
 const ADD_STEPS = ["record", "units", "folder", "worker", "serve", "ready", "image", "master"];
 const UPDATE_STEPS = ["image", "units", "folder", "restart", "machines"];
 const REMOVE_STEPS = ["removing", "serve", "machines", "worker", "targets", "folder", "forget"];
@@ -65,9 +73,13 @@ export function createPeople(d: PeopleDeps) {
   const titleOf = (what: string) => BASIC_TITLE[what] ?? catalog.get(what)?.title ?? what.slice(what.indexOf(":") + 1);
   const detailOf = (what: string) => BASIC_DETAIL[what] ?? catalog.get(what)?.detail ?? "";
 
-  /** The resolver: Everyone's, then the owner person's, then the target's own; each item with every source. */
+  /**
+   * The resolver: Everyone's, then the owner person's, then the target's own; each item with every source.
+   * The host's agents take only their own entries. Claude is one item whatever its source, the narrowest
+   * level naming one winning; my own agents and projects always have it, listed first with only its source.
+   */
   function resolve(to: string): J[] {
-    const layers: [string, string][] = [["everyone", "everyone"]];
+    const layers: [string, string][] = to === "host" ? [["host", "project"]] : [["everyone", "everyone"]];
     let project = false;
     if (to.startsWith("person:")) layers.push([to, "person"]);
     if (to.startsWith("project:")) {
@@ -77,24 +89,40 @@ export function createPeople(d: PeopleDeps) {
       layers.push([to, "project"]);
     }
     const mineProject = project && !to.slice(8).includes("/");
+    const always = alwaysClaude(to);
     const found = new Map<string, J>();
+    let claude: string | undefined;
     for (const [target, source] of layers) {
       for (const e of entries.filter((e) => e.to === target)) {
         const kind = kindOf(e.what);
-        // A project has no apps (no Voice); mine always have my Claude and Git.
-        if (project && (kind === "voice" || (mineProject && (kind === "claude" || kind === "git")))) continue;
-        const item = found.get(e.what) ?? { what: e.what, kind, title: titleOf(e.what), detail: detailOf(e.what), sources: [], here: false, state: "ok", restart: [] };
+        // A project has no apps (no Voice); mine always have my Git.
+        if (project && (kind === "voice" || (mineProject && kind === "git"))) continue;
+        // My own projects' and agents' Claude source is their own, never Everyone's.
+        if (kind === "claude" && always && target !== to) continue;
+        if (kind === "claude" && (claude === undefined || claudeSource(e.what))) claude = e.what;
+        const key = kind === "claude" ? "claude" : e.what;
+        const item = found.get(key) ?? { what: e.what, kind, title: titleOf(key), detail: detailOf(key), sources: [], here: false, state: "ok", restart: [] };
         if (!item.sources.includes(source)) item.sources.push(source);
         if (target === to) item.here = true;
-        found.set(e.what, item);
+        found.set(key, item);
       }
     }
+    const login = loginOf(to, claudeSource(claude));
     for (const item of found.values()) {
       const theirs = own.get(to)?.get(item.what);
       if (theirs) Object.assign(item, { state: "own", detail: theirs });
-      if (item.kind === "claude") item.restart = restarts.get(to) ?? [];
+      if (item.kind === "claude") Object.assign(item, { what: claude, detail: claudeDetail(login), restart: restarts.get(to) ?? [], login });
     }
-    return [...found.values()].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title));
+    if (always) found.delete("claude");
+    const list = [...found.values()].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title));
+    if (always) list.unshift({ what: "claude", kind: "claude", title: "Claude", detail: claudeDetail(login), sources: [], here: false, always: true, state: "ok", restart: [], login });
+    return list;
+  }
+
+  /** A Claude item's `login`: the mock's worker is joined to a coordinator, so there is a choice. */
+  function loginOf(to: string, named: string | undefined): J {
+    const here = claudeSource(entries.find((e) => e.to === to && isClaude(e.what))?.what);
+    return { uses: named ?? DEFAULT_LOGIN, ...(here ? { here } : {}), default: DEFAULT_LOGIN, choose: true };
   }
 
   function line(items: J[], projects?: number): string {
@@ -108,6 +136,7 @@ export function createPeople(d: PeopleDeps) {
   function recompute() {
     overview.everyone.sharing = resolve("everyone");
     overview.everyone.line = line(overview.everyone.sharing);
+    overview.host = { sharing: resolve("host") };
     for (const p of overview.me.projects as J[]) if (p.container) overview.projects[p.name] = resolve(`project:${p.name}`);
     for (const p of overview.people as J[]) {
       p.sharing = resolve(`person:${p.name}`);
@@ -157,7 +186,9 @@ export function createPeople(d: PeopleDeps) {
     } else if (to.startsWith("project:")) {
       const project = projectOf(to);
       if (!project) return no(to.slice(8).includes("/") ? "sharing_unknown" : "not_container", `${to.slice(8).includes("/") ? "sharing_unknown" : "not_container"}: ${to.slice(8)} is no container project`);
-      if (kind === "voice" || (!project.owner && (kind === "claude" || kind === "git"))) return no("sharing_not_here", `sharing_not_here: ${BASIC_TITLE[kind]} can't be set on a project`);
+      if (kind === "voice" || (!project.owner && kind === "git")) return no("sharing_not_here", `sharing_not_here: ${BASIC_TITLE[kind]} can't be set on a project`);
+    } else if (to === "host") {
+      if (!["claude", "skill", "mcp", "tool"].includes(kind)) return no("sharing_not_here", "sharing_not_here: your own agents take skills, MCP tools, and Claude's source only");
     } else if (to !== "everyone") return no("sharing_unknown", `sharing_unknown: no target ${to}`);
     if (to === "person:cleo" && what === "mcp:brave" && on) return no("sharing_busy", "sharing_busy: the sharing store is busy; try again");
     if (on && d.takeRefusal()) return no("sharing_busy", "sharing_busy: the sharing store is busy; try again");
@@ -166,13 +197,20 @@ export function createPeople(d: PeopleDeps) {
       const byName = [...catalog.entries()].find(([w, c]) => kindOf(w) === kind && `${kind}:pass://${c.title}` === what);
       if (byName) what = byName[0];
     }
-    if (on && kind !== what && !catalog.has(what)) return no("sharing_unknown", `sharing_unknown: you have no ${what.slice(kind.length + 1)}`);
+    if (on && kind !== "claude" && kind !== what && !catalog.has(what)) return no("sharing_unknown", `sharing_unknown: you have no ${what.slice(kind.length + 1)}`);
     const sources = (fixture.sources as J).everyone?.[kind === "item" ? "vault" : kind] as J[] | undefined;
     const source = sources?.find((s) => s.what === what);
     if (on && source && source.state !== "ok") return no("sharing_unknown", `sharing_unknown: ${source.title} can't be shared`);
-    const at = entries.findIndex((e) => e.to === to && e.what === what);
-    if (on && at < 0) entries.push({ to, what });
-    if (!on && at >= 0) entries.splice(at, 1);
+    if (kind === "claude") {
+      // Claude from any source is one entry; my own agents and projects always have it, so plain
+      // `claude` there clears the source chosen.
+      entries = entries.filter((e) => !(e.to === to && isClaude(e.what)));
+      if (on && !(alwaysClaude(to) && what === "claude")) entries.push({ to, what });
+    } else {
+      const at = entries.findIndex((e) => e.to === to && e.what === what);
+      if (on && at < 0) entries.push({ to, what });
+      if (!on && at >= 0) entries.splice(at, 1);
+    }
     // Claude on a person or a person's project waits for their running projects' restart.
     if (kind === "claude") {
       const running = to.startsWith("person:") ? (person(to.slice(7))?.projects as J[] | undefined)?.filter((q) => q.owner === to.slice(7) && q.state === "running").map((q) => q.name) : projectOf(to)?.owner ? [projectOf(to)!.name] : [];
@@ -181,6 +219,27 @@ export function createPeople(d: PeopleDeps) {
     }
     push();
     return { ok: true, value: { entry: { to, what }, on, reloads: kind === "mcp" ? [{ name: to, sessions: 0 }] : [] } };
+  }
+
+  /**
+   * `sharing login`: where `to`'s Claude login comes from, named on its own entry. A target with its
+   * own Claude entry gets the source replaced; one that inherits Claude gets an entry naming it;
+   * `default` drops the source, and on the host or my own projects the entry.
+   */
+  function login(args: J): { ok: true; value: J } | { ok: false; reason: string; message: string } {
+    const to = String(args.to ?? "");
+    const login = String(args.login ?? "");
+    if (!["own", "coordinator", "default"].includes(login)) return { ok: false, reason: "sharing_unknown", message: `sharing_unknown: Claude's source is own or coordinator, not "${login}"` };
+    const known = to === "everyone" || to === "host" || (to.startsWith("person:") && !!person(to.slice(7))) || (to.startsWith("project:") && !!projectOf(to));
+    if (!known) return { ok: false, reason: "sharing_unknown", message: `sharing_unknown: no target ${to}` };
+    const source = login === "default" ? undefined : login;
+    const what = source ? `claude@${source}` : "claude";
+    const at = entries.findIndex((e) => e.to === to && isClaude(e.what));
+    if (!source && alwaysClaude(to)) entries = entries.filter((e) => !(e.to === to && isClaude(e.what)));
+    else if (at >= 0) entries[at] = { to, what };
+    else if (source) entries.push({ to, what });
+    push();
+    return { ok: true, value: { entry: { to, what }, login } };
   }
 
   function sources(args: J): J {
@@ -223,6 +282,7 @@ export function createPeople(d: PeopleDeps) {
     if (!d.admin()) return no("admin_only", "admin_only: only the admin's devices can do this");
     if (kind === "sharing") {
       if (action === "set") return set(args);
+      if (action === "login") return login(args);
       if (action === "sources") return ok(sources(args));
       if (action === "search") return ok(search(args));
       return no("invalid", "invalid: unknown sharing action");
