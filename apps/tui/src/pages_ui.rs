@@ -83,8 +83,19 @@ struct Nav {
     id: String,
     label: String,
     badge: Option<u64>,
+    /// A figure drawn after the label in place of the badge, and its tone.
+    status: Option<(String, Option<String>)>,
     home: bool,
     on: Value,
+}
+
+/// A `nav` entry's `status`: its text, at most 12 characters, and its tone.
+fn status(entry: &Value) -> Option<(String, Option<String>)> {
+    let words: String = dialog::one_line(text(&entry["status"]["text"]))
+        .chars()
+        .take(12)
+        .collect();
+    (!words.trim().is_empty()).then(|| (words, entry["status"]["tone"].as_str().map(str::to_owned)))
 }
 
 fn navs(listed: &Value) -> Vec<Nav> {
@@ -105,6 +116,7 @@ fn navs(listed: &Value) -> Vec<Nav> {
             id: text(&entry["id"]).to_owned(),
             label: text(&entry["label"]).to_owned(),
             badge: entry["badge"].as_u64(),
+            status: status(entry),
             home: entry["home"] == true,
             on: entry["on"].clone(),
         })
@@ -134,6 +146,7 @@ fn settings(listed: &Value) -> Vec<Nav> {
                     id: text(&entry["id"]).to_owned(),
                     label: text(&entry["label"]).to_owned(),
                     badge: entry["badge"].as_u64(),
+                    status: None,
                     home: false,
                     on: entry["on"].clone(),
                 },
@@ -151,6 +164,7 @@ fn settings_nav(entries: &[Nav]) -> Nav {
         id: "settings".into(),
         label: "Settings".into(),
         badge: Some(entries.iter().filter_map(|entry| entry.badge).sum()),
+        status: None,
         home: false,
         on: json!({"page": "settings"}),
     }
@@ -228,6 +242,7 @@ fn requests_nav(count: usize) -> Nav {
         id: "requests".into(),
         label: format!("{count} secret request{plural}"),
         badge: None,
+        status: None,
         home: false,
         on: json!({"page": "requests"}),
     }
@@ -1980,6 +1995,10 @@ impl Screen {
                     self.open_page(SETTINGS, "settings");
                     Outcome::Stay
                 }
+                Route::PluginPage { plugin, page } => {
+                    self.open_page(&plugin, &page);
+                    Outcome::Stay
+                }
                 Route::Settings => {
                     self.status = Some((
                         "No plugin offers settings here; the rest is config.toml.".into(),
@@ -3125,11 +3144,15 @@ impl Screen {
             let current = self.shown.as_ref().is_some_and(|shown| {
                 shown.plugin == nav.plugin && nav.on["page"] == shown.page.as_str()
             });
-            let badge = nav
-                .badge
-                .filter(|badge| *badge > 0)
-                .map(|badge| format!(" {badge}"))
-                .unwrap_or_default();
+            // A status, a figure in its tone, takes the badge's place.
+            let badge = match &nav.status {
+                Some(_) => String::new(),
+                None => nav
+                    .badge
+                    .filter(|badge| *badge > 0)
+                    .map(|badge| format!(" {badge}"))
+                    .unwrap_or_default(),
+            };
             let style = if current {
                 Style::default().fg(BLUE).bold().underlined()
             } else if nav.plugin == SETTINGS && nav.id == "requests" {
@@ -3138,7 +3161,30 @@ impl Screen {
             } else {
                 Style::default().fg(MUTED)
             };
-            spans.push(Span::styled(format!(" {}{badge} ", nav.label), style));
+            match &nav.status {
+                Some((figure, tone)) => {
+                    spans.push(Span::styled(format!(" {} ", nav.label), style));
+                    let color = match tone.as_deref() {
+                        Some("ask") => Some(dialog::YELLOW),
+                        Some("alarm") => Some(RED),
+                        Some("ok") => Some(dialog::GREEN),
+                        Some("accent") => Some(BLUE),
+                        Some("muted") => Some(MUTED),
+                        _ => None,
+                    };
+                    // `ask` and `alarm` put a dot of their tone before it.
+                    if matches!(tone.as_deref(), Some("ask" | "alarm"))
+                        && let Some(color) = color
+                    {
+                        spans.push(Span::styled("● ", Style::default().fg(color)));
+                    }
+                    spans.push(Span::styled(
+                        format!("{figure} "),
+                        color.map_or(style, |color| Style::default().fg(color)),
+                    ));
+                }
+                None => spans.push(Span::styled(format!(" {}{badge} ", nav.label), style)),
+            }
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }

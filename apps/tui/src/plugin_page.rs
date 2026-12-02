@@ -55,6 +55,9 @@ const KINDS: &[&str] = &[
     "diff_hunk",
     "thread",
     "toggle_row",
+    "meter",
+    "sparkline",
+    "table",
 ];
 
 /// The app pages a `navigate` may open here.
@@ -70,6 +73,7 @@ const ROUTES: &[&str] = &[
     "chat",
     "terminal",
     "settings",
+    "plugin_page",
 ];
 
 fn text(value: &Value) -> &str {
@@ -129,6 +133,11 @@ pub(crate) enum Route {
     },
     Terminal(String),
     Settings,
+    /// Another plugin's page, opened as its `nav` entry opens it.
+    PluginPage {
+        plugin: String,
+        page: String,
+    },
 }
 
 /// An `on` this client can follow, or none.
@@ -186,6 +195,10 @@ pub(crate) fn on(value: &Value) -> Option<On> {
         }
         "terminal" => Route::Terminal(field("topic")?),
         "settings" => Route::Settings,
+        "plugin_page" => Route::PluginPage {
+            plugin: field("plugin").filter(|plugin| !plugin.is_empty())?,
+            page: field("page").filter(|page| !page.is_empty())?,
+        },
         _ => return None,
     }))
 }
@@ -425,6 +438,10 @@ pub(crate) struct View {
     pub open_trees: HashSet<String>,
     /// While a tree's card draws, its manager's conversation.
     beneath: RefCell<Option<String>>,
+    /// While a document's rows are built: how many sections hold the one
+    /// drawn, and where the last one-line heading ended.
+    section_depth: Cell<u16>,
+    heading_end: Cell<Option<usize>>,
 }
 
 impl View {
@@ -766,6 +783,9 @@ impl View {
             "agent" => Height::Rows(self.card_height(key, node, look)),
             "toggle_row" => Height::Rows(Self::toggle_height(node)),
             "usage" => Height::Rows(0),
+            "meter" | "sparkline" | "table" => {
+                Height::Rows(figures::lines(node, 80, self.narrow.get()).len() as u16)
+            }
             "filter_bar" if self.narrow.get() => Height::Rows(0),
             _ => Height::Rows(1),
         }
@@ -896,6 +916,15 @@ impl View {
             }
             "agent" => self.draw_card(buf, area, key, node, look),
             "toggle_row" => self.draw_toggle(buf, area, key, node, look),
+            "meter" | "sparkline" | "table" => render(
+                buf,
+                Paragraph::new(figures::lines(
+                    node,
+                    usize::from(area.width),
+                    self.narrow.get(),
+                )),
+                area,
+            ),
             _ => {}
         }
     }
@@ -1806,7 +1835,8 @@ impl View {
         if self.document.get() {
             return opened
                 .or_else(|| first("row"))
-                .or_else(|| first("diff_file"));
+                .or_else(|| first("diff_file"))
+                .or_else(|| first("section"));
         }
         opened
     }
@@ -2172,6 +2202,7 @@ pub(crate) enum Direction {
 
 mod controls;
 mod document;
+mod figures;
 pub(crate) use controls::{Ask, call_params, draw_ask};
 pub(crate) use document::wrap;
 
