@@ -10,8 +10,8 @@ messaging is explicitly configured.
 ## Map
 
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
-- `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the terminals' sockets, as the apps are.
-- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `terminal` and `tmux` (terminals), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and PRs across forges), `secrets`, `secret-exec` (what `secret exec` and `save --from` run, output redacted), `http` (the strict client for writes), `chat-router` (the router the chat platforms share), `link` (a link's channels and pipes).
+- `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's and terminals' sockets, as the apps are.
+- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `terminal`, `tmux`, `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and PRs across forges), `secrets`, `secret-exec` (what `secret exec` and `save --from` run, output redacted), `http` (the strict client for writes), `chat-router` (the router the chat platforms share), `link` (a link's channels and pipes).
 - `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `terminal-{tmux,kitty}`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `{claude,git}-proxy`, `tools`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-{gemini,opencode,codex,omp,claude}` (`-claude`: Claude as a harness, the Mod's helper and installer, shared tools' reloads). `docs/plugins.md` says how to write one.
 - `integrations/`: the `vendetta` skills (`skills/`), the Master's launchers and prompts, and units. What runs inside a harness is in its plugin's `integrations/`: the Claude Mod, omp's extension, OpenCode's plugin.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport. `website/`: vendetta.sh and docs.vendetta.sh.
@@ -63,7 +63,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
   outside whose environment names another state directory, such as an owned
   test's fixtures. One worker and scheduler serve each user. tmux is the
   `terminal-tmux` plugin the worker supervises, like any terminal; its `socket` picks
-  the one tmux server, and a process naming another tmux server uses no tmux terminal.
+  the one tmux server, and a process naming another tmux server uses no tmux.
 
 - Agents learn what reaches the owner from the `vendetta` skill
   (`integrations/skills/vendetta`), which Claude reads from its Mod's folder; the
