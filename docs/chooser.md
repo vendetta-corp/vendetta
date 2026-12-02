@@ -153,6 +153,7 @@ not be told; the footer says why.
 | t / T / Ctrl+t | Select (tag) rows for X, S, n, m, or M / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |
 | S | Stop the selected or tagged agents; conversations stay restorable, and an agent with an open question or approval is left running. One that does not exit reads "stopping 0:07" in the history; 10 s after the Stop, S force stops that process |
+| Ctrl+r | Restart the selected agent: its process stops and its conversation resumes on the installed build of its harness. It asks first; an agent mid-turn or with a question or approval open asks again before its turn stops. An agent on an older build reads "Claude 2.1.330 · update available" in the history and the preview, and the footer hints Ctrl+r |
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | E | The selected manager's team model and effort, by provider |

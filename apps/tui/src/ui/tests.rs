@@ -2440,6 +2440,128 @@ fn stop_on_an_agent_a_stop_did_not_end_waits_then_force_stops_it() {
 }
 
 #[test]
+fn an_agent_on_an_older_build_says_an_update_is_available_and_hints_restart() {
+    let mut app = team_fixture();
+    let mut entry = activity(&app.panes[2], State::Idle, 1);
+    entry.title = "Old build".into();
+    entry.session_id = "s-old".into();
+    app.update_history(vec![entry.clone()]);
+    app.teams.builds.insert(
+        entry.conversation(),
+        vendetta_protocol::StaleBuild {
+            running: Some("0.130.0".into()),
+            installed: Some("0.131.0".into()),
+        },
+    );
+    app.focus = Focus::History;
+    app.history_selected = 0;
+    let screen = rendered(&mut app, 400, 50);
+    let row = screen
+        .split("Activity history")
+        .nth(1)
+        .and_then(|panel| panel.lines().find(|row| row.contains("Old build")))
+        .unwrap_or_else(|| panic!("no history row:\n{screen}"));
+    assert!(row.contains("Codex 0.130.0 · update available"), "{row}");
+    assert_eq!(
+        app.selected_update().as_deref(),
+        Some("Codex 0.130.0 · update available")
+    );
+    // The footer's hints keep each key with its label.
+    assert!(
+        screen
+            .replace('\u{a0}', " ")
+            .contains("Ctrl+r restart: update available"),
+        "{screen}"
+    );
+    // Without a running version, the update alone.
+    app.teams.builds.insert(
+        entry.conversation(),
+        vendetta_protocol::StaleBuild::default(),
+    );
+    assert_eq!(
+        app.selected_update().as_deref(),
+        Some("Codex · update available")
+    );
+    // Exited, it runs no build.
+    app.teams.builds.clear();
+    entry.exited = true;
+    app.update_history(vec![entry]);
+    assert!(!rendered(&mut app, 400, 50).contains("update available"));
+}
+
+#[test]
+fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() {
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    for pane in &mut app.panes {
+        pane.agents[0].pid = std::process::id();
+    }
+    app.rebuild();
+    let first = app
+        .rows
+        .iter()
+        .position(|row| row.kind != Kind::Session && row.members.len() == 1)
+        .unwrap();
+    app.selected = first;
+    // Ctrl+r is Restart, a key nothing else had.
+    assert_eq!(
+        app.config.keys.action(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('r'),
+            crossterm::event::KeyModifiers::CONTROL,
+        )),
+        Some(Action::Restart)
+    );
+    app.restart_mode();
+    let Mode::Restart { target, force } = &app.mode else {
+        panic!("no restart to confirm: {}", app.error);
+    };
+    assert!(!force);
+    let target = target.clone();
+    assert!(rendered(&mut app, 200, 50).contains("Restart this agent?"));
+    // A busy refusal asks again, to force it.
+    let busy = serde_json::json!({"id": "a", "restarted": false, "rejected": true,
+        "reason": "busy: It is in a turn"});
+    assert!(matches!(
+        keys::restart_outcome(&busy, target.clone(), false),
+        Restarted::Busy(_)
+    ));
+    app.mode = Mode::Restart {
+        target: target.clone(),
+        force: true,
+    };
+    let screen = rendered(&mut app, 200, 50);
+    assert!(screen.contains("Force restart?"), "{screen}");
+    assert!(screen.contains("Restart it anyway?"), "{screen}");
+    // Forced, busy is only a refusal; others say why, without their code.
+    let Restarted::Failed(message) = keys::restart_outcome(&busy, target.clone(), true) else {
+        panic!("a forced restart asked again");
+    };
+    assert!(
+        message.ends_with("was not restarted: It is in a turn"),
+        "{message}"
+    );
+    let gone = serde_json::json!({"id": "a", "restarted": false, "rejected": true,
+        "reason": "gone: It is no longer running"});
+    let Restarted::Failed(message) = keys::restart_outcome(&gone, target.clone(), false) else {
+        panic!("a gone agent was offered force");
+    };
+    assert!(
+        message.ends_with("was not restarted: It is no longer running"),
+        "{message}"
+    );
+    assert!(!message.contains("gone:"));
+    let done = serde_json::json!({"id": "a", "restarted": true, "target": "%1",
+        "conversation_key": "c", "resending": 1});
+    let Restarted::Done(message) = keys::restart_outcome(&done, target, false) else {
+        panic!("a restart read as refused");
+    };
+    assert!(message.starts_with("Restarted "), "{message}");
+}
+
+#[test]
 fn stop_targets_the_selection_or_every_tagged_row_without_duplicates() {
     // Live PIDs, so each target pins a real process start.
     let live = [std::process::id(), std::os::unix::process::parent_id()];
