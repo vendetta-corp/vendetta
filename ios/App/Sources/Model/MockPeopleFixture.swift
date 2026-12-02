@@ -136,7 +136,7 @@ enum MockPeopleFixture {
   "host": {
    "sharing": [
     {
-     "what": "claude@own",
+     "what": "claude",
      "kind": "claude",
      "title": "Claude",
      "detail": "Your login, from this worker",
@@ -794,6 +794,22 @@ enum MockPeopleFixture {
     }
    ],
    "xdealer": [
+    {
+     "what": "claude",
+     "kind": "claude",
+     "title": "Claude",
+     "detail": "Your login, from the coordinator",
+     "sources": [],
+     "here": false,
+     "always": true,
+     "state": "ok",
+     "restart": [],
+     "login": {
+      "uses": "coordinator",
+      "default": "coordinator",
+      "choose": true
+     }
+    },
     {
      "what": "skill:writing-plans",
      "kind": "skill",

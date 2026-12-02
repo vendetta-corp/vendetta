@@ -262,12 +262,7 @@ pub fn folders(told: Vec<Folder>) {
         {
             eprintln!("Coordinator proxies: {}: {error:#}", folder.target);
         }
-        // Claude's sockets are this worker's to place ([`claude_sockets`]).
-        for socket in folder
-            .sockets
-            .into_iter()
-            .filter(|name| valid_socket(name) && is_git(name))
-        {
+        for socket in folder.sockets.into_iter().filter(|name| valid_socket(name)) {
             if let Some(path) = place(places, &socket)
                 && wanted.len() < MAX_SOCKETS
             {
@@ -376,15 +371,8 @@ pub fn watch() {
                         ((target.id, CLAUDE_SOCKET.to_owned()), path)
                     })
                     .collect();
-                let changed = {
-                    let mut kept = CLAUDE_SOCKETS.lock().unwrap();
-                    let changed = kept.as_ref() != Some(&wanted);
-                    *kept = Some(wanted);
-                    changed
-                };
-                if changed {
-                    sync();
-                }
+                *CLAUDE_SOCKETS.lock().unwrap() = Some(wanted);
+                sync();
                 thread::sleep(crate::worker::timer(
                     "CLAUDE_SOURCES",
                     Duration::from_secs(2),
@@ -437,9 +425,24 @@ pub fn sync() {
         }
         *mirrored = (claude, git);
     }
-    let mut wanted = if git { wanted() } else { Wanted::new() };
-    wanted.retain(|(_, socket), _| is_git(socket));
-    wanted.extend(claude_sockets);
+    let told = if claude || git {
+        wanted()
+    } else {
+        Wanted::new()
+    };
+    // Claude's: once the coordinator serves the target, so the first
+    // connection goes through; at once while it cannot, refused with why.
+    let serving = claude && crate::worker::fleet::link().is_some_and(|link| !link.closed());
+    let mut wanted: Wanted = told
+        .iter()
+        .filter(|((_, socket), _)| git && is_git(socket))
+        .map(|(key, path)| (key.clone(), path.clone()))
+        .collect();
+    wanted.extend(
+        claude_sockets
+            .into_iter()
+            .filter(|(key, _)| !serving || told.contains_key(key)),
+    );
     let mut served = SERVED.lock().unwrap();
     let gone: Vec<_> = served
         .iter()

@@ -223,8 +223,8 @@ prefix = "vendetta-test-proxy-"
             wait(socket.exists, lambda: f'No proxy socket:\n{log.read_text()[-3000:]}', timeout=30)
             assert oct(target.stat().st_mode & 0o7777) == '0o700', oct(target.stat().st_mode)
             assert oct(socket.stat().st_mode & 0o777) == '0o600'
-            status = wait(lambda: (lambda s: s if s['targets'] else None)(control.call('claude_login')),
-                          'No status from the proxy')
+            status = wait(lambda: (lambda s: s if s['plugin'] == 'running' and s['targets'] else None)(
+                control.call('claude_login')), 'No status from the proxy')
             assert status['plugin'] == 'running' and status['source']['present'] is True, status
             assert [t['id'] for t in status['targets']] == ['machine:fixture'], status
             assert status['targets'][0]['state'] == 'ready', status

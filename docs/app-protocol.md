@@ -1054,6 +1054,10 @@ The admin's devices only (`admin_only` elsewhere):
 
 - `set {to, what, on}` → `{entry, on, reloads}`: one switch. `to` `everyone`,
   `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` as an item's.
+- `login {to, login}` → `{entry, login}`: where `to`'s Claude login comes from, `own`,
+  `coordinator`, or `default`. Offer it on a Claude item whose `login.choose` is true: the
+  current choice is `login.here`, else the default (`login.default`); an `always` item
+  (`host`, this worker's agents, and the admin's own projects) has no switch.
 - `sources {kind, to}` → `{plugin, items}`: a picker's skills, servers, or vaults.
 - `search {query, to, limit?}` → `{items}`: single password items by title.
 
