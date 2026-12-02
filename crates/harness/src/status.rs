@@ -94,8 +94,8 @@ pub const BACKGROUND_DETAIL: &str = "Waiting on background work";
 /// The state a record shows: a turn that ended (idle, or done and ready for the
 /// owner, with no question) while background work other than a server still
 /// runs (a sub-agent, a task, a watcher, a shell whose tree listens on nothing)
-/// reads running, so neither the owner nor a manager hears it finished until
-/// that work ends.
+/// reads running until that work ends: the owner hears it finished only then,
+/// its managers at once, naming the work (the worker's relay).
 pub fn shown_state(state: State, question: bool, detail: &str, background: &[Background]) -> State {
     let ended = match state {
         State::Idle => true,

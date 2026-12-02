@@ -375,6 +375,7 @@ mod tests {
             anchor: "r1".into(),
             at_ms: 0,
             change: None,
+            background: 0,
             fallback: None,
         }
     }

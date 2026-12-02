@@ -23,6 +23,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         title: "PRIVATE_TITLE".into(),
         project: "PRIVATE_PROJECT".into(),
         tab: "PRIVATE_TAB".into(),
+        background: Vec::new(),
     }
 }
 
@@ -658,4 +659,45 @@ fn an_agent_at_its_usage_limit_alerts_once_saying_when_it_resets() {
     .unwrap();
     assert_eq!(message.title, "Refactor · hit its usage limit");
     assert_eq!(message.body, detail);
+}
+
+#[test]
+fn a_turn_that_ends_with_background_work_alerts_its_managers_at_once_and_the_owner_once_it_ends() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let with_work = |jobs: Option<u64>| {
+        let mut agents = listing(&[(
+            "a",
+            if jobs.is_some() { "running" } else { "idle" },
+            false,
+            "",
+        )]);
+        if let Some(jobs) = jobs {
+            agents[0]["background"] = serde_json::json!({"jobs": jobs, "since_ms": 1});
+        }
+        agents
+    };
+    transitions.observe(&listing(&[("a", "idle", false, "")]), start);
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    // Its turn ends with three jobs left running: a finished turn, with them.
+    transitions.observe(&with_work(Some(3)), start);
+    let due = transitions.due(start + HOLD);
+    assert_eq!(
+        due.iter()
+            .map(|alert| (alert.activity as u8, alert.background))
+            .collect::<Vec<_>>(),
+        [(Activity::Completed as u8, 3)]
+    );
+    // Still running them: nothing more, and nothing held back.
+    transitions.observe(&with_work(Some(2)), start + HOLD);
+    assert!(transitions.due(start + HOLD * 2).is_empty());
+    // They end: the turn's end as ever, for the owner, at once.
+    transitions.observe(&with_work(None), start + HOLD * 2);
+    let due = transitions.due(start + HOLD * 3);
+    assert_eq!(
+        due.iter()
+            .map(|alert| (alert.activity as u8, alert.background))
+            .collect::<Vec<_>>(),
+        [(Activity::Completed as u8, 0)]
+    );
 }

@@ -73,6 +73,9 @@ pub(crate) struct Event<T> {
     pub(crate) at_ms: i64,
     /// Its current change, `(title, link)`, read as its notice goes.
     pub(crate) change: Option<(String, String)>,
+    /// A finished turn's background work still running, servers aside: its
+    /// managers hear the turn finished at once, never when that work ends.
+    pub(crate) background: usize,
     pub(crate) fallback: Option<T>,
 }
 
@@ -168,7 +171,7 @@ fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
             .filter(|event| matches!(event.kind, Kind::Finished | Kind::Question | Kind::Error))
         {
             waiting.retain(|(m, told)| !(m == manager && told.member == event.member));
-            waiting.push((manager.to_owned(), event.copy()));
+            waiting.push((manager.to_owned(), event.later()));
         }
         let excess = waiting.len().saturating_sub(REMINDERS_MAX);
         waiting.drain(..excess);
@@ -187,7 +190,7 @@ fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
             });
             list.push(Reminder {
                 manager: manager.to_owned(),
-                event: event.copy(),
+                event: event.later(),
                 due_ms: now_ms.saturating_add(after),
             });
         }
@@ -399,6 +402,14 @@ fn run<T>(
 }
 
 impl<T> Event<T> {
+    /// The event as a later update repeats it: its background work may have ended.
+    fn later(&self) -> Event<()> {
+        Event {
+            background: 0,
+            ..self.copy()
+        }
+    }
+
     /// The event without its fallback, for one manager's notice.
     fn copy(&self) -> Event<()> {
         Event {
@@ -413,6 +424,7 @@ impl<T> Event<T> {
             anchor: self.anchor.clone(),
             at_ms: self.at_ms,
             change: self.change.clone(),
+            background: self.background,
             fallback: None,
         }
     }
@@ -797,14 +809,20 @@ fn who<T>(event: &Event<T>, now_ms: i64) -> String {
 
 /// A finished turn's words: its reply's link, and its change's.
 fn finished<T>(text: &mut String, event: &Event<T>) {
+    text.push_str(" finished its turn");
+    match event.background {
+        0 => {}
+        1 => text.push_str("; 1 background job still running"),
+        jobs => text.push_str(&format!("; {jobs} background jobs still running")),
+    }
     if event.text.trim().is_empty() {
-        text.push_str(" finished its turn.");
+        text.push('.');
     } else {
         let reply = reference::link(
             &reference::conversation_hash(&event.member),
             Some(&event.anchor),
         );
-        text.push_str(&format!(" finished its turn: [reply]({reply})"));
+        text.push_str(&format!(": [reply]({reply})"));
     }
     if let Some((title, link)) = &event.change {
         let title: String = line(title, TITLE_CHARS)
@@ -813,6 +831,31 @@ fn finished<T>(text: &mut String, event: &Event<T>) {
             .collect();
         text.push_str(&format!(" Change: [{title}]({link})"));
     }
+}
+
+/// The last finished turn relayed of each member: a hash of its reply.
+static TOLD: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+/// The most members whose last relayed turn is remembered.
+const TOLD_MEMBERS: usize = 1024;
+
+/// Whether `member`'s finished turn with this reply is new to its managers,
+/// now taken as told: a turn they heard of while its background work ran is
+/// not told again when that work ends.
+pub(crate) fn first_telling(member: &str, anchor: &str, text: &str) -> bool {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (anchor, text).hash(&mut hasher);
+    let reply = hasher.finish();
+    let mut told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let told = told.get_or_insert_with(HashMap::new);
+    if told.get(member) == Some(&reply) {
+        return false;
+    }
+    if told.len() >= TOLD_MEMBERS && !told.contains_key(member) {
+        told.clear();
+    }
+    told.insert(member.to_owned(), reply);
+    true
 }
 
 /// The final replies, by anchor and when, each manager read of each member.
@@ -983,6 +1026,7 @@ mod tests {
             text: text.into(),
             at_ms: 0,
             change: None,
+            background: 0,
             fallback: None,
         }
     }
@@ -1081,6 +1125,31 @@ mod tests {
         REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
         assert_eq!(mine(take_due(i64::MAX)), vec![]);
         REMIND_AFTER_MS.store(DEFAULT_REMIND_MS, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_background_work_is_told_once_saying_what_still_runs() {
+        let mut ended = event(Kind::Finished, "Docs pass", "Report: the docs build.");
+        ended.background = 3;
+        let text = notice(std::slice::from_ref(&ended), &[], false, 0);
+        assert!(
+            text.contains("finished its turn; 3 background jobs still running: [reply]("),
+            "{text}"
+        );
+        ended.background = 1;
+        let text = notice(std::slice::from_ref(&ended), &[], false, 0);
+        assert!(
+            text.contains("; 1 background job still running: [reply]("),
+            "{text}"
+        );
+        // A later update repeats it without the work, which may have ended.
+        assert_eq!(ended.later().background, 0);
+        // The same turn is told once: when its work ends, it is not told again.
+        let member = "vendetta:conversation:v1/7:fixture/1:told-once";
+        assert!(first_telling(member, &ended.anchor, &ended.text));
+        assert!(!first_telling(member, &ended.anchor, &ended.text));
+        // Its next turn is news.
+        assert!(first_telling(member, "other", "Report: next."));
     }
 
     #[test]
