@@ -6,7 +6,7 @@
 //! commit; an update is fetched and confirmed the same way, never on its own.
 //!
 //! `cli` is `vendetta plugin`, `index` the public index, `page` Settings'
-//! Plugins in the apps.
+//! Plugins in the apps. Rules: docs/dev/plugin-install.md.
 
 pub(crate) mod cli;
 pub(crate) mod config;
