@@ -294,6 +294,8 @@ vendetta secret grants                   # what you may read; `vendetta secret r
   existing item.
 - In Vendetta's config, a token is `token = { secret = "pass://VAULT/ITEM" }`; the owner
   confirms it before any plugin reads it.
+- A sign-in page in the browser tools: `type_secret(tab, target, ref, field="password"|"username"|"totp", submit)`
+  types it for you, under the same grants and cards; never `type_text` a password.
 
 ## Other agents
 
