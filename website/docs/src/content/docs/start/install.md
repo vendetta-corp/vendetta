@@ -108,7 +108,8 @@ Notes:
   dialogs always stay local; while one is open, the session's own or a
   subagent's, the agent needs approval and takes no remote input, until the
   call it asks about ends. A turn that ends while its background work runs
-  reads running until that work ends, and its manager hears it finished only
+  reads running until that work ends (the apps say "Background · 2 jobs · 12m",
+  the time since the turn ended), and its manager hears it finished only
   then: a subagent, a background task or watch, or a background command (a
   build, a test run, a script). A background command that listens on a TCP port
   itself, or through what it starts directly (`npm run dev`, `cargo run`), for
