@@ -264,7 +264,8 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
             origin: Some(Origin::of(OriginKind::Schedule, Some(schedule.id.clone()))),
         })
         .map_err(|error| uncertain(error, result.clone()))?;
-    if submitted["submitted"] != true {
+    if !submitted.submitted {
+        let submitted = serde_json::to_string(&submitted)?;
         return Err(uncertain(
             anyhow::anyhow!("Scheduled prompt was not submitted: {submitted}"),
             result,

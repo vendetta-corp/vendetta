@@ -1,8 +1,8 @@
 //! A pane's visible screen as styled runs of text, for clients that draw it
 //! themselves: `screen`, which the chooser previews a machine's agent with.
 //! Untrusted terminal output, never kept.
-use serde_json::{Value, json};
 use std::hash::{Hash, Hasher};
+use vendetta_protocol::rpc::agents::{ScreenRun, ScreenShown};
 
 /// The most of a screen sent.
 const COLUMNS: u16 = 300;
@@ -19,14 +19,13 @@ struct Style {
     inverse: bool,
 }
 
-/// `{cols, rows, lines, hash}`: each row as runs `{t, fg?, bg?, b?, d?, i?,
-/// u?, v?}`, without trailing blanks.
-pub(crate) fn runs(screen: &crate::hosts::host::Screen) -> Value {
+/// Each row as styled runs, without trailing blanks; its `id` is the caller's.
+pub(crate) fn runs(screen: &crate::hosts::host::Screen) -> ScreenShown {
     let parser = parse(screen);
     let parsed = parser.screen();
     let (rows, cols) = parsed.size();
     let (rows, cols) = (rows.min(ROWS), cols.min(COLUMNS));
-    let lines: Vec<Value> = (0..rows)
+    let lines: Vec<Vec<ScreenRun>> = (0..rows)
         .map(|row| {
             let mut runs: Vec<(Style, String)> = Vec::new();
             for col in 0..cols {
@@ -69,33 +68,30 @@ pub(crate) fn runs(screen: &crate::hosts::host::Screen) -> Value {
                 runs.pop();
             }
             runs.into_iter()
-                .map(|(style, text)| {
-                    let mut run = json!({"t": text});
-                    for (key, color) in [("fg", style.fg), ("bg", style.bg)] {
-                        if let Some(color) = color {
-                            run[key] = json!(color);
-                        }
-                    }
-                    for (key, on) in [
-                        ("b", style.bold),
-                        ("d", style.dim),
-                        ("i", style.italic),
-                        ("u", style.underline),
-                        ("v", style.inverse),
-                    ] {
-                        if on {
-                            run[key] = json!(true);
-                        }
-                    }
-                    run
+                .map(|(style, t)| ScreenRun {
+                    t,
+                    fg: style.fg,
+                    bg: style.bg,
+                    b: style.bold,
+                    d: style.dim,
+                    i: style.italic,
+                    u: style.underline,
+                    v: style.inverse,
                 })
                 .collect()
         })
         .collect();
-    let lines = Value::Array(lines);
+    // Hashed as JSON, its keys sorted, as clients compare it.
+    let shown = serde_json::to_value(&lines).unwrap_or_default().to_string();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (cols, rows, lines.to_string()).hash(&mut hasher);
-    json!({"cols": cols, "rows": rows, "lines": lines, "hash": format!("{:016x}", hasher.finish())})
+    (cols, rows, shown).hash(&mut hasher);
+    ScreenShown {
+        id: String::new(),
+        cols,
+        rows,
+        lines,
+        hash: format!("{:016x}", hasher.finish()),
+    }
 }
 
 /// The captured screen in a terminal emulator. A capture holds physical
@@ -142,7 +138,11 @@ fn xterm(index: u8) -> (u8, u8, u8) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use serde_json::{Value, json};
+
+    fn runs(screen: &crate::hosts::host::Screen) -> Value {
+        serde_json::to_value(super::runs(screen)).unwrap()
+    }
 
     fn screen(text: &str, width: u16, height: u16) -> crate::hosts::host::Screen {
         crate::hosts::host::Screen {

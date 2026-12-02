@@ -740,7 +740,7 @@ mod tests {
 /// (its own confirmations, an MCP server's request), as the bridge read it:
 /// what it asks, the choices it offers when it can tell, and how its terminal
 /// takes an answer, when the owner can give one from an app.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Dialog {
     pub id: String,
     #[serde(default)]
@@ -754,7 +754,7 @@ pub struct Dialog {
 }
 
 /// How a dialog's terminal takes an answer, as keys typed into it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DialogAnswer {
     /// A digit picks the option it numbers: Claude's own confirmations.
@@ -792,7 +792,7 @@ pub enum DialogChoice {
 
 /// The most text a dialog's field takes from an app.
 pub const MAX_DIALOG_TEXT: usize = 2000;
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct DialogOption {
     pub label: String,
     #[serde(default)]
