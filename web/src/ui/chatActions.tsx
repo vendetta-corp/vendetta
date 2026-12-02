@@ -1,11 +1,13 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
-import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, RefreshCw, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, RULE, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
 import { resumeNote } from "../kit/launch";
 import { type StopControl, stopControl } from "../kit/stop";
+import { forceRestartPrompt, restartOffersForce, updateLabel } from "../kit/restart";
+import { providerName } from "../kit/usage";
 import { type Topic, startable, unreachableWorker } from "../kit/models";
 import { type HistoryEntry } from "../kit/support";
 import { type DeleteTarget } from "../model/slices/agents";
@@ -75,6 +77,43 @@ export const forceStopConfirmation = (topic: string): Confirmation => ({
   confirm: "Force stop",
   danger: true,
   onConfirm: () => void store.forceStopAgent(topic),
+});
+
+/** Asks before restarting an agent that works or waits on a question: its current turn stops. */
+export const forceRestartConfirmation = (topic: string): Confirmation => ({
+  title: "Restart this agent?",
+  message: forceRestartPrompt(),
+  confirm: "Restart",
+  danger: true,
+  onConfirm: () => void store.restartAgent(topic, true),
+});
+
+/**
+ * Restarts a chat's agent on the harness build a launch starts now; refused as busy,
+ * it asks through `onConfirm` and, confirmed, restarts it anyway.
+ */
+export async function restartAgent(topic: string, onConfirm: (c: Confirmation) => void): Promise<void> {
+  const outcome = await store.restartAgent(topic);
+  if (outcome.kind === "failed" && restartOffersForce(outcome.message)) onConfirm(forceRestartConfirmation(topic));
+}
+
+/** Whether a chat's agent is live for Restart: running here, not starting or stopping, and the owner's own. */
+export const restartable = (topic: Topic | undefined, away: boolean): topic is Topic => !!topic && topic.state !== "exited" && !topic.start && !topic.shared && !away && topic.stoppingMs === undefined;
+
+/** "Claude 2.1.330 · update available" while a chat's agent runs an older build of its harness. */
+export function useUpdateLabel(topic: Topic | undefined): string | undefined {
+  const build = topic?.staleBuild;
+  const provider = useApp((s) => (build && topic ? s.history?.find((e) => e.topic === topic.id)?.provider : undefined));
+  if (!build) return undefined;
+  return provider ? updateLabel(providerName(provider), build.running) : "Update available";
+}
+
+/** The Restart item of a chat's menus. */
+export const restartItem = (topic: string, restarting: boolean, onConfirm: (c: Confirmation) => void): MenuItem => ({
+  label: "Restart agent",
+  icon: <RefreshCw size={15} />,
+  disabled: restarting,
+  onSelect: () => void restartAgent(topic, onConfirm),
 });
 
 /** A chat's Stop control now, as the kit words it from `stoppingMs`; drawn again each time its label changes. */
@@ -183,6 +222,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   const stopping = useApp((s) => s.stopping.has(topic.id));
   const forcing = useApp((s) => s.forceStopping.has(topic.id));
+  const restarting = useApp((s) => s.restarting.has(topic.id));
   const control = useStopControl(topic.stoppingMs);
   const interrupting = useApp((s) => s.interrupting.has(topic.id));
   const muting = useApp((s) => s.muting.has(topic.id));
@@ -257,6 +297,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return { label: "Stop Managing", icon: <UsersRound size={15} />, onSelect: () => onConfirm(stopManagingConfirmation(topic)) };
       case "start":
         return { label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => topic.declared && void store.startDeclared(topic.declared.folder, topic.declared.id, title) };
+      case "restart":
+        return { ...restartItem(topic.id, restarting, onConfirm), disabled: restarting || topic.stoppingMs !== undefined };
       case "stop":
         return stopItem(topic.id, control, { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) }, forcing, onConfirm);
       case "delete":

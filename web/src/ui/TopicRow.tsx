@@ -11,7 +11,7 @@ import { StartStatus } from "./Start";
 import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
-import { useChatActions } from "./chatActions";
+import { useChatActions, useUpdateLabel } from "./chatActions";
 
 export function highlight(text: string, query: string) {
   const q = query.trim();
@@ -175,7 +175,9 @@ export const TopicRow = memo(function TopicRow({
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   // A draft of only attachments says what they are.
   const draft = useApp((s) => s.drafts[topic.id] ?? s.draftMedia[topic.id]);
-  const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) || s.forceStopping.has(topic.id) || topic.stoppingMs !== undefined ? "Stopping" : s.renaming.has(topic.id) ? "Renaming" : undefined));
+  // Its agent runs an older build of its harness: quiet words beside its status.
+  const update = useUpdateLabel(topic);
+  const busy = useApp((s) => (s.deleting.has(topic.id) ? "Deleting" : s.stopping.has(topic.id) || s.forceStopping.has(topic.id) || topic.stoppingMs !== undefined ? "Stopping" : s.restarting.has(topic.id) ? "Restarting" : s.renaming.has(topic.id) ? "Renaming" : undefined));
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
   const checked = useApp((s) => !!s.selection?.includes(topic.id));
   const under = depth > 0 ? above.split("\n").filter(Boolean).at(-1) : undefined;
@@ -264,6 +266,7 @@ export const TopicRow = memo(function TopicRow({
           {folded && team !== undefined && <FoldedTeam team={team} urgent={urgent} attention={attention} />}
           {!topic.start && <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />}
           <StaleFor staleMs={topic.staleMs} className="row__stale" />
+          {update && <span className="stale-for row__update">{update}</span>}
           {/* Simple says it in words, where the countdown would be. */}
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}

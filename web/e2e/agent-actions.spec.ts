@@ -1,4 +1,4 @@
-// The web client against the mock endpoint: the connection, refresh, status, stop, interrupt, and delete.
+// The web client against the mock endpoint: the connection, refresh, status, stop, restart, interrupt, and delete.
 import { expect } from "@playwright/test";
 import { MOCK, open, row, online, test } from "./helpers";
 
@@ -203,6 +203,38 @@ test("a Stop the agent outlives reads Stopping with its time, then Force stop en
     ["force_stop", { topic: "t5" }],
   ]);
   await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+test("an agent on an older build says so and restarts; a busy one restarts after confirming", async ({ page }) => {
+  const sent: Record<string, unknown>[] = [];
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "agents" && frame.action === "restart") sent.push(frame.args);
+      } catch {}
+    }),
+  );
+  await open(page, "#/topic/t9");
+  const label = "Claude 2.1.330 · update available";
+  await expect(page.locator(".chat__head")).toContainText(label);
+  await expect(row(page, "Pantry sync")).toContainText(label);
+  await page.locator(".chat__actions").getByRole("button", { name: "Restart", exact: true }).click();
+  await expect(page.locator(".toast")).toHaveText("Restarted");
+  await expect(page.locator(".chat__head")).not.toContainText("update available");
+  await expect(page.locator(".chat__actions").getByRole("button", { name: "Restart", exact: true })).toHaveCount(0);
+  // Working, it asks first, then restarts it anyway.
+  await open(page, "#/topic/t14");
+  await page.getByRole("main", { name: "Endpoint examples" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Restart agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading")).toHaveText("Restart this agent?");
+  await expect(dialog).toContainText("It is working or waiting on a question. Restart it anyway? Its current turn stops.");
+  await expect(page.locator(".toast--error")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Restart" }).click();
+  await expect(page.locator(".toast")).toHaveText("Restarted");
+  await expect(page.locator(".chat__title")).toContainText("Ready");
+  expect(sent).toEqual([{ topic: "t9" }, { topic: "t14" }, { topic: "t14", force: true }]);
 });
 
 test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async ({ page }) => {

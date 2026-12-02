@@ -29,9 +29,9 @@ test("shows the overview at home and opens what it lists", async ({ page }) => {
 test("acts on an agent from its card's menu as from its chat row", async ({ page }) => {
   await open(page);
   const overview = page.getByRole("main", { name: "Overview" });
-  // A right click offers its chat, its terminal, and Stop, which stops it after confirming.
+  // A right click offers its chat, its terminal, Restart, and Stop, which stops it after confirming.
   await overview.getByRole("group", { name: "Web client parity", exact: true }).click({ button: "right" });
-  await expect(page.getByRole("menuitem")).toHaveText(["Open chat", "View terminal", "Stop agent"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Open chat", "View terminal", "Restart agent", "Stop agent"]);
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
   // It ended today.

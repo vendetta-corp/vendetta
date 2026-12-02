@@ -49,7 +49,7 @@ export function later(fn: () => void, ms: number) {
 
 /** A chat as the server sends it: `manager`, `muted`, `kept`, and `reload_pending` always, `managers` with those that have a chat, while any does, `deletes_ms` while auto-delete would remove it. */
 function wireTopic(t: J): J {
-  const { managers, peerMachine: _peerMachine, ignoresStop: _ignoresStop, stopping_ms, ...rest } = t;
+  const { managers, peerMachine: _peerMachine, ignoresStop: _ignoresStop, stopping_ms, stale_build, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const group = groups.find((g) => g.id === t.group);
   const project = group?.name ?? "";
@@ -65,6 +65,8 @@ function wireTopic(t: J): J {
     reload_pending: t.reload_pending === true,
     // A Stop it outlived, while its process runs on.
     ...(stopping_ms !== undefined && t.state !== "exited" ? { stopping_ms } : {}),
+    // An older build of its harness, while its agent runs.
+    ...(stale_build && t.state !== "exited" ? { stale_build } : {}),
     ...deletesAt(key, t.state, project, stoppedMs[t.id]),
     ...((managers ?? []).some((m: string) => topics[m]) ? { managers: (managers as string[]).filter((m) => topics[m]) } : {}),
     ...machineOf(t.id),

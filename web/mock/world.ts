@@ -66,7 +66,8 @@ export const topics: Record<string, J> = {
   // Ended, after starting Release notes.
   t8: { id: "t8", title: "Health check", state: "exited", group: "g-mux", master: false, read: "0", created_ms: now - 6 * 60 * minute },
   // In project machines: one running, whose screen the worker reads through it, and one stopped, its conversation exited.
-  t9: { id: "t9", title: "Pantry sync", state: "idle", group: "g-groceries", master: false, read: "0", created_ms: now - 70 * minute },
+  // Its agent runs an older Claude than a launch starts now: Restart moves it.
+  t9: { id: "t9", title: "Pantry sync", state: "idle", group: "g-groceries", master: false, read: "0", created_ms: now - 70 * minute, stale_build: { running: "2.1.330", installed: "2.1.334" } },
   t10: { id: "t10", title: "Watering plan", state: "exited", group: "g-garden", master: false, read: "0", created_ms: now - 8 * 60 * minute },
   // A manager in docs-site whose member runs in acme-art.shop: listed beneath it, tagged with its name everywhere else.
   t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute },
