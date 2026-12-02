@@ -67,7 +67,7 @@ fn file_sessions(control: &mut Control) {
     {
         return;
     }
-    let Ok((server, sessions)) = control.host.sessions() else {
+    let Ok((server, sessions)) = control.terminals.sessions() else {
         return;
     };
     for session in &sessions {

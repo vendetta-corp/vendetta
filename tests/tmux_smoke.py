@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         tmux("new-session", "-d", *here, "-s", "beta", "-n", "terminal", "sleep 300")
         tmux("new-session", "-d", *here, "-s", "chooser-home", "-n", "home", "sleep 300")
         socket = tmux("display-message", "-p", "#{socket_path}")
-        host = owned_worker.tmux_host(BINARY, socket, ENV, temp)
+        host = owned_worker.tmux_terminal(BINARY, socket, ENV, temp)
         host.__enter__()
 
         def controlling_terminal():

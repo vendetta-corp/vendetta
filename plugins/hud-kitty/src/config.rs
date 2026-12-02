@@ -3,7 +3,7 @@
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use vendetta_protocol::HostTmux;
+use vendetta_protocol::TerminalTmux;
 use vendetta_ui_common::{icons::Icons, plugin::load_config};
 
 #[derive(Clone, Deserialize)]
@@ -50,8 +50,8 @@ struct File {
 struct Plugins {
     #[serde(rename = "hud-kitty")]
     hud: Option<Hud>,
-    #[serde(rename = "host-tmux")]
-    tmux: HostTmux,
+    #[serde(rename = "terminal-tmux")]
+    tmux: TerminalTmux,
     #[serde(flatten)]
     _others: toml::Table,
 }

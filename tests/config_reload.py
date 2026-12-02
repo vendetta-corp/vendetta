@@ -70,7 +70,7 @@ def main():
         starts = root / 'starts.log'
 
         def source(one=True, setting=1, socket='tmux.sock', extra=''):
-            text = (f'{extra}[plugins.host-tmux]\nenabled = false\nsocket = "{root / socket}"\n')
+            text = (f'{extra}[plugins.terminal-tmux]\nenabled = false\nsocket = "{root / socket}"\n')
             for name, enabled, value in (('one', one, setting), ('two', True, 1)):
                 text += (f'[plugins.{name}]\ncommand = ["{sys.executable}", "{script}", '
                          f'"{starts}", "{name}"]\nenabled = {str(enabled).lower()}\n'

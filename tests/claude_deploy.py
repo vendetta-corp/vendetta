@@ -188,7 +188,7 @@ def main():
         if old is not None:
             # The old worker keeps no running turns: its own restart comes first.
             rpc.close()
-            tmux_control.stop_tmux_host(env)
+            tmux_control.stop_tmux_terminal(env)
             rpc = tmux_control.Worker(socket, env)
             wait(reads(running), f'A session did not read its state on the new worker: {states()}', timeout=30)
         print('PASS every session reads its state through the new helper and the new Mod')
@@ -199,7 +199,7 @@ def main():
              'The worker did not keep the running turns')
         rpc.close()
         rpc = None
-        tmux_control.stop_tmux_host(env)
+        tmux_control.stop_tmux_terminal(env)
         sent = subprocess.run([str(installed), 'agent', 'send', keys['idle'], f'{AFTER} idle'],
                               env=env, capture_output=True, text=True, timeout=30)
         assert sent.returncode != 0 and 'worker is not running' in sent.stderr \
@@ -241,7 +241,7 @@ def main():
             if control is not None:
                 control.close()
         if env is not None:
-            tmux_control.stop_tmux_host(env)
+            tmux_control.stop_tmux_terminal(env)
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)

@@ -87,7 +87,7 @@ def main():
         # Claude's workspace trust stays in the test's own config.
         env['CLAUDE_CONFIG_DIR'] = str(temp / 'claude-config')
         config.write_text('icons = "text"\ntui.focus = "tree"\n[harnesses]\ndefault = "codex"\n[launch]\n'
-                          f'terminal = [{json.dumps(str(fake_terminal))}, "--directory", "{{cwd}}", "--"]\n'
+                          f'window = [{json.dumps(str(fake_terminal))}, "--directory", "{{cwd}}", "--"]\n'
                           + owned_worker.TREE_LAYOUT)
         socket = str(temp / 'tmux.sock')
         project = temp / 'plain-project'
@@ -109,7 +109,7 @@ def main():
             # An owned worker for a tmux server that is not running, which it
             # never starts, with the settings the chooser uses, as one config does.
             worker_config = temp / 'worker.toml'
-            worker_config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {socket!r}\n')
+            worker_config.write_text(config.read_text() + f'[plugins.terminal-tmux]\nsocket = {socket!r}\n')
             stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, env, temp / 'worker.log'))
             rpc = owned_worker.Control(env)
             agent = wait_for(lambda: next((agent for agent in rpc.call('list_agents')['agents']

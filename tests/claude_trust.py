@@ -108,7 +108,7 @@ def main():
             socket, tmux = server_for(name)
             tmux('new-session', '-d', '-s', 'fixtures', '-x', '160', '-y', '40')
             (root / f'{name}.toml').write_text(vendetta_config)
-            tmux_control.ensure_tmux_host(socket, env, root / f'{name}.toml')
+            tmux_control.ensure_tmux_terminal(socket, env, root / f'{name}.toml')
             created = subprocess.run([str(BINARY), 'agent', 'create', '--provider', 'claude', '--cwd', str(managed),
                                       '--project', name, '--name', 'Trust smoke check'],
                                      capture_output=True, text=True, env=env, timeout=60)

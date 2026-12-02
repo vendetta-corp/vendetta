@@ -15,11 +15,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_host::{
+use vendetta_protocol::process::{process_start, server_identity};
+use vendetta_terminal::{
     Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
     Screen, Session, TerminalRef, Viewport, split_target, validate_session,
 };
-use vendetta_protocol::process::{process_start, server_identity};
 
 pub const KIND: &str = "kitty";
 const AGENTS_TAB: &str = "Agents";
@@ -72,7 +72,7 @@ impl Popup {
 }
 
 pub struct Kitty {
-    /// The sockets of `[plugins.host-kitty] sockets`; empty finds them.
+    /// The sockets of `[plugins.terminal-kitty] sockets`; empty finds them.
     sockets: Vec<String>,
     popup: Popup,
     kitten: PathBuf,
@@ -824,8 +824,8 @@ impl Backend for Kitty {
         ];
         // A chooser's popup runs its finished command line; the kitten adds
         // only the viewport it opens in.
-        match vendetta_host::keys::ChooserView::of_action(action) {
-            Some(view) => args.extend(vendetta_host::keys::chooser_command(
+        match vendetta_terminal::keys::ChooserView::of_action(action) {
+            Some(view) => args.extend(vendetta_terminal::keys::chooser_command(
                 program, view, None, None,
             )),
             None => args.extend(program.iter().cloned()),

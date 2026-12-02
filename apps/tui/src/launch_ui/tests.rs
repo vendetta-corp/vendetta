@@ -33,7 +33,7 @@ fn profiles_follow_provider_and_always_offer_inheritance() {
 }
 #[test]
 fn terminal_launches_take_their_project_from_cwd() {
-    let mut dialog = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+    let mut dialog = Dialog::new(String::new(), "/tmp".into(), vec![]).in_window();
     dialog.field = dialog
         .inputs()
         .iter()
@@ -55,12 +55,12 @@ fn terminal_launches_take_their_project_from_cwd() {
 #[test]
 fn invalid_input_cannot_reach_launch_confirmation() {
     let keys = Keys::default();
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     let mut dialog = Dialog::new("project".into(), "relative".into(), vec![]);
     dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
         &keys,
-        hosts,
+        terminals,
     );
     assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(dialog.error, "Give the folder's full path, starting with /");
@@ -68,7 +68,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
     dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
         &keys,
-        hosts,
+        terminals,
     );
     assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(
@@ -80,7 +80,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
     dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
         &keys,
-        hosts,
+        terminals,
     );
     assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(
@@ -104,7 +104,7 @@ fn no_project_and_no_folder_starts_a_chat() {
     dialog.cwd = "/tmp".into();
     assert!(dialog.arguments().is_err());
     // A new terminal window always takes a folder.
-    let terminal = Dialog::new(String::new(), String::new(), vec![]).in_terminal();
+    let terminal = Dialog::new(String::new(), String::new(), vec![]).in_window();
     assert!(terminal.arguments().is_err());
 }
 
@@ -181,7 +181,7 @@ fn press(dialog: &mut Dialog, code: KeyCode) -> bool {
     dialog.key(
         KeyEvent::new(code, KeyModifiers::empty()),
         &Keys::default(),
-        &crate::host::tests::hosts("/unused".into()),
+        &crate::terminal::tests::terminals("/unused".into()),
     )
 }
 
@@ -302,7 +302,7 @@ fn a_new_manager_takes_its_teams_model_and_effort() {
     assert!(!dialog.inputs().contains(&Input::TeamModel));
     assert!(dialog.arguments().unwrap().get("team").is_none());
     // A terminal window starts no manager, so asks no team.
-    let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+    let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_window();
     window.manager = true;
     assert!(!window.inputs().contains(&Input::TeamModel));
     assert_eq!(team_default(Some("high")), "Default (high)");
@@ -351,7 +351,7 @@ fn press_team(dialog: &mut TeamDialog, code: KeyCode) -> bool {
     dialog.key(
         KeyEvent::new(code, KeyModifiers::empty()),
         &Keys::default(),
-        &crate::host::tests::hosts("/unused".into()),
+        &crate::terminal::tests::terminals("/unused".into()),
     )
 }
 
@@ -466,7 +466,7 @@ fn tagged_agents_fix_the_type_and_a_terminal_cannot_start_a_manager() {
         dialog.arguments().unwrap()["members"],
         serde_json::json!(["omp:one", "codex:two"])
     );
-    let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_terminal();
+    let mut window = Dialog::new(String::new(), "/tmp".into(), vec![]).in_window();
     window.field = 6;
     press(&mut window, KeyCode::Right);
     assert!(!window.manager());
@@ -518,7 +518,7 @@ fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
     let mut asked = None;
     let opened = launched(&receipt, |key| {
         asked = Some(key.to_owned());
-        Ok(crate::host::TerminalRef::new(
+        Ok(crate::terminal::TerminalRef::new(
             "host,1".into(),
             "$1:@2.%3".into(),
         ))
@@ -580,25 +580,25 @@ fn a_manager_without_its_brief_says_so_and_never_launches_again() {
 #[test]
 fn cancelled_review_and_uncertain_result_do_not_dispatch() {
     let keys = Keys::default();
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
     assert!(!dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
         &keys,
-        hosts
+        terminals
     ));
     assert!(dialog.confirming && !dialog.dispatched);
     assert!(dialog.key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
         &keys,
-        hosts
+        terminals
     ));
     dialog.dispatched = true;
     dialog.confirming = false;
     assert!(!dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
         &keys,
-        hosts
+        terminals
     ));
     assert!(dialog.receiver.is_none());
 }
@@ -635,7 +635,7 @@ fn a_pages_draft_is_a_new_agents_first_message() {
     assert!(!plain.inputs().contains(&Input::Request));
     // A terminal window's launch takes none.
     let window = Dialog::new(String::new(), "/tmp".into(), vec![])
-        .in_terminal()
+        .in_window()
         .with_draft(draft.into());
     assert!(!window.inputs().contains(&Input::Request));
     assert!(window.arguments().unwrap().get("prompt").is_none());

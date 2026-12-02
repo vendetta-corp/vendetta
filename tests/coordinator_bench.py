@@ -50,7 +50,7 @@ def main():
         stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
         env = environment('a')
         config = temp / 'a/worker.toml'
-        config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / "a/tmux.sock")!r}\n')
+        config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / "a/tmux.sock")!r}\n')
         stack.enter_context(owned_worker.worker(binary, str(temp / 'a/tmux.sock'), config, env, temp / 'a.log'))
         control = owned_worker.Control(env, 'coordinator-bench')
         # The coordinator's socket may not be up at once.

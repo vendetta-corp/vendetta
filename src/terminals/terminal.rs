@@ -1,9 +1,9 @@
 //! The boundary between the agent core and the terminals that show agents.
 //!
-//! The core finds, identifies, and controls agents on its own. Hosts only answer
+//! The core finds, identifies, and controls agents on its own. Terminals only answer
 //! where an agent is shown and what can be done there: their panes, the project
 //! sessions that hold them, typed input, screen capture, and placing a launch.
-//! [`Hosts`] is every host this user has, each behind `vendetta_host::Backend`;
+//! [`Terminals`] is every host this user has, each behind `vendetta_terminal::Backend`;
 //! the core's launch rules (`crate::agents::launch`) run on top. Agents outside every
 //! host need none of this.
 use crate::{
@@ -16,15 +16,15 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use vendetta_host::{Backend, client};
+use vendetta_terminal::{Backend, client};
 
-pub(crate) use vendetta_host::{
+pub(crate) use vendetta_terminal::{
     Input as Typed, KeyPress, LaunchDestination, LaunchReceipt, Pin, Screen, Session, TerminalRef,
     Viewport, is_shell,
 };
 
 /// A host pane with the agents the core placed in it.
-pub(crate) type Pane = vendetta_host::Pane<Agent>;
+pub(crate) type Pane = vendetta_terminal::Pane<Agent>;
 
 /// Input pinned to one pane's exact process. Each call rechecks that the
 /// process still owns the pane before anything is typed.
@@ -35,39 +35,39 @@ pub(crate) trait Input {
     fn paste(&self, text: &str) -> Result<()>;
 }
 
-/// The hosts of `socket`, or of the tmux server this process runs in.
-pub(crate) fn open(socket: Option<PathBuf>) -> Result<Arc<Hosts>> {
-    Ok(Arc::new(Hosts::new(resolve_socket(socket)?)))
+/// The terminals of `socket`, or of the tmux server this process runs in.
+pub(crate) fn open(socket: Option<PathBuf>) -> Result<Arc<Terminals>> {
+    Ok(Arc::new(Terminals::new(resolve_socket(socket)?)))
 }
 
-/// The hosts of an already resolved `socket`.
-pub(crate) fn at(socket: &Path) -> Arc<Hosts> {
-    Arc::new(Hosts::new(socket.to_owned()))
+/// The terminals of an already resolved `socket`.
+pub(crate) fn at(socket: &Path) -> Arc<Terminals> {
+    Arc::new(Terminals::new(socket.to_owned()))
 }
 
-/// Every host of this user ([`vendetta_host::client::Hosts`]), with the
-/// worker's own rules: where launches go, and the [`Host`] the launch rules
+/// Every host of this user ([`vendetta_terminal::client::Terminals`]), with the
+/// worker's own rules: where launches go, and the [`Terminal`] the launch rules
 /// run on.
 #[derive(Clone)]
-pub(crate) struct Hosts(client::Hosts);
+pub(crate) struct Terminals(client::Terminals);
 
-impl std::ops::Deref for Hosts {
-    type Target = client::Hosts;
+impl std::ops::Deref for Terminals {
+    type Target = client::Terminals;
 
-    fn deref(&self) -> &client::Hosts {
+    fn deref(&self) -> &client::Terminals {
         &self.0
     }
 }
 
-impl Hosts {
+impl Terminals {
     pub(crate) fn new(socket: PathBuf) -> Self {
         let local = local_tmux(&socket);
-        Self(client::Hosts::new(
+        Self(client::Terminals::new(
             socket,
             client::Settings {
-                default_kind: Box::new(|| crate::agents::terminal::default_host().to_owned()),
+                default_kind: Box::new(|| crate::agents::terminal::default_terminal().to_owned()),
                 raise: Box::new(|pid| {
-                    let _ = crate::hosts::desktop::focus_window(pid);
+                    let _ = crate::terminals::desktop::focus_window(pid);
                 }),
                 discover: !cfg!(test),
                 local,
@@ -75,19 +75,22 @@ impl Hosts {
         ))
     }
 
-    /// These hosts, sending launches with no place to follow to `kind`.
+    /// These terminals, sending launches with no place to follow to `kind`.
     pub(crate) fn preferring(&self, kind: Option<String>) -> Self {
         Self(self.0.preferring(kind))
     }
 
-    fn destination_host(&self, destination: &LaunchDestination<'_>) -> Result<Arc<dyn Backend>> {
-        self.0.destination_host(destination)
+    fn destination_terminal(
+        &self,
+        destination: &LaunchDestination<'_>,
+    ) -> Result<Arc<dyn Backend>> {
+        self.0.destination_terminal(destination)
     }
 }
 
 pub(crate) use client::{pinned, resolve_socket};
 
-/// Unit tests reach tmux in this process, never the hosts the owner runs.
+/// Unit tests reach tmux in this process, never the terminals the owner runs.
 #[cfg(test)]
 fn local_tmux(socket: &Path) -> Vec<Arc<dyn Backend>> {
     vec![Arc::new(vendetta_tmux::Tmux {
@@ -100,7 +103,7 @@ fn local_tmux(_: &Path) -> Vec<Arc<dyn Backend>> {
     Vec::new()
 }
 
-pub(crate) trait Host: Send + Sync {
+pub(crate) trait Terminal: Send + Sync {
     /// The host's own address. It scopes the Master, Personal Hub, and the
     /// launches the scheduler makes into this host.
     fn socket(&self) -> &Path;
@@ -225,7 +228,7 @@ pub(crate) trait Host: Send + Sync {
     }
 }
 
-impl Host for Hosts {
+impl Terminal for Terminals {
     fn socket(&self) -> &Path {
         self.0.socket()
     }
@@ -244,7 +247,7 @@ impl Host for Hosts {
 
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
         // Back in the kind of host it ran in, wherever new launches go now.
-        let kind = vendetta_host::server_kind(&entry.server).map(str::to_owned);
+        let kind = vendetta_terminal::server_kind(&entry.server).map(str::to_owned);
         crate::agents::launch::restore(&self.preferring(kind), entry)
     }
 
@@ -270,13 +273,13 @@ impl Host for Hosts {
 
     fn pin(&self, pane: &Pane) -> Result<Box<dyn Input>> {
         Ok(Box::new(PinnedPane {
-            hosts: self.clone(),
+            terminals: self.clone(),
             pin: pinned(pane)?,
         }))
     }
 
     fn launch_project(&self, destination: &LaunchDestination<'_>) -> Result<String> {
-        self.destination_host(destination)?
+        self.destination_terminal(destination)?
             .launch_project(destination)
     }
 
@@ -288,12 +291,12 @@ impl Host for Hosts {
     ) -> Result<LaunchReceipt> {
         crate::people::person::refuse_host("a launch")?;
         crate::people::machines::refuse_clone(cwd)?;
-        self.destination_host(&destination)?
+        self.destination_terminal(&destination)?
             .place(cwd, destination, command)
     }
 
     fn master_receipt(&self, location: &TerminalRef) -> Result<Receipt> {
-        let root = self.host_of(&location.server)?.root(location)?;
+        let root = self.terminal_of(&location.server)?.root(location)?;
         Ok(Receipt {
             target: root.target,
             server: root.server,
@@ -305,22 +308,22 @@ impl Host for Hosts {
 
 /// Typed input pinned to one pane's exact process.
 struct PinnedPane {
-    hosts: Hosts,
+    terminals: Terminals,
     pin: Pin,
 }
 
 impl Input for PinnedPane {
     fn submit(&self, text: &str) -> Result<()> {
-        self.hosts
+        self.terminals
             .type_into(&self.pin, &Typed::Submit(text.to_owned()))
     }
 
     fn key(&self, key: KeyPress) -> Result<()> {
-        self.hosts.type_into(&self.pin, &Typed::Key(key))
+        self.terminals.type_into(&self.pin, &Typed::Key(key))
     }
 
     fn paste(&self, text: &str) -> Result<()> {
-        self.hosts
+        self.terminals
             .type_into(&self.pin, &Typed::Paste(text.to_owned()))
     }
 }

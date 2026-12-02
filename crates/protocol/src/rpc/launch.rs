@@ -103,9 +103,9 @@ pub struct CreateAgent {
     pub session_profile: Option<Profile>,
     #[serde(default)]
     pub placement: Placement,
-    /// The terminal host, when not `[launch] host`.
+    /// The terminal, such as tmux or kitty, when not `[launch] terminal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host: Option<String>,
+    pub terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The provider's model; its default when absent, or for an agent a

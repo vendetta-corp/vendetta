@@ -3,7 +3,7 @@
 //! resume exactly, and the Master's single-launch fence. The host only places
 //! a command in a pane and reports which process started there.
 use crate::agents::harness::{resume_arguments, safe_session_id};
-use crate::hosts::host::{Host, LaunchDestination, LaunchReceipt, Pane};
+use crate::terminals::terminal::{LaunchDestination, LaunchReceipt, Pane, Terminal};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -330,7 +330,7 @@ fn rechosen(command: &[String], chosen: &[String], leading: &[String]) -> Option
 }
 
 /// Records what launched what `receipt` started.
-pub(crate) fn record_origin<H: Host + ?Sized>(
+pub(crate) fn record_origin<H: Terminal + ?Sized>(
     host: &H,
     receipt: &LaunchReceipt,
     origin: &Origin,
@@ -365,7 +365,7 @@ struct ResumeIntent {
 }
 
 impl ResumeGuard {
-    fn acquire<H: Host + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
+    fn acquire<H: Terminal + ?Sized>(host: &H, provider: &str, session: &str) -> Result<Self> {
         ensure!(safe_session_id(session), "Missing safe resume conversation");
         // A conversation runs once, wherever it is shown.
         let mut guard = Self::at(&resume_store()?, &launch_key(&[provider, session]))?;
@@ -421,7 +421,7 @@ impl ResumeGuard {
         save_launch_value(&self.path, &ResumeIntent { receipt: None })
     }
 
-    fn record<H: Host + ?Sized>(&self, host: &H, receipt: &LaunchReceipt) -> Result<()> {
+    fn record<H: Terminal + ?Sized>(&self, host: &H, receipt: &LaunchReceipt) -> Result<()> {
         let receipt = host.master_receipt(&receipt.location())?;
         save_launch_value(
             &self.path,
@@ -432,7 +432,7 @@ impl ResumeGuard {
     }
 }
 
-fn remember_launch<H: Host + ?Sized>(
+fn remember_launch<H: Terminal + ?Sized>(
     host: &H,
     provider: &str,
     cwd: &str,
@@ -503,7 +503,7 @@ pub(crate) fn validate_idle_restore(
     Ok(())
 }
 
-pub(crate) fn restore<H: Host + ?Sized>(
+pub(crate) fn restore<H: Terminal + ?Sized>(
     host: &H,
     entry: &crate::chooser::history::Entry,
 ) -> Result<LaunchReceipt> {
@@ -588,7 +588,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
 
 /// Start a native agent pane without changing the selected window or pane.
 /// The configured session names the real project session.
-pub(crate) fn scheduled<H: Host + ?Sized>(
+pub(crate) fn scheduled<H: Terminal + ?Sized>(
     host: &H,
     provider: &str,
     cwd: &str,
@@ -668,7 +668,7 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
 
 /// Resume a project file's declared agent: its exact conversation, in its
 /// project's Agents window, with the model and effort its file names now.
-pub(crate) fn declared<H: Host + ?Sized>(
+pub(crate) fn declared<H: Terminal + ?Sized>(
     host: &H,
     provider: &str,
     cwd: &str,
@@ -712,7 +712,7 @@ pub(crate) fn declared<H: Host + ?Sized>(
 /// directly. A stale exact selection never falls back to another project.
 /// `choice`'s model and effort are part of the launch a restore repeats;
 /// `arguments` are this launch's alone.
-pub(crate) fn agent<H: Host + ?Sized>(
+pub(crate) fn agent<H: Terminal + ?Sized>(
     host: &H,
     provider: &str,
     cwd: &str,
@@ -733,7 +733,7 @@ pub(crate) fn agent<H: Host + ?Sized>(
     remember_launch(host, provider, cwd, destination, &command, base_len, None)
 }
 
-pub(crate) fn profile<H: Host + ?Sized>(
+pub(crate) fn profile<H: Terminal + ?Sized>(
     host: &H,
     provider: &str,
     cwd: &str,
@@ -778,7 +778,7 @@ pub(crate) fn profile<H: Host + ?Sized>(
 
 /// Launch argv directly, sharing the exact placement and background semantics
 /// of provider launches. The env prefix guarantees tmux never uses a shell.
-pub(crate) fn command<H: Host + ?Sized>(
+pub(crate) fn command<H: Terminal + ?Sized>(
     host: &H,
     cwd: &str,
     destination: LaunchDestination<'_>,
@@ -787,7 +787,7 @@ pub(crate) fn command<H: Host + ?Sized>(
     command_with_resume(host, cwd, destination, command, None)
 }
 
-fn command_with_resume<H: Host + ?Sized>(
+fn command_with_resume<H: Terminal + ?Sized>(
     host: &H,
     cwd: &str,
     destination: LaunchDestination<'_>,
@@ -816,7 +816,7 @@ fn command_with_resume<H: Host + ?Sized>(
 
 /// A launch into the Master's folder in its project is the Master's, under
 /// its single-launch fence; any other in Chats is an ordinary chat.
-fn master_guard<H: Host + ?Sized>(
+fn master_guard<H: Terminal + ?Sized>(
     host: &H,
     project: &str,
     cwd: &str,
@@ -834,7 +834,7 @@ fn master_guard<H: Host + ?Sized>(
 
 /// Caller already holds the shared durable lock (automatic startup uses
 /// this entry point to avoid acquiring the same lock twice).
-pub(crate) fn master_command<H: Host + ?Sized>(
+pub(crate) fn master_command<H: Terminal + ?Sized>(
     host: &H,
     guard: &crate::agents::master_start::Guard,
     project: &str,
@@ -845,7 +845,7 @@ pub(crate) fn master_command<H: Host + ?Sized>(
     master_command_with_resume(host, guard, project, cwd, destination, command, None)
 }
 
-fn master_command_with_resume<H: Host + ?Sized>(
+fn master_command_with_resume<H: Terminal + ?Sized>(
     host: &H,
     guard: &crate::agents::master_start::Guard,
     project: &str,
@@ -874,7 +874,7 @@ fn master_command_with_resume<H: Host + ?Sized>(
     Ok(receipt)
 }
 
-pub(super) fn ensure_master_absent<H: Host + ?Sized>(host: &H, project: &str) -> Result<()> {
+pub(super) fn ensure_master_absent<H: Terminal + ?Sized>(host: &H, project: &str) -> Result<()> {
     let mut panes = host.panes()?;
     crate::agents::discovery::Monitor::default().refresh(&mut panes);
     let processes = crate::agents::discovery::processes();
@@ -888,7 +888,7 @@ pub(super) fn ensure_master_absent<H: Host + ?Sized>(host: &H, project: &str) ->
 /// Observation may settle only the exact recorded launch after its provider
 /// has a ready conversation. Contention or errors keep the durable fence;
 /// discovery must never adopt a different process or replay a launch.
-pub(crate) fn observe_master_start<H: Host + ?Sized>(host: &H, _server: &str, panes: &[Pane]) {
+pub(crate) fn observe_master_start<H: Terminal + ?Sized>(host: &H, _server: &str, panes: &[Pane]) {
     let Ok(Some(project)) = crate::agents::master_start::project(host.socket()) else {
         return;
     };
@@ -973,7 +973,7 @@ pub(crate) fn ensure_master_panes_absent<'a>(
             .get(&pane.pid)
             .context("Master pane process identity unavailable; inspect it before retrying")?;
         ensure!(
-            crate::hosts::host::is_shell(command)
+            crate::terminals::terminal::is_shell(command)
                 && !processes.values().any(|(parent, _)| *parent == pane.pid),
             "Master project {project} has a live or unidentified process in {}; inspect the current Master before launching or restoring another conversation",
             pane.id
@@ -985,7 +985,7 @@ pub(crate) fn ensure_master_panes_absent<'a>(
 /// Place a checked launch, its harness readying the workspace first:
 /// Vendetta launches are explicit, so a new project does not stop at a
 /// harness's trust dialog.
-fn place<H: Host + ?Sized>(
+fn place<H: Terminal + ?Sized>(
     host: &H,
     cwd: &str,
     destination: LaunchDestination<'_>,

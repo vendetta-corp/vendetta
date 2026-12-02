@@ -31,7 +31,7 @@ from fixtures.waiting import wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 RELEASE = build.BIN
-BINARIES = ('vendetta', 'vendetta-host-tmux', 'vendetta-harness-claude')
+BINARIES = ('vendetta', 'vendetta-terminal-tmux', 'vendetta-harness-claude')
 KEY = 'sk-ant-api03-' + 'x' * 80
 BEFORE = 'SYNTHETIC PROMPT before the reinstall'
 AFTER = 'SYNTHETIC PROMPT after the reinstall'
@@ -136,7 +136,7 @@ def main():
         first = helpers()
         rpc.close()
         rpc = None
-        tmux_control.stop_tmux_host(env)
+        tmux_control.stop_tmux_terminal(env)
         install(new, bin_dir)
         rpc = tmux_control.Worker(socket, env)
         wait(lambda: helpers() - first, f'No new helper started after the reinstall: {records()}', timeout=60)
@@ -185,7 +185,7 @@ def main():
     finally:
         if rpc is not None:
             rpc.close()
-        tmux_control.stop_tmux_hosts()
+        tmux_control.stop_tmux_terminals()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)

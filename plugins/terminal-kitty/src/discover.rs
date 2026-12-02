@@ -1,5 +1,5 @@
 //! Finding the Kitty processes that listen for remote control.
-use crate::host::Instance;
+use crate::kitty::Instance;
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::{fs, os::unix::fs::MetadataExt};
@@ -31,7 +31,7 @@ pub fn at(socket: &str) -> Option<Instance> {
 
 /// Every Kitty of this user with a listening socket that reports to this
 /// worker's state directory. The panels Vendetta's own
-/// plugins draw are Kitty processes too, with private sockets, and are no hosts.
+/// plugins draw are Kitty processes too, with private sockets, and are no terminals.
 #[cfg(target_os = "linux")]
 pub fn instances() -> Vec<Instance> {
     let listening = listening_sockets();
@@ -63,7 +63,7 @@ pub fn instances() -> Vec<Instance> {
             continue;
         }
         // A Kitty whose environment names another state directory, such as
-        // an owned test's, hosts that directory's worker, never this one.
+        // an owned test's, terminals that directory's worker, never this one.
         if fs::read(entry.path().join("environ"))
             .ok()
             .and_then(|environment| vendetta_protocol::state_directory_of(&environment))

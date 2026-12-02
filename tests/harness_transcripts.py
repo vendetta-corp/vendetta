@@ -104,7 +104,7 @@ def main():
         write(rollout, [header(workdir), started()], 'w')
         socket = str(temp / 'tmux.sock')
         config = temp / 'worker.toml'
-        config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n')
+        config.write_text(f'[plugins.terminal-tmux]\nsocket = {socket!r}\n')
         ready = temp / 'ready'
         launcher = temp / 'launcher.py'
         launcher.write_text(LAUNCHER)

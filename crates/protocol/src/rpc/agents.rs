@@ -73,12 +73,12 @@ pub struct LaunchChoices {
     /// Whether `start_master` may start the Master here.
     #[serde(default)]
     pub master_start: bool,
-    /// Whether agents start in a terminal window of their own (`[launch] terminal`).
+    /// Whether agents start in a terminal window of their own (`[launch] window`).
     #[serde(default)]
-    pub terminal: bool,
-    /// The kind of host a launch with no place to follow goes to (`[launch] host`).
+    pub window: bool,
+    /// The terminal a launch with no place to follow goes to (`[launch] terminal`).
     #[serde(default)]
-    pub host: String,
+    pub terminal: String,
     /// With a coordinator: every place a launch can name, `host`, this
     /// worker's machines, then each other linked worker and
     /// `WORKER/MACHINE` for its machines.

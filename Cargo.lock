@@ -4112,7 +4112,6 @@ dependencies = [
  "vendetta-app-wire",
  "vendetta-git-proxy",
  "vendetta-harness",
- "vendetta-host",
  "vendetta-kit",
  "vendetta-link",
  "vendetta-media",
@@ -4123,6 +4122,7 @@ dependencies = [
  "vendetta-scheduler",
  "vendetta-secret-exec",
  "vendetta-secrets",
+ "vendetta-terminal",
  "vendetta-tmux",
  "vendetta-tools",
  "vendetta-ui-common",
@@ -4515,49 +4515,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vendetta-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "serde",
- "serde_json",
- "tempfile",
- "vendetta-protocol",
-]
-
-[[package]]
-name = "vendetta-host-kitty"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "vendetta-host",
- "vendetta-protocol",
- "vendetta-ui-common",
-]
-
-[[package]]
-name = "vendetta-host-tmux"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
- "vendetta-host",
- "vendetta-protocol",
- "vendetta-tmux",
- "vendetta-ui-common",
-]
-
-[[package]]
 name = "vendetta-http"
 version = "0.1.0"
 dependencies = [
@@ -4867,8 +4824,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "vendetta-host",
  "vendetta-protocol",
+ "vendetta-terminal",
  "vendetta-ui-common",
 ]
 
@@ -4926,6 +4883,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-terminal"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-terminal-kitty"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-protocol",
+ "vendetta-terminal",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-terminal-tmux"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-protocol",
+ "vendetta-terminal",
+ "vendetta-tmux",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-tmux"
 version = "0.1.0"
 dependencies = [
@@ -4934,8 +4934,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "vendetta-host",
  "vendetta-protocol",
+ "vendetta-terminal",
 ]
 
 [[package]]
@@ -4996,10 +4996,10 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tui-term",
  "vendetta-app-wire",
- "vendetta-host",
  "vendetta-kit",
  "vendetta-protocol",
  "vendetta-schedule",
+ "vendetta-terminal",
  "vendetta-tmux",
  "vendetta-ui-common",
 ]
@@ -5017,9 +5017,9 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "unicode-width",
- "vendetta-host",
  "vendetta-kit",
  "vendetta-protocol",
+ "vendetta-terminal",
 ]
 
 [[package]]

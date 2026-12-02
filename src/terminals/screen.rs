@@ -20,7 +20,7 @@ struct Style {
 }
 
 /// Each row as styled runs, without trailing blanks; its `id` is the caller's.
-pub(crate) fn runs(screen: &crate::hosts::host::Screen) -> ScreenShown {
+pub(crate) fn runs(screen: &crate::terminals::terminal::Screen) -> ScreenShown {
     let parser = parse(screen);
     let parsed = parser.screen();
     let (rows, cols) = parsed.size();
@@ -97,7 +97,7 @@ pub(crate) fn runs(screen: &crate::hosts::host::Screen) -> ScreenShown {
 /// The captured screen in a terminal emulator. A capture holds physical
 /// rows: each is placed on its own, so a full last row never wraps and
 /// scrolls the screen up.
-fn parse(screen: &crate::hosts::host::Screen) -> vt100::Parser {
+fn parse(screen: &crate::terminals::terminal::Screen) -> vt100::Parser {
     let height = screen.height.max(1);
     let mut parser = vt100::Parser::new(height, screen.width.max(1), 0);
     for (row, line) in screen
@@ -140,12 +140,12 @@ fn xterm(index: u8) -> (u8, u8, u8) {
 mod tests {
     use serde_json::{Value, json};
 
-    fn runs(screen: &crate::hosts::host::Screen) -> Value {
+    fn runs(screen: &crate::terminals::terminal::Screen) -> Value {
         serde_json::to_value(super::runs(screen)).unwrap()
     }
 
-    fn screen(text: &str, width: u16, height: u16) -> crate::hosts::host::Screen {
-        crate::hosts::host::Screen {
+    fn screen(text: &str, width: u16, height: u16) -> crate::terminals::terminal::Screen {
+        crate::terminals::terminal::Screen {
             text: text.into(),
             width,
             height,

@@ -15,8 +15,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use vendetta_host::keys::{Applied, GlobalKeys, tmux_key};
 use vendetta_protocol::Heartbeat;
+use vendetta_terminal::keys::{Applied, GlobalKeys, tmux_key};
 use vendetta_tmux::Tmux;
 use vendetta_ui_common::{
     icons::{IconSet, Icons},
@@ -28,9 +28,9 @@ const SHORTCUTS: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
 #[command(
-    name = "vendetta-host-tmux",
+    name = "vendetta-terminal-tmux",
     version,
-    about = "tmux as a Vendetta host; started by the notification worker"
+    about = "tmux as a Vendetta terminal; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
@@ -38,7 +38,7 @@ struct Cli {
     config: Option<PathBuf>,
 }
 
-/// `[plugins.host-tmux]`.
+/// `[plugins.terminal-tmux]`.
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
@@ -84,7 +84,7 @@ struct Config {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Plugins {
-    #[serde(rename = "host-tmux")]
+    #[serde(rename = "terminal-tmux")]
     tmux: Settings,
     #[serde(flatten)]
     _others: toml::Table,
@@ -97,7 +97,7 @@ fn main() {
         && tap == "tap"
     {
         if let Err(error) = programs::tap(socket, pane) {
-            eprintln!("vendetta-host-tmux tap: {error:#}");
+            eprintln!("vendetta-terminal-tmux tap: {error:#}");
             std::process::exit(1);
         }
         return;
@@ -111,10 +111,10 @@ fn run() -> Result<()> {
     let settings = config.plugins.tmux;
     ensure!(
         (8..=200).contains(&settings.tab_label_width),
-        "plugins.host-tmux.tab_label_width must be 8..200"
+        "plugins.terminal-tmux.tab_label_width must be 8..200"
     );
     vendetta_protocol::supervise()?;
-    let client = vendetta_protocol::Client::from_env("host-tmux")?;
+    let client = vendetta_protocol::Client::from_env("terminal-tmux")?;
     // The worker's server, so every Vendetta process agrees on it.
     let socket = client.welcome().tmux_socket.clone();
     let tmux = Tmux::new(Some(socket.clone()))?;
@@ -123,13 +123,13 @@ fn run() -> Result<()> {
         .program_status
         .then(|| programs::start(Tmux::new(Some(socket.clone()))?))
         .transpose()
-        .inspect_err(|error| eprintln!("vendetta-host-tmux: program status: {error:#}"))
+        .inspect_err(|error| eprintln!("vendetta-terminal-tmux: program status: {error:#}"))
         .ok()
         .flatten();
     let programs = taps
         .clone()
-        .map(|taps| taps as Arc<dyn vendetta_host::program::Programs>);
-    let path = vendetta_host::rpc::serve_with(Arc::new(tmux), programs)?;
+        .map(|taps| taps as Arc<dyn vendetta_terminal::program::Programs>);
+    let path = vendetta_terminal::rpc::serve_with(Arc::new(tmux), programs)?;
     client.call("report_health", serde_json::json!({"state": "running"}))?;
     let shortcuts = Shortcuts::new(Tmux::new(Some(socket.clone()))?, cli.config)?;
     std::thread::Builder::new()
@@ -156,7 +156,7 @@ fn run() -> Result<()> {
     result.context("Tab labels")
 }
 
-/// The shortcuts of `[plugins.host-tmux.keys]`, kept bound in the server: in a
+/// The shortcuts of `[plugins.terminal-tmux.keys]`, kept bound in the server: in a
 /// file Vendetta writes, which the server reads again whenever the table
 /// changes and whenever the server restarts.
 struct Shortcuts {
@@ -217,7 +217,7 @@ impl Shortcuts {
                 .map(|error| format!("{error:#}"))
                 .unwrap_or_default();
             if !message.is_empty() && message != reported {
-                eprintln!("vendetta-host-tmux: shortcuts: {message}");
+                eprintln!("vendetta-terminal-tmux: shortcuts: {message}");
             }
             reported = message;
             std::thread::sleep(SHORTCUTS);
@@ -296,12 +296,12 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
             .join(" "))
     };
     // The chooser's popups run `vendetta tui`; navigation `vendetta` commands.
-    use vendetta_host::keys::{ChooserView, chooser_command};
+    use vendetta_terminal::keys::{ChooserView, chooser_command};
     let chooser = |view| words(&chooser_command(program, view, None, None));
     let program = words(program)?;
     let target = "--socket #{q:socket_path} --client #{q:client_name}";
     let mut lines = String::from(
-        "# Vendetta's shortcuts, kept by vendetta-host-tmux from [plugins.host-tmux.keys].\n",
+        "# Vendetta's shortcuts, kept by vendetta-terminal-tmux from [plugins.terminal-tmux.keys].\n",
     );
     for (action, key) in table.bindings() {
         let key = tmux_key(key).with_context(|| format!("tmux has no key {key}"))?;
@@ -344,16 +344,16 @@ mod tests {
     #[test]
     fn settings_belong_to_the_plugin_and_typos_are_refused() {
         let config: Config = toml::from_str(
-            "icons = 'text'\n[plugins.host-tmux]\nsocket = '/tmp/x'\nenabled = true\n\
+            "icons = 'text'\n[plugins.terminal-tmux]\nsocket = '/tmp/x'\nenabled = true\n\
              tab_labels = true\ntab_label_width = 30\n[plugins.other]\nanything = 1\n",
         )
         .unwrap();
         assert!(config.plugins.tmux.tab_labels);
         assert_eq!(config.plugins.tmux.tab_label_width, 30);
-        let defaults: Config = toml::from_str("[plugins.host-tmux]\n").unwrap();
+        let defaults: Config = toml::from_str("[plugins.terminal-tmux]\n").unwrap();
         assert!(!defaults.plugins.tmux.tab_labels);
         assert_eq!(defaults.plugins.tmux.tab_label_width, 42);
-        assert!(toml::from_str::<Config>("[plugins.host-tmux]\ntab_label = true\n").is_err());
+        assert!(toml::from_str::<Config>("[plugins.terminal-tmux]\ntab_label = true\n").is_err());
     }
 
     /// Every action with a key.
@@ -376,10 +376,13 @@ mod tests {
     #[test]
     fn keys_belong_to_the_plugin_table() {
         let config: Config =
-            toml::from_str("[plugins.host-tmux.keys]\nchooser = 'alt+x'\nagents = ''\n").unwrap();
+            toml::from_str("[plugins.terminal-tmux.keys]\nchooser = 'alt+x'\nagents = ''\n")
+                .unwrap();
         assert_eq!(config.plugins.tmux.keys.chooser, "alt+x");
         assert_eq!(config.plugins.tmux.keys.history, "");
-        assert!(toml::from_str::<Config>("[plugins.host-tmux.keys]\nchoser = 'alt+x'\n").is_err());
+        assert!(
+            toml::from_str::<Config>("[plugins.terminal-tmux.keys]\nchoser = 'alt+x'\n").is_err()
+        );
     }
 
     #[test]

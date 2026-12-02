@@ -4,8 +4,8 @@
 //! resumed whenever they exit, paced, and failed after a crash loop.
 use crate::{
     control::methods::Control,
-    hosts::host::Host,
     projects::file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
+    terminals::terminal::Terminal,
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -225,7 +225,7 @@ const MACHINE_GONE: Duration = Duration::from_secs(5);
 struct Reconciler {
     socket: PathBuf,
     alert: Alerter,
-    control: Option<(Control, Arc<crate::hosts::host::Hosts>)>,
+    control: Option<(Control, Arc<crate::terminals::terminal::Terminals>)>,
     /// The worker's own calls that reach machines: their agents are
     /// started, resumed, and placed in teams there.
     routed: Option<Control>,
@@ -288,9 +288,9 @@ impl Reconciler {
         }
     }
 
-    fn control(&mut self) -> Result<&mut (Control, Arc<crate::hosts::host::Hosts>)> {
+    fn control(&mut self) -> Result<&mut (Control, Arc<crate::terminals::terminal::Terminals>)> {
         if self.control.is_none() {
-            let host = crate::hosts::host::open(Some(self.socket.clone()))?;
+            let host = crate::terminals::terminal::open(Some(self.socket.clone()))?;
             self.control = Some((Control::new(host.clone()).local_only(), host));
         }
         Ok(self.control.as_mut().expect("just opened"))
@@ -353,7 +353,7 @@ impl Reconciler {
         });
         let trust_changed = self.last_trust.as_ref() != Some(&trust);
         self.last_trust = Some(trust.clone());
-        // Soon after the worker starts its hosts may still be coming up.
+        // Soon after the worker starts its terminals may still be coming up.
         let every = if now.duration_since(self.born) < COLD {
             Duration::from_secs(if fast() { 1 } else { 5 })
         } else {

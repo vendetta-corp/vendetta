@@ -3,7 +3,7 @@
 //! the key as its own, as Kitty's mapping would; a multiplexer's client inside
 //! it acts as that multiplexer's binding would; anywhere else the chooser floats
 //! over the window, and the agent it opens comes forward wherever it runs.
-use crate::{chooser::navigation, hosts::host::Hosts};
+use crate::{chooser::navigation, terminals::terminal::Terminals};
 use anyhow::{Context, Result};
 use std::path::Path;
 
@@ -94,43 +94,43 @@ pub(crate) fn actions(config: Option<&Path>) -> Result<Vec<vendetta_protocol::Ac
 }
 
 pub(crate) fn command(
-    hosts: &Hosts,
+    terminals: &Terminals,
     path: Option<&Path>,
     action: Action,
     key: &str,
     window: Option<u32>,
-    host: Option<&str>,
+    terminal: Option<&str>,
 ) -> Result<()> {
     let window = match window {
         Some(window) => window,
         None => focused_window()?,
     };
     let program = program(path)?;
-    let view = vendetta_host::keys::ChooserView::of_action(action.name())
-        .unwrap_or(vendetta_host::keys::ChooserView::Tree);
-    let chooser = || navigation::chooser_command(hosts, None, path, view);
-    // Where the key acts: in the focused window's own host, else in the
-    // viewport inside that window; `host` names the one to use whatever has focus.
-    let client = match host {
+    let view = vendetta_terminal::keys::ChooserView::of_action(action.name())
+        .unwrap_or(vendetta_terminal::keys::ChooserView::Tree);
+    let chooser = || navigation::chooser_command(terminals, None, path, view);
+    // Where the key acts: in the focused window's own terminal, else in the
+    // viewport inside that window; `terminal` names the one to use whatever has focus.
+    let client = match terminal {
         None => {
-            if hosts.shortcut(window, key, action.name(), &program)? {
+            if terminals.shortcut(window, key, action.name(), &program)? {
                 return Ok(());
             }
-            hosts.viewport_in(window)
+            terminals.viewport_in(window)
         }
         Some(kind) => {
-            let backend = hosts
+            let backend = terminals
                 .backends()
                 .into_iter()
                 .find(|backend| backend.kind() == kind)
-                .with_context(|| format!("The {kind} host is not running"))?;
+                .with_context(|| format!("The {kind} terminal is not running"))?;
             if backend.shortcut(window, key, action.name(), &program)? {
                 return Ok(());
             }
             if matches!(action, Action::Chooser | Action::History | Action::Overview) {
                 anyhow::ensure!(
                     backend.float(&chooser()?)?,
-                    "The {kind} host cannot float the chooser"
+                    "The {kind} terminal cannot float the chooser"
                 );
                 return Ok(());
             }
@@ -145,19 +145,19 @@ pub(crate) fn command(
     let client = client.as_deref();
     match action {
         Action::Chooser | Action::History | Action::Overview => match client {
-            Some(client) => navigation::popup(hosts, client, path, view),
-            None => hosts.float(&chooser()?),
+            Some(client) => navigation::popup(terminals, client, path, view),
+            None => terminals.float(&chooser()?),
         },
-        Action::Master => navigation::focus_master(hosts, client),
-        Action::Previous => navigation::focus_previous_agent(hosts, client),
+        Action::Master => navigation::focus_master(terminals, client),
+        Action::Previous => navigation::focus_previous_agent(terminals, client),
         Action::Agents => {
             let client = client.context("This project's Agents need a terminal that shows it")?;
-            let target = hosts.agents_pane(client)?;
-            hosts.show(Some(client), &target)
+            let target = terminals.agents_pane(client)?;
+            terminals.show(Some(client), &target)
         }
         Action::Layout => {
             let client = client.context("This project's Agents need a terminal that shows them")?;
-            navigation::toggle_agents_layout(hosts, Some(client))
+            navigation::toggle_agents_layout(terminals, Some(client))
         }
     }
 }

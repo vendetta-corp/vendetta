@@ -31,7 +31,7 @@ impl Configuration {
 
 static CONFIGURATION: crate::config::Live<Configuration> = crate::config::Live::new();
 
-/// `socket` is the tmux server set in `[plugins.host-tmux]`; the agent in the
+/// `socket` is the tmux server set in `[plugins.terminal-tmux]`; the agent in the
 /// Master's folder is the Master only there.
 pub(crate) fn configure(
     settings: &vendetta_protocol::Master,

@@ -86,7 +86,7 @@ def main():
                            env={**git_env.clean(), 'GIT_CONFIG_GLOBAL': '/dev/null'})
         git('add', '-A')
         git('commit', '-q', '-m', 'start')
-        (root / 'config.toml').write_text(f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
+        (root / 'config.toml').write_text(f'[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n')
         state = root / 'state'
         state.mkdir(mode=0o700)
         env = {key: value for key, value in os.environ.items()

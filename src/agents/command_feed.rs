@@ -341,13 +341,13 @@ fn run(tmux_socket: &Path) {
             continue;
         }
         if control.is_none() {
-            control = crate::hosts::host::open(Some(tmux_socket.to_path_buf()))
+            control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
                 .ok()
                 .map(|host| crate::control::methods::Control::new(host).local_only());
         }
         let refused = match control.as_mut() {
             Some(control) => control.tell_master(&prompt(&due), NAME),
-            None => Some("No terminal host".into()),
+            None => Some("No terminal".into()),
         };
         if let Some(reason) = refused {
             eprintln!(

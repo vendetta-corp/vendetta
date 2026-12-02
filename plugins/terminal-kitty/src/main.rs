@@ -2,7 +2,7 @@
 //! host protocol over Kitty's remote control until the worker goes away, and
 //! keeps Vendetta's shortcuts in Kitty from its `keys` table.
 mod discover;
-mod host;
+mod kitty;
 mod labels;
 mod rc;
 mod shortcuts;
@@ -25,9 +25,9 @@ const KITTEN: &str = include_str!("kitten.py");
 
 #[derive(Parser)]
 #[command(
-    name = "vendetta-host-kitty",
+    name = "vendetta-terminal-kitty",
     version,
-    about = "Kitty as a Vendetta host"
+    about = "Kitty as a Vendetta terminal"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
@@ -35,7 +35,7 @@ struct Cli {
     config: Option<PathBuf>,
 }
 
-/// `[plugins.host-kitty]`.
+/// `[plugins.terminal-kitty]`.
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
@@ -47,11 +47,11 @@ struct Settings {
     /// Kitty sockets to use, each `unix:/path`. Empty finds running Kitties.
     sockets: Vec<String>,
     /// How the chooser opens over a Kitty window.
-    popup: host::Popup,
+    popup: kitty::Popup,
     /// Title tabs after the agents running in them.
     tab_labels: bool,
     /// Vendetta's shortcuts in Kitty.
-    keys: vendetta_host::keys::GlobalKeys,
+    keys: vendetta_terminal::keys::GlobalKeys,
 }
 
 impl Default for Settings {
@@ -60,7 +60,7 @@ impl Default for Settings {
             _enabled: true,
             _command: None,
             sockets: Vec::new(),
-            popup: host::Popup::Auto,
+            popup: kitty::Popup::Auto,
             tab_labels: false,
             keys: Default::default(),
         }
@@ -76,7 +76,7 @@ struct Config {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Plugins {
-    #[serde(rename = "host-kitty")]
+    #[serde(rename = "terminal-kitty")]
     kitty: Settings,
 }
 
@@ -126,8 +126,8 @@ fn actions(explicit: Option<PathBuf>) -> Result<Vec<vendetta_protocol::Action>> 
                     action,
                     "--key",
                     vendetta_protocol::KEY,
-                    "--host",
-                    host::KIND,
+                    "--terminal",
+                    kitty::KIND,
                 ]
                 .map(str::to_owned),
             )
@@ -159,9 +159,9 @@ fn run() -> Result<()> {
     vendetta_protocol::supervise()?;
     let kitten = write_kitten()?;
     let settings = config.plugins.kitty;
-    let backend = Arc::new(host::Kitty::new(settings.sockets, settings.popup, kitten));
-    let socket = vendetta_host::rpc::serve(backend.clone())?;
-    let client = Arc::new(vendetta_protocol::Client::from_env("host-kitty")?);
+    let backend = Arc::new(kitty::Kitty::new(settings.sockets, settings.popup, kitten));
+    let socket = vendetta_terminal::rpc::serve(backend.clone())?;
+    let client = Arc::new(vendetta_protocol::Client::from_env("terminal-kitty")?);
     client.call("report_health", serde_json::json!({"state": "running"}))?;
     client.call(
         "set_actions",
@@ -199,12 +199,13 @@ mod tests {
 
     #[test]
     fn settings_read_strictly() {
-        let config = parse("[plugins.host-kitty]\npopup = \"overlay\"\nenabled = true\n").unwrap();
-        assert_eq!(config.plugins.kitty.popup, host::Popup::Overlay);
-        assert_eq!(parse("").unwrap().plugins.kitty.popup, host::Popup::Auto);
-        assert!(parse("[plugins.host-kitty]\npopup = \"overlay \"\n").is_err());
-        assert!(parse("[plugins.host-kitty]\ntab_label = true\n").is_err());
+        let config =
+            parse("[plugins.terminal-kitty]\npopup = \"overlay\"\nenabled = true\n").unwrap();
+        assert_eq!(config.plugins.kitty.popup, kitty::Popup::Overlay);
+        assert_eq!(parse("").unwrap().plugins.kitty.popup, kitty::Popup::Auto);
+        assert!(parse("[plugins.terminal-kitty]\npopup = \"overlay \"\n").is_err());
+        assert!(parse("[plugins.terminal-kitty]\ntab_label = true\n").is_err());
         // Other plugins' tables are theirs.
-        assert!(parse("[plugins.host-tmux]\nanything = 1\n").is_ok());
+        assert!(parse("[plugins.terminal-tmux]\nanything = 1\n").is_ok());
     }
 }

@@ -552,7 +552,7 @@ def main():
             # A short [teams] remind_after, applied by a config reload: a manager that has
             # not acted on a member's finished turn is reminded of it once; one that acted is not.
             # The owned worker runs its own config file, which it watches.
-            worker_config = Path(tmux_control.TMUX_HOSTS[tmux_control.state_of(env)][1]) / 'worker.toml'
+            worker_config = Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1]) / 'worker.toml'
             with worker_config.open('a') as stream:
                 stream.write('\n[teams]\nremind_after = "3s"\n')
             reloaded = subprocess.run([str(BINARY), '--config', str(worker_config), 'config', 'reload'],

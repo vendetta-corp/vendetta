@@ -161,7 +161,7 @@ def main():
         # The worker restarts, as deploys do, several times.
         for _ in range(3):
             rpc.close()
-            tmux_control.stop_tmux_host(env)
+            tmux_control.stop_tmux_terminal(env)
             rpc = tmux_control.Worker(socket, env)
             call = rpc.call
             agent = wait(idle, 'Claude did not read idle after the worker restarted: '

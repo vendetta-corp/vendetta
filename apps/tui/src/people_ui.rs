@@ -718,7 +718,7 @@ impl crate::ui::Screen for Screen {
         &mut self,
         key: KeyEvent,
         context: &crate::ui::ScreenContext,
-        _hosts: &crate::host::Hosts,
+        _hosts: &crate::terminal::Terminals,
     ) -> crate::ui::Keyed {
         match context.keys.action(key) {
             Some(Action::Abort) => crate::ui::Keyed::Quit,

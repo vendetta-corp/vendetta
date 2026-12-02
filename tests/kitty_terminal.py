@@ -21,12 +21,12 @@ from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 import owned_worker
-from hostless_control import BINARY, wait_for
+from plain_terminal_control import BINARY, wait_for
 
 TUI = BINARY.with_name('vendetta-tui')
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST_PLUGIN = build.BIN / 'vendetta-host-kitty'
+TERMINAL_PLUGIN = build.BIN / 'vendetta-terminal-kitty'
 
 FIXTURE = r'''#!/usr/bin/env python3
 import ctypes, json, os, pathlib, sys, time
@@ -100,7 +100,7 @@ class Kitty:
         self.log.close()
 
 
-class Host:
+class Terminal:
     """The Kitty plugin's own socket, as any Vendetta process reaches it."""
 
     def __init__(self, path):
@@ -121,9 +121,9 @@ class Host:
         return answer['ok']
 
 
-def host_socket(env):
+def terminal_socket(env):
     control = owned_worker.control_socket(env)
-    return control.parent.parent / 'hosts' / f'{control.stem}-kitty.sock'
+    return control.parent.parent / 'terminals' / f'{control.stem}-kitty.sock'
 
 
 def vendetta(env, socket, config, *args, check=True):
@@ -367,7 +367,7 @@ def handle_result(args, answer, target_window_id, boss):
 # No host binds a key its table does not name.
 TABLE = ('chooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\nmaster = "alt+shift+a"\n'
          'previous = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
-KEYS = f'[plugins.host-kitty.keys]\n{TABLE}[plugins.host-tmux.keys]\n{TABLE}'
+KEYS = f'[plugins.terminal-kitty.keys]\n{TABLE}[plugins.terminal-tmux.keys]\n{TABLE}'
 
 
 def shortcuts(kitty, env, socket, config, temp):
@@ -393,8 +393,8 @@ def shortcuts(kitty, env, socket, config, temp):
     print('PASS each host binds its keys table in its terminal')
     text = Path(config).read_text()
     assert KEYS in text
-    Path(config).write_text(text.replace(KEYS, '[plugins.host-kitty.keys]\nchooser = "alt+x"\n'
-                                               '[plugins.host-tmux.keys]\nchooser = "alt+x"\n'))
+    Path(config).write_text(text.replace(KEYS, '[plugins.terminal-kitty.keys]\nchooser = "alt+x"\n'
+                                               '[plugins.terminal-tmux.keys]\nchooser = "alt+x"\n'))
     wait_for(lambda: 'route alt+x chooser overlay ' in mappings(), 'Kitty did not take the new key')
     assert 'route alt+s chooser' not in mappings() and ' agents ' not in mappings(), mappings()
     wait_for(lambda: 'vendetta' in bound('M-x'), 'tmux did not take the new key')
@@ -422,9 +422,9 @@ def desktop_key(kitty, env, socket, config):
                        else None, 'The Kitty host offered no actions')
     control.close()
     assert offered['vendetta:chooser']['plugin'] == 'vendetta', offered
-    assert offered['kitty:agents']['plugin'] == 'host-kitty', offered
+    assert offered['kitty:agents']['plugin'] == 'terminal-kitty', offered
     run = [word.replace('{key}', 'alt+s') for word in offered['kitty:chooser']['run']]
-    assert run[-2:] == ['--host', 'kitty'], run
+    assert run[-2:] == ['--terminal', 'kitty'], run
     before = {w['id'] for w in kitty.windows()}
     subprocess.run([*run, '--window', str(kitty.pid)], env=env, check=True, timeout=30)
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows() if w['id'] not in before
@@ -548,7 +548,7 @@ def fixture_agent(socket, env, tmux, pane):
 
 
 def main():
-    assert BINARY.is_file() and HOST_PLUGIN.is_file(), 'Build the test binaries first'
+    assert BINARY.is_file() and TERMINAL_PLUGIN.is_file(), 'Build the test binaries first'
     if not shutil.which('kitty'):
         print('SKIP Kitty is not installed')
         return
@@ -583,17 +583,17 @@ def main():
         config = temp / 'config.toml'
         config.write_text(
             'icons = "text"\ntui.focus = "tree"\n[harnesses]\ndefault = "codex"\n'
-            f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
-            '[launch]\nhost = "kitty"\n'
-            f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n'
+            f'[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n'
+            '[launch]\nterminal = "kitty"\n'
+            f'[plugins.terminal-kitty]\ncommand = [{json.dumps(str(TERMINAL_PLUGIN))}]\n'
             # A panel would take the owner's focus; the overlay stays in the owned Kitty.
             f'sockets = ["unix:{kitty.socket}"]\ntab_labels = true\npopup = "overlay"\n'
             + owned_worker.TREE_LAYOUT + KEYS)
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
-                path = host_socket(env)
+                path = terminal_socket(env)
                 wait_for(lambda: path.exists(), 'The Kitty host never served its socket', timeout=20)
-                host = Host(path)
+                host = Terminal(path)
                 assert host.call('hello')['kind'] == 'kitty'
                 wait_for(lambda: host.call('panes'), 'The host listed nothing')
                 kitty_only(kitty, host, env, socket, config, temp, project)
@@ -612,7 +612,7 @@ def main():
             kitty.close()
             # The worker ended its plugin; this state directory's socket is gone with the test.
             with contextlib.suppress(OSError):
-                host_socket(env).unlink()
+                terminal_socket(env).unlink()
 
 
 if __name__ == '__main__':

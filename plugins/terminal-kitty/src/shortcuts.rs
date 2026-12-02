@@ -1,7 +1,7 @@
-//! The shortcuts of `[plugins.host-kitty.keys]`, kept in Kitty: a file Vendetta
+//! The shortcuts of `[plugins.terminal-kitty.keys]`, kept in Kitty: a file Vendetta
 //! writes, which kitty.conf includes and every running Kitty reloads whenever the
 //! table changes.
-use crate::{Config, host::Kitty, load, rc, write_kitten};
+use crate::{Config, kitty::Kitty, load, rc, write_kitten};
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
@@ -11,8 +11,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use vendetta_host::keys::Applied;
 use vendetta_protocol::Heartbeat;
+use vendetta_terminal::keys::Applied;
 
 /// How often the config is checked.
 const CHECK: Duration = Duration::from_secs(1);
@@ -51,7 +51,7 @@ impl Shortcuts {
         let mut again = match include(&kitty_conf(), self.applied.path()) {
             Ok(added) => added,
             Err(error) => {
-                eprintln!("vendetta-host-kitty: shortcuts: {error:#}");
+                eprintln!("vendetta-terminal-kitty: shortcuts: {error:#}");
                 false
             }
         };
@@ -73,7 +73,7 @@ impl Shortcuts {
                 .map(|error| format!("{error:#}"))
                 .unwrap_or_default();
             if !message.is_empty() && message != reported {
-                eprintln!("vendetta-host-kitty: shortcuts: {message}");
+                eprintln!("vendetta-terminal-kitty: shortcuts: {message}");
             }
             reported = message;
             std::thread::sleep(CHECK);
@@ -167,7 +167,7 @@ fn include(conf: &Path, file: &Path) -> Result<bool> {
     };
     write!(
         out,
-        "{gap}# Vendetta's shortcuts, kept by vendetta-host-kitty from [plugins.host-kitty.keys].\ninclude {}\n",
+        "{gap}# Vendetta's shortcuts, kept by vendetta-terminal-kitty from [plugins.terminal-kitty.keys].\ninclude {}\n",
         written(file)
     )?;
     Ok(true)
@@ -179,7 +179,7 @@ fn reload(kitty: &Kitty) {
         let payload = json!({"paths": [], "override": [], "ignore_overrides": false});
         if let Err(error) = rc::call(&instance.socket, "load-config", payload) {
             eprintln!(
-                "vendetta-host-kitty: shortcuts: {} did not reload: {error:#}",
+                "vendetta-terminal-kitty: shortcuts: {} did not reload: {error:#}",
                 instance.socket
             );
         }
@@ -193,7 +193,7 @@ pub fn keys(config: &Config, program: &[String]) -> Result<String> {
     let settings = &config.plugins.kitty;
     let style = settings.popup.as_str();
     let mut lines = String::from(
-        "# Vendetta's shortcuts, kept by vendetta-host-kitty from [plugins.host-kitty.keys].\n\
+        "# Vendetta's shortcuts, kept by vendetta-terminal-kitty from [plugins.terminal-kitty.keys].\n\
          allow_remote_control socket-only\n\
          # The plugin needs a socket. Uncomment this unless your kitty.conf sets one:\n\
          # listen_on unix:/tmp/kitty-vendetta.sock\n\
@@ -201,10 +201,10 @@ pub fn keys(config: &Config, program: &[String]) -> Result<String> {
          map shift+enter send_text normal,application \\x1b[13;2u\n",
     );
     for (action, key) in settings.keys.bindings() {
-        // A chooser's popup runs its finished command line, as host-kitty's own
+        // A chooser's popup runs its finished command line, as terminal-kitty's own
         // shortcut sends it; the kitten adds only the viewport.
-        let command = match vendetta_host::keys::ChooserView::of_action(action) {
-            Some(view) => vendetta_host::keys::chooser_command(program, view, None, None),
+        let command = match vendetta_terminal::keys::ChooserView::of_action(action) {
+            Some(view) => vendetta_terminal::keys::chooser_command(program, view, None, None),
             None => program.to_vec(),
         };
         lines.push_str(&format!(
@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn a_remapped_key_changes_its_line() {
         let config: Config = toml::from_str(
-            "[plugins.host-kitty]\npopup = 'overlay'\n[plugins.host-kitty.keys]\nchooser = 'alt+x'\nhistory = 'alt+d'\nmaster = 'alt+shift+a'\nagents = ''\n",
+            "[plugins.terminal-kitty]\npopup = 'overlay'\n[plugins.terminal-kitty.keys]\nchooser = 'alt+x'\nhistory = 'alt+d'\nmaster = 'alt+shift+a'\nagents = ''\n",
         )
         .unwrap();
         let text = keys(&config, &["/bin/vendetta".into()]).unwrap();
@@ -288,6 +288,6 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(" agents "), "{text}");
-        assert!(toml::from_str::<Config>("[plugins.host-kitty.keys]\nchoser = 'x'\n").is_err());
+        assert!(toml::from_str::<Config>("[plugins.terminal-kitty.keys]\nchoser = 'x'\n").is_err());
     }
 }

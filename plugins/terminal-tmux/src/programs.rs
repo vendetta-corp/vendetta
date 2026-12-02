@@ -1,5 +1,5 @@
 //! OSC 7501 program status in tmux, which drops the sequence: each pane's
-//! output is piped (`pipe-pane -O`) to `vendetta-host-tmux tap`, which hands
+//! output is piped (`pipe-pane -O`) to `vendetta-terminal-tmux tap`, which hands
 //! the pipe to this plugin over a socket and exits, so one process reads
 //! every pane. A pane already piped elsewhere is left alone; this plugin's
 //! pipes close with it.
@@ -14,8 +14,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_host::program::{Programs, Terminal};
 use vendetta_protocol::{Heartbeat, pane::ProgramStatus};
+use vendetta_terminal::program::{Programs, Terminal};
 use vendetta_tmux::Tmux;
 use vendetta_ui_common::plugin::terminating;
 
@@ -60,7 +60,7 @@ impl Programs for Taps {
 
 /// Where taps hand their pipes to this plugin.
 pub fn socket() -> Result<PathBuf> {
-    vendetta_host::rpc::shared_socket("tmux-taps")
+    vendetta_terminal::rpc::shared_socket("tmux-taps")
 }
 
 /// Read every pane of `tmux`'s server until the plugin ends.
@@ -79,7 +79,7 @@ pub fn start(tmux: Tmux) -> Result<Arc<Taps>> {
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 if let Err(error) = accepting.accept(&stream) {
-                    eprintln!("vendetta-host-tmux: tap refused: {error:#}");
+                    eprintln!("vendetta-terminal-tmux: tap refused: {error:#}");
                 }
             }
         })?;
@@ -210,7 +210,7 @@ impl Taps {
                 Err(error) => format!("{error:#}"),
             };
             if !message.is_empty() && message != reported {
-                eprintln!("vendetta-host-tmux: program status: {message}");
+                eprintln!("vendetta-terminal-tmux: program status: {message}");
             }
             reported = message;
             std::thread::sleep(PIPE_EVERY);
@@ -407,10 +407,10 @@ fn set_nonblocking(fd: &OwnedFd) -> Result<()> {
     Ok(())
 }
 
-/// `vendetta-host-tmux tap SOCKET PANE`, tmux's pipe for a pane: hands its
+/// `vendetta-terminal-tmux tap SOCKET PANE`, tmux's pipe for a pane: hands its
 /// standard input, the pane's output, to the plugin, and ends.
 pub fn tap(socket: &str, pane: &str) -> Result<()> {
-    let stream = UnixStream::connect(socket).context("The tmux host is not running")?;
+    let stream = UnixStream::connect(socket).context("The tmux terminal is not running")?;
     send(&stream, pane.as_bytes(), 0)
 }
 
@@ -494,10 +494,10 @@ mod tests {
 
     #[test]
     fn the_tap_command_refuses_paths_a_shell_would_split() {
-        let socket = Path::new("/run/user/1/vendetta/hosts/x-tmux-taps.sock");
+        let socket = Path::new("/run/user/1/vendetta/terminals/x-tmux-taps.sock");
         assert_eq!(
-            tap_command(Path::new("/usr/bin/vendetta-host-tmux"), socket).unwrap(),
-            "exec /usr/bin/vendetta-host-tmux tap /run/user/1/vendetta/hosts/x-tmux-taps.sock"
+            tap_command(Path::new("/usr/bin/vendetta-terminal-tmux"), socket).unwrap(),
+            "exec /usr/bin/vendetta-terminal-tmux tap /run/user/1/vendetta/terminals/x-tmux-taps.sock"
         );
         assert!(tap_command(Path::new("/tmp/a b/x"), socket).is_err());
         assert!(tap_command(Path::new("/tmp/#{x}"), socket).is_err());

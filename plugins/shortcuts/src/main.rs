@@ -18,11 +18,11 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vendetta_host::keys::Applied;
 use vendetta_protocol::{
     Action, Client, Event, Heartbeat, KEY, ServiceCall, Topic,
     rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW},
 };
+use vendetta_terminal::keys::Applied;
 use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 /// How often Hyprland hears that the binds are still wanted, and the config is
@@ -430,9 +430,9 @@ mod tests {
                 &["/bin/vendetta-dictation", "toggle"],
             ),
             offer(
-                "host-kitty",
+                "terminal-kitty",
                 "kitty:chooser",
-                &["/bin/vendetta", "--host", "kitty"],
+                &["/bin/vendetta", "--terminal", "kitty"],
             ),
         ];
         let mut absent = BTreeSet::new();
@@ -446,7 +446,7 @@ mod tests {
             r#"hl.bind("SUPER + SHIFT + CTRL + ALT + G", hl.dsp.exec_cmd("'/bin/vendetta-dictation' 'toggle'")"#
         ));
         assert!(lua.contains(
-            r#"hl.bind("SUPER + S", hl.dsp.exec_cmd("'/bin/vendetta' '--host' 'kitty'")"#
+            r#"hl.bind("SUPER + S", hl.dsp.exec_cmd("'/bin/vendetta' '--terminal' 'kitty'")"#
         ));
         // Not offered now: no key, and noted once.
         assert!(!lua.contains("Escape"), "{lua}");

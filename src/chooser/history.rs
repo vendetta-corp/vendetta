@@ -2,7 +2,7 @@
 
 use crate::{
     agents::discovery::{Discovered, ranked_agents},
-    hosts::host::Pane,
+    terminals::terminal::Pane,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -227,12 +227,12 @@ pub(crate) fn directory() -> PathBuf {
     crate::agents::hooks::directory().join("history")
 }
 
-pub(crate) use vendetta_host::{server_namespace, server_parts};
+pub(crate) use vendetta_terminal::{server_namespace, server_parts};
 
 /// Whether an agent runs inside a host, and the tmux server it runs in, by
 /// its terminal variables: as its hook recorded them, or its own environment
 /// while it runs. The worker that journals its record runs elsewhere.
-fn host_of(terminal: &[String]) -> (bool, Option<PathBuf>) {
+fn terminal_of(terminal: &[String]) -> (bool, Option<PathBuf>) {
     use vendetta_protocol::process::variable;
     let tmux = variable(terminal, "TMUX");
     let inside = tmux.is_some() || variable(terminal, "KITTY_WINDOW_ID").is_some();
@@ -283,10 +283,10 @@ const PLACEMENT_KEPT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Where `signal`'s agent is shown, asked of its host at most once per
 /// [`PLACEMENT_KEPT`] for each process.
-fn shown_at(signal: &HookRecord, socket: Option<PathBuf>) -> Option<vendetta_host::Placement> {
+fn shown_at(signal: &HookRecord, socket: Option<PathBuf>) -> Option<vendetta_terminal::Placement> {
     type Kept = std::collections::HashMap<
         (u32, String),
-        (std::time::Instant, Option<vendetta_host::Placement>),
+        (std::time::Instant, Option<vendetta_terminal::Placement>),
     >;
     static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let key = (signal.pid, signal.process_start.clone());
@@ -300,7 +300,7 @@ fn shown_at(signal: &HookRecord, socket: Option<PathBuf>) -> Option<vendetta_hos
     {
         return shown.clone();
     }
-    let shown = crate::hosts::host::open(socket).ok()?.placement(
+    let shown = crate::terminals::terminal::open(socket).ok()?.placement(
         signal.pid,
         &signal.process_start,
         &signal.terminal,
@@ -323,7 +323,7 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
     } else {
         signal.terminal.clone()
     };
-    let (inside, socket) = host_of(&terminal);
+    let (inside, socket) = terminal_of(&terminal);
     let shown = inside
         .then(|| shown_at(signal, socket))
         .flatten()

@@ -107,12 +107,12 @@ paths = ["plugins/harness-claude/integrations/**"]
 
 [[test]]
 run = "python3 tests/tmux_smoke.py"
-paths = ["apps/tui/src/ui.rs", "apps/tui/src/*_ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "src/chooser/history.rs", "apps/tui/src/chooser_layout.rs", "apps/tui/src/dialog.rs", "apps/tui/src/graphics.rs", "src/chooser/titles.rs", "src/chooser/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "apps/tui/src/server.rs", "src/hosts/host.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
+paths = ["apps/tui/src/ui.rs", "apps/tui/src/*_ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "src/chooser/history.rs", "apps/tui/src/chooser_layout.rs", "apps/tui/src/dialog.rs", "apps/tui/src/graphics.rs", "src/chooser/titles.rs", "src/chooser/choosers.rs", "apps/tui/src/terminal.rs", "apps/tui/src/config.rs", "apps/tui/src/server.rs", "src/terminals/terminal.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/terminal-tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_history.py"
-paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "src/chooser/history.rs", "src/agents/lifecycle.rs", "src/agents/discovery.rs", "crates/protocol/src/state.rs", "src/agents/deletion.rs", "src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "src/chooser/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
+paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "src/chooser/history.rs", "src/agents/lifecycle.rs", "src/agents/discovery.rs", "crates/protocol/src/state.rs", "src/agents/deletion.rs", "src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "src/chooser/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/terminal-tmux/**"]
 before = ["itest"]
 
 [[test]]
@@ -139,12 +139,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_session_ui.py"
-paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "src/hosts/host.rs", "crates/tmux/**"]
+paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "src/terminals/terminal.rs", "crates/tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_master_focus.py"
-paths = ["src/chooser/navigation.rs", "src/chooser/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "src/agents/master_start.rs", "apps/tui/src/ui/event_loop.rs"]
+paths = ["src/chooser/navigation.rs", "src/chooser/choosers.rs", "apps/tui/src/terminal.rs", "apps/tui/src/config.rs", "src/agents/master_start.rs", "apps/tui/src/ui/event_loop.rs"]
 before = ["itest"]
 
 [[test]]
@@ -279,13 +279,13 @@ before = ["itest"]
 note = "The coordinator's own app relayed to a worker: a device paired with it sees both workers' agents, prompts B's, uses its token directly on A, and gets one push for B's alert."
 
 [[test]]
-run = "python3 tests/hostless_control.py"
-paths = ["src/agents/discovery.rs", "src/agents/harness/**", "plugins/harness-*/**", "crates/harness/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
+run = "python3 tests/plain_terminal_control.py"
+paths = ["src/agents/discovery.rs", "src/agents/harness/**", "plugins/harness-*/**", "crates/harness/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/terminals/terminal.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/control/methods/agents.rs", "src/projects/colors.rs", "src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
+paths = ["src/control/methods/agents.rs", "src/projects/colors.rs", "src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/terminals/terminal.rs", "src/agents/launch.rs", "crates/tmux/**"]
 before = ["itest"]
 
 [[test]]
@@ -415,7 +415,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/owner_check.py"
-paths = ["src/control/owner.rs", "src/control/server.rs", "src/control/methods.rs", "crates/protocol/src/process/**", "crates/host/src/lib.rs", "plugins/host-kitty/src/host.rs", "tests/owner_check.py"]
+paths = ["src/control/owner.rs", "src/control/server.rs", "src/control/methods.rs", "crates/protocol/src/process/**", "crates/terminal/src/lib.rs", "plugins/terminal-kitty/src/kitty.rs", "tests/owner_check.py"]
 before = ["itest"]
 
 [[test]]
@@ -489,7 +489,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_message_resume.py"
-paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "src/agents/launch.rs", "src/agents/master_start.rs", "crates/chat-router/src/router/tests/resuming.rs", "src/agents/hooks.rs", "src/agents/hooks/**", "src/chooser/history.rs", "plugins/harness-codex/src/hooks.rs", "crates/harness/src/status.rs", "crates/host/src/rpc.rs", "crates/tmux/src/lib.rs", "tests/tmux_message_resume.py"]
+paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "src/agents/launch.rs", "src/agents/master_start.rs", "crates/chat-router/src/router/tests/resuming.rs", "src/agents/hooks.rs", "src/agents/hooks/**", "src/chooser/history.rs", "plugins/harness-codex/src/hooks.rs", "crates/harness/src/status.rs", "crates/terminal/src/rpc.rs", "crates/tmux/src/lib.rs", "tests/tmux_message_resume.py"]
 before = ["itest", "test-binary"]
 needs = "omp"
 
@@ -943,7 +943,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_dialog.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "src/agents/dialogs.rs", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/questions.rs", "plugins/app/src/app/transport.rs", "src/hosts/host.rs", "crates/tmux/src/input.rs", "tests/claude_dialog.py", "tests/fixtures/elicit_mcp.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "src/agents/dialogs.rs", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/questions.rs", "plugins/app/src/app/transport.rs", "src/terminals/terminal.rs", "crates/tmux/src/input.rs", "tests/claude_dialog.py", "tests/fixtures/elicit_mcp.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -973,38 +973,38 @@ paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness
 before = ["itest"]
 needs = "claude"
 
-# Hosts and keys (crates/host/AGENTS.md)
+# Hosts and keys (crates/terminal/AGENTS.md)
 
 [[test]]
 run = "python3 tests/no_tmux.py"
-paths = ["src/hosts/host.rs", "crates/host/**", "crates/tmux/**", "plugins/host-tmux/**"]
+paths = ["src/terminals/terminal.rs", "crates/terminal/**", "crates/tmux/**", "plugins/terminal-tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/shortcuts.py"
-paths = ["plugins/shortcuts/**", "src/hosts/shortcut.rs", "src/hosts/desktop.rs", "src/control/methods/desktop.rs", "crates/host/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
+paths = ["plugins/shortcuts/**", "src/terminals/shortcut.rs", "src/terminals/desktop.rs", "src/control/methods/desktop.rs", "crates/terminal/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/program_status.py"
-paths = ["crates/host/src/program.rs", "crates/host/src/rpc.rs", "plugins/host-tmux/**", "src/agents/programs.rs", "src/agents/discovery.rs", "src/agents/harness/registry.rs"]
+paths = ["crates/terminal/src/program.rs", "crates/terminal/src/rpc.rs", "plugins/terminal-tmux/**", "src/agents/programs.rs", "src/agents/discovery.rs", "src/agents/harness/registry.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_keys.py"
-paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/hosts/shortcut.rs"]
+paths = ["crates/terminal/src/keys.rs", "plugins/terminal-tmux/**", "src/terminals/shortcut.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/foreign_state.py"
-paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/projects/registry.rs", "plugins/host-kitty/src/discover.rs", "tests/foreign_state.py"]
+paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/projects/registry.rs", "plugins/terminal-kitty/src/discover.rs", "tests/foreign_state.py"]
 before = ["itest"]
 needs = "a Wayland or X11 display, not a lit monitor"
 exclusive = "desktop"  # the real display
 
 [[test]]
-run = "python3 tests/kitty_host.py"
-paths = ["crates/host/**", "src/hosts/host.rs", "src/hosts/shortcut.rs", "plugins/host-kitty/**", "plugins/host-tmux/**", "apps/tui/src/ui.rs"]
+run = "python3 tests/kitty_terminal.py"
+paths = ["crates/terminal/**", "src/terminals/terminal.rs", "src/terminals/shortcut.rs", "plugins/terminal-kitty/**", "plugins/terminal-tmux/**", "apps/tui/src/ui.rs"]
 before = ["itest"]
 needs = "a Wayland or X11 display, not a lit monitor"
 exclusive = "desktop"  # the real display
@@ -1019,7 +1019,7 @@ exclusive = "desktop"  # an owned Kitty on the real display
 
 [[test]]
 run = "python3 tests/tmux_tabs.py"
-paths = ["plugins/host-tmux/src/labels.rs", "integrations/tmux-tabs.conf", "crates/ui-common/**"]
+paths = ["plugins/terminal-tmux/src/labels.rs", "integrations/tmux-tabs.conf", "crates/ui-common/**"]
 before = ["itest"]
 
 # HUDs and dictation

@@ -181,7 +181,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         worker_config = Path(temp) / "worker.toml"
         # Telegram with no token and the app with no device: each only says which
         # chats its checkpoints bind.
-        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n"
+        worker_config.write_text(f"[plugins.terminal-tmux]\nsocket = {socket!r}\n"
                                  '[plugins.app]\nlisten = "127.0.0.1:0"\npublic_url = "wss://127.0.0.1/v1"\n'
                                  '[plugins.telegram]\nowner_id = 1\n'
                                  'token = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'

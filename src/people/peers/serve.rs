@@ -409,13 +409,15 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
         })?),
     )?;
     let context = &peers.context;
-    let control = Control::new(crate::hosts::host::open(Some(context.tmux_socket.clone()))?)
-        .owner(crate::control::owner::Owner::Always)
-        .without_peers()
-        // Shares are container projects: nothing of this host's own is theirs.
-        .machines_only()
-        .prompts(context.prompts.clone())
-        .sharing_scans(context.scans.clone());
+    let control = Control::new(crate::terminals::terminal::open(Some(
+        context.tmux_socket.clone(),
+    ))?)
+    .owner(crate::control::owner::Owner::Always)
+    .without_peers()
+    // Shares are container projects: nothing of this host's own is theirs.
+    .machines_only()
+    .prompts(context.prompts.clone())
+    .sharing_scans(context.scans.clone());
     let mut session = Session {
         peers: peers.clone(),
         person,
