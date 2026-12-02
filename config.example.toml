@@ -688,6 +688,7 @@ overview = ["w", "Alt+w"] # the overview: the dashboard plugin's page, and the o
 close = ["x"]
 close_tagged = ["X"]
 stop = ["S"]
+restart = ["Ctrl+r"] # the selected agent on the installed build of its harness; its conversation resumes
 rename = ["R"]
 absorb = ["m"] # the selected agent manages the tagged ones
 release = ["M"] # out of their team; on a manager, its team dissolves
