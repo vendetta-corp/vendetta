@@ -5,7 +5,9 @@
 # install's when the hashes match.
 set -eu
 cd "$(dirname "$0")/../.."
+# macOS has shasum, not sha256sum.
+if command -v sha256sum >/dev/null 2>&1; then sum=sha256sum; else sum="shasum -a 256"; fi
 for path in src crates plugins/host-tmux plugins/diff plugins/apps integrations fixtures config.example.toml \
     Cargo.toml Cargo.lock .dockerignore; do
     printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path")"
-done | sha256sum | cut -c1-64
+done | $sum | cut -c1-64
