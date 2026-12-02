@@ -64,7 +64,7 @@ def ensure_tmux_terminal(socket, env, config=None):
     else:
         with sockets.socket(sockets.AF_UNIX) as probe:
             try:
-                probe.connect(str(owned_worker.host_socket(env)))
+                probe.connect(str(owned_worker.terminal_socket(env)))
                 return  # The test's own worker serves it.
             except OSError:
                 pass

@@ -140,14 +140,14 @@ def snapshot(env, socket, config):
 
 def kitty_only(kitty, host, env, socket, config, temp, project):
     rpc = owned_worker.Control(env)
-    created = rpc.call('create_agent', {'provider': 'codex', 'project': 'site', 'cwd': str(project), 'host': 'kitty'})
+    created = rpc.call('create_agent', {'provider': 'codex', 'project': 'site', 'cwd': str(project), 'terminal': 'kitty'})
     assert created['placement'] == 'managed' and created['pane'].startswith('%k'), created
     assert created['server_key'].startswith('kitty:'), created
     def agent_list():
         return rpc.call('list_agents')['agents']
     first = wait_for(lambda: next((a for a in agent_list() if a['pane'] == created['pane']), None), 'Agent not listed')
     assert first['project'] == 'site' and first['provider'] == 'codex', first
-    second = rpc.call('create_agent', {'provider': 'codex', 'project': 'site', 'cwd': str(project), 'host': 'kitty'})
+    second = rpc.call('create_agent', {'provider': 'codex', 'project': 'site', 'cwd': str(project), 'terminal': 'kitty'})
     agents_tabs = [tab for tab in kitty.tabs()
                    if any(window['user_vars'].get('vendetta_project') == 'site' for window in tab['windows'])]
     assert len(agents_tabs) == 1 and len(agents_tabs[0]['windows']) == 2, agents_tabs
@@ -503,7 +503,7 @@ def with_tmux(kitty, env, socket, config, temp):
     refused = vendetta(env, socket, config, '--client', viewport, 'agents-layout', check=False)
     assert refused.returncode == 1 and 'both has no Agents yet' in refused.stderr, refused
     rpc = owned_worker.Control(env)
-    managed = [rpc.call('create_agent', {'provider': 'codex', 'project': 'both', 'cwd': '/tmp', 'host': 'tmux'},
+    managed = [rpc.call('create_agent', {'provider': 'codex', 'project': 'both', 'cwd': '/tmp', 'terminal': 'tmux'},
                         timeout=90)['pane'] for _ in range(2)]
     rpc.close()
     agents_window = subprocess.run([*tmux, 'display-message', '-p', '-t', managed[0], '#{window_id}'],

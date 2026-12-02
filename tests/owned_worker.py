@@ -82,10 +82,10 @@ def control_socket(env):
     return Path(env['XDG_RUNTIME_DIR']) / 'vendetta/control' / f'{value:016x}.sock'
 
 
-def host_socket(env, kind='tmux'):
-    """The socket the worker's `kind` host serves for `env`'s state directory."""
+def terminal_socket(env, kind='tmux'):
+    """The socket the worker's `kind` terminal serves for `env`'s state directory."""
     control = control_socket(env)
-    return control.parent.parent / 'hosts' / f'{control.stem}-{kind}.sock'
+    return control.parent.parent / 'terminals' / f'{control.stem}-{kind}.sock'
 
 
 # The chooser's tree layout, for tests of the tree: every project's agents in one
@@ -135,8 +135,8 @@ def serves_tmux(config):
     return serves(config, 'terminal-tmux')
 
 
-def wait_for_host(env, process, log, kind='tmux'):
-    path = host_socket(env, kind)
+def wait_for_terminal(env, process, log, kind='tmux'):
+    path = terminal_socket(env, kind)
     deadline = time.time() + 30
     while True:
         with sockets.socket(sockets.AF_UNIX) as probe:
@@ -148,14 +148,14 @@ def wait_for_host(env, process, log, kind='tmux'):
         if process.poll() is not None:
             raise AssertionError('Owned worker exited:\n' + open(log, errors='replace').read()[-4000:])
         if time.time() > deadline:
-            raise AssertionError(f'The owned {kind} host did not start:\n'
+            raise AssertionError(f'The owned {kind} terminal did not start:\n'
                                  + open(log, errors='replace').read()[-4000:])
         time.sleep(0.05)
 
 
 @contextlib.contextmanager
 def tmux_terminal(binary, socket, env, directory):
-    """A worker that serves only the tmux host, for tests about tmux alone."""
+    """A worker that serves only the tmux terminal, for tests about tmux alone."""
     config = Path(directory) / 'worker.toml'
     config.write_text(tmux_table(socket) + TMUX_KEYS)
     with worker(binary, socket, config, env, Path(directory) / 'worker.log') as process:
@@ -294,7 +294,7 @@ def worker(binary, socket, config, env, log):
                 raise AssertionError('Owned worker did not start')
             time.sleep(0.1)
         if serves_tmux(config):
-            wait_for_host(env, process, log)
+            wait_for_terminal(env, process, log)
         yield process
     finally:
         # With its state removed already, as tests do before their exit stops it, a stop
