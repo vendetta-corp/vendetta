@@ -13,141 +13,15 @@ pub const OPENRPC: &str = "1.3.2";
 
 /// Methods the worker serves whose arguments and answer no wire type carries
 /// yet: listed by name, described in docs/protocol.md alone.
-pub const UNTYPED: &[&str] = &[
-    "actions",
-    "add_person_note",
-    "adopt_declared",
-    "agent_note",
-    "agent_notes",
-    "agent_place",
-    "alert",
-    "alerts",
-    "annotate_agents",
-    "app_address",
-    "caller_identity",
-    "cancel_alert",
-    "chat_people",
-    "check_links",
-    "check_project_file",
-    "claude_login",
-    "claude_push",
-    "claude_sync",
-    "command_mode",
-    "config_reload",
-    "confirm_master_start",
-    "container_project_create",
-    "container_project_finish",
-    "container_project_remove",
-    "container_project_remove_plan",
-    "container_projects",
-    "credential_approve",
-    "credential_forget",
-    "credential_list",
-    "credential_sync",
-    "delete_history",
-    "delete_selection",
-    "deliver_notifications",
-    "dictation_state",
-    "expose_report",
-    "expose_sync",
-    "expose_targets",
-    "fleet_resources",
-    "focus_machine_agent",
-    "git_login",
-    "git_report",
-    "git_targets",
-    "harness_call",
-    "hold_alerts",
-    "host_calls",
-    "host_reply",
-    "host_take",
-    "jobs",
-    "lease_fence",
-    "leave_share",
-    "list_machines",
-    "list_schedules",
-    "live",
-    "live_end",
-    "live_set",
-    "machine_fetch",
-    "machine_recreate",
-    "machine_start",
-    "machine_stats",
-    "machine_stop",
-    "machines_update_all",
-    "machine_update",
-    "master_feed",
-    "notification_delivered",
-    "notifications",
-    "notify_reply",
-    "people",
-    "people_add",
-    "people_connect",
-    "people_master",
-    "people_overview",
-    "people_remove",
-    "people_remove_plan",
-    "people_rename",
-    "people_update",
-    "person_notes",
-    "plugin_call",
-    "plugin_prompt",
-    "preview_schedule",
-    "project_files",
-    "prompts",
-    "provider_inherits",
-    "provider_targets",
-    "proxy_report",
-    "proxy_sync",
-    "proxy_target",
-    "proxy_targets",
-    "raise_event",
-    "read_agent_file_image",
-    "read_agent_page",
-    "remote_service_call",
-    "report_dictation",
-    "report_health",
-    "report_shown",
-    "resources_snapshot",
-    "schedule_remove",
-    "schedule_sync",
-    "schedule_upsert",
-    "send_image",
-    "service_call",
-    "service_reply",
-    "services",
-    "service_take",
-    "set_actions",
-    "set_declared",
-    "set_harness",
-    "set_providers",
-    "set_services",
-    "share",
-    "share_clashes_report",
-    "share_clash_names",
-    "share_items_report",
-    "shares",
-    "sharing_search",
-    "sharing_set",
-    "sharing_sources",
-    "start_master",
-    "tailnet",
-    "team_update",
-    "test_notification",
-    "tools_offered",
-    "tools_report",
-    "tools_status",
-    "tools_targets",
-    "ui_call",
-    "ui_contributions",
-    "ui_page",
-    "ui_remove_page",
-    "ui_reply",
-    "ui_set_contributions",
-    "ui_set_page",
-    "ui_take",
-    "unshare",
-];
+pub fn untyped() -> Vec<&'static str> {
+    [
+        rpc::control::UNTYPED,
+        rpc::people::UNTYPED,
+        rpc::plugins::UNTYPED,
+        rpc::ui::UNTYPED,
+    ]
+    .concat()
+}
 
 /// Methods of the coordinator's link, not the control socket, though typed in [`rpc`].
 pub const LINK_ONLY: &[&str] = &[
@@ -161,7 +35,7 @@ pub const LINK_ONLY: &[&str] = &[
 ];
 
 /// A typed method: its name, and its arguments' and answer's schemas.
-type Typed = (&'static str, fn(&mut SchemaGenerator) -> (Value, Value));
+pub(crate) type Typed = (&'static str, fn(&mut SchemaGenerator) -> (Value, Value));
 
 /// Arguments of a method that takes none.
 #[derive(schemars::JsonSchema)]
@@ -169,7 +43,7 @@ type Typed = (&'static str, fn(&mut SchemaGenerator) -> (Value, Value));
 #[allow(dead_code)]
 struct NoArguments {}
 
-fn typed<T: Request + JsonSchema>() -> Typed
+pub(crate) fn typed<T: Request + JsonSchema>() -> Typed
 where
     T::Reply: JsonSchema,
 {
@@ -181,7 +55,7 @@ where
     })
 }
 
-fn pair<P: JsonSchema, R: JsonSchema>(method: &'static str) -> Typed {
+pub(crate) fn pair<P: JsonSchema, R: JsonSchema>(method: &'static str) -> Typed {
     (method, |generator| {
         (
             P::json_schema(generator).to_value(),
@@ -311,12 +185,18 @@ pub fn typed_methods() -> Vec<Typed> {
         pair::<NoArguments, s::CallerAnswer>(s::SECRET_CALLER),
         pair::<s::SecretFillArgs, s::SecretFillAnswer>(s::SECRET_FILL),
     ]
+    .into_iter()
+    .chain(rpc::control::schemas())
+    .chain(rpc::people::schemas())
+    .chain(rpc::plugins::schemas())
+    .chain(rpc::ui::schemas())
+    .collect()
 }
 
 /// Every method name the document lists, sorted.
 pub fn methods() -> Vec<&'static str> {
     let mut names: Vec<&str> = typed_methods().iter().map(|(name, _)| *name).collect();
-    names.extend(UNTYPED);
+    names.extend(untyped());
     names.sort_unstable();
     names
 }
@@ -333,7 +213,7 @@ pub fn control() -> Value {
             typed_method(name, arguments, result)
         })
         .collect();
-    methods.extend(UNTYPED.iter().map(|name| {
+    methods.extend(untyped().into_iter().map(|name| {
         json!({
             "name": name,
             "description": "Arguments and answer: docs/protocol.md. Not typed yet.",

@@ -86,7 +86,7 @@ fn the_schema_lists_every_served_method() {
     let missing: Vec<_> = served.difference(&listed).collect();
     assert!(
         missing.is_empty(),
-        "served but not in vendetta_protocol::schema (add each to UNTYPED, or type it): {missing:?}"
+        "served but not in vendetta_protocol::schema (type it in its vendetta_protocol::rpc group): {missing:?}"
     );
     let stale: Vec<_> = listed.difference(&served).collect();
     assert!(
