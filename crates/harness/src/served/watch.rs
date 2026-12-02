@@ -220,7 +220,6 @@ mod tests {
                 detail: String::new(),
                 updated_ms: 0,
                 limit_resets_ms: None,
-                auth_failed: None,
             })
         }
     }
