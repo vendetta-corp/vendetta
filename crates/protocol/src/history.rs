@@ -87,6 +87,11 @@ pub struct Entry {
     /// Absent from a stopped machine's entries, which the host keeps as metadata only.
     #[serde(default)]
     pub detail: String,
+    /// Work its ended turn left running in the background, as a harness that
+    /// journals its own turns writes it (omp): its manager hears the turn
+    /// finished with it still running.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<serde_json::Value>,
     pub updated_ms: i64,
     pub title: String,
     pub project: String,

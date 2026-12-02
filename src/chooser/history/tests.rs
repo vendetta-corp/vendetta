@@ -407,6 +407,7 @@ fn entry() -> Entry {
         title: "Task".into(),
         project: "project".into(),
         tab: "1: agent".into(),
+        background: Vec::new(),
     }
 }
 

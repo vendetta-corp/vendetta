@@ -21,10 +21,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   included, reads as an approval from Claude's PermissionRequest until the call
   it asks about ends or its loop's turn does; it is observed, never answered.
   A turn that ends while any background work it started runs reads running until
-  that work ends (issue 24; owner, 2026-12-01), so its managers and the owner hear
-  it finished only then; it still takes prompts as its idle main loop does. The
-  Mod reports the work (`background`), and `vendetta_harness::status` alone judges
-  it: subagents Claude lists as working, and every task its Stop names (builds,
+  that work ends (issue 24; owner, 2026-12-01): the owner hears it finished only
+  then, its managers at once, naming the work still running, and not again when it
+  ends (owner, 2026-12-02); it still takes prompts as its idle main loop does. The
+  Mod reports the work (`background`); the helper writes the loop's own state with
+  it, and the worker shows the ended turn running from its end
+  (`HookRecord::background_shown`). `vendetta_harness::status` alone judges it: subagents Claude lists as working, and every task its Stop names (builds,
   test runs, scripts, watchers, tasks) count, whether started in the background
   or moved there. A server does not: a background shell whose own command holds a
   listening TCP socket, itself or a process at most three levels below the shell

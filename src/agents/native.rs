@@ -194,10 +194,14 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
     let record = newest?;
     let known = match record.hook.state {
         State::Unknown => record.known?,
-        state => native::Known {
-            state,
-            question: record.hook.question_pending.unwrap_or(false),
-        },
+        _ => {
+            // As shown: background work keeps an ended turn running.
+            let shown = record.hook.clone().background_shown();
+            native::Known {
+                state: shown.state,
+                question: shown.question_pending.unwrap_or(false),
+            }
+        }
     };
     Some(Stale {
         session_id: record.hook.session_id,
