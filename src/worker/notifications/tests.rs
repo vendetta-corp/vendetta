@@ -475,9 +475,15 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     .unwrap();
     assert_eq!(
         notice,
-        serde_json::json!({"agent": "Fix the build", "project": "vendetta",
-                "pane": "%12", "provider": "Fixture", "event": "finished",
-                "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
+        vendetta_protocol::rpc::plugins::Notification {
+            agent: "Fix the build".into(),
+            project: "vendetta".into(),
+            pane: "%12".into(),
+            provider: "Fixture".into(),
+            event: "finished".into(),
+            text: "## Done\n\n**Fixed** the `alert` path.\n- one".into(),
+            ..Default::default()
+        }
     );
     let master = hud_notice(
         "fixture",
@@ -488,8 +494,8 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     )
     .unwrap();
     assert_eq!(
-        (master["agent"].as_str(), master["event"].as_str()),
-        (Some("Master"), Some("needs approval"))
+        (master.agent.as_str(), master.event.as_str()),
+        ("Master", "needs approval")
     );
     // Untitled, it is named by its provider; very long text is cut.
     let long = hud_notice(
@@ -500,11 +506,8 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
         &"word ".repeat(1000),
     )
     .unwrap();
-    assert_eq!(long["agent"], "Fixture");
-    assert_eq!(
-        long["text"].as_str().unwrap().chars().count(),
-        HUD_CHARS + 1
-    );
+    assert_eq!(long.agent, "Fixture");
+    assert_eq!(long.text.chars().count(), HUD_CHARS + 1);
     assert!(hud_notice("gemini", Activity::Completed, ("t", "p", ""), false, "x").is_none());
     assert_eq!(asked("bridged-native-idle"), "");
     assert_eq!(asked("Fix the -native- parser"), "Fix the -native- parser");

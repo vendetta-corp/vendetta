@@ -6,7 +6,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration as Span, Local, NaiveTime, TimeZone};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use vendetta_protocol::rpc::alerts::Origin;
@@ -23,9 +23,11 @@ const MAX_AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
 /// A time this little in the past, as from a slow caller, fires at once.
 const PAST_SLACK_MS: i64 = 60 * 1000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Sound {
+pub(crate) use vendetta_protocol::rpc::alerts::{Alert, AlertState, Sound};
+
+/// The sound `--sound` names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum SoundArg {
     #[default]
     Ping,
     Chime,
@@ -33,30 +35,15 @@ pub(crate) enum Sound {
     Alarm,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum AlertState {
-    Pending,
-    Fired,
-    Cancelled,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Alert {
-    /// Unique and increasing in the order alerts were set, across restarts.
-    pub(crate) id: u64,
-    pub(super) text: String,
-    pub(super) sound: Sound,
-    /// The conversation of the agent it belongs to; `null` for the root chat.
-    pub(crate) conversation_key: Option<String>,
-    /// What created it; an agent's conversation is `conversation_key`.
-    pub(crate) origin: Origin,
-    pub(super) set_ms: i64,
-    pub(crate) at_ms: i64,
-    pub(super) state: AlertState,
-    /// When it fired or was cancelled.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) ended_ms: Option<i64>,
+impl From<SoundArg> for Sound {
+    fn from(sound: SoundArg) -> Self {
+        match sound {
+            SoundArg::Ping => Self::Ping,
+            SoundArg::Chime => Self::Chime,
+            SoundArg::Bell => Self::Bell,
+            SoundArg::Alarm => Self::Alarm,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -95,6 +82,7 @@ impl Alerts {
             at_ms,
             state: AlertState::Pending,
             ended_ms: None,
+            worker: None,
         };
         self.pending.push(alert.clone());
         Ok(alert)
@@ -339,11 +327,7 @@ impl From<Timer> for Request {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Cancel {
-    pub(crate) id: u64,
-}
+pub(crate) use vendetta_protocol::rpc::alerts::CancelAlert as Cancel;
 
 fn worker() -> Result<vendetta_protocol::Client> {
     let socket = vendetta_protocol::socket_path()?;

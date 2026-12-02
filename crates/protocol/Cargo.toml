@@ -13,7 +13,7 @@ isolated-dirs = []
 anyhow.workspace = true
 libc.workspace = true
 vendetta-credentials = { path = "../credentials" }
-vendetta-kit = { path = "../kit" }
+vendetta-kit = { path = "../kit", features = ["schema"] }
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
