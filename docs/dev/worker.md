@@ -36,8 +36,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
   reads is unchanged, for at most a minute, since each adapter call starts the hub's program. The core's part is
   `src/scheduling/dispatch.rs`'s `master`/`guard` and its `[vendetta-schedule ID]` run marker. The core and clients
   name no task plugin: they find the `tasks` service in `services {}`.
-- `src/plugins/install/`: `vendetta plugin` (docs/plugins.md, "Installing one"): a plugin fetched from a Git repository (`source.rs`), read from its `vendetta-plugin.toml` (`manifest.rs`, what it asks for), built or downloaded only after the owner confirms that commit, kept under `<data>/plugins/NAME/COMMIT/` with `install.json` (source, commit, what it asked), and given `[plugins.NAME]`, off, by text edits checked to change that table alone (`config.rs`); an update keeps every key but the manifest's and moves the command to the new commit's folder, so the worker restarts it. `index.rs` reads the public index (`website/site/public/plugins.json`, `VENDETTA_PLUGIN_INDEX` for tests); `page.rs` is Settings' Plugins, published as plugin `vendetta`, whose actions only the owner's terminal or a plugin relaying the owner (`Control::require_owner_decision`) may press; fetches and builds run in threads of their own, each command bounded.
-- `install.sh`: local binary, initial config, and integration installation.
+- `install.sh`: binary, config, integrations. `src/plugins/install/`: plugin-install.md.
 
 ## Config reload
 
@@ -79,9 +78,6 @@ shown; and `python3 tests/project_file.py`. A test run with no terminal, as by a
 one from `owned_worker` (a pty it holds), so its own calls are the owner's; one that acts as the
 owner from a chooser or shell in a window attaches a client to its session first
 (`owned_worker.attach`).
-
-Plugin install changes also run `python3 tests/plugin_install.py`: the example plugin installed
-from a local repository's subfolder, run by an owned worker, updated and removed from the Plugins page.
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `vendetta-app` and `vendetta-telegram` binaries and the example in
