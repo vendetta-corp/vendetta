@@ -16,9 +16,11 @@ has() { grep -q "id=$2\b" "$out/$1.txt"; }
 
 restarts() {
   until_says Master; to "openurl vendetta://topic/t-checklist"; until_has update-restart
+  # The harness is named once the history came.
+  until_says "Claude 2.1.330 · update available"
   look stale; to "shot $out/stale.png; tapid update-restart"
   # Restarted on the newest build: the line goes.
-  wait_for not grep -q "id=update-bar\b"
+  wait_for not grep -q "id=update-text\b"
   look restarted; to "shot $out/restarted.png"
   # Working: Restart is refused as busy, asks, and confirmed restarts it.
   to "openurl vendetta://topic/t-running"; until_has chat-actions
@@ -34,7 +36,7 @@ cases_done
 
 check grep -q 'text=Claude 2.1.330 · update available' "$out/stale.txt"
 check has stale update-restart
-check not has restarted update-bar
+check not has restarted update-text
 check has menu "menu-Restart"
 check grep -q 'text=Restart Fix flaky tests?' "$out/asking.txt"
 check grep -q 'text=It is working or waiting on a question' "$out/asking.txt"
