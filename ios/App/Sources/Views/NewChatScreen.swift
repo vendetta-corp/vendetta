@@ -33,6 +33,7 @@ struct NewChatScreen: View {
     @State private var pickingProject = false
     @State private var pickingPlace = false
     @State private var makingProject = false
+    @State private var readingProjects = false
     /// How far the first message's videos and large files have uploaded, while they do.
     @State private var uploading: Double?
     @State private var work: Task<Void, Never>?
@@ -301,9 +302,37 @@ struct NewChatScreen: View {
 
     /// Where the agent starts, under the project: its place, which opens the
     /// project's places; beside it what starting there does, or why it cannot.
+    /// With the projects never read, why not, and Try Again.
     @ViewBuilder
     private var placeLine: some View {
-        if let session, let place, !session.places.isEmpty {
+        if !model.projectsLoaded, let error = model.projectsError {
+            HStack(spacing: 6) {
+                Text("Places unavailable: \(error)")
+                    .font(.footnote)
+                    .foregroundStyle(Quiet.alarm)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("new-chat-places-error")
+                if readingProjects {
+                    ProgressView().frame(minWidth: 44, minHeight: 44)
+                } else {
+                    Button("Try Again") {
+                        Haptics.select()
+                        readingProjects = true
+                        Task {
+                            await model.refreshProjects()
+                            readingProjects = false
+                        }
+                    }
+                    .font(.footnote.weight(.medium))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("new-chat-places-retry")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 2)
+            .transition(.opacity)
+        } else if let session, let place, !session.places.isEmpty {
             let refused = placeRefuses
             HStack(spacing: 6) {
                 Button {

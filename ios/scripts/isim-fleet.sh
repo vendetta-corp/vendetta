@@ -11,7 +11,8 @@
 # longer hears vm marks vm's chat unreachable the same way, the note saying vm isn't linked. Desk names
 # no worker for vm's chats, as a worker's own app does: they are vm's as the coordinator named them.
 # Back on a coordinator that names no chat's fleet_key yet, the open chat and its draft stay. In
-# Simple mode the project headers name their workers. A new chat in Chats there picks among the workers. Short timers
+# Simple mode the project headers name their workers. A new chat in Chats there picks among the workers. One whose
+# projects read was refused (MUX_PROJECTS_FAIL=1) says so where its place goes, and Try Again brings the place. Short timers
 # (VENDETTA_TEST_FALLBACK_MS, VENDETTA_TEST_RETRY_MS) keep it quick. A light and a dark case.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
@@ -42,6 +43,12 @@ chats_place() {
   until_has new-chat-place; look chats-new; to "shot $out/chats-new.png; tapid new-chat-place"
   until_has new-chat-place-vm/box; look chats-picker; to "shot $out/chats-picker.png; tapid new-chat-place-vm/box"
   until_says "On box on vm"; look chats-box; to "shot $out/chats-box.png"
+}
+# Its projects never read, the new chat says why in the place line and reads them again on Try Again.
+no_places() {
+  until_has project-new-Chats; to "tapid project-new-Chats"
+  until_has new-chat-places-retry; look noplaces-error; to "shot $out/noplaces-error.png; tapid new-chat-places-retry"
+  until_has new-chat-place; look noplaces-back; to "shot $out/noplaces-back.png"
 }
 # Direct to desk, a chat on vm is out of reach until the coordinator is back.
 unreachable() {
@@ -90,6 +97,7 @@ drive light fleet "${timers[@]}"
 ISIM_DARK=1 drive dark fleet "${timers[@]}"
 # Opened at launch, behind the launch reads isim's slow frames queue: its projects read may wait past 45 s.
 drive chats chats_place MUX_FLEET=1 VENDETTA_TEST_REQUEST_MS=240000
+drive noplaces no_places MUX_FLEET=1 MUX_PROJECTS_FAIL=1 VENDETTA_TEST_REQUEST_MS=240000
 drive unreach unreachable "${timers[@]}"
 drive unlisted unlisted MUX_FLEET=1 MUX_FLEET_UNLISTED=1
 drive idnames id_names "${timers[@]}" MUX_FLEET_ID_NAMES=1
@@ -118,6 +126,12 @@ check has chats-picker new-chat-place-vm
 check not has chats-picker new-chat-place-mac
 check says chats-picker "box on vm"
 check says chats-box "On box on vm"
+
+check says noplaces-error "Places unavailable: Vendetta couldn't read the projects"
+check has noplaces-error new-chat-places-retry
+check not has noplaces-error new-chat-place
+check says noplaces-back "On desk"
+check not has noplaces-back new-chat-places-error
 
 # A chat on vm while direct to desk: unreachable in its header, the note in the composer's place.
 check has unreach-chat chat-unreachable

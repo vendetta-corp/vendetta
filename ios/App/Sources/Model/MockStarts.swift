@@ -254,6 +254,9 @@ extension MockSocket {
 
     /// Groups renamed with their record, by group id.
     nonisolated(unsafe) static var groupNames: [String: String] = [:]
+    /// `MUX_PROJECTS_FAIL=N`: the first N projects reads are refused.
+    nonisolated(unsafe) static var projectsFailing = Int(ProcessInfo.processInfo.environment["MUX_PROJECTS_FAIL"] ?? "") ?? 0
+    nonisolated(unsafe) static var projectReads = 0
 
     static let worktree = (path: "/home/me/projects/vendetta-wt/places", name: "places")
     /// Chats in vendetta's worktree under `MUX_CHECKOUTS=1`.
