@@ -1,7 +1,7 @@
 // Plugin UI's figures (docs/dev/plugin-ui.md, "Figures"): meters, sparklines, and tables.
 // Labels are sans; figures mono with tabular digits, so a value that updates never moves
 // what is beside it. No tone is the neutral ink; a tone only means something.
-import { memo, useId } from "react";
+import { memo } from "react";
 import { type UiNode } from "../../kit/ui";
 import { type Spark, barShares, meterOf, sparkOf, sparkPaths, tableOf } from "../../kit/figures";
 import { cx } from "../common";
@@ -64,19 +64,11 @@ export const SparklineView = memo(function SparklineView({ node }: { node: UiNod
 
 function SparkLine({ spark }: { spark: Spark }) {
   const { lines, fills } = sparkPaths(spark, BOX_W, BOX_H);
-  const shade = `spark${useId().replace(/[^\w-]/g, "")}`;
   return (
     <svg className="ui-spark__svg" viewBox={`0 -1 ${BOX_W} ${BOX_H + 2}`} preserveAspectRatio="none" aria-hidden focusable="false">
-      {/* The fill fades toward the bottom, so a high flat line stays calm. */}
-      <defs>
-        <linearGradient id={shade} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={0} y2={BOX_H}>
-          <stop className="ui-spark__shade" offset="0" stopOpacity={0.18} />
-          <stop className="ui-spark__shade" offset="1" stopOpacity={0.02} />
-        </linearGradient>
-      </defs>
       <line className="ui-spark__base" x1={0} x2={BOX_W} y1={BOX_H} y2={BOX_H} vectorEffect="non-scaling-stroke" />
       {fills.map((d, i) => (
-        <path key={`f${i}`} className="ui-spark__fill" d={d} fill={`url(#${shade})`} />
+        <path key={`f${i}`} className="ui-spark__fill" d={d} />
       ))}
       {lines.map((d, i) => (
         <path key={`l${i}`} className="ui-spark__stroke" d={d} vectorEffect="non-scaling-stroke" />

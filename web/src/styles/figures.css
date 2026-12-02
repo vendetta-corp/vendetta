@@ -56,7 +56,7 @@
   flex: none;
   margin-left: auto;
   color: var(--q-ink);
-  font: 400 var(--q-meta) / 1.3 var(--font-mono);
+  font: 400 var(--q-label) / 1.3 var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -94,7 +94,7 @@
 /* Compact: a fixed width each, so a row of them lines up; the title and figure over a short bar. */
 .ui-meter.is-compact {
   flex: none;
-  width: 64px;
+  width: 76px;
   gap: 4px;
 }
 .ui-meter.is-compact .ui-meter__line {
@@ -138,25 +138,24 @@
   stroke-linecap: round;
 }
 .ui-spark__fill {
+  fill: var(--fig-ink);
+  opacity: 0.1;
   stroke: none;
-}
-.ui-spark__shade {
-  stop-color: var(--fig-ink);
 }
 /* Bars: one per point, side by side, each on its own faint track. */
 .ui-spark__bars {
   display: flex;
   align-items: stretch;
   gap: 3px;
-  height: 40px;
+  height: 28px;
 }
 .ui-spark__bar {
   position: relative;
   flex: 1 1 0;
-  max-width: 14px;
+  max-width: 24px;
   min-width: 2px;
-  border-radius: 2px;
-  background: var(--q-paper-2);
+  border-radius: 1.5px;
+  background: var(--q-rule);
   overflow: hidden;
 }
 /* Bars sit on the line's own width: as many as there are, never stretched across a wide page. */
@@ -173,7 +172,7 @@
   position: absolute;
   inset: auto 0 0;
   min-height: 1px;
-  background: var(--fig-bar, var(--q-muted));
+  background: var(--fig-ink);
   transition: height var(--dur-long) var(--ease-out);
 }
 
@@ -192,8 +191,9 @@
 }
 .ui-table__title {
   margin: 0;
+  padding-bottom: 4px;
   color: var(--q-muted);
-  font-size: var(--q-meta);
+  font-size: var(--q-section);
   font-weight: 600;
 }
 .ui-table {
@@ -264,8 +264,9 @@
 }
 .ui-table__empty {
   margin: 0;
-  padding: 6px 0;
-  color: var(--q-muted);
+  padding: 10px 0;
+  border-top: var(--rule-hair) solid var(--q-rule);
+  color: var(--q-faint);
   font-size: var(--q-row-secondary);
 }
 
@@ -288,7 +289,7 @@
   padding: 0;
   border: 0;
   color: var(--q-ink);
-  font-size: var(--q-row-title);
+  font-size: var(--q-section);
   font-weight: 600;
 }
 .ui-section.has-line .ui-section__toggle {
@@ -371,7 +372,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--q-muted);
-  font-size: var(--q-row-secondary);
+  font-size: var(--q-meta);
+  font-variant-numeric: tabular-nums;
 }
 .ui-section__trailing {
   display: flex;
@@ -408,9 +410,48 @@
   padding-left: 0;
 }
 
-/* Notices straight in a scrolling page sit in its gutter, not twice in. */
+/* A document's notices, as iOS draws them: a line each, its kicker in its tone after a rule of that tone. */
 .ui-scroll > .dash-notices {
+  flex-direction: column;
+  gap: 6px;
   margin-inline: 0;
+  padding-bottom: 0;
+  overflow: visible;
+}
+.ui-scroll > .dash-notices > li {
+  max-width: none;
+}
+.ui-scroll > .dash-notices .dash-notice {
+  --notice-tone: var(--tone-ask);
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--q-meta);
+}
+.ui-scroll > .dash-notices .dash-notice::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 2px;
+  height: 14px;
+  background: var(--notice-tone);
+}
+.ui-scroll > .dash-notices .dash-notice:has(.tone-alarm-text) {
+  --notice-tone: var(--tone-alarm);
+}
+.ui-scroll > .dash-notices .dash-notice:has(> .muted) {
+  --notice-tone: var(--q-faint);
+}
+.ui-scroll > .dash-notices .dash-notice__text {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .ui-scroll > .dash-notices :is(a, button).dash-notice:hover .dash-notice__text {
+    color: var(--q-ink);
+  }
 }
 /* A section that never folds has no chevron to sit under. */
 .ui-section.has-line:not(.is-collapsible) > .ui-section__body {
