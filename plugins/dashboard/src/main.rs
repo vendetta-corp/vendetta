@@ -67,6 +67,7 @@ fn resources_summary(client: &Client) -> Value {
             json!({"service": "resources", "method": "summary", "deadline_ms": 5000}),
             Duration::from_secs(6),
         )
+        .map(resources::shown)
         .unwrap_or(Value::Null)
 }
 

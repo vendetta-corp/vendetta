@@ -194,6 +194,11 @@ pub fn process_stat(text: &str) -> Option<ProcessStat> {
     })
 }
 
+/// Resident pages from `/proc/PID/statm`, its second figure.
+pub fn statm_resident(text: &str) -> Option<u64> {
+    text.split_whitespace().nth(1)?.parse().ok()
+}
+
 /// The cgroup v2 path a process runs in, from `/proc/PID/cgroup`.
 pub fn cgroup_path(text: &str) -> Option<&str> {
     text.lines().find_map(|line| line.strip_prefix("0::"))
@@ -214,11 +219,6 @@ pub fn cgroup_cpu_usec(text: &str) -> Option<u64> {
         .trim()
         .parse()
         .ok()
-}
-
-/// A single number file, such as `memory.current`; none for `max`.
-pub fn cgroup_number(text: &str) -> Option<u64> {
-    text.trim().parse().ok()
 }
 
 /// Where the cgroup v2 tree is mounted.
@@ -351,7 +351,7 @@ mod tests {
             cgroup_cpu_usec("usage_usec 123456\nuser_usec 100000\nsystem_usec 23456\n"),
             Some(123_456)
         );
-        assert_eq!(cgroup_number("524288000\n"), Some(524_288_000));
-        assert_eq!(cgroup_number("max\n"), None);
+        assert_eq!(statm_resident("12345 678 90 1 0 2 0\n"), Some(678));
+        assert_eq!(statm_resident("12345"), None);
     }
 }

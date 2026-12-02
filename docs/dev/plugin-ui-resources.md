@@ -12,7 +12,7 @@ agents, and machines, as a [plugin page](plugin-ui.md) drawn with `section`, `me
   and the container runtimes' storage, each once per filesystem. History keeps 10 s
   averages for 15 minutes (90 points).
 - **Agents**, every 10 s: each of this worker's own agents (`list_agents {local: true}`),
-  by its `vendetta-agent-*` scope's cgroup (`cpu.stat`, `memory.current`), read through
+  by its `vendetta-agent-*` scope's cgroup (`cpu.stat`, and the resident memory of its `cgroup.procs`), read through
   `/proc/PID/cgroup`; an agent outside a scope is left out. **Processes**: the five
   busiest names of `/proc/*/stat`, each name's processes summed.
 - **Machines**: the worker's `machine_stats` ([protocol](../protocol.md#resources)) every
