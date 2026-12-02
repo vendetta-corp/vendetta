@@ -2,7 +2,7 @@
 title: "People"
 description: "A person is a Vendetta of their own on this computer: their own worker, Master, schedules, address, and paired devices, running under your account."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/people.md"
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-02
 lead: false
 ---
 

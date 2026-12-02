@@ -56,7 +56,7 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
         To::Host => ensure!(
             matches!(
                 what,
-                What::Skill(_) | What::Mcp(_) | What::Tool { .. } | What::Claude(_)
+                What::Skill(_) | What::Mcp(_) | What::Tool { .. } | What::Claude(Some(_))
             ),
             "sharing_not_here: your own agents take skills, MCP tools, and Claude's source only"
         ),
@@ -70,7 +70,7 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
                 "not_container: {name} is not one of your container projects"
             );
             ensure!(
-                !matches!(what, What::Git),
+                !matches!(what, What::Git | What::Claude(None)),
                 "sharing_not_here: your own projects always have your Claude and Git"
             );
         }
@@ -158,7 +158,11 @@ fn set_login(control: &mut Control, to: To, login: &str) -> Result<Value> {
         "default" => None,
         other => Some(super::Login::parse(other)?),
     };
-    check(&to, &What::Claude(source))?;
+    // Your own agents and projects take a source only: check one.
+    check(
+        &to,
+        &What::Claude(Some(source.unwrap_or(super::Login::Own))),
+    )?;
     let what = What::Claude(source);
     let changed = store::change(&super::admin_state(), |store| {
         let own = store.on(&to).any(|kept| matches!(kept, What::Claude(_)));
