@@ -79,10 +79,6 @@ uncertain after 15 minutes retire without replay, with an audit receipt and
 an owner notice; an uncertain deletion settles as deleted.
 A blocked request whose process is proven gone, history entry deleted, and
 agent unlisted deletes its chats as a ready one does.
-A conversation no live agent or history entry knows (aged out after seven days,
-even while its agent ran) whose chats remain is still deleted by `delete_agent`:
-its chats go as an exited conversation's, each by the process it is bound to once
-that process is gone; Delete never reports success while its chats stay.
 
 ### Prompt receipts
 

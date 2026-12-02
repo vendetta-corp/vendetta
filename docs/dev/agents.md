@@ -1,6 +1,6 @@
 # Agents and launches
 
-Rules for discovering, launching, and controlling agents (`src/agents/`, the worker's methods in `src/control/methods*`, `integrations/`), auto-delete, project files (`src/projects/`), schedules (`crates/scheduler`; its `Agents` and dispatch: `src/scheduling*`), and webhooks. Teams, mutes, and the manager relay: `teams.md`; usage limits: `usage-limits.md`.
+Rules for discovering, launching, and controlling agents (`src/agents/`, the worker's methods in `src/control/methods*`, `integrations/`), auto-delete, project files (`src/projects/`), schedules (`crates/scheduler`; its `Agents` and dispatch: `src/scheduling*`), and webhooks. Teams, mutes, and the manager relay: `teams.md`; usage limits: `usage-limits.md`; deleting conversations: `deletion.md`.
 
 ## Files
 
@@ -92,10 +92,7 @@ controls an owned agent in a plain terminal outside every tmux server, and
 tmux server through an owned worker.
 Harness plugin changes also run `python3 tests/harness_down.py`: an owned worker's harness
 plugin killed, its agent stays listed and its records still update it until it restarts.
-Auto-delete or keep changes also run `python3 tests/auto_delete.py`; ephemeral changes
-`python3 tests/ephemeral.py` (owned workers and fixture conversations).
-`delete_agent` or `bound_topics` changes also run `python3 tests/orphan_chat_delete.py`: an
-owned worker and the real app plugin delete chats whose history entries aged out, live and exited.
+Deletion, auto-delete, keep, and ephemeral checks: `deletion.md`.
 Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
 `python3 tests/project_file_idle.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
