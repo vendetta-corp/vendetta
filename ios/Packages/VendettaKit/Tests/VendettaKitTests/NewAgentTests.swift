@@ -87,10 +87,10 @@ final class NewAgentTests: XCTestCase {
     /// id no harness has is named as itself and can do nothing.
     func testHarnessesNameAndOfferWhatTheyDeclare() {
         let list = harnesses([
-            ["id": "claude", "name": "Claude", "capabilities": ["launch", "transcripts", "machines"], "efforts": [], "launchable": true, "running": true],
+            ["id": "claude", "name": "Claude", "capabilities": ["launch", "transcripts", "sandboxes"], "efforts": [], "launchable": true, "running": true],
             ["id": "codex", "name": "Codex", "capabilities": ["launch", "transcripts"], "efforts": [], "launchable": true, "running": true],
             ["id": "opencode", "name": "OpenCode", "capabilities": ["launch"], "efforts": [], "launchable": true, "running": true],
-            ["id": "gemini", "name": "Gemini", "capabilities": ["transcripts", "machines"], "efforts": [], "launchable": false, "running": true],
+            ["id": "gemini", "name": "Gemini", "capabilities": ["transcripts", "sandboxes"], "efforts": [], "launchable": false, "running": true],
         ])
         KnownHarnesses.current = list
         defer { KnownHarnesses.current = [] }
@@ -99,9 +99,9 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(KnownHarnesses.name(""), "Agent")
         XCTAssertNil(list.harness("pi-agent"))
         XCTAssertFalse(list.has("pi-agent", "launch"))
-        XCTAssertTrue(list.has("claude", "machines"))
+        XCTAssertTrue(list.has("claude", "sandboxes"))
         XCTAssertEqual(list.launchable.map(\.id), ["claude", "codex", "opencode"])
-        XCTAssertEqual(list.inMachines.map(\.id), ["claude"])
+        XCTAssertEqual(list.inSandboxes.map(\.id), ["claude"])
         XCTAssertEqual(ScheduleTarget.new.providers, ["claude", "codex", "opencode"])
         XCTAssertEqual(ScheduleTarget.reuse.providers, ["claude", "codex"])
         XCTAssertEqual(ScheduleTarget.session.providers, ["claude", "codex", "opencode", "gemini"])
@@ -206,23 +206,23 @@ final class NewAgentTests: XCTestCase {
 
     // MARK: A fresh Vendetta
 
-    func container(_ name: String, _ state: WireContainerState = .running, repo: String? = nil) -> WireContainerProject {
-        WireContainerProject(
+    func sandboxProject(_ name: String, _ state: WireSandboxProjectState = .running, repo: String? = nil) -> WireSandboxProject {
+        WireSandboxProject(
             name: name, state: state, repo: repo ?? "/home/nora/projects/\(name)", origin: .new, image_current: true,
-            memory: "4g", agents: 0, unfetched: nil, shares: nil, error: nil, box: nil)
+            memory: "4g", agents: 0, unfetched: nil, shares: nil, error: nil, host: nil)
     }
 
-    func testChatsComesFirstThenTheServersProjectsThenThePersonsOwnContainerProjects() {
+    func testChatsComesFirstThenTheServersProjectsThenThePersonsOwnSandboxProjects() {
         let listed = [ProjectSession(name: "shop", cwd: "/home/nora/projects/shop")]
         XCTAssertEqual(
-            ProjectSession.launchable(listed, containers: [container("shop"), container("groceries"), container("garden", .stopped)])
+            ProjectSession.launchable(listed, sandboxes: [sandboxProject("shop"), sandboxProject("groceries"), sandboxProject("garden", .stopped)])
                 .map(\.name),
             [Kit.constants.chats, "shop", "groceries", "garden"])
-        // No tmux at all: the server lists none, and a container project is still offered.
+        // No tmux at all: the server lists none, and a sandbox project is still offered.
         XCTAssertEqual(
-            ProjectSession.launchable([], containers: [container("groceries")]),
+            ProjectSession.launchable([], sandboxes: [sandboxProject("groceries")]),
             [.chats, ProjectSession(name: "groceries", cwd: "/home/nora/projects/groceries")])
-        XCTAssertEqual(ProjectSession.launchable([], containers: []), [.chats])
+        XCTAssertEqual(ProjectSession.launchable([], sandboxes: []), [.chats])
     }
 
     /// Chats names no project nor folder, even where the server lists it with
@@ -232,7 +232,7 @@ final class NewAgentTests: XCTestCase {
             ProjectSession(name: Kit.constants.chats, cwd: "/home/nora/.local/share/vendetta/chats"),
             ProjectSession(name: "shop", cwd: "/home/nora/projects/shop"),
         ]
-        let offered = ProjectSession.launchable(listed, containers: [])
+        let offered = ProjectSession.launchable(listed, sandboxes: [])
         XCTAssertEqual(offered.map(\.name), [Kit.constants.chats, "shop"])
         XCTAssertEqual(offered.first?.createArgs(place: nil), [:])
         XCTAssertTrue(offered.first?.isChats ?? false)
@@ -240,22 +240,22 @@ final class NewAgentTests: XCTestCase {
         XCTAssertFalse(ProjectSession(name: Kit.constants.chats, cwd: "", group: "g1", sharedBy: "Ana").isChats)
     }
 
-    func testAContainerProjectStillBeingMadeIsNotOffered() {
-        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", .absent)]), [.chats])
-        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", repo: "")]), [.chats])
+    func testASandboxProjectStillBeingMadeIsNotOffered() {
+        XCTAssertEqual(ProjectSession.launchable([], sandboxes: [sandboxProject("soup", .absent)]), [.chats])
+        XCTAssertEqual(ProjectSession.launchable([], sandboxes: [sandboxProject("soup", repo: "")]), [.chats])
     }
 
     /// Its create job done, a project the list still reads absent is offered.
-    func testAContainerProjectWhoseCreateIsDoneIsOffered() {
+    func testASandboxProjectWhoseCreateIsDoneIsOffered() {
         let done = WireJob(
             id: "j1", kind: .projectCreate, person: nil, target: "soup", step: "ready", steps: ["ready"], labels: nil, step_label: nil, state: .done,
             error: nil, started_ms: 1, ended_ms: 2, title: nil, connect: nil)
         XCTAssertEqual(
-            ProjectSession.launchable([], containers: [container("soup", .absent)], jobs: Jobs([done])).map(\.name), [Kit.constants.chats, "soup"])
+            ProjectSession.launchable([], sandboxes: [sandboxProject("soup", .absent)], jobs: Jobs([done])).map(\.name), [Kit.constants.chats, "soup"])
         // Beside a project another person shares: both are offered.
         let share = WireReceivedShare(id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", person: "ana", state: .linked)
         XCTAssertEqual(
-            ProjectSession.launchable([], containers: [container("soup", .absent)], received: [share], jobs: Jobs([done])).map(\.id),
+            ProjectSession.launchable([], sandboxes: [sandboxProject("soup", .absent)], received: [share], jobs: Jobs([done])).map(\.id),
             [Kit.constants.chats, "soup", "g-ana-recipes"])
     }
 
@@ -266,7 +266,7 @@ final class NewAgentTests: XCTestCase {
     }
 
     /// `agents projects` as a worker with records answers it: Chats, a project
-    /// on this computer and a machine, and one with no remote.
+    /// on this host and a sandbox, and one with no remote.
     static let records: JSON = [
         "projects": [
             ["id": "chats", "name": "Chats", "color": 0, "default_place": "host", "chats": true, "agents": 2,
@@ -309,7 +309,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectPlace.symbol(edge), "desktopcomputer")
     }
 
-    /// A project's sandbox reads as one, after the computers; one not made yet as new.
+    /// A project's sandbox reads as one, after the hosts; one not made yet as new.
     func testASandboxReadsAsOne() {
         let fresh = WireProjectPlace(
             place: "shop", kind: .sandbox, on: nil, os: "linux", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
@@ -319,23 +319,23 @@ final class NewAgentTests: XCTestCase {
         let host = WireProjectPlace(place: "host", kind: nil, on: nil, os: "linux", tags: [], checkout: "/h/shop", clonable: false, refused: nil, reason: nil)
         XCTAssertEqual(ProjectPlace.name(fresh, project: "shop"), "New sandbox for shop")
         XCTAssertEqual(ProjectPlace.chip(fresh, project: "shop"), "In a new sandbox")
-        XCTAssertEqual(ProjectPlace.detail(fresh), "On this computer · Linux")
+        XCTAssertEqual(ProjectPlace.detail(fresh), "On this host · Linux")
         XCTAssertEqual(ProjectPlace.status(fresh), "Made first, with its own clone")
-        XCTAssertEqual(ProjectPlace.note(fresh, project: "shop"), "Makes a sandbox for shop on this computer first")
+        XCTAssertEqual(ProjectPlace.note(fresh, project: "shop"), "Makes a sandbox for shop on this host first")
         XCTAssertEqual(ProjectPlace.name(made, project: "shop"), "shop")
         XCTAssertEqual(ProjectPlace.detail(made), "Sandbox on mac · Linux")
         XCTAssertEqual(ProjectPlace.symbol(made), "shippingbox")
-        XCTAssertEqual(ProjectPlace.groups([fresh, host, made]).computers, [host])
+        XCTAssertEqual(ProjectPlace.groups([fresh, host, made]).hosts, [host])
         XCTAssertEqual(ProjectPlace.groups([fresh, host, made]).sandboxes, [fresh, made])
     }
 
     /// A record reads with its places, the default first, and its checkout
-    /// there or on this computer as its folder.
+    /// there or on this host as its folder.
     func testARecordReadsWithItsPlaces() {
         let list = ProjectSession.list(Self.records)
         XCTAssertTrue(list[0].isChats)
         XCTAssertEqual(list[0].cwd, "", "Chats names no folder: each chat gets its own")
-        XCTAssertEqual(ProjectSession.launchable(list, containers: []).first, list[0])
+        XCTAssertEqual(ProjectSession.launchable(list, sandboxes: []).first, list[0])
         let shop = list[1]
         XCTAssertEqual(shop.record, "git:https://forge.test/me/shop")
         XCTAssertEqual(shop.color, 4)
@@ -344,7 +344,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(shop.place("nowhere")?.place, "gpu")
         // Its default place has no checkout yet: its folder is its first.
         XCTAssertEqual(shop.shortPath, "~/work/shop")
-        XCTAssertEqual(ProjectPlace.title("host"), "This computer")
+        XCTAssertEqual(ProjectPlace.title("host"), "This host")
         XCTAssertEqual(ProjectPlace.detail(shop.places[0]), "Linux · gpu, big")
         XCTAssertEqual(ProjectPlace.detail(list[2].places[0]), "")
         XCTAssertEqual(ProjectPlace.status(shop.places[0]), "Clones it there first")
@@ -359,7 +359,7 @@ final class NewAgentTests: XCTestCase {
     }
 
     /// Chats names nothing; a record its id, and its place away from the
-    /// default; a container project the records do not list its folder.
+    /// default; a sandbox project the records do not list its folder.
     func testCreateNamesTheRecordAndPlace() {
         let list = ProjectSession.list(Self.records)
         XCTAssertEqual(list[0].createArgs(place: "host"), [:])
@@ -378,7 +378,7 @@ final class NewAgentTests: XCTestCase {
                 ["id": "chats", "name": "Chats", "color": 0, "default_place": "desk", "chats": true, "agents": 2,
                  "places": [
                     ["place": "desk", "os": "linux", "tags": [], "checkout": "/home/me/chats", "clonable": false],
-                    ["place": "vm/box", "os": "linux", "tags": [], "clonable": false],
+                    ["place": "vm/build", "os": "linux", "tags": [], "clonable": false],
                     ["place": "vm", "os": "linux", "tags": [], "clonable": false],
                     ["place": "mac", "os": "macos", "tags": [], "clonable": false, "refused": "place_unknown"],
                  ],
@@ -387,19 +387,19 @@ final class NewAgentTests: XCTestCase {
         ]
         let chats = try XCTUnwrap(ProjectSession.list(fleet).first)
         XCTAssertTrue(chats.isChats)
-        XCTAssertEqual(chats.places.map(\.place), ["desk", "vm/box", "vm"])
+        XCTAssertEqual(chats.places.map(\.place), ["desk", "vm/build", "vm"])
         XCTAssertTrue(chats.picksPlace)
         XCTAssertEqual(chats.place(nil)?.place, "desk")
         XCTAssertTrue(chats.places.allSatisfy { ProjectPlace.starts($0, chats: true) })
         XCTAssertEqual(ProjectPlace.status(chats.places[1], chats: true), "In a folder of its own there")
         XCTAssertEqual(chats.createArgs(place: nil), [:])
         XCTAssertEqual(chats.createArgs(place: "host"), [:], "this worker's own, on a direct pairing")
-        XCTAssertEqual(chats.createArgs(place: "vm/box"), ["project_id": "chats", "place": "vm/box"])
+        XCTAssertEqual(chats.createArgs(place: "vm/build"), ["project_id": "chats", "place": "vm/build"])
         XCTAssertEqual(chats.createArgs(place: "vm"), ["project_id": "chats", "place": "vm"])
         XCTAssertEqual(chats.createArgs(place: "mac"), [:])
-        // A coordinator names a worker's place plainly and a machine on it.
+        // A coordinator names a worker's place plainly and a sandbox on it.
         XCTAssertEqual(ProjectPlace.title("desk"), "desk")
-        XCTAssertEqual(ProjectPlace.title("vm/box"), "box on vm")
+        XCTAssertEqual(ProjectPlace.title("vm/build"), "build on vm")
         // A single worker's Chats picks nothing.
         XCTAssertFalse(ProjectSession.list(Self.records)[0].picksPlace)
     }
@@ -463,7 +463,7 @@ final class NewAgentTests: XCTestCase {
             WireReceivedShare(id: "s3", project: "nogroup", group: nil, by: "Ana", person: "ana", state: .linked),
         ]
         let own = ProjectSession(name: "qa-hello", cwd: "/home/qa1/projects/qa-hello")
-        let offered = ProjectSession.launchable([own], containers: [], received: received)
+        let offered = ProjectSession.launchable([own], sandboxes: [], received: received)
         XCTAssertEqual(offered, [.chats, own, ProjectSession(name: "qa-hello", cwd: "", group: "g7", sharedBy: "Test")])
         // An own project and a shared one of the same name are each their own row.
         XCTAssertEqual(offered.map(\.id), [Kit.constants.chats, "qa-hello", "g7"])

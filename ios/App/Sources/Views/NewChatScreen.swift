@@ -44,7 +44,7 @@ struct NewChatScreen: View {
 
     private var launchProjects: [ProjectSession] {
         ProjectSession.launchable(
-            model.projects, containers: model.containerProjects[""] ?? [],
+            model.projects, sandboxes: model.sandboxProjects[""] ?? [],
             received: managing ? [] : (model.shares?.received ?? []), jobs: model.jobs)
     }
 
@@ -75,17 +75,17 @@ struct NewChatScreen: View {
     /// earlier, exited Master's chat may still be listed.
     private var master: Topic? { model.listing.tree(exited: true, starting: model.resumingTopics).master }
 
-    private func inMachine(_ session: ProjectSession) -> Bool {
-        session.group != nil || model.isContainerProject(session.name)
+    private func inSandbox(_ session: ProjectSession) -> Bool {
+        session.group != nil || model.isSandboxProject(session.name)
     }
 
-    /// What a launch in `session` names: in a machine, one it runs.
+    /// What a launch in `session` names: in a sandbox, one it runs.
     private func provider(for session: ProjectSession) -> String? {
-        inMachine(session) ? model.machineProvider(provider) : (provider.isEmpty ? nil : provider)
+        inSandbox(session) ? model.sandboxProvider(provider) : (provider.isEmpty ? nil : provider)
     }
 
     private var effectiveProvider: String {
-        if let session, inMachine(session) { return model.machineProvider(provider) ?? "" }
+        if let session, inSandbox(session) { return model.sandboxProvider(provider) ?? "" }
         return provider.isEmpty ? (model.launchOptions?.defaultProvider ?? "") : provider
     }
 
@@ -177,7 +177,7 @@ struct NewChatScreen: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $makingProject, onDismiss: refreshProjects) { NewContainerProjectSheet() }
+        .sheet(isPresented: $makingProject, onDismiss: refreshProjects) { NewSandboxProjectSheet() }
         .sheet(isPresented: $pickingPlace) {
             if let session, let place {
                 PlacePickerSheet(project: session, chosen: place.place) { picked in
@@ -216,9 +216,9 @@ struct NewChatScreen: View {
 
     private func refreshProjects() {
         Task {
-            async let containers: Void = model.refreshContainerProjects()
+            async let sandboxes: Void = model.refreshSandboxProjects()
             await model.refreshProjects()
-            await containers
+            await sandboxes
         }
     }
 
@@ -376,8 +376,8 @@ struct NewChatScreen: View {
     /// Provider · model · effort, and Agent or Manager, as chips: each opens its picker.
     private var choices: some View {
         let options = model.launchOptions
-        let machine = session.map(inMachine) ?? false
-        let current = options?.choices(for: machine ? effectiveProvider : provider)
+        let sandbox = session.map(inSandbox) ?? false
+        let current = options?.choices(for: sandbox ? effectiveProvider : provider)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ChoiceChip(value: kind.rawValue, id: "new-chat-kind") {
@@ -386,15 +386,15 @@ struct NewChatScreen: View {
                     }
                 }
                 ChoiceChip(
-                    value: machine || !provider.isEmpty ? model.harnessName(effectiveProvider)
+                    value: sandbox || !provider.isEmpty ? model.harnessName(effectiveProvider)
                         : options.map { model.harnessName($0.defaultProvider) } ?? "Default",
-                    provider: machine || !provider.isEmpty ? effectiveProvider : options?.defaultProvider, id: "new-chat-provider"
+                    provider: sandbox || !provider.isEmpty ? effectiveProvider : options?.defaultProvider, id: "new-chat-provider"
                 ) {
                     Picker("Provider", selection: $provider) {
-                        if machine {
-                            // A machine runs only the harnesses with `machines`: those are all it offers,
+                        if sandbox {
+                            // A sandbox runs only the harnesses with `sandboxes`: those are all it offers,
                             // the one it would run marked as chosen.
-                            ForEach(model.harnesses.inMachines.map(\.id), id: \.self) {
+                            ForEach(model.harnesses.inSandboxes.map(\.id), id: \.self) {
                                 ProviderIcon.item($0, in: model).tag($0 == effectiveProvider ? provider : $0)
                             }
                         } else {
@@ -624,9 +624,9 @@ struct PlacePickerSheet: View {
             let groups = ProjectPlace.groups(project.places)
             List {
                 Section {
-                    ForEach(groups.computers, id: \.place) { row($0) }
+                    ForEach(groups.hosts, id: \.place) { row($0) }
                 } header: {
-                    if !groups.sandboxes.isEmpty { Text("Computers") }
+                    if !groups.sandboxes.isEmpty { Text("Hosts") }
                 } footer: {
                     if !project.isChats && groups.sandboxes.isEmpty { Text("Change the default in the project's settings.") }
                 }

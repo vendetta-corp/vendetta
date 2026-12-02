@@ -26,7 +26,7 @@ public struct PairingLink: Equatable, Sendable {
     }
 
     /// Whether a plain `ws://` server on this device's loopback is accepted, for a
-    /// simulator against a worker on the same computer. Off unless a DEBUG app
+    /// simulator against a worker on the same host. Off unless a DEBUG app
     /// turns it on at launch; Release never does.
     nonisolated(unsafe) public static var loopbackPlainText = false
 

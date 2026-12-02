@@ -158,11 +158,11 @@ struct JobProgressView: View {
     }
 }
 
-// MARK: Machine panel
+// MARK: Sandbox panel
 
-/// A container project's machine: its state, where it came from, and Start,
+/// A project's sandbox: its state, where it came from, and Start,
 /// Stop, Fetch, Recreate, Update, and Remove. For another person's, the admin's.
-struct MachinePanel: View {
+struct SandboxPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     /// The person whose project it is; nil for this person's own.
@@ -176,7 +176,7 @@ struct MachinePanel: View {
     @State private var recreateJob: String?
     @State private var confirmRecreate = false
     /// A start or stop asked for here, until the listed state shows it.
-    @State private var change: MachineChange?
+    @State private var change: SandboxChange?
     /// What the worker said a fetch did, shown under the actions.
     @State private var said: String?
     /// Why the worker refused the removal, shown where it was asked.
@@ -184,91 +184,91 @@ struct MachinePanel: View {
     @State private var finishJob: String?
 
     var body: some View {
-        let list = model.containerProjects[person ?? ""]
-        let machine = list?.first { $0.name == project }
-        let error = model.containerProjectsError[person ?? ""]
-        // Simple mode's words for updating its machine.
-        let update = MachineUpdateConfirm(project: project, running: machine?.state == .running)
+        let list = model.sandboxProjects[person ?? ""]
+        let sandbox = list?.first { $0.name == project }
+        let error = model.sandboxProjectsError[person ?? ""]
+        // Simple mode's words for updating its sandbox.
+        let update = SandboxUpdateConfirm(project: project, running: sandbox?.state == .running)
         // Made again on a new image: nothing to do with it until it runs, whatever the list read meanwhile.
-        let updating = machine?.updating(jobs: model.jobs, person: person) == true
-        let boxes = model.containerBoxes[person ?? ""] ?? []
+        let updating = sandbox?.updating(jobs: model.jobs, person: person) == true
+        let hosts = model.sandboxHosts[person ?? ""] ?? []
         NavigationStack {
             Form {
-                if let machine {
+                if let sandbox {
                     Section {
                         LabeledContent {
                             HStack(spacing: 6) {
-                                if updating || change.map({ !$0.settled(machine.state) }) == true {
+                                if updating || change.map({ !$0.settled(sandbox.state) }) == true {
                                     ProgressView().controlSize(.mini)
                                 } else {
-                                    Circle().fill(color(machine.state)).frame(width: 8, height: 8)
+                                    Circle().fill(color(sandbox.state)).frame(width: 8, height: 8)
                                 }
-                                Text(updating ? WireContainerState.updating.label : machine.shownState(change))
+                                Text(updating ? WireSandboxProjectState.updating.label : sandbox.shownState(change))
                             }
                         } label: {
                             Text("State")
                         }
-                        .accessibilityIdentifier("machine-state")
-                        // Where it runs: a box by name; this computer said only where boxes are set up.
-                        if let place = machine.boxLabel ?? (boxes.isEmpty ? nil : "This computer") {
+                        .accessibilityIdentifier("sandbox-state")
+                        // Where it runs: an SSH host by name; this host said only where hosts are set up.
+                        if let place = sandbox.hostLabel ?? (hosts.isEmpty ? nil : "This host") {
                             LabeledContent("Runs on", value: place)
-                                .accessibilityIdentifier("machine-box")
+                                .accessibilityIdentifier("sandbox-host")
                         }
                         // Simple mode shows how it runs, not what it is made of.
                         if !model.simple {
-                            LabeledContent("Repository", value: machine.repo)
-                            LabeledContent("Began", value: machine.originLabel)
-                            LabeledContent("Memory", value: machine.memory)
+                            LabeledContent("Repository", value: sandbox.repo)
+                            LabeledContent("Began", value: sandbox.originLabel)
+                            LabeledContent("Memory", value: sandbox.memory)
                         }
-                        LabeledContent("Agents", value: "\(machine.agents)")
+                        LabeledContent("Agents", value: "\(sandbox.agents)")
                         // While its image is replaced: no warning, and no error from the moment it was gone.
                         if updating {
                             EmptyView()
-                        } else if !machine.image_current && machine.state != .absent && model.simple {
-                            Label("A newer container is ready. Update it when it suits you.", systemImage: "arrow.triangle.2.circlepath")
+                        } else if !sandbox.image_current && sandbox.state != .absent && model.simple {
+                            Label("A newer sandbox is ready. Update it when it suits you.", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.footnote).foregroundStyle(.orange)
-                                .accessibilityIdentifier("machine-image-stale")
-                        } else if !machine.image_current && machine.state != .absent {
+                                .accessibilityIdentifier("sandbox-image-stale")
+                        } else if !sandbox.image_current && sandbox.state != .absent {
                             Label("Its image is older than this Vendetta's. Recreate it to rebuild after the update.", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.footnote).foregroundStyle(.orange)
-                                .accessibilityIdentifier("machine-image-stale")
+                                .accessibilityIdentifier("sandbox-image-stale")
                         }
-                        if !updating, let error = machine.shownError(change) {
+                        if !updating, let error = sandbox.shownError(change) {
                             Text(error).font(.footnote).foregroundStyle(.red)
                         }
                     } header: {
                         Text(person.map { "\(model.people?.displayName($0) ?? $0)'s \(project)" } ?? project)
                     }
-                    if !model.simple, let unfetched = machine.unfetched, !unfetched.isEmpty {
+                    if !model.simple, let unfetched = sandbox.unfetched, !unfetched.isEmpty {
                         Section {
                             ForEach(unfetched, id: \.self) { Text($0).font(.body.monospaced()) }
                         } header: {
                             Text("Not Fetched")
                         } footer: {
-                            Text("Branches in the container not yet fetched into \(machine.repo). Fetch brings them over.")
+                            Text("Branches in the sandbox not yet fetched into \(sandbox.repo). Fetch brings them over.")
                         }
                     }
                     if updating {
-                        // Its progress in place of the actions: the recreate's, else the update of every machine.
+                        // Its progress in place of the actions: the recreate's, else the update of every sandbox.
                         let job = recreateJob.flatMap { model.jobs[$0] }.flatMap { $0.running ? $0 : nil }
                             ?? model.jobs.all.first {
-                                $0.kind == .machineRecreate && $0.running && $0.target == project && $0.person == person
+                                $0.kind == .sandboxRecreate && $0.running && $0.target == project && $0.person == person
                             }
-                            ?? model.jobs.all.first { $0.kind == .machinesUpdate && $0.running }
+                            ?? model.jobs.all.first { $0.kind == .sandboxesUpdate && $0.running }
                         Section {
                             if let job {
                                 JobProgressView(job: job)
                             } else {
-                                HStack { ProgressView(); Text("Its container is being made again.").foregroundStyle(.secondary) }
+                                HStack { ProgressView(); Text("Its sandbox is being made again.").foregroundStyle(.secondary) }
                             }
                         } header: {
                             Text("Updating")
                         } footer: {
                             Text("It moves to the new image; its volumes and clone stay. Its conversations resume once it runs.")
-                                .accessibilityIdentifier("machine-updating")
+                                .accessibilityIdentifier("sandbox-updating")
                         }
-                    } else if machine.state == .absent {
-                        // Recorded with no machine: being made while its create runs, else never finished.
+                    } else if sandbox.state == .absent {
+                        // Recorded with no sandbox: being made while its create runs, else never finished.
                         let creating = model.jobs.all.contains {
                             $0.kind == .projectCreate && $0.running && $0.target == project && $0.person == person
                         }
@@ -276,35 +276,35 @@ struct MachinePanel: View {
                             if let id = finishJob, let job = model.jobs[id] {
                                 JobProgressView(job: job) { finish() }
                             } else if creating {
-                                HStack { ProgressView(); Text("Its container is being made.").foregroundStyle(.secondary) }
+                                HStack { ProgressView(); Text("Its sandbox is being made.").foregroundStyle(.secondary) }
                             } else {
-                                Text("Its container was never finished. Finish creating it, or remove it.")
+                                Text("Its sandbox was never finished. Finish creating it, or remove it.")
                                     .foregroundStyle(.red)
                                 Button { finish() } label: { Label("Finish Creating", systemImage: "play.fill") }
                                     .disabled(busy != nil)
-                                    .accessibilityIdentifier("machine-finish")
+                                    .accessibilityIdentifier("sandbox-finish")
                             }
                         }
                     } else {
                     Section {
                         // While a start or stop settles, neither is offered again.
-                        if machine.canStart && change.map({ $0.settled(machine.state) }) ?? true {
+                        if sandbox.canStart && change.map({ $0.settled(sandbox.state) }) ?? true {
                             action("Start", "play.fill", "start")
                         }
-                        if machine.canStop && change.map({ $0.settled(machine.state) }) ?? true {
+                        if sandbox.canStop && change.map({ $0.settled(sandbox.state) }) ?? true {
                             action("Stop", "stop.fill", "stop")
                         }
                         if model.simple {
                             // Recreating, offered only when there is something newer to run.
-                            if !machine.image_current {
+                            if !sandbox.image_current {
                                 Button { confirmRecreate = true } label: {
-                                    Label("Update the Container…", systemImage: "arrow.triangle.2.circlepath")
+                                    Label("Update the Sandbox…", systemImage: "arrow.triangle.2.circlepath")
                                 }
                                 .disabled(busy != nil)
-                                .accessibilityIdentifier("machine-update-simple")
+                                .accessibilityIdentifier("sandbox-update-simple")
                             }
                         } else {
-                            if machine.canFetch { action("Fetch Branches", "arrow.down.circle", "fetch") }
+                            if sandbox.canFetch { action("Fetch Branches", "arrow.down.circle", "fetch") }
                             action("Update Vendetta Inside", "arrow.up.circle", "update")
                             Button { confirmRecreate = true } label: { Label("Recreate…", systemImage: "arrow.triangle.2.circlepath") }
                                 .disabled(busy != nil)
@@ -315,10 +315,10 @@ struct MachinePanel: View {
                             if let said {
                                 Label(said, systemImage: "checkmark.circle")
                                     .foregroundStyle(Quiet.ink2)
-                                    .accessibilityIdentifier("machine-said")
+                                    .accessibilityIdentifier("sandbox-said")
                             }
                             if !model.simple {
-                                Text("Recreating makes a new container from the current image; the volumes and clone stay.")
+                                Text("Recreating makes a new sandbox from the current image; the volumes and clone stay.")
                             }
                         }
                     }
@@ -331,42 +331,42 @@ struct MachinePanel: View {
                     } else if !updating {
                         Section {
                             // A folder the person brought is theirs to keep.
-                            if machine.origin == .existing {
-                                Toggle("Also delete \(ProjectSession(name: project, cwd: machine.repo).shortPath)", isOn: $deleteFolder)
-                                    .accessibilityIdentifier("machine-delete-folder")
+                            if sandbox.origin == .existing {
+                                Toggle("Also delete \(ProjectSession(name: project, cwd: sandbox.repo).shortPath)", isOn: $deleteFolder)
+                                    .accessibilityIdentifier("sandbox-delete-folder")
                             }
                             Button(role: .destructive) { Task { await planRemoval() } } label: {
-                                Label(model.simple ? "Remove Project…" : "Remove Container Project…", systemImage: "trash")
+                                Label(model.simple ? "Remove Project…" : "Remove Sandbox Project…", systemImage: "trash")
                             }
                             .disabled(busy != nil)
-                            .accessibilityIdentifier("machine-remove")
+                            .accessibilityIdentifier("sandbox-remove")
                         } footer: {
                             VStack(alignment: .leading, spacing: 6) {
                                 if let removeRefused {
-                                    Text(removeRefused).foregroundStyle(.red).accessibilityIdentifier("machine-remove-refused")
+                                    Text(removeRefused).foregroundStyle(.red).accessibilityIdentifier("sandbox-remove-refused")
                                 }
                                 Text(
-                                    machine.origin == .existing
-                                        ? "Its container, volumes, and clone go; your folder stays unless you say so. Anyone it is shared with loses it first."
-                                        : "Its container, volumes, clone, and folder go. Anyone it is shared with loses it first.")
+                                    sandbox.origin == .existing
+                                        ? "Its sandbox, volumes, and clone go; your folder stays unless you say so. Anyone it is shared with loses it first."
+                                        : "Its sandbox, volumes, clone, and folder go. Anyone it is shared with loses it first.")
                             }
                         }
                     }
                 } else if let error {
                     Section { Text(error).foregroundStyle(.red) }
                 } else if list != nil {
-                    Section { Text("\(project) is not a container project.").foregroundStyle(.secondary) }
+                    Section { Text("\(project) is not a sandbox project.").foregroundStyle(.secondary) }
                 } else {
                     Section { HStack { ProgressView(); Text("Loading…").foregroundStyle(.secondary) } }
                 }
             }
-            .navigationTitle("\(project) container")
+            .navigationTitle("\(project) sandbox")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .refreshable { await model.refreshContainerProjects(person: person) }
-            .task { await model.refreshContainerProjects(person: person) }
+            .refreshable { await model.refreshSandboxProjects(person: person) }
+            .task { await model.refreshSandboxProjects(person: person) }
             .onChange(of: model.jobs.all.filter { !$0.running }.count) {
-                // A finished job changed the machine: read it again until it shows.
+                // A finished job changed the sandbox: read it again until it shows.
                 Task { await settle() }
             }
             .task(id: removeJob) {
@@ -396,7 +396,7 @@ struct MachinePanel: View {
                 titleVisibility: .visible
             ) {
                 Button(
-                    model.simple ? update.button : (machine?.state == .running ? "Stop and Recreate" : "Recreate"),
+                    model.simple ? update.button : (sandbox?.state == .running ? "Stop and Recreate" : "Recreate"),
                     role: .destructive
                 ) { recreate() }
             } message: {
@@ -404,8 +404,8 @@ struct MachinePanel: View {
                     Text(update.message)
                 } else {
                     Text(
-                        machine?.state == .running
-                            ? "It stops first, so its agents end; their conversations stay and resume in the new container."
+                        sandbox?.state == .running
+                            ? "It stops first, so its agents end; their conversations stay and resume in the new sandbox."
                             : "It starts again on Vendetta's current image, keeping its login, conversations, and clone.")
                 }
             }
@@ -421,7 +421,7 @@ struct MachinePanel: View {
         }
     }
 
-    private func color(_ state: WireContainerState) -> Color {
+    private func color(_ state: WireSandboxProjectState) -> Color {
         switch state {
         case .running: .green
         case .stopped: .gray
@@ -434,9 +434,9 @@ struct MachinePanel: View {
         Button {
             Task {
                 busy = name
-                let asked: MachineChange? = name == "start" ? .starting : name == "stop" ? .stopping : nil
+                let asked: SandboxChange? = name == "start" ? .starting : name == "stop" ? .stopping : nil
                 if asked != nil { change = asked }
-                let outcome = await model.change(.machine(name, person: person, name: project), success: success(name, title))
+                let outcome = await model.change(.sandbox(name, person: person, name: project), success: success(name, title))
                 busy = nil
                 // Fetch says what it brought over, in the worker's words.
                 if name == "fetch", case .done(let value) = outcome {
@@ -446,7 +446,7 @@ struct MachinePanel: View {
                     await settle()
                 } else {
                     change = nil
-                    await model.refreshContainerProjects(person: person)
+                    await model.refreshSandboxProjects(person: person)
                 }
             }
         } label: {
@@ -456,7 +456,7 @@ struct MachinePanel: View {
             }
         }
         .disabled(busy != nil)
-        .accessibilityIdentifier("machine-\(name)")
+        .accessibilityIdentifier("sandbox-\(name)")
     }
 
     /// What a done action says; Fetch's own sentence follows its reply.
@@ -469,12 +469,12 @@ struct MachinePanel: View {
         }
     }
 
-    /// Reads the machine again until a start or stop asked for shows, the
+    /// Reads the sandbox again until a start or stop asked for shows, the
     /// worker relinking it within seconds; at most about 30 seconds.
     private func settle() async {
         for _ in 0..<20 {
-            await model.refreshContainerProjects(person: person)
-            let state = model.containerProjects[person ?? ""]?.first { $0.name == project }?.state
+            await model.refreshSandboxProjects(person: person)
+            let state = model.sandboxProjects[person ?? ""]?.first { $0.name == project }?.state
             guard let wanted = change, let state, !wanted.settled(state) else { break }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
@@ -590,13 +590,13 @@ struct RemovalSheet: View {
     }
 }
 
-// MARK: New container project
+// MARK: New sandbox project
 
-/// Makes a container project: an existing folder ("Run in a container"), an
+/// Makes a sandbox project: an existing folder ("Run in a sandbox"), an
 /// empty repository, or a clone; the admin picks whose. Then each step's
 /// progress, and Retry if one fails. A folder that is not a git repository is
 /// made one only when the person says so.
-struct NewContainerProjectSheet: View {
+struct NewSandboxProjectSheet: View {
     enum Source: String, CaseIterable, Identifiable {
         case existing, new, clone
         var id: Self { self }
@@ -611,7 +611,7 @@ struct NewContainerProjectSheet: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// The folder of the project to run in a container; nil for a new one.
+    /// The folder of the project to run in a sandbox; nil for a new one.
     var folder: String?
     @State private var source = Source.new
     @State private var name = ""
@@ -619,8 +619,8 @@ struct NewContainerProjectSheet: View {
     @State private var path = ""
     /// The person whose project it is; "" for this person's own.
     @State private var person = ""
-    /// The box it runs on, one of the listed boxes; "" for this computer.
-    @State private var box = ""
+    /// The SSH host it runs on, one of the listed hosts; "" for this host.
+    @State private var host = ""
     @State private var job: String?
     @State private var sent: ProjectSource?
     @State private var askGit = false
@@ -639,7 +639,7 @@ struct NewContainerProjectSheet: View {
                     } header: {
                         Text(model.jobs.title(job))
                     } footer: {
-                        if job.state == .done { Text("\(job.target) is ready. New agents in it start in its container.") }
+                        if job.state == .done { Text("\(job.target) is ready. New agents in it start in its sandbox.") }
                     }
                 } else if job != nil {
                     Section { HStack { ProgressView(); Text("Starting…").foregroundStyle(.secondary) } }
@@ -647,7 +647,7 @@ struct NewContainerProjectSheet: View {
                     form
                 }
             }
-            .navigationTitle(folder != nil ? "Run in a Container" : "New Project")
+            .navigationTitle(folder != nil ? "Run in a Sandbox" : "New Project")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(job == nil ? "Cancel" : "Done") { dismiss() } }
@@ -655,7 +655,7 @@ struct NewContainerProjectSheet: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Create") { if let chosen { create(chosen, makeGit: false) } }
                             .disabled(chosen == nil || chosen?.name == nil || starting)
-                            .accessibilityIdentifier("container-create")
+                            .accessibilityIdentifier("sandbox-create")
                     }
                 }
             }
@@ -665,9 +665,9 @@ struct NewContainerProjectSheet: View {
                     path = folder
                 }
             }
-            .onChange(of: [name, url, path, person, box, source.rawValue]) { refused = nil }
+            .onChange(of: [name, url, path, person, host, source.rawValue]) { refused = nil }
             .task {
-                if model.containerBoxes[""] == nil { await model.refreshContainerProjects() }
+                if model.sandboxHosts[""] == nil { await model.refreshSandboxProjects() }
                 if model.state.admin { await model.refreshPeople() }
             }
             .sheet(item: $picking) { offer in
@@ -684,7 +684,7 @@ struct NewContainerProjectSheet: View {
                 Button("Make it a git repository") { if let sent { create(sent, makeGit: true) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("\(path) is not a git repository. Vendetta runs git init and commits what is there, once, so the container can clone it.")
+                Text("\(path) is not a git repository. Vendetta runs git init and commits what is there, once, so the sandbox can clone it.")
             }
         }
     }
@@ -697,7 +697,7 @@ struct NewContainerProjectSheet: View {
                     Text(people.me?.display_name ?? "Me").tag("")
                     ForEach(people.others, id: \.name) { Text($0.display_name).tag($0.name) }
                 }
-                .accessibilityIdentifier("container-person")
+                .accessibilityIdentifier("sandbox-person")
             } footer: {
                 Text("As the admin, you can make one in anyone's Vendetta.")
             }
@@ -708,7 +708,7 @@ struct NewContainerProjectSheet: View {
                     ForEach(Source.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .accessibilityIdentifier("container-source")
+                .accessibilityIdentifier("sandbox-source")
             }
         }
         Section {
@@ -717,25 +717,25 @@ struct NewContainerProjectSheet: View {
                 TextField("~/projects/name", text: $path)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .font(.body.monospaced())
-                    .accessibilityIdentifier("container-folder")
+                    .accessibilityIdentifier("sandbox-folder")
             case .new:
                 TextField("Name", text: $name)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .accessibilityIdentifier("container-name")
+                    .accessibilityIdentifier("sandbox-name")
             case .clone:
                 TextField("https://… or git@…", text: $url)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    .accessibilityIdentifier("container-url")
+                    .accessibilityIdentifier("sandbox-url")
                 TextField(url.isEmpty ? "Name" : ProjectSource.cloneName(url), text: $name)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .accessibilityIdentifier("container-clone-name")
+                    .accessibilityIdentifier("sandbox-clone-name")
             }
             if folder == nil && model.simple {
                 Button(source == .clone ? "Start empty instead" : "Copy from a Git URL instead") {
                     Haptics.select()
                     source = source == .clone ? .new : .clone
                 }
-                .accessibilityIdentifier("container-simple-source")
+                .accessibilityIdentifier("sandbox-simple-source")
             }
         } footer: {
             // What the worker will make of it: it folds the name the same way and is the one rule.
@@ -743,31 +743,31 @@ struct NewContainerProjectSheet: View {
             if chosen != nil, folded == nil {
                 Text(source == .existing ? "Its folder name has no letters or digits a project name can use." : "Use some letters or digits.")
                     .foregroundStyle(.red)
-                    .accessibilityIdentifier("container-name-preview")
+                    .accessibilityIdentifier("sandbox-name-preview")
             } else {
                 switch source {
                 case .existing:
-                    let machine = folded.flatMap { $0 == chosen?.typed ? nil : $0 }
-                    Text("The container\(machine.map { ", \($0)," } ?? "") clones this repository; its own agents keep running here, and new ones start in the container.")
+                    let sandbox = folded.flatMap { $0 == chosen?.typed ? nil : $0 }
+                    Text("The sandbox\(sandbox.map { ", \($0)," } ?? "") clones this repository; its own agents keep running here, and new ones start in the sandbox.")
                 case .new:
                     Text(folded.map { "Makes ~/projects/\($0), an empty repository with one empty commit." } ?? "An empty repository in ~/projects, under the name you type, with one empty commit.")
-                        .accessibilityIdentifier("container-name-preview")
+                        .accessibilityIdentifier("sandbox-name-preview")
                 case .clone:
                     Text("\(folded.map { "Makes ~/projects/\($0)" } ?? "Cloned into ~/projects"), with \(person.isEmpty ? "your" : "their") git credentials.")
-                        .accessibilityIdentifier("container-name-preview")
+                        .accessibilityIdentifier("sandbox-name-preview")
                 }
             }
         }
-        // Where it runs, once boxes are set up: here unless a box is picked. One's own only.
-        if person.isEmpty, let boxes = model.containerBoxes[""], !boxes.isEmpty {
+        // Where it runs, once SSH hosts are set up: here unless one is picked. One's own only.
+        if person.isEmpty, let hosts = model.sandboxHosts[""], !hosts.isEmpty {
             Section {
-                Picker("Runs on", selection: $box) {
-                    Text("This computer").tag("")
-                    ForEach(boxes, id: \.name) { Text($0.name).tag($0.name) }
+                Picker("Runs on", selection: $host) {
+                    Text("This host").tag("")
+                    ForEach(hosts, id: \.name) { Text($0.name).tag($0.name) }
                 }
-                .accessibilityIdentifier("container-box")
+                .accessibilityIdentifier("sandbox-host-picker")
             } footer: {
-                Text(box.isEmpty ? "Its container runs on this computer." : "Its container runs on \(box), over SSH.")
+                Text(host.isEmpty ? "Its sandbox runs on this host." : "Its sandbox runs on the host \(host), over SSH.")
             }
         }
         // Each `new_project` source, beside the URL: this person's own projects only.
@@ -786,13 +786,13 @@ struct NewContainerProjectSheet: View {
             Section {
                 Label(refused, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Quiet.alarm)
-                    .accessibilityIdentifier("container-refused")
+                    .accessibilityIdentifier("sandbox-refused")
             }
         }
         Section {
             EmptyView()
         } footer: {
-            Text("The first container builds its image, which takes a few minutes. You can close this; the progress stays here.")
+            Text("The first sandbox builds its image, which takes a few minutes. You can close this; the progress stays here.")
         }
     }
 
@@ -818,7 +818,7 @@ struct NewContainerProjectSheet: View {
             switch await model.startJob(
                 .createProject(
                     person: person.isEmpty ? nil : person, from: from, makeGit: makeGit,
-                    box: person.isEmpty && !box.isEmpty ? box : nil), inline: true)
+                    host: person.isEmpty && !host.isEmpty ? host : nil), inline: true)
             {
             case .done(let value): job = startedJob(value) ?? ""
             case .refused(_, let refusal) where refusal == .notGit: askGit = true
@@ -830,7 +830,7 @@ struct NewContainerProjectSheet: View {
     }
 }
 
-/// A project's group: its machine, the person who shares it, and how many
+/// A project's group: its sandbox, the person who shares it, and how many
 /// this person shares it with.
 struct GroupMark: View {
     @Environment(AppModel.self) private var model
@@ -843,7 +843,7 @@ struct GroupMark: View {
                 if let by = group.sharedBy {
                     let received = model.shares?.received(group: group.id)
                     SharedMark(shared: WireSharedFrom(by: by, state: received?.state ?? .linked))
-                } else if group.machine != nil {
+                } else if group.sandbox != nil {
                     let shares = model.shares?.given(project: project) ?? []
                     SharesMark(shares: shares.map { WireShareTo(id: $0.id, name: $0.name) })
                 }

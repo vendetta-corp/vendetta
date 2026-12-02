@@ -251,7 +251,7 @@ struct DeliveryMark: View {
         case .rejected:
             RefusalMark(message: message)
         case .failed where message.refusal != nil:
-            // Refused for its project machine before anything reached it: the
+            // Refused for its sandbox before anything reached it: the
             // worker's sentence, never a resend.
             Label(message.error ?? "Not sent", systemImage: "exclamationmark.circle.fill")
                 .foregroundStyle(Quiet.alarm)

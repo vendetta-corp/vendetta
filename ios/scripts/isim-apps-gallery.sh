@@ -96,7 +96,7 @@ page_wide() {
   peak
 }
 
-# One case at a time: each is its own isim process, and only one runs on this machine.
+# One case at a time: each is its own isim process, and only one runs on this host.
 want() { [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]; }
 want phone && { drive phone phone MUX_APPS=1; cases_done; }
 want dark && { ISIM_DARK=1 drive dark dark MUX_APPS=1; cases_done; }

@@ -26,7 +26,7 @@ enum Route: Hashable {
     case people
     /// One person: their address, projects, and sharing.
     case person(String)
-    /// What every person and container project gets.
+    /// What every person and sandbox project gets.
     case everyone
     /// A project's sharing: mine (owner nil) or a person's.
     case projectSharing(owner: String?, name: String)
@@ -389,7 +389,7 @@ final class AppModel {
     var projectFiles = ProjectFiles()
     /// Project files and declared agents with a trust, approval, or start on its way.
     var projectBusy: Set<String> = []
-    /// The people on this computer, the shares, and the jobs, as last read or
+    /// The people on this host, the shares, and the jobs, as last read or
     /// pushed: apart from `state`, so a change redraws only what shows them.
     private(set) var people: People?
     private(set) var shares: WireShares?
@@ -399,11 +399,11 @@ final class AppModel {
     var peopleOverviewError: String?
     /// Plugin page nodes with a call on its way, by `busyKey`.
     var providerBusy: Set<String> = []
-    /// Container projects by person: "" for this person's own.
-    var containerProjects: [String: [WireContainerProject]] = [:]
-    var containerProjectsError: [String: String] = [:]
-    /// The boxes a new container project can run on, by person as `containerProjects`.
-    var containerBoxes: [String: [WireContainerBox]] = [:]
+    /// Sandbox projects by person: "" for this person's own.
+    var sandboxProjects: [String: [WireSandboxProject]] = [:]
+    var sandboxProjectsError: [String: String] = [:]
+    /// The SSH hosts a new sandbox project can run on, by person as `sandboxProjects`.
+    var sandboxHosts: [String: [WireSandboxHost]] = [:]
     /// Shares being changed, left, or made, by ID (or `topic:`/`project:` for a new one).
     var sharingBusy: Set<String> = []
     /// Who else sees each shared chat, as `notes people` last listed them: what @ offers first.
@@ -1338,15 +1338,15 @@ final class AppModel {
             case .peopleOverview(let value): adoptOverview(value)
             case .shares(let shares): adoptSharing(shares: shares)
             case .jobs(let jobs):
-                // Container projects are reread as a job to make, remove, or recreate one starts and ends,
+                // Sandbox projects are reread as a job to make, remove, or recreate one starts and ends,
                 // so home shows a new one building, then ready.
                 let changed = jobs.changedProjects(since: self.jobs)
                 self.jobs = jobs
-                for person in changed { Task { await refreshContainerProjects(person: person) } }
-            case .machinesChanged:
-                // Each list shown is read again: a recreated machine reads running once it does.
-                for person in containerProjects.keys {
-                    Task { await refreshContainerProjects(person: person.isEmpty ? nil : person) }
+                for person in changed { Task { await refreshSandboxProjects(person: person) } }
+            case .sandboxesChanged:
+                // Each list shown is read again: a recreated sandbox reads running once it does.
+                for person in sandboxProjects.keys {
+                    Task { await refreshSandboxProjects(person: person.isEmpty ? nil : person) }
                 }
             case .projectsChanged:
                 // Only once read: a screen that offers projects reads them when it opens.
@@ -1820,7 +1820,7 @@ final class AppModel {
     /// are gone stays as it was, never dropped. A refused one stays as it
     /// was and goes as a new message.
     func resend(_ message: Message) {
-        // One refused for its project machine says why instead.
+        // One refused for its sandbox says why instead.
         guard message.offersSendAgain else { return }
         switch message.delivery {
         case .failed:

@@ -19,7 +19,7 @@ has() { grep -q "id=$2\b" "$out/$1.txt"; }
 says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
 # Each step waits for what it needs on the screen, as isim's frames and the in-app mock
-# share the main thread and take longer the busier the machine is.
+# share the main thread and take longer the busier the host is.
 tree() { until_has project-aquarium; look tree; to "shot $out/tree.png"; }
 view() {
   until_says Master; to "tapid chats-layout"

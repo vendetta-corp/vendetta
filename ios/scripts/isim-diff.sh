@@ -21,7 +21,7 @@ change=vendetta://page/diff/change-c7f3a
 # segments by the markers over them), the first row by its title, as isim gives the first
 # control the page's identifier.
 # Each step waits for what it needs on the screen, as isim's frames and the in-app mock
-# share the main thread and take longer the busier the machine is.
+# share the main thread and take longer the busier the host is.
 open() { until_says Master; to "openurl $1"; until_has "$2"; }
 list() {
   open vendetta://page/diff/changes ui-row-row:b21e0

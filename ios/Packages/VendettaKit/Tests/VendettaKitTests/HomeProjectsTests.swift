@@ -2,14 +2,14 @@ import XCTest
 
 @testable import VendettaKit
 
-/// A container project with no agents is on home the moment it is listed.
+/// A sandbox project with no agents is on home the moment it is listed.
 final class HomeProjectsTests: XCTestCase {
     let chats = Kit.constants.chats
 
-    func container(_ name: String, _ state: WireContainerState = .running) -> WireContainerProject {
-        WireContainerProject(
+    func sandboxProject(_ name: String, _ state: WireSandboxProjectState = .running) -> WireSandboxProject {
+        WireSandboxProject(
             name: name, state: state, repo: "/home/nora/projects/\(name)", origin: .new, image_current: true, memory: "4g",
-            agents: 0, unfetched: nil, shares: nil, error: nil, box: nil)
+            agents: 0, unfetched: nil, shares: nil, error: nil, host: nil)
     }
 
     func job(_ id: String, _ state: WireJobState, _ target: String = "soup", kind: WireJobKind = .projectCreate, person: String? = nil) -> WireJob {
@@ -17,10 +17,10 @@ final class HomeProjectsTests: XCTestCase {
             title: nil, connect: nil)
     }
 
-    func testEveryContainerProjectIsListedWithItsMachineAfterThoseWithAgents() {
+    func testEverySandboxProjectIsListedWithItsSandboxAfterThoseWithAgents() {
         let jobs = Jobs([job("j1", .running, "soup"), job("j2", .failed, "stew")])
         let home = Tree(master: nil, sections: [TreeSection(id: "g-shop", title: "shop", rows: [])]).withProjects(
-            [container("shop"), container("garden", .stopped), container("soup", .absent), container("stew", .absent)],
+            [sandboxProject("shop"), sandboxProject("garden", .stopped), sandboxProject("soup", .absent), sandboxProject("stew", .absent)],
             jobs: jobs, groups: [:])
         XCTAssertEqual(home.sections.map(\.title), [chats, "shop", "garden", "soup", "stew"])
         XCTAssertEqual(home.sections.map(\.status), [nil, .running, .stopped, .building, .failed])
@@ -28,23 +28,23 @@ final class HomeProjectsTests: XCTestCase {
     }
 
     /// Once the create job says done, home says running even while the list,
-    /// read before the machine linked, still says absent.
+    /// read before the sandbox linked, still says absent.
     func testAProjectWhoseCreateIsDoneReadsRunningNotBuilding() {
-        let absent = container("soup", .absent)
+        let absent = sandboxProject("soup", .absent)
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .done, "soup")])), .running)
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .running, "soup")])), .building)
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .failed, "soup")])), .failed)
         // No create running, as after a restart cut one off: never finished, not building for good.
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs()), .failed)
         // Listed states win once the list has them.
-        XCTAssertEqual(ProjectStatus(project: container("soup", .stopped), jobs: Jobs([job("j1", .done, "soup")])), .stopped)
+        XCTAssertEqual(ProjectStatus(project: sandboxProject("soup", .stopped), jobs: Jobs([job("j1", .done, "soup")])), .stopped)
     }
 
-    /// A container project with agents keeps its machine's label, its group's live state first.
-    func testAProjectWithAgentsKeepsItsMachinesLabel() {
-        let groups = ["g-shop": ProjectGroup(id: "g-shop", name: "shop", machine: WireAgentMachine(name: "shop", state: .stopped))]
+    /// A sandbox project with agents keeps its sandbox's label, its group's live state first.
+    func testAProjectWithAgentsKeepsItsSandboxLabel() {
+        let groups = ["g-shop": ProjectGroup(id: "g-shop", name: "shop", sandbox: WireAgentSandbox(name: "shop", state: .stopped))]
         let home = Tree(master: nil, sections: [TreeSection(id: "g-shop", title: "shop", rows: []), TreeSection(id: "g-dot", title: "dot", rows: [])])
-            .withProjects([container("shop")], jobs: Jobs(), groups: groups)
+            .withProjects([sandboxProject("shop")], jobs: Jobs(), groups: groups)
         XCTAssertEqual(home.sections.map(\.status), [nil, .stopped, nil])
     }
 
@@ -63,7 +63,7 @@ final class HomeProjectsTests: XCTestCase {
         pins.toggle(project: chats)
         func home(_ topics: [Topic]) -> Tree {
             pins.arrange(Tree(topics: Dictionary(uniqueKeysWithValues: topics.map { ($0.id, $0) }), groups: groups, activity: { $0.createdMs }, filter: "", exited: true, starting: [], project: nil))
-                .withProjects([container("garden")], jobs: Jobs(), groups: groups, chatGroups: Set(topics.compactMap(\.group)))
+                .withProjects([sandboxProject("garden")], jobs: Jobs(), groups: groups, chatGroups: Set(topics.compactMap(\.group)))
         }
         let busy = home([master, shop, trip])
         XCTAssertEqual(busy.master?.id, "t-master")
@@ -71,7 +71,7 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(busy.sections.first?.topics.map(\.id), ["t-trip"], "the Master is no row in Chats")
         // Only the Master in it: Chats is still there, empty, by its group.
         let alone = home([master, shop])
-        XCTAssertEqual(alone.sections.map(\.id), ["g-chats", "g-shop", "container:garden"])
+        XCTAssertEqual(alone.sections.map(\.id), ["g-chats", "g-shop", "sandbox:garden"])
         XCTAssertTrue(alone.sections[0].topics.isEmpty)
         // No group for it yet, as before any chat: still listed first.
         XCTAssertEqual(Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: [:]).sections.map(\.id), ["chats"])
@@ -88,7 +88,7 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups, received: ["g-ana-recipes"]).sections.map(\.id), ["chats", "g-ana-recipes"])
         // Once the share ends, its group left behind is not listed.
         XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups).sections.map(\.id), ["chats"])
-        XCTAssertEqual(tree.withProjects([container("garden")], jobs: Jobs(), groups: groups, filter: "GAR").sections.map(\.title), ["garden"])
+        XCTAssertEqual(tree.withProjects([sandboxProject("garden")], jobs: Jobs(), groups: groups, filter: "GAR").sections.map(\.title), ["garden"])
     }
 
     /// Auto-delete removed a project's only agent; its group stays, and so does
@@ -107,7 +107,7 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertTrue(home.sections.last?.topics.isEmpty ?? false)
         let ended = HistoryEntry(wire: WireHistoryEntry(
             id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: .exited, updated_ms: 1, topic: nil,
-            conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
+            conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil, declared: nil, shared: nil))
         let summaries = ProjectSummary.list(tree: home, history: [ended])
         XCTAssertEqual(summaries.map(\.name), [chats, "shop", "shkolo-calendar"])
         XCTAssertEqual(summaries.last?.exited, 1)
@@ -139,9 +139,9 @@ final class HomeProjectsTests: XCTestCase {
         let history = [
             HistoryEntry(wire: WireHistoryEntry(
                 id: "h1", title: "notes", provider: "claude", project: "notes", state: .exited, updated_ms: 5, topic: nil,
-                conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
+                conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil, declared: nil, shared: nil))
         ]
-        let home = listing.home(pins: pins, containers: [container("garden")], jobs: Jobs(), history: history)
+        let home = listing.home(pins: pins, sandboxes: [sandboxProject("garden")], jobs: Jobs(), history: history)
         let order = [chats, "pinned", "vendetta", "shop", "garden", "calendar", "notes"]
         XCTAssertEqual(home.sections.map(\.title), order)
         XCTAssertEqual(ProjectSummary.list(tree: home, history: history).map(\.name), order)
@@ -149,7 +149,7 @@ final class HomeProjectsTests: XCTestCase {
         // The tree layout, exited agents hidden: vendetta stays, in its place, with no rows.
         func shown(_ query: String = "", exited: Bool = false) -> Tree {
             pins.arrange(listing.tree(filter: query, exited: exited))
-                .withProjects([container("garden")], jobs: Jobs(), groups: listing.groups, filter: query, chatGroups: listing.chatGroups)
+                .withProjects([sandboxProject("garden")], jobs: Jobs(), groups: listing.groups, filter: query, chatGroups: listing.chatGroups)
                 .inHomeOrder(home, query: query)
         }
         let tree = shown()

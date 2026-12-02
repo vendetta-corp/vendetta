@@ -1,20 +1,20 @@
 import Foundation
 
 /// How the apps word a place a project's agent can start on: `host`, the
-/// computer Vendetta runs on, or a project machine by its name.
+/// host Vendetta runs on, or a sandbox by its name.
 public enum ProjectPlace {
     /// The worker's own place.
     public static let host = "host"
 
     /// The place as a picker names it: on a coordinator a worker by its name and
-    /// a machine as "box on vm"; on a direct pairing the worker's own as "This computer".
+    /// a sandbox as "build on vm"; on a direct pairing the worker's own as "This host".
     public static func title(_ place: String) -> String {
-        if place == host { return "This computer" }
+        if place == host { return "This host" }
         let parts = place.split(separator: "/", maxSplits: 1)
         return parts.count == 2 ? "\(parts[1]) on \(parts[0])" : place
     }
 
-    /// A project's sandbox, not a computer.
+    /// A project's sandbox, not a host.
     public static func isSandbox(_ place: WireProjectPlace) -> Bool { place.kind == .sandbox }
 
     /// A sandbox not made yet: a start there makes it first.
@@ -22,7 +22,7 @@ public enum ProjectPlace {
         isSandbox(place) && place.checkout == nil
     }
 
-    /// Its name in a picker: a computer by `title`, a sandbox by its own name,
+    /// Its name in a picker: a host by `title`, a sandbox by its own name,
     /// or one not made yet as "New sandbox for vendetta".
     public static func name(_ place: WireProjectPlace, project: String) -> String {
         guard isSandbox(place) else { return title(place.place) }
@@ -30,24 +30,24 @@ public enum ProjectPlace {
         return String(place.place.split(separator: "/").last ?? Substring(place.place))
     }
 
-    /// The new chat's place chip: "On This computer", "In sandbox vendetta",
+    /// The new chat's place chip: "On This host", "In sandbox vendetta",
     /// "In a new sandbox".
     public static func chip(_ place: WireProjectPlace, project: String) -> String {
         guard isSandbox(place) else { return "On \(title(place.place))" }
         return isNewSandbox(place) ? "In a new sandbox" : "In sandbox \(name(place, project: project))"
     }
 
-    /// The computer a sandbox is on: "this computer", or its worker's name.
-    public static func computer(_ place: WireProjectPlace) -> String { place.on ?? "this computer" }
+    /// The host a sandbox is on: "this host", or its worker's name.
+    public static func hostName(_ place: WireProjectPlace) -> String { place.on ?? "this host" }
 
-    /// An SF Symbol: a laptop for a Mac, a desktop for another computer, a box for a sandbox.
+    /// An SF Symbol: a laptop for a Mac, a desktop for another host, a box for a sandbox.
     public static func symbol(_ place: WireProjectPlace) -> String {
         if isSandbox(place) { return "shippingbox" }
         return place.os == "macos" ? "laptopcomputer" : "desktopcomputer"
     }
 
     /// Where a sandbox is, then its system and tags, as one line:
-    /// "Linux · gpu, big", "Sandbox on mac · Linux", "On this computer · Linux".
+    /// "Linux · gpu, big", "Sandbox on mac · Linux", "On this host · Linux".
     public static func detail(_ place: WireProjectPlace) -> String {
         let os: String? = switch place.os {
         case "": nil
@@ -57,12 +57,12 @@ public enum ProjectPlace {
         }
         let tags = place.tags.isEmpty ? nil : place.tags.joined(separator: ", ")
         let at: String? = !isSandbox(place) ? nil
-            : isNewSandbox(place) ? "On \(computer(place))" : "Sandbox on \(computer(place))"
+            : isNewSandbox(place) ? "On \(hostName(place))" : "Sandbox on \(hostName(place))"
         return [at, os, tags].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The places as a picker groups them: computers, then sandboxes, each in the order given.
-    public static func groups(_ places: [WireProjectPlace]) -> (computers: [WireProjectPlace], sandboxes: [WireProjectPlace]) {
+    /// The places as a picker groups them: hosts, then sandboxes, each in the order given.
+    public static func groups(_ places: [WireProjectPlace]) -> (hosts: [WireProjectPlace], sandboxes: [WireProjectPlace]) {
         (places.filter { !isSandbox($0) }, places.filter(isSandbox))
     }
 
@@ -71,7 +71,7 @@ public enum ProjectPlace {
     public static func note(_ place: WireProjectPlace, project: String, chats: Bool = false) -> String {
         if !starts(place, chats: chats) { return "Can't start here: \(status(place, chats: chats))" }
         if chats { return status(place, chats: true) }
-        if isNewSandbox(place) { return "Makes a sandbox for \(project) on \(computer(place)) first" }
+        if isNewSandbox(place) { return "Makes a sandbox for \(project) on \(hostName(place)) first" }
         return place.checkout == nil ? "Clones \(project) there first" : status(place)
     }
 
@@ -152,7 +152,7 @@ public struct CheckoutGroup: Equatable, Sendable, Identifiable {
     public var name: String?
     /// The branch it has out, when known.
     public var branch: String?
-    /// Its place, when not this computer.
+    /// Its place, when not this host.
     public var place: String?
     /// Another group of the project has the same branch out, so its
     /// heading names its folder too.
@@ -170,7 +170,7 @@ public struct CheckoutGroup: Equatable, Sendable, Identifiable {
 
     /// Its heading: the branch, else the folder; the branch and folder when
     /// another group has the same branch; and its place when away from this
-    /// computer.
+    /// host.
     public var title: String? {
         guard let name else { return nil }
         let label = branch.map { sharesBranch ? "\($0) · \(name)" : $0 } ?? name

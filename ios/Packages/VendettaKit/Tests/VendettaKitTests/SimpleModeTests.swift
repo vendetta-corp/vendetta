@@ -14,12 +14,12 @@ final class SimpleModeTests: XCTestCase {
             master: nil,
             sections: [
                 TreeSection(id: "g", title: "shop", rows: [TreeRow(topic: lead, members: [member]), TreeRow(topic: old), TreeRow(topic: new)]),
-                TreeSection(id: "container:soup", title: "soup", rows: [], status: .running),
+                TreeSection(id: "sandbox:soup", title: "soup", rows: [], status: .running),
             ])
         let sections = SimpleHome.sections(tree) { $0.createdMs }
         XCTAssertEqual(sections.map(\.title), ["shop", "soup"])
         XCTAssertEqual(sections[0].chats.map(\.id), ["new", "lead", "m", "old"])
-        // A container project with no chats stays, with its machine.
+        // A sandbox project with no chats stays, with its sandbox.
         XCTAssertTrue(sections[1].chats.isEmpty)
         XCTAssertEqual(sections[1].section.status, .running)
     }
@@ -111,16 +111,16 @@ final class SimpleModeTests: XCTestCase {
         XCTAssertFalse(ChatAction.menu(for: declared, interrupt: false, pinned: false, simple: true).joined().contains(.start))
     }
 
-    func testContainerProjectsAlwaysWearTheirMarkAndSayTheirStateOnlyWhenNotRunning() {
-        XCTAssertNil(SimpleHome.machineMark(status: nil, machine: nil))
-        XCTAssertEqual(SimpleHome.machineMark(status: .running, machine: nil), SimpleMachineMark(word: nil))
-        XCTAssertEqual(SimpleHome.machineMark(status: .failed, machine: nil)?.word, "not finished")
-        XCTAssertEqual(SimpleHome.machineMark(status: .building, machine: nil)?.word, "building")
-        let running = WireAgentMachine(name: "shop", state: .running)
-        XCTAssertEqual(SimpleHome.machineMark(status: nil, machine: running), SimpleMachineMark(word: nil))
-        XCTAssertEqual(SimpleHome.machineMark(status: nil, machine: WireAgentMachine(name: "shop", state: .stopped))?.word, "stopped")
-        // A listed status says more than the group's last machine report.
-        XCTAssertEqual(SimpleHome.machineMark(status: .stopped, machine: running)?.word, "stopped")
+    func testSandboxProjectsAlwaysWearTheirMarkAndSayTheirStateOnlyWhenNotRunning() {
+        XCTAssertNil(SimpleHome.sandboxMark(status: nil, sandbox: nil))
+        XCTAssertEqual(SimpleHome.sandboxMark(status: .running, sandbox: nil), SimpleSandboxMark(word: nil))
+        XCTAssertEqual(SimpleHome.sandboxMark(status: .failed, sandbox: nil)?.word, "not finished")
+        XCTAssertEqual(SimpleHome.sandboxMark(status: .building, sandbox: nil)?.word, "building")
+        let running = WireAgentSandbox(name: "shop", state: .running)
+        XCTAssertEqual(SimpleHome.sandboxMark(status: nil, sandbox: running), SimpleSandboxMark(word: nil))
+        XCTAssertEqual(SimpleHome.sandboxMark(status: nil, sandbox: WireAgentSandbox(name: "shop", state: .stopped))?.word, "stopped")
+        // A listed status says more than the group's last sandbox report.
+        XCTAssertEqual(SimpleHome.sandboxMark(status: .stopped, sandbox: running)?.word, "stopped")
     }
 
     func testAFailedCreateSaysWhatWentWrongPlainly() {
@@ -134,17 +134,17 @@ final class SimpleModeTests: XCTestCase {
             XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: log), unreachable, log)
         }
         XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "shop already exists"), "A project with that name already exists.")
-        XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "write: No space left on device"), "This computer is out of disk space.")
+        XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "write: No space left on device"), "This host is out of disk space.")
         XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: "podman: exit 125"), "Making the project didn't work.")
         XCTAssertEqual(plainJobFailure(kind: .projectCreate, error: nil), "Making the project didn't work.")
     }
 
-    func testUpdatingAMachineIsConfirmedInPlainWords() {
-        let stopped = MachineUpdateConfirm(project: "my-shop", running: false)
+    func testUpdatingASandboxIsConfirmedInPlainWords() {
+        let stopped = SandboxUpdateConfirm(project: "my-shop", running: false)
         XCTAssertEqual(stopped.title, "Update my-shop?")
         XCTAssertEqual(stopped.message, "It starts again with the new version, keeping its conversations and files.")
         XCTAssertEqual(stopped.button, "Update")
-        let running = MachineUpdateConfirm(project: "my-shop", running: true)
+        let running = SandboxUpdateConfirm(project: "my-shop", running: true)
         XCTAssertEqual(running.message, "It stops first, so its agents end. It starts again with the new version, keeping its conversations and files.")
         XCTAssertEqual(running.button, "Stop and Update")
     }

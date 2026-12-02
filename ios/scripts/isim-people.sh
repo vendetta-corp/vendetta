@@ -7,7 +7,7 @@
 # once, show what Everyone gives, and say why one can't be shared; Claude on a person with a running
 # project says it applies at its restart; an outdated person offers Update; Passwords finds single
 # items; adding a person ends on their Connect card; sharing a project offers moving a host
-# project into a container first; People shows your own agents' Claude source, and Coordinator
+# project into a sandbox first; People shows your own agents' Claude source, and Coordinator
 # picked for Ana sticks when her screen opens again. Two batches of six or seven isim processes,
 # each capped at 6 GB. With SHOTS set, the cases' screenshots are copied there.
 #
@@ -124,7 +124,7 @@ check says add "Connect Eva"
 check has add connect-code
 
 check says share "xdealer"
-check says share "move it into a container first"
+check says share "move it into a sandbox first"
 check says share-done "Yours · Boris can open it"
 
 check says claude "Applies when pinebox restarts"
@@ -132,7 +132,7 @@ check has cleo person-update
 check says cleo "Offline"
 
 check says login-list "Your agents here"
-check says login-list "Agents this worker starts on its own computer"
+check says login-list "Agents this worker starts on its own host"
 check says login-before "Your login, from this worker"
 check grep -qF "id=menu-Default (Coordinator)" "$out/login-menu.txt"
 check has login-menu "menu-This worker"

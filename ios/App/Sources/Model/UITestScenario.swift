@@ -545,7 +545,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
          "capabilities": ["launch", "transcripts", "native_images", "native_interaction", "delivers_now", "changes_model_live", "session_profiles"],
          "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "claude", "name": "Claude", "logo": logo("claude", dark: false),
-         "capabilities": ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"],
+         "capabilities": ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes"],
          "efforts": ["low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "opencode", "name": "OpenCode", "logo": logo("opencode", dark: true), "capabilities": ["launch", "native_images", "native_interaction"],
          "efforts": [], "launchable": true, "running": true],
@@ -745,9 +745,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "send_failed", "client_id": client, "message": .string("The upload \(missing["upload"].string ?? "") isn't complete.")])
                 return
             }
-            if let chat = topic.string, Self.machines[chat]?["state"] == "stopped" {
-                // Refused before anything reached the machine.
-                push(["type": "send_failed", "client_id": client, "reason": "machine_stopped", "message": .string(Self.machineStopped)])
+            if let chat = topic.string, Self.sandboxes[chat]?["state"] == "stopped" {
+                // Refused before anything reached the sandbox.
+                push(["type": "send_failed", "client_id": client, "reason": "sandbox_stopped", "message": .string(Self.sandboxStopped)])
                 return
             }
             if refusesWhileStarting(frame) { return }

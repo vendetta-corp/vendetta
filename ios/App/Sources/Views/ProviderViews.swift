@@ -573,7 +573,7 @@ struct ProjectSourceButton: View {
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(Quiet.faint)
             }
         }
-        .accessibilityIdentifier("container-provider-\(source.name)")
+        .accessibilityIdentifier("sandbox-provider-\(source.name)")
     }
 }
 

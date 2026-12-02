@@ -47,26 +47,26 @@ public struct ProjectGroup: Codable, Equatable, Sendable, Identifiable {
     /// A project another person shares: their display name. Its own group,
     /// never merged into one of this person's.
     public var sharedBy: String?
-    /// The project's machine, when it is a container project.
-    public var machine: WireAgentMachine?
+    /// The project's sandbox, when it is a sandbox project.
+    public var sandbox: WireAgentSandbox?
     /// The project record it is (`agents projects`' `id`); nil for another
     /// person's shared project, and from a worker that keeps no records.
     public var projectId: String?
 
-    public init(id: String, name: String, sharedBy: String? = nil, machine: WireAgentMachine? = nil, projectId: String? = nil) {
+    public init(id: String, name: String, sharedBy: String? = nil, sandbox: WireAgentSandbox? = nil, projectId: String? = nil) {
         self.id = id
         self.name = name
         self.sharedBy = sharedBy
-        self.machine = machine
+        self.sandbox = sandbox
         self.projectId = projectId
     }
 
     public init(wire: WireGroup) {
-        self.init(id: wire.id, name: wire.name, sharedBy: wire.shared_by, machine: wire.machine, projectId: wire.project_id)
+        self.init(id: wire.id, name: wire.name, sharedBy: wire.shared_by, sandbox: wire.sandbox, projectId: wire.project_id)
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, sharedBy, machine, projectId
+        case id, name, sharedBy, sandbox, projectId
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,7 +74,7 @@ public struct ProjectGroup: Codable, Equatable, Sendable, Identifiable {
         self.init(
             id: try values.decode(String.self, forKey: .id), name: try values.decode(String.self, forKey: .name),
             sharedBy: try values.decodeIfPresent(String.self, forKey: .sharedBy),
-            machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine),
+            sandbox: try? values.decodeIfPresent(WireAgentSandbox.self, forKey: .sandbox),
             projectId: try values.decodeIfPresent(String.self, forKey: .projectId))
     }
 }
@@ -258,8 +258,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// is exited, not kept, and would be; or, for an ephemeral one, live or
     /// stopped, when it goes while it stays idle.
     public var deletesMs: Int64?
-    /// The project machine the agent runs in; nil for the computer's own.
-    public var machine: WireAgentMachine?
+    /// The sandbox the agent runs in; nil for the host's own.
+    public var sandbox: WireAgentSandbox?
     /// The coordinator's worker the agent runs on; nil off a coordinator.
     public var worker: WireTopicWorker?
     /// The checkout or worktree its agent works in, by which a project's
@@ -283,14 +283,14 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, state, group, master, manager, managers, read, createdMs, picture, pins, muted, kept, ephemeral, deletesMs
-        case machine, worker, checkout, declared, shared, shares
+        case sandbox, worker, checkout, declared, shared, shares
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], subagents: [Subagent] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, limitResetsMs: Int64? = nil, background: WireTopicBackground? = nil, turnStartedMs: Int64? = nil, deletesMs: Int64? = nil, sandbox: WireAgentSandbox? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
         declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil,
         fleetKey: String? = nil
     ) {
@@ -318,7 +318,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
-        self.machine = machine
+        self.sandbox = sandbox
         self.worker = worker
         self.checkout = checkout
         self.declared = declared
@@ -337,7 +337,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             subagents: (wire.subagents ?? []).map(Subagent.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, deletesMs: wire.deletes_ms, machine: wire.machine, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, limitResetsMs: wire.limit_resets_ms, background: wire.background, turnStartedMs: wire.turn_started_ms, deletesMs: wire.deletes_ms, sandbox: wire.sandbox, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key)
     }
 
@@ -360,7 +360,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             kept: try values.decodeIfPresent(Bool.self, forKey: .kept) ?? false,
             ephemeral: try values.decodeIfPresent(Bool.self, forKey: .ephemeral) ?? false,
             deletesMs: try values.decodeIfPresent(Int64.self, forKey: .deletesMs),
-            machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine),
+            sandbox: try? values.decodeIfPresent(WireAgentSandbox.self, forKey: .sandbox),
             worker: try? values.decodeIfPresent(WireTopicWorker.self, forKey: .worker),
             checkout: try? values.decodeIfPresent(WireTopicCheckout.self, forKey: .checkout),
             declared: try? values.decodeIfPresent(WireDeclared.self, forKey: .declared),
@@ -600,7 +600,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// Why the worker refused this owner message, once it says: only while
     /// `rejected`, several reasons one per line.
     public var reason: String?
-    /// Why the worker refused the send for a project machine; `error` is its
+    /// Why the worker refused the send for a sandbox; `error` is its
     /// sentence. Such a message was never delivered and is not sent again.
     public var refusal: WireRefusal?
     /// Read back from the agent's transcript: never unread, and a live copy wins.
@@ -683,7 +683,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// Sent by the owner from this or another app, rather than in their place.
     public var isOwn = false
     /// Whether a send that failed or was refused offers Send again: never one
-    /// the worker refused for a project machine, which says why instead.
+    /// the worker refused for a sandbox, which says why instead.
     public var offersSendAgain = false
     /// What sending a dropped prompt again sends, as a new message: its text,
     /// or a voice note's transcript; nil when there is none.

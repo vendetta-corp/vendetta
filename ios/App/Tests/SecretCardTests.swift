@@ -21,7 +21,7 @@ final class SecretWordsTests: XCTestCase {
         let read = try card(
             """
             {"request": "r1", "access": "read", "expires_ms": 600000,
-             "requester": {"name": "Release", "provider": "omp", "project": "vendetta", "machine": "build"},
+             "requester": {"name": "Release", "provider": "omp", "project": "vendetta", "sandbox": "build"},
              "items": [{"reference": "pass://Agents/GitHub PAT/password", "provider": "Proton Pass", "vault": "Agents",
                         "title": "GitHub PAT", "kind": "login", "field": "password"}],
              "reason": "publish v1.2", "command": "gh release create v1.2",

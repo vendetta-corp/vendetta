@@ -11,8 +11,8 @@ struct ProjectView: View {
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
     @State private var newAgent = false
-    @State private var machinePanel = false
-    @State private var containing = false
+    @State private var sandboxPanel = false
+    @State private var movingIntoSandbox = false
     @State private var leaving = false
     @State private var settings = false
     /// Filters the project's agents by name.
@@ -147,7 +147,7 @@ struct ProjectView: View {
                 .accessibilityIdentifier("project-pin")
             }
             }
-            // Its Color, and in Simple mode otherwise only what a container project has: Share and its Machine.
+            // Its Color, and in Simple mode otherwise only what a sandbox project has: Share and its Sandbox.
             if colorTarget != nil || offersSharing || model.hasUnread(projects: [project]) {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -168,24 +168,24 @@ struct ProjectView: View {
                                 leaving = true
                             }
                             .accessibilityIdentifier("project-leave")
-                        } else if group?.machine != nil
-                            || (model.containerProjects[""] ?? []).contains(where: { $0.name == project })
+                        } else if group?.sandbox != nil
+                            || (model.sandboxProjects[""] ?? []).contains(where: { $0.name == project })
                         {
-                            // One's own container project, made or not, has its Machine sheet; once made, Share.
-                            if group?.machine != nil
-                                || (model.containerProjects[""] ?? []).contains(where: { $0.name == project && $0.state != .absent })
+                            // One's own sandbox project, made or not, has its Sandbox sheet; once made, Share.
+                            if group?.sandbox != nil
+                                || (model.sandboxProjects[""] ?? []).contains(where: { $0.name == project && $0.state != .absent })
                             {
                                 Button("Sharing", systemImage: "person.badge.plus") {
                                     model.push(.projectSharing(owner: nil, name: project))
                                 }
                                 .accessibilityIdentifier("project-share")
                             }
-                            Button("Container…", systemImage: "shippingbox") { machinePanel = true }
-                                .accessibilityIdentifier("project-machine")
+                            Button("Sandbox…", systemImage: "shippingbox") { sandboxPanel = true }
+                                .accessibilityIdentifier("project-sandbox")
                         } else {
-                            // Only container projects can be shared: this one first runs in one.
-                            Button("Run in a Container…", systemImage: "shippingbox") { containing = true }
-                                .accessibilityIdentifier("project-run-in-container")
+                            // Only sandbox projects can be shared: this one first runs in one.
+                            Button("Run in a Sandbox…", systemImage: "shippingbox") { movingIntoSandbox = true }
+                                .accessibilityIdentifier("project-run-in-sandbox")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -203,18 +203,18 @@ struct ProjectView: View {
                 ProgressView().task { await model.refreshProjects() }
             }
         }
-        .sheet(isPresented: $machinePanel) { MachinePanel(project: project).environment(model) }
-        .sheet(isPresented: $containing) {
-            NewContainerProjectSheet(folder: model.projects.first { $0.name == project }?.shortPath ?? "~/projects/\(project)")
+        .sheet(isPresented: $sandboxPanel) { SandboxPanel(project: project).environment(model) }
+        .sheet(isPresented: $movingIntoSandbox) {
+            NewSandboxProjectSheet(folder: model.projects.first { $0.name == project }?.shortPath ?? "~/projects/\(project)")
                 .environment(model)
         }
         .modifier(LeaveShareDialog(share: receivedProjectShare, isPresented: $leaving))
         // Read again once online: opened from a link, it may show before the connection.
         .task(id: model.link == .online) {
-            if group?.machine == nil {
-                async let containers: Void = model.refreshContainerProjects()
+            if group?.sandbox == nil {
+                async let sandboxes: Void = model.refreshSandboxProjects()
                 await model.refreshProjects()
-                await containers
+                await sandboxes
             }
         }
         .modifier(StopConfirmation(topic: $stopping))
@@ -266,8 +266,8 @@ struct ProjectView: View {
     private var record: ProjectSession? { group?.sharedBy == nil ? model.record(project) : nil }
     /// Its group is a record's, known before the records are read.
     private var hasRecord: Bool { (group?.sharedBy == nil && group?.projectId != nil) || record != nil }
-    /// Leave, Share, Machine, or Run in a Container: none for the Master's project, nor in Simple mode outside a container.
-    private var offersSharing: Bool { !isMaster && !(model.simple && group?.sharedBy == nil && group?.machine == nil) }
+    /// Leave, Share, Sandbox, or Run in a Sandbox: none for the Master's project, nor in Simple mode outside a sandbox.
+    private var offersSharing: Bool { !isMaster && !(model.simple && group?.sharedBy == nil && group?.sandbox == nil) }
     private var colorTarget: (project: String, person: String?)? { model.colorTarget(project, group: group?.id) }
     private var isMaster: Bool { model.listing.topics.values.contains { $0.master && model.listing.projectName($0) == project } }
     private var receivedProjectShare: WireReceivedShare? {
@@ -797,7 +797,7 @@ private struct InProjectKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Rows on a project's own screen, which leave out its container's name.
+    /// Rows on a project's own screen, which leave out its sandbox's name.
     var inProject: Bool {
         get { self[InProjectKey.self] }
         set { self[InProjectKey.self] = newValue }

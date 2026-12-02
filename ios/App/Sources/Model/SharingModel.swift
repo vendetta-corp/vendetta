@@ -1,7 +1,7 @@
 import Foundation
 import VendettaKit
 
-/// People, container projects, and shares: the app's side of
+/// People, sandbox projects, and shares: the app's side of
 /// docs/app-protocol.md's "People" to "Shares". Nothing here is retried;
 /// an uncertain reply says to check before trying again.
 extension AppModel {
@@ -47,8 +47,8 @@ extension AppModel {
         return outcome
     }
 
-    /// A container project of this person's is gone: its screens close, so
-    /// none is left on "not a container project" or an empty page.
+    /// A sandbox project of this person's is gone: its screens close, so
+    /// none is left on "not a sandbox project" or an empty page.
     func projectRemoved(_ project: String) {
         let showsIt: (Route) -> Bool = { route in
             switch route {
@@ -58,22 +58,22 @@ extension AppModel {
         }
         path.removeAll(where: showsIt)
         if let selection, showsIt(selection) { self.selection = nil }
-        Task { await refreshContainerProjects() }
+        Task { await refreshSandboxProjects() }
     }
 
-    /// Whether a project is one of this person's container projects, or runs
-    /// in a machine as its group says.
-    func isContainerProject(_ name: String) -> Bool {
-        containerProjects[""]?.contains { $0.name == name } == true
-            || listing.groups.values.contains { $0.name == name && $0.machine != nil }
+    /// Whether a project is one of this person's sandbox projects, or runs
+    /// in a sandbox as its group says.
+    func isSandboxProject(_ name: String) -> Bool {
+        sandboxProjects[""]?.contains { $0.name == name } == true
+            || listing.groups.values.contains { $0.name == name && $0.sandbox != nil }
     }
 
     /// Whether to speak of panes and Agents windows for a project: only for
-    /// the admin's own projects on this computer. A container project, or a
+    /// the admin's own projects on this host. A sandbox project, or a
     /// person with only the apps, gets plain words.
     func speaksTerminal(_ project: String?) -> Bool {
         guard state.admin else { return false }
-        return project.map { !isContainerProject($0) } ?? true
+        return project.map { !isSandboxProject($0) } ?? true
     }
 
     /// What resuming a conversation does, in words for whoever reads it.
@@ -93,9 +93,9 @@ extension AppModel {
         async let jobs = refreshJobs()
         // The admin's people and every list they get; a person's own view on their devices.
         async let overview: Void = refreshOverview()
-        // Home lists every container project, those without agents too.
-        async let containers: Void = refreshContainerProjects()
-        let (who, what, _, _, _) = await (people, shares, jobs, containers, overview)
+        // Home lists every sandbox project, those without agents too.
+        async let sandboxes: Void = refreshSandboxProjects()
+        let (who, what, _, _, _) = await (people, shares, jobs, sandboxes, overview)
         adoptSharing(people: who.value.map(People.init(json:)), shares: what.value.map(WireShares.init(json:)))
     }
 
@@ -198,22 +198,22 @@ extension AppModel {
         }
     }
 
-    /// A person's container projects; nil for this person's own.
-    func refreshContainerProjects(person: String? = nil) async {
+    /// A person's sandbox projects; nil for this person's own.
+    func refreshSandboxProjects(person: String? = nil) async {
         let key = person ?? ""
         switch await sharing(.projects(person: person)) {
         case .done(let value):
-            containerProjects[key] = WireContainerProject.list(value)
-            containerBoxes[key] = WireContainerBox.list(value)
-            containerProjectsError[key] = nil
+            sandboxProjects[key] = WireSandboxProject.list(value)
+            sandboxHosts[key] = WireSandboxHost.list(value)
+            sandboxProjectsError[key] = nil
         case .refused(let message, _), .uncertain(let message):
-            containerProjectsError[key] = message
+            sandboxProjectsError[key] = message
         }
     }
 
     // MARK: Shares
 
-    /// Shares a container project, in full, with a person.
+    /// Shares a sandbox project, in full, with a person.
     @discardableResult
     func share(project: String, with person: WirePerson) async -> Bool {
         let key = "project:\(project)"

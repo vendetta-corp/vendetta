@@ -209,7 +209,7 @@ extension MockSocket {
         // Its agent ran on after the owner's Stop.
         if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
-        topic["machine"] = machines[id]
+        topic["sandbox"] = sandboxes[id]
         topic["checkout"] = checkout(id, group: group)
         topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false] }
         for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
@@ -547,7 +547,7 @@ extension MockSocket {
         snapshot["groups"] = .array(groups.map { group in
             guard case .object(var object) = group else { return group }
             let id = group["id"].string ?? ""
-            if let machine = sharing.groupMachine(id) { object["machine"] = machine }
+            if let sandbox = sharing.groupSandbox(id) { object["sandbox"] = sandbox }
             // Each group of one's own is a record's, named as it is now.
             if let name = Self.groupNames[id] { object["name"] = .string(name) }
             if let record = Self.record(named: object["name"]?.string ?? "") { object["project_id"] = .string(record.id) }

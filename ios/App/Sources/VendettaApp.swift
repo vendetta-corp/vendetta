@@ -13,7 +13,7 @@ struct VendettaApp: App {
 
     init() {
         #if DEBUG
-            // A simulator pairs with a worker on the same computer over plain ws://.
+            // A simulator pairs with a worker on the same host over plain ws://.
             PairingLink.loopbackPlainText = true
         #endif
         let model: AppModel

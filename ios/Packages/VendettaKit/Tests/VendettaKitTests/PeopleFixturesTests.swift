@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import VendettaKit
 
-/// Replays fixtures/kit/people.json: jobs, people, machines, shares, token
+/// Replays fixtures/kit/people.json: jobs, people, sandboxes, shares, token
 /// counts, and times as this kit words them, through the shared Rust kit.
 final class PeopleFixturesTests: XCTestCase {
     /// The app's mock answers from a copy of fixtures/kit/people_overview.json
@@ -37,16 +37,16 @@ final class PeopleFixturesTests: XCTestCase {
             return ["job": j, "title": .string(job.kindTitle),
                 "progress": .array(job.progress.map { ["title": .string($0.title), "status": .string("\($0.status)")] })]
         })
-        var containers: [JSON] = []
+        var sandboxes: [JSON] = []
         for c in input["containers"].array! {
-            let p = try c.decode(WireContainerProject.self)
+            let p = try c.decode(WireSandboxProject.self)
             var changes: [String: JSON] = [:]
-            for (name, change) in [("none", MachineChange?.none), ("starting", .starting), ("stopping", .stopping)] {
+            for (name, change) in [("none", SandboxChange?.none), ("starting", .starting), ("stopping", .stopping)] {
                 changes[name] = ["state": .string(p.shownState(change)), "error": s(p.shownError(change)), "settled": change.map { .bool($0.settled(p.state)) } ?? .null]
             }
-            containers.append(["project": c, "label": .string(p.state.label), "origin": .string(p.originLabel), "start": .bool(p.canStart), "stop": .bool(p.canStop), "fetch": .bool(p.canFetch), "changes": .object(changes)])
+            sandboxes.append(["project": c, "label": .string(p.state.label), "origin": .string(p.originLabel), "start": .bool(p.canStart), "stop": .bool(p.canStop), "fetch": .bool(p.canFetch), "changes": .object(changes)])
         }
-        out["containers"] = .array(containers)
+        out["containers"] = .array(sandboxes)
         out["failures"] = .array(input["failures"].array!.map { f in
             let kind = WireJobKind(rawValue: f[0].string!)!
             return ["kind": f[0], "error": f[1], "plain": .string(plainJobFailure(kind: kind, error: f[1].string))]
@@ -67,7 +67,7 @@ final class PeopleFixturesTests: XCTestCase {
             shared.append(["linked": .bool(state == .linked), "label": .string(from.label), "note": s(from.stateNote), "a11y": .string(from.accessibilityLabel), "composer": s(access.composerNote), "drives": .bool(access.drives), "manages": .bool(access.manages), "peer": .string(state.label)])
         }
         out["shared"] = .array(shared)
-        out["confirm"] = .array([true, false].map { r in let c = MachineUpdateConfirm(project: "groceries", running: r); return ["running": .bool(r), "title": .string(c.title), "message": .string(c.message), "button": .string(c.button)] })
+        out["confirm"] = .array([true, false].map { r in let c = SandboxUpdateConfirm(project: "groceries", running: r); return ["running": .bool(r), "title": .string(c.title), "message": .string(c.message), "button": .string(c.button)] })
         out["folders"] = .array((fixture["folders"].array ?? []).compactMap { $0["path"].string }.map { ["path": .string($0), "name": .string(ProjectSource.existing($0).typed)] })
         for (key, value) in out {
             let got = value.array ?? [], want = fixture[key].array ?? []

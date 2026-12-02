@@ -220,7 +220,7 @@ extension ChatState {
         case "shares": return [.shares(WireShares(json: frame))]
         case "people": return [.people(People(json: frame))]
         case "people_overview": return [.peopleOverview(frame["value"])]
-        case "machines": return [.machinesChanged]
+        case "sandboxes": return [.sandboxesChanged]
         case "projects": return [.projectsChanged]
         case "push_registered": return [.pushRegistered]
         default: return []
@@ -350,7 +350,7 @@ extension Topic {
             subagents: (decoded(t.subagents) as [WireSubagent]?)?.map(Subagent.init(wire:)) ?? [],
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,
             reloadPending: t.reloadPending, staleMs: t.staleMs, stoppingMs: t.stoppingMs, staleBuild: decoded(t.staleBuild), limitResetsMs: t.limitResetsMs,
-            background: t.backgroundJobs.map { WireTopicBackground(jobs: $0, since_ms: t.backgroundSinceMs ?? 0) }, turnStartedMs: t.turnStartedMs, deletesMs: t.deletesMs, machine: decoded(t.machine), worker: decoded(t.worker), checkout: decoded(t.checkout), declared: decoded(t.declared),
+            background: t.backgroundJobs.map { WireTopicBackground(jobs: $0, since_ms: t.backgroundSinceMs ?? 0) }, turnStartedMs: t.turnStartedMs, deletesMs: t.deletesMs, sandbox: decoded(t.sandbox), worker: decoded(t.worker), checkout: decoded(t.checkout), declared: decoded(t.declared),
             shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start),
             conversation: t.conversation, fleetKey: t.fleetKey)
     }
@@ -358,7 +358,7 @@ extension Topic {
 
 extension ProjectGroup {
     init(kit g: KitProjectGroup) {
-        self.init(id: g.id, name: g.name, sharedBy: g.sharedBy, machine: decoded(g.machine), projectId: g.projectId)
+        self.init(id: g.id, name: g.name, sharedBy: g.sharedBy, sandbox: decoded(g.sandbox), projectId: g.projectId)
     }
 }
 

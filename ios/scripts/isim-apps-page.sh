@@ -21,7 +21,7 @@ says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
 # isim gives a page's first control the page's identifier: the first In use row is waited
 # for by its actions button. Each step waits for what it needs on the screen, as isim's frames and the in-app mock
-# share the main thread and take longer the busier the machine is.
+# share the main thread and take longer the busier the host is.
 apps=vendetta://page/apps/apps
 up="drag 200 700 200 250 1; wait 2"
 open() { until_says Master; to "openurl $1"; until_has "$2"; }
@@ -112,7 +112,7 @@ chat() {
   look chat; to "shot $out/chat.png"
 }
 
-# One case at a time: each is its own isim process, and only one runs on this machine.
+# One case at a time: each is its own isim process, and only one runs on this host.
 # CASES picks some (by name, such as "wide phone"); the checks run only when every case did.
 want() { [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]; }
 want menu-main && { drive menu-main menu_main; cases_done; }

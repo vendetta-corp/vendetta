@@ -52,9 +52,9 @@ final class HomePinsTests: XCTestCase {
     func testAPinLinksToItsPageAndTheLinkReadsBack() throws {
         XCTAssertEqual(gym.link.absoluteString, "vendetta://pin/gym-log-3f9a1c")
         XCTAssertEqual(HomePinLink.page(gym.link), "gym-log-3f9a1c")
-        let machine = HomePinLink.url("box--notes page")
-        XCTAssertEqual(machine.absoluteString, "vendetta://pin/box--notes%20page")
-        XCTAssertEqual(HomePinLink.page(machine), "box--notes page")
+        let sandbox = HomePinLink.url("box--notes page")
+        XCTAssertEqual(sandbox.absoluteString, "vendetta://pin/box--notes%20page")
+        XCTAssertEqual(HomePinLink.page(sandbox), "box--notes page")
         XCTAssertNil(HomePinLink.page(try XCTUnwrap(URL(string: "vendetta://view/gym-log-3f9a1c"))))
         XCTAssertNil(HomePinLink.page(try XCTUnwrap(URL(string: "vendetta://pin"))))
         XCTAssertNil(HomePinLink.page(try XCTUnwrap(URL(string: "vendetta://pin/a/b"))))

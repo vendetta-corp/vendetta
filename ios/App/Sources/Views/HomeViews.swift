@@ -408,14 +408,14 @@ struct HistoryRow: View {
             let color = manager ? topic.flatMap(model.managerColor) : nil
             RowMark(
                 state: state, symbol: manager ? "person.2.fill" : nil, picture: topic?.picture,
-                dimmed: exited || entry.machine?.dimmed == true, bare: true,
+                dimmed: exited || entry.sandbox?.dimmed == true, bare: true,
                 tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(entry.title).font(Quiet.Fonts.rowTitle).lineLimit(1)
                         .foregroundStyle(exited ? Quiet.muted : Quiet.ink)
                     KeptMark(kept: entry.kept, ephemeral: entry.ephemeral)
-                    MachineMark(machine: entry.machine)
+                    SandboxMark(sandbox: entry.sandbox)
                     if model.keeping.contains(model.keepKey(entry)) {
                         Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 11, height: 11)
                             .accessibilityLabel(entry.kept ? "No longer keeping" : "Keeping")
@@ -511,7 +511,7 @@ struct NewAgentSheet: View {
     @State private var otherProjects: Bool
     private let here: Bool
     @State private var starting: String?
-    /// The container project sheet, opened from an empty list.
+    /// The sandbox project sheet, opened from an empty list.
     @State private var makingProject = false
     /// A new agent's first message, sent once it takes input.
     @State private var message = ""
@@ -621,10 +621,10 @@ struct NewAgentSheet: View {
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
                 chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
-                if inMachine { provider = model.machineProvider(provider) ?? "" }
-                async let containers: Void = model.refreshContainerProjects()
+                if inSandbox { provider = model.sandboxProvider(provider) ?? "" }
+                async let sandboxes: Void = model.refreshSandboxProjects()
                 await model.refreshProjects()
-                await containers
+                await sandboxes
             }
             // Another project starts on its own default.
             .onChange(of: chosen) { chosenPlace = nil }
@@ -638,12 +638,12 @@ struct NewAgentSheet: View {
             }
             .sheet(isPresented: $makingProject, onDismiss: {
                 Task {
-                    async let containers: Void = model.refreshContainerProjects()
+                    async let sandboxes: Void = model.refreshSandboxProjects()
                     await model.refreshProjects()
-                    await containers
+                    await sandboxes
                 }
             }) {
-                NewContainerProjectSheet()
+                NewSandboxProjectSheet()
             }
         }
     }
@@ -696,11 +696,11 @@ struct NewAgentSheet: View {
         }
     }
 
-    /// Chats, the server's projects, then this person's own container projects
+    /// Chats, the server's projects, then this person's own sandbox projects
     /// it does not list yet, so one just made can be picked.
     private var launchProjects: [ProjectSession] {
         ProjectSession.launchable(
-            model.projects, containers: model.containerProjects[""] ?? [],
+            model.projects, sandboxes: model.sandboxProjects[""] ?? [],
             received: kind == .manager ? [] : (model.shares?.received ?? []), jobs: model.jobs)
     }
 
@@ -735,26 +735,26 @@ struct NewAgentSheet: View {
         provider.isEmpty ? (model.launchOptions?.defaultProvider ?? "") : provider
     }
 
-    /// Opened from a container project for it alone: its machine runs only the harnesses with `machines`.
-    private var inMachine: Bool {
-        here && !otherProjects && project.map(model.isContainerProject) == true
+    /// Opened from a sandbox project for it alone: its sandbox runs only the harnesses with `sandboxes`.
+    private var inSandbox: Bool {
+        here && !otherProjects && project.map(model.isSandboxProject) == true
     }
 
-    /// A project in a machine: a container project of this person's, or one
-    /// another person shares, which is always a container project at theirs.
-    private func inMachine(_ session: ProjectSession) -> Bool {
-        session.group != nil || model.isContainerProject(session.name)
+    /// A project in a sandbox: a sandbox project of this person's, or one
+    /// another person shares, which is always a sandbox project at theirs.
+    private func inSandbox(_ session: ProjectSession) -> Bool {
+        session.group != nil || model.isSandboxProject(session.name)
     }
 
-    /// A project in a machine, while a harness machines do not run is picked.
-    private func machineRefuses(_ session: ProjectSession) -> Bool {
-        // Simple mode names no provider: a machine's agent is one it runs.
-        !simple && inMachine(session) && !model.harnesses.has(effectiveProvider, "machines")
+    /// A project in a sandbox, while a harness sandboxes do not run is picked.
+    private func sandboxRefuses(_ session: ProjectSession) -> Bool {
+        // Simple mode names no provider: a sandbox's agent is one it runs.
+        !simple && inSandbox(session) && !model.harnesses.has(effectiveProvider, "sandboxes")
     }
 
-    /// The provider a launch in `session` names: in a machine, one it runs.
+    /// The provider a launch in `session` names: in a sandbox, one it runs.
     private func provider(for session: ProjectSession) -> String? {
-        inMachine(session) ? model.machineProvider(provider) : (provider.isEmpty ? nil : provider)
+        inSandbox(session) ? model.sandboxProvider(provider) : (provider.isEmpty ? nil : provider)
     }
 
     /// Provider, model, and effort, side by side so the projects stay in view.
@@ -767,9 +767,9 @@ struct NewAgentSheet: View {
         layout {
             LaunchChoice(title: "Provider", value: providerLabel, id: "new-agent-provider") {
                 Picker("Provider", selection: $provider) {
-                    // A container project's machine runs only the harnesses with `machines`: those are all it offers.
-                    if inMachine {
-                        ForEach(model.harnesses.inMachines.map(\.id), id: \.self) {
+                    // A sandbox project's sandbox runs only the harnesses with `sandboxes`: those are all it offers.
+                    if inSandbox {
+                        ForEach(model.harnesses.inSandboxes.map(\.id), id: \.self) {
                             ProviderIcon.item($0, in: model).tag($0)
                         }
                     } else {
@@ -911,9 +911,9 @@ struct NewAgentSheet: View {
                                 .padding(.vertical, 2)
                                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                         }
-                        if machineRefuses(session) {
-                            // Its machine runs only the harnesses with `machines`.
-                            Text(model.machineOnly).font(.caption).foregroundStyle(.secondary)
+                        if sandboxRefuses(session) {
+                            // Its sandbox runs only the harnesses with `sandboxes`.
+                            Text(model.sandboxOnly).font(.caption).foregroundStyle(.secondary)
                         } else if starting == session.id && !managing && !simple {
                             ProgressView()
                         } else if here && !managing && !simple && session.name == project && !session.offersPlaces {
@@ -924,7 +924,7 @@ struct NewAgentSheet: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .disabled(starting != nil || machineRefuses(session))
+                .disabled(starting != nil || sandboxRefuses(session))
                 .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
                 .accessibilityHint(
                     managing || simple || session.offersPlaces ? "Chooses this project" : "Starts an agent in this project")

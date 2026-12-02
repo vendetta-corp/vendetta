@@ -20,7 +20,7 @@ listed() { grep -q 'UILabel .* text=after this$' "$1" && grep -q 'text=Then run 
 sent() { grep -q 'UILabel .* text=held send$' "$1"; }
 
 # Each step waits for what it needs on the screen, as isim's frames and the in-app mock
-# share the main thread and take longer the busier the machine is.
+# share the main thread and take longer the busier the host is.
 open() { until_says Master; to "openurl vendetta://topic/t-running"; until_has "$1"; }
 queue() {
   open queue-turn
