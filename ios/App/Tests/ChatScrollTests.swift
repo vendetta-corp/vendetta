@@ -18,12 +18,20 @@ final class ChatScrollTests: XCTestCase {
             set {
                 sets += 1
                 willChangeValue(for: \.contentOffset)
-                super.contentOffset = CGPoint(x: newValue.x, y: (newValue.y * 3).rounded() / 3)
+                super.contentOffset = CGPoint(x: newValue.x, y: pixels ? (newValue.y * 3).rounded() / 3 : newValue.y)
                 didChangeValue(for: \.contentOffset)
             }
         }
         /// How many times the offset was set.
         var sets = 0
+        /// Off, it keeps offsets exact, as isim does.
+        var pixels = true
+        /// An animated scroll's target, reached a frame at a time (`LazyChat.animate`).
+        /// As on UIKit, setting the offset meanwhile does not end it.
+        var animating: CGPoint?
+        override func setContentOffset(_ offset: CGPoint, animated: Bool) {
+            if animated { animating = offset } else { contentOffset = offset }
+        }
         /// The reader's finger on it.
         var touching = false
         override var isDragging: Bool { touching }
@@ -244,11 +252,17 @@ final class ChatScrollTests: XCTestCase {
         /// Rows laid out once, at their real height.
         var measured: Set<String> = []
         var reported: [String: CGRect] = [:]
-        static let estimate: CGFloat = 100
+        var estimate: CGFloat = 100
         /// How far past the screen rows are laid out.
         static let margin: CGFloat = 350
+        /// Rows this far from the screen go back to estimated heights, as a lazy
+        /// stack keeps the sizes of rows near what shows; nil keeps them all.
+        var forgets: CGFloat?
 
-        init(rows count: Int) {
+        init(rows count: Int, estimate: CGFloat = 100, forgets: CGFloat? = nil, pixels: Bool = true) {
+            self.estimate = estimate
+            self.forgets = forgets
+            scroll.pixels = pixels
             rows = (0..<count).map { ("m\($0)", 90.4 + CGFloat($0 % 7) * 61.25) }
             tracker.attach(scroll)
             settle()
@@ -257,7 +271,7 @@ final class ChatScrollTests: XCTestCase {
         }
 
         func height(_ row: (id: String, height: CGFloat)) -> CGFloat {
-            measured.contains(row.id) ? row.height : Self.estimate
+            measured.contains(row.id) ? row.height : estimate
         }
 
         /// One layout pass: the rows near what shows are laid out at their real
@@ -272,6 +286,8 @@ final class ChatScrollTests: XCTestCase {
                 if y + h > top && y < bottom {
                     measured.insert(row.id)
                     frames[row.id] = CGRect(x: 12, y: y, width: 366, height: row.height)
+                } else if let forgets, y + h < top - forgets || y > bottom + forgets {
+                    measured.remove(row.id)
                 }
                 y += height(row) + 2
             }
@@ -291,13 +307,46 @@ final class ChatScrollTests: XCTestCase {
             reported = frames
         }
 
-        /// Layout passes until nothing new is laid out.
+        /// An animated scroll's frames, rows laid out at each, until it reaches
+        /// the target it was given, then layout passes until nothing changes.
+        func animate() {
+            while let target = scroll.animating {
+                let distance = target.y - scroll.contentOffset.y
+                if abs(distance) <= 400 {
+                    scroll.animating = nil
+                    scroll.contentOffset.y = target.y
+                } else {
+                    scroll.contentOffset.y += distance > 0 ? 400 : -400
+                }
+                layOut()
+            }
+            settle()
+        }
+
+        /// Settles the chat as the app does after the jump button: the end again a few times.
+        func settleJump() {
+            for _ in 0..<3 {
+                if tracker.following { tracker.keepEnd() }
+                settle()
+            }
+        }
+
+        /// The newest row shows at the bottom of the screen.
+        var atEnd: Bool {
+            guard let last = rows.last, let frame = reported[last.id] else { return false }
+            let bottom = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
+            return abs(scroll.contentOffset.y - end) < 1 && abs(frame.maxY + 10 - bottom) < 1
+        }
+
+        /// Layout passes until nothing new is laid out, and any animated scroll
+        /// begun meanwhile run to its end.
         func settle() {
             for _ in 0..<12 {
                 let before = measured.count
                 layOut()
                 if measured.count == before { break }
             }
+            if scroll.animating != nil { animate() }
         }
 
         /// Where a row is on screen.
@@ -309,9 +358,10 @@ final class ChatScrollTests: XCTestCase {
         var end: CGFloat { scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height }
 
         /// The row at the middle of the screen.
-        var middle: String {
+        var middle: String { middleRow! }
+        var middleRow: String? {
             let y = scroll.contentOffset.y + scroll.bounds.height / 2
-            return rows.first { (reported[$0.id]?.maxY ?? 0) > y && reported[$0.id] != nil }!.id
+            return rows.first { (reported[$0.id]?.maxY ?? 0) > y && reported[$0.id] != nil }?.id
         }
 
         /// The reader drags up by `distance` a step at a time, rows above laid out
@@ -323,10 +373,10 @@ final class ChatScrollTests: XCTestCase {
             while left > 0, scroll.contentOffset.y > -scroll.adjustedContentInset.top {
                 let step = min(left, 137.7, scroll.contentOffset.y + scroll.adjustedContentInset.top)
                 left -= step
-                let id = middle, before = onScreen(id)
+                let id = middleRow, before = id.map(onScreen)
                 scroll.contentOffset.y -= step
                 layOut()
-                check(id, before + step, onScreen(id))
+                if let id, let before { check(id, before + step, onScreen(id)) }
             }
             scroll.touching = false
             settle()
@@ -353,6 +403,50 @@ final class ChatScrollTests: XCTestCase {
         let id = chat.middle, before = chat.onScreen(id)
         chat.settle()
         XCTAssertEqual(chat.onScreen(id), before, accuracy: 1)
+    }
+
+    /// The jump button from far up lands on the newest message, shown, whether
+    /// the rows on the way and at the end lay out taller or shorter than their
+    /// estimate, on whole pixels or exact, and when the chat is placed short of
+    /// its end once it lands, as a phone's SwiftUI does.
+    func testJumpingToTheEndFromFarUpShowsTheNewestMessage() {
+        for estimate: CGFloat in [100, 600] {
+            for pixels in [true, false] {
+                for nudged in [false, true] {
+                    let label = "estimate \(estimate), pixels \(pixels), nudged \(nudged)"
+                    let chat = LazyChat(rows: 300, estimate: estimate, forgets: 3000, pixels: pixels)
+                    chat.drag(up: 1_000_000) { _, _, _ in }
+                    XCTAssertFalse(chat.tracker.following, label)
+                    XCTAssertNil(chat.reported["m299"], label)
+                    chat.tracker.jumpToEnd()
+                    chat.animate()
+                    if nudged {
+                        chat.scroll.contentOffset.y -= 200
+                        chat.settle()
+                    }
+                    XCTAssertTrue(chat.tracker.following, label)
+                    XCTAssertTrue(chat.atEnd, "\(label): offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+                    // A new message after it is followed.
+                    chat.rows.append(("new", 180.3))
+                    chat.settle()
+                    XCTAssertTrue(chat.atEnd, "\(label): new message")
+                }
+            }
+        }
+    }
+
+    /// From just above the end, the jump scrolls there, to the end as a message
+    /// arriving on the way leaves it.
+    func testJumpingToTheEndFromNearItLandsThere() {
+        let chat = LazyChat(rows: 300, estimate: 600, forgets: 3000)
+        chat.drag(up: 900) { _, _, _ in }
+        XCTAssertFalse(chat.tracker.following)
+        chat.tracker.jumpToEnd()
+        XCTAssertNotNil(chat.scroll.animating, "near the end it scrolls there")
+        chat.rows.append(("new", 300.7))
+        chat.animate()
+        XCTAssertTrue(chat.tracker.following)
+        XCTAssertTrue(chat.atEnd, "offset \(chat.scroll.contentOffset.y), end \(chat.end)")
     }
 
     /// The keyboard and the message box growing change the chat's height:

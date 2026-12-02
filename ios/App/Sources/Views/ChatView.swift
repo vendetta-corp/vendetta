@@ -285,7 +285,8 @@ struct ChatView: View {
                 if !atBottom {
                     JumpButton(unread: feed.unread) {
                         if puller.attached {
-                            puller.follow(animated: true)
+                            puller.jumpToEnd()
+                            settleJump()
                         } else {
                             withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
                         }
@@ -984,6 +985,18 @@ extension ChatView {
         }
     }
 
+    /// After the jump button, the end again as the rows it reached settle,
+    /// unless the reader scrolled away meanwhile.
+    func settleJump() {
+        Task { @MainActor in
+            for delay: UInt64 in [150, 400, 800] {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000)
+                guard puller.following else { return }
+                puller.keepEnd()
+            }
+        }
+    }
+
     /// Follows the newest message, there once the new content is laid out.
     func follow(_ proxy: ScrollViewProxy, animated: Bool = true) {
         puller.follow()
@@ -1251,6 +1264,9 @@ final class PullTracker {
     @ObservationIgnored private var settlingUntil = Date.distantPast
     /// Moving it to the end reports an offset too, which never moves it again.
     @ObservationIgnored private var placing = false
+    /// An animated scroll to the end under way: the end it goes to, and until
+    /// when it runs. Setting the offset meanwhile leaves it going there.
+    @ObservationIgnored private var animating: (end: CGFloat, until: Date)?
     /// Called when a drag that began at the end holds a pull past `distance`.
     @ObservationIgnored var crossed: (() -> Void)?
     @ObservationIgnored var distance: CGFloat = 100
@@ -1377,13 +1393,31 @@ final class PullTracker {
         scroll.contentOffset.y = target
     }
 
+    /// The jump button: back to the newest message from wherever the reader is.
+    /// Far up, the rows on the way and at the end lay out at estimated heights,
+    /// and the end moves as they settle: it goes there at once and holds the end
+    /// as they do. From near it, it scrolls there, to the end as it becomes.
+    func jumpToEnd() {
+        anchor = nil
+        guard let scroll = scrollView else {
+            following = true
+            return
+        }
+        let far = Self.end(of: scroll) - scroll.contentOffset.y > 2 * scroll.bounds.height
+        follow(animated: !far, settling: 1)
+    }
+
     /// Back to the newest message, following it from now on, held there
     /// while what is laying out settles.
     func follow(animated: Bool = false, settling: TimeInterval = 0.5) {
         following = true
         guard let scroll = scrollView else { return }
         if animated, !scroll.isDragging, Self.end(of: scroll) > -scroll.adjustedContentInset.top {
-            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: Self.end(of: scroll)), animated: true)
+            let end = Self.end(of: scroll)
+            animating = (end, .now.addingTimeInterval(0.6))
+            // Once it lands, the end as rows laid out on the way left it.
+            settlingUntil = max(settlingUntil, .now.addingTimeInterval(0.6 + settling))
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: end), animated: true)
         } else {
             settlingUntil = max(settlingUntil, .now.addingTimeInterval(settling))
             keepEnd()
@@ -1409,6 +1443,14 @@ final class PullTracker {
         else { return false }
         placing = true
         defer { placing = false }
+        if let animating, Date.now < animating.until {
+            // Rows laid out on the way moved the end: the scroll goes to where it is now.
+            guard abs(animating.end - end) >= 0.5 else { return false }
+            self.animating = (end, animating.until)
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: end), animated: true)
+            return true
+        }
+        animating = nil
         scroll.contentOffset.y = end
         return true
     }
@@ -1470,8 +1512,10 @@ final class PullTracker {
     }
 
     private func update(_ scroll: UIScrollView) {
-        // Moving it there reported its own update.
-        if Date.now < settlingUntil && place(scroll) { return }
+        // Moving it there reported its own update. Following, nothing rests past
+        // the end, as a scroll to an end that has since moved up would leave it.
+        let past = scroll.contentOffset.y > Self.end(of: scroll) + 1 && !scroll.isDragging && !scroll.isDecelerating
+        if (Date.now < settlingUntil || past) && place(scroll) { return }
         let beyond = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
             - scroll.contentSize.height
         // Only the reader's own scrolling changes what they follow.
