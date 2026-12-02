@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// What the reconciler last saw of each project file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileStatus {
     /// The project's root: its repository's main checkout, or a container
@@ -47,7 +47,7 @@ pub struct FileStatus {
     pub pending: Vec<Pending>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pending {
     /// `agent` or `schedule`.
@@ -82,7 +82,7 @@ impl Pending {
 
 /// A file schedule as the owner decides on it: when and what it starts, but
 /// not its prompt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleStatus {
     /// Its id in the file.
@@ -105,7 +105,7 @@ pub struct ScheduleStatus {
     pub cwd: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentStatus {
     pub id: String,
@@ -189,9 +189,10 @@ fn item_kind<'de, D: serde::Deserializer<'de>>(
     one_of(deserializer, &["agent", "schedule"])
 }
 
-/// A `project_files` reply, as a client reads it back.
-#[derive(Deserialize)]
+/// A `project_files` reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "ProjectFileListing")]
 pub struct Listing {
     pub files: Vec<FileStatus>,
 }

@@ -80,10 +80,10 @@ impl Agents for Fake {
 #[test]
 fn previews_check_the_draft_and_describe_its_cron() {
     let daily = preview(Some("30 7 * * *"), None, Some("Europe/Athens")).unwrap();
-    assert_eq!(daily["description"], "Every day at 07:30");
-    assert!(daily["next_run"].as_str().unwrap().ends_with(":30:00Z"));
+    assert_eq!(daily.description.as_deref(), Some("Every day at 07:30"));
+    assert!(daily.next_run.unwrap().ends_with(":30:00Z"));
     let once = preview(None, Some("2099-01-02T03:04:00Z"), None).unwrap();
-    assert_eq!(once["next_run"], "2099-01-02T03:04:00Z");
+    assert_eq!(once.next_run.as_deref(), Some("2099-01-02T03:04:00Z"));
     assert!(preview(Some("61 * * * *"), None, None).is_err());
     assert!(preview(Some("* * * * *"), None, Some("Mars/Olympus")).is_err());
     assert!(preview(None, None, None).is_err());
@@ -1202,7 +1202,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
             .iter_mut()
             .find(|r| r.schedule.id == "daily")
             .unwrap();
-        record.conversation = Some(Conversation::new("fixture", "kept", 1));
+        record.conversation = Some(conversation("fixture", "kept", 1));
         paths.save("state.json", &state).unwrap();
     };
     let remembered = || {
