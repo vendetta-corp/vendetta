@@ -22,7 +22,7 @@ import { GROWING_TEXT, OPENING_TEXT, filling } from "./opening";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
 import { SubagentStrip } from "./Subagents";
-import { chatTarget, deleteConfirmation, renameConfirmation, stopConfirmation, stopItem, useStopControl } from "./chatActions";
+import { chatTarget, deleteConfirmation, renameConfirmation, restartAgent, restartItem, restartable, stopConfirmation, stopItem, useStopControl, useUpdateLabel } from "./chatActions";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { StartCard, StartStatus, useStartView } from "./Start";
@@ -113,6 +113,7 @@ const SIMPLE_HIDDEN: ReadonlySet<string> = new Set([
   "Don’t keep",
   "Make Ephemeral",
   "Not Ephemeral",
+  "Restart agent",
 ]);
 
 /** A menu with no rule first, last, or twice. */
@@ -144,12 +145,14 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     return !!declared && s.fileBusy.has(`${declared.folder} agent:${declared.id}`);
   });
   // A Stop the agent outlived reads as stopping too, until it exits.
-  const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) || s.forceStopping.has(topic) || s.state.topics[topic]?.stoppingMs !== undefined ? "Stopping" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : s.keeping.has(topic) ? (s.state.topics[topic]?.kept ? "No longer keeping" : "Keeping") : undefined));
+  const busy = useApp((s) => (!topic ? undefined : s.stopping.has(topic) || s.forceStopping.has(topic) || s.state.topics[topic]?.stoppingMs !== undefined ? "Stopping" : s.restarting.has(topic) ? "Restarting" : s.interrupting.has(topic) ? "Interrupting" : s.renaming.has(topic) ? "Renaming" : s.muting.has(topic) ? (s.state.topics[topic]?.muted ? "Unmuting" : "Muting") : s.keeping.has(topic) ? (s.state.topics[topic]?.kept ? "No longer keeping" : "Keeping") : undefined));
   const ephemeraling = useApp((s) => !!topic && s.ephemeraling.has(topic));
   const interrupting = useApp((s) => !!topic && s.interrupting.has(topic));
   const stopRequested = useApp((s) => !!topic && s.stopping.has(topic));
   const forcing = useApp((s) => !!topic && s.forceStopping.has(topic));
   const stopControl = useStopControl(info?.stoppingMs);
+  const restarting = useApp((s) => !!topic && s.restarting.has(topic));
+  const updateLabel = useUpdateLabel(info);
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   // Another person's chat: only what the role allows; one's own in a container project can be shared.
@@ -545,6 +548,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             : [
           separator,
           ...(info?.declared && startable(info.declared) ? [{ label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => void store.startDeclared(info.declared!.folder, info.declared!.id, name) }] : []),
+          // On the harness build a launch starts now.
+          ...(restartable(info, !!away) ? [restartItem(topic, restarting, setConfirm)] : []),
           // A starting agent cannot be stopped: Delete ends its start.
           ...((simple && info?.state !== "running" && info?.state !== "starting") || info?.start || away ? [] : [stopItem(topic, stopControl, {
             label: info?.declared ? "Pause agent" : "Stop agent",
@@ -664,6 +669,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                   </>
                 )}
                 <StaleFor staleMs={info.staleMs} className="chat__stale" />
+                {updateLabel && <span className="chat__update">{updateLabel}</span>}
                 {!info.start && <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />}
                 {project && <span className="chat__project">{project}</span>}
                 {/* The provider as its mark, as iOS's header shows it. */}
@@ -698,6 +704,11 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           {info?.declared && startable(info.declared) && (
             <Button size="sm" icon={<Play size={14} />} busy={starting} onClick={() => void store.startDeclared(info.declared!.folder, info.declared!.id, name)}>
               Start
+            </Button>
+          )}
+          {updateLabel && topic && restartable(info, !!away) && (
+            <Button size="sm" icon={<RefreshCw size={14} />} busy={restarting} onClick={() => void restartAgent(topic, setConfirm)}>
+              Restart
             </Button>
           )}
           {stoppedEntry && can("resume") && (

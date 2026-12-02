@@ -394,6 +394,8 @@ export class AppStore {
   stopping: ReadonlySet<string> = new Set();
   /** Chats whose agents are being force stopped, until Vendetta answers. */
   forceStopping: ReadonlySet<string> = new Set();
+  /** Chats whose agents are being restarted, until Vendetta answers. */
+  restarting: ReadonlySet<string> = new Set();
   /** Chats whose agents' turns are being interrupted, until Vendetta answers. */
   interrupting: ReadonlySet<string> = new Set();
   /**
@@ -1109,6 +1111,7 @@ export class AppStore {
     this.renaming = new Set();
     this.stopping = new Set();
     this.forceStopping = new Set();
+    this.restarting = new Set();
     this.interrupting = new Set();
     this.endVoiceMode();
     this.speaker.stop();
