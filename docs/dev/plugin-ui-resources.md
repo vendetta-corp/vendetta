@@ -11,19 +11,24 @@ agents, and machines, as a [plugin page](plugin-ui.md) drawn with `section`, `me
   `veth*`, bridges, or tunnels), and `statvfs` of the mounts that matter: `/`, `/home`,
   and the container runtimes' storage, each once per filesystem. History keeps 10 s
   averages for 15 minutes (90 points).
-- **Agents**, every 10 s: each listed agent of this worker's, by its `vendetta-agent-*`
-  scope's cgroup (`cpu.stat`, `memory.current`), read through `/proc/PID/cgroup`; an agent
-  outside a scope is left out. **Processes**: the five busiest of `/proc/*/stat`.
+- **Agents**, every 10 s: each of this worker's own agents (`list_agents {local: true}`),
+  by its `vendetta-agent-*` scope's cgroup (`cpu.stat`, `memory.current`), read through
+  `/proc/PID/cgroup`; an agent outside a scope is left out. **Processes**: the five
+  busiest names of `/proc/*/stat`, each name's processes summed.
 - **Machines**: the worker's `machine_stats` ([protocol](../protocol.md#resources)) every
-  10 s; disk every 10 minutes.
+  10 s, disk every 10 minutes: the provisioner's `stats` (`docker`/`podman stats
+  --no-stream`, `ps --size`; on an attached box, `vendetta machine attached stats`).
 - **Fleet**: with a coordinator linked, the other workers' `snapshot`s through
   `fleet_resources`, every 10 s.
 - The page is published every 2 s; the worker passes on only the nodes that changed, and
   messaging only to devices with the page open.
 - macOS: the host is listed as not supported yet; machines still show.
 
-Every read is bounded (a file, a 4 KiB cgroup value, a call's deadline) and runs in the
-watched main loop.
+Every read is bounded (a file of at most 256 KiB, a call's deadline). The samples run in
+the watched main loop, which also answers the service; the worker's calls (agents,
+machines, the fleet) run on a second connection in their own watched loop, so a slow
+answer never holds up the page. `VENDETTA_TEST_RESOURCES_SLOW_MS` shortens the 10 s pass
+for owned tests.
 
 ## Nav
 
@@ -55,7 +60,8 @@ when the page lists more than one.
 
 ## Figures
 
-- CPU: whole percent of all cores (`34%`); a machine's of its limit when it has one.
+- CPU: whole percent of all cores (`34%`), for hosts, agents, and processes alike, so an
+  agent's figure is its part of its host's; a machine's of its CPU limit when it has one.
 - Memory and disk: GiB with one decimal under 100, whole above, TiB from 1024 GiB
   (`19.1 GiB`, `210 GiB`, `1.8 TiB`); MiB under 1 GiB.
 - Network: MB/s with one decimal (`1.2 MB/s`), KB/s under 1 MB/s.
@@ -84,3 +90,20 @@ the warnings, before the others.
 `resources-page-measuring.json`, and `resources-nav.json` are what the plugin's page
 builder makes (`cargo test -p vendetta-resources` checks them); the web and iOS mocks and
 the chooser's tests draw them.
+
+## Files
+
+- `plugins/resources/src/sample.rs`: parsers of `/proc` and cgroup v2 text, and `statvfs`.
+- `host.rs`: this host's sampler (2 s and 10 s passes, history, agents, processes, disks).
+- `snapshot.rs`: a host's figures, as `snapshot` answers and the fleet carries them.
+- `page.rs`: the page, warnings, nav entry, and summary; `format.rs` the figures.
+- `main.rs`: the loops, the service, and the fleet's states (off, unreachable since).
+- The worker's side: `src/control/methods/resources.rs`, `src/people/machines/stats.rs`,
+  the provisioners' `stats`; the Overview's card: `plugins/dashboard/src/resources.rs`.
+
+## Validation
+
+`cargo nextest run -p vendetta-resources -p vendetta-dashboard -p vendetta-provision-docker`,
+`python3 tests/resources.py` (owned worker, a fixture agent in its scope, an owned
+coordinator with three workers), `python3 tests/machines.py` (`machine_stats` on an owned
+container), and the renderers' checks in [Plugin UI](plugin-ui.md#validation).

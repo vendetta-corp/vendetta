@@ -1274,6 +1274,25 @@ Everything a plugin published ends with its connection. Events: `ui {plugin}` (t
 `ui_calls`), which its plugin reads with `ui_take`, and `ui_wanted {plugin, page}`
 (topic `ui_calls`).
 
+## Resources
+
+What the [resources plugin](plugins.md#resources) reads of the worker
+([Plugin UI: resources](dev/plugin-ui-resources.md)).
+
+| Method | Caller | Result |
+|---|---|---|
+| `machine_stats {disk?}` | supervised plugins and callers no agent runs | `{machines: [{name, state, cpu?, memory?, memory_limit?, disk?}]}`, by name: each linked machine's `state` (`running`, `stopped`, `unreachable`, `unavailable`, `updating`, `absent`), and while it runs `cpu` (a share of its CPU limit, else of this computer's cores), `memory` and its runtime's `memory_limit` in bytes; with `disk: true`, each one's writable layer in bytes, which the runtime is slow to size. One provisioner `stats` call per runtime and box, side by side. |
+| `resources_snapshot {}` | supervised plugins and callers no agent runs | This worker's host as its resources plugin's `snapshot` gives it; `{off: true}` without the plugin. A fleet listing. |
+| `fleet_resources {}` | supervised plugins and callers no agent runs | `{workers: [{id, name, result}]}`: every other linked worker's `resources_snapshot` through the coordinator; none without one. A worker that does not answer is left out. |
+
+`list_agents {local: true}` lists this worker's own agents and its machines', the fleet's
+left out.
+
+The plugin serves the `resources` service: `snapshot` (the worker's alone) answers this
+host's figures, `summary` (plugins and the owner) `{hosts: [{name, state, cpu?, memory?,
+disk?, warnings?: [{kind, text}]}]}`, `state` one of `live`, `measuring`, `unsupported`,
+`off`, `unreachable`, the figures shares of 0 to 1.
+
 ## Services
 
 Methods a supervised plugin serves for the rest of Vendetta: the worker itself, other

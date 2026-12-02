@@ -38,6 +38,7 @@ plugin can ask but never decide.
 | `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](/using/tasks/) tasks for the chooser, apps, and HUD as the [`tasks` service](/building/protocol/#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](/using/tasks/), [protocol](/building/protocol/#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](/using/overview/#in-the-apps) |
+| `resources` | The apps' Resources page: CPU, memory, disks, network, agents, and machines of this computer and every worker linked to your coordinator, with a live figure in the sidebar and a Hosts row and warnings on the Overview | `[plugins.resources]` | [Resources](#resources) |
 | `apps` | The marketplace: apps agents use instead of writing a page, their sources, and the Apps screen | `[plugins.apps]` | [Marketplace](/using/marketplace/) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](#pages-in-the-apps) | `[plugins.diff]` | [Changes](/using/changes/) |
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
@@ -82,6 +83,24 @@ it starts later stays there, so one runaway agent or test hits its own limits ra
 than the machine's. Once the agent exits its scope stops, ending whatever it left
 running, `setsid` daemons included. The command an agent runs is unchanged. Without
 systemd's user manager, and on macOS, the plugin logs that once and does nothing.
+
+### Resources
+
+```toml
+[plugins.resources]
+```
+
+The apps get a **Resources** entry beside Overview (key `F` on the web) showing the
+busiest computer's CPU, in the warning colour while one needs attention. Its page has a
+row per computer: CPU, memory, and disk gauges, opening to memory and swap, each disk
+(`/`, `/home`, and where Docker or Podman keep their storage), 15 minutes of CPU, memory,
+and network, each core, the busiest agents and processes, and its machines. Agents show
+by their [scopes](#agent-scopes), so turn those on too. With a
+[coordinator](/running/coordinator/), every linked worker's computer is listed; one without the
+plugin reads "Resources off", and one that left the fleet "Unreachable since" the time it
+went. A computer warns when a disk has under 30 GiB free, memory is over 90% used, or the
+5-minute load passes its core count; the Overview shows the warnings and a Hosts row.
+macOS computers list their machines only for now.
 
 ### Claude proxy
 
@@ -983,7 +1002,7 @@ or on `PATH`; `runtime_path` is passed to it as `program`. Vendetta ships `docke
 `podman`, and `ssh` for machines on a [box](/running/machines/#on-another-computer), each of
 whose calls carries the box's `[machines.boxes.NAME]` table as `settings`. With
 `vendetta = true` there, `ssh` answers through the box's own Vendetta
-(`vendetta machine attached …` over SSH): `containers`, `describe`, `exec`, and
+(`vendetta machine attached …` over SSH): `containers`, `describe`, `stats`, `exec`, and
 `exec_command` for its machines, `start` and `stop` as `vendetta machine start|stop`,
 and every call that makes, changes, or removes something refused.
 
@@ -1011,6 +1030,7 @@ goes to the caller's. Nothing is retried.
 | `image_user` | | `{uid, gid}`, the image's user inside |
 | `describe` | | `{os, workstation}`: what its machines run, in Go's names (`linux`, `amd64`, `arm64`); a box answers for itself |
 | `containers` | `names` | `{NAME: {status, image, labels}}` for those that exist; `status` is `running`, `stopped`, or `busy` |
+| `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
 | `create` | `spec` | `null`: makes and starts the container `spec` describes |
 | `start`, `stop` | `name` | `null` |
 | `remove` | `name`, `force` | `null` |
