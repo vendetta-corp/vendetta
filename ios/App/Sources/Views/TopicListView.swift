@@ -1528,6 +1528,8 @@ struct UpdateLine: View {
                 .foregroundStyle(Quiet.faint)
                 .lineLimit(1)
                 .accessibilityIdentifier("update-line-\(topic.id)")
+                // The harness's name comes with the history.
+                .task { if model.history.isEmpty { await model.refreshHistory() } }
         }
     }
 }

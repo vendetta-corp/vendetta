@@ -1777,6 +1777,7 @@ struct UsageLimitBar: View {
 /// Above the composer while its agent runs an older build of its harness:
 /// "Claude 2.1.330 · update available" in quiet text, and Restart.
 struct UpdateBar: View {
+    @Environment(AppModel.self) private var model
     var text: String
     var canRestart: Bool
     var restarting: Bool
@@ -1810,7 +1811,8 @@ struct UpdateBar: View {
         .padding(.vertical, 10)
         .background(Quiet.paper)
         .overlay(alignment: .top) { Hairline() }
-        .accessibilityIdentifier("update-bar")
+        // The harness's name comes with the history.
+        .task { if model.history.isEmpty { await model.refreshHistory() } }
     }
 }
 
