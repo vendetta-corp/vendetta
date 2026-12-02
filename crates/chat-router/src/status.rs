@@ -388,7 +388,7 @@ impl Router {
             } else if let Some(pending) = &topic.pending {
                 Some(match pending {
                     Pending::Input { .. } => {
-                        "Input is unconfirmed and won't be resent. Recovery requires a verified restart of this conversation."
+                        "The last message's delivery is unconfirmed and won't be resent."
                     }
                     Pending::Resume { .. } => {
                         "Resume is unconfirmed; it will not be retried. Inspect the terminal. A new prompt can use the exact conversation once it is live."

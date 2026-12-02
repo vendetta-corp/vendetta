@@ -2362,6 +2362,13 @@ impl Router {
                 }
                 // Refused before anything was sent: settled, and the owner reads
                 // why; one agent that cannot be checked never stops the others.
+                // A prompt sent whose delivery could not be confirmed: its
+                // message says so, and the chat takes the next one at once.
+                if self.release_unconfirmed(&update, &error)? {
+                    self.state.update = None;
+                    self.save()?;
+                    continue;
+                }
                 if input::preflight_refused(&error) {
                     let cause = error.chain().nth(1).map(ToString::to_string);
                     let _ = self.notice(

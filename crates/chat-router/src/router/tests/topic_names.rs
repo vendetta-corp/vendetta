@@ -444,15 +444,13 @@ fn stop_after_rename_prevents_delivery_and_input() {
 }
 
 #[test]
-fn cosmetic_intent_never_overwrites_uncertain_input_or_reply() {
-    for pending in [
-        Pending::Input { sequence: 1 },
-        Pending::Reply {
-            message_id: "reply".into(),
-            chunk: 0,
-            started_ms: Some(chrono::Utc::now().timestamp_millis()),
-        },
-    ] {
+fn cosmetic_intent_never_overwrites_an_uncertain_reply() {
+    // An unconfirmed prompt never holds its chat (guards.rs); a reply does.
+    for pending in [Pending::Reply {
+        message_id: "reply".into(),
+        chunk: 0,
+        started_ms: Some(chrono::Utc::now().timestamp_millis()),
+    }] {
         let (_directory, harness, mut router) = fixture("idle");
         router.tick().unwrap();
         let expected = serde_json::to_value(&pending).unwrap();

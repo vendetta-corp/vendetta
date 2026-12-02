@@ -71,27 +71,79 @@ fn input_is_deduplicated_across_router_and_control_lifetimes() {
     assert_eq!(mutations(&harness)[1].1["id"], "new-control-handle");
 }
 
+// Owner, 2026-12-02: a /compact the agent took longer to settle than its
+// delivery check locked the chat for 15 minutes. An unconfirmed prompt now
+// marks its own message, is never resent, and the next goes to the live agent.
 #[test]
-fn uncertain_input_survives_restart_without_replay_or_intent_overwrite() {
-    let (directory, harness, mut router) = fixture("idle");
+fn unconfirmed_input_marks_its_message_and_never_blocks_the_next() {
+    for telegram in [true, false] {
+        unconfirmed_input_on(telegram);
+    }
+}
+
+fn unconfirmed_input_on(telegram: bool) {
+    let (_directory, harness, mut router) = platform_fixture("idle", telegram);
     router.tick().unwrap();
     harness.lock().fail_input = true;
-    update(&mut router, &harness, 1, "at most once", false);
-    assert!(router.tick().is_err());
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
-    drop(router);
+    update(&mut router, &harness, 1, "/compact", false);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    {
+        let harness = harness.lock();
+        // Only owner chats mark the owner's message.
+        if telegram {
+            let (_, message, outcome) = harness.acknowledgments.last().unwrap();
+            assert_eq!(
+                (message.as_str(), *outcome),
+                ("owner-message-1", InputOutcome::Rejected)
+            );
+        }
+        assert!(
+            harness
+                .sent
+                .iter()
+                .any(|message| message["text"] == crate::router::input::UNCONFIRMED)
+        );
+    }
     harness.lock().fail_input = false;
+    update(&mut router, &harness, 2, "another message", false);
+    router.tick().unwrap();
+    let calls = mutations(&harness);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].1["text"], "another message");
+    if telegram {
+        let harness = harness.lock();
+        let (_, message, outcome) = harness.acknowledgments.last().unwrap();
+        assert_eq!(
+            (message.as_str(), *outcome),
+            ("owner-message-2", InputOutcome::Accepted)
+        );
+    }
+}
+
+// A restart while a prompt was sent leaves its fence: settled at the first
+// look, told once, never resent, and the chat takes the next message.
+#[test]
+fn unconfirmed_input_left_by_a_restart_settles_at_once_without_replay() {
+    for telegram in [true, false] {
+        restart_left_input_on(telegram);
+    }
+}
+
+fn restart_left_input_on(telegram: bool) {
+    let (directory, harness, mut router) = platform_fixture("idle", telegram);
+    router.tick().unwrap();
+    router.state.topics[0].pending = Some(Pending::Input { sequence: 1 });
+    router.state.offset = Some(2);
+    router.save().unwrap();
+    drop(router);
     let mut resumed = reopen(&directory, &harness);
+    resumed.tick().unwrap();
+    assert!(resumed.state.topics[0].pending.is_none());
+    assert!(mutations(&harness).is_empty());
     update(&mut resumed, &harness, 2, "another message", false);
-    let _ = resumed.tick();
+    resumed.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
-    assert!(matches!(
-        resumed.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
 }
 
 #[test]
@@ -406,7 +458,7 @@ fn native_queue_requires_an_authorized_live_omp_topic_without_questions() {
 }
 
 #[test]
-fn uncertain_native_queue_never_replays_or_persists_the_prompt() {
+fn unconfirmed_native_queue_never_replays_or_persists_the_prompt() {
     let (directory, harness, mut router) = fixture("running");
     router.tick().unwrap();
     harness.lock().fail_input = true;
@@ -417,11 +469,8 @@ fn uncertain_native_queue_never_replays_or_persists_the_prompt() {
         "/queue private-queued-prompt-sentinel",
         false,
     );
-    assert!(router.tick().is_err());
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
     assert!(
         !fs::read_to_string(directory.path().join("state.json"))
             .unwrap()
@@ -431,12 +480,11 @@ fn uncertain_native_queue_never_replays_or_persists_the_prompt() {
     harness.lock().fail_input = false;
     let mut resumed = reopen(&directory, &harness);
     update(&mut resumed, &harness, 2, "/queue another prompt", false);
-    let _ = resumed.tick();
-    assert_eq!(mutations(&harness).len(), 1);
-    assert!(matches!(
-        resumed.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
+    resumed.tick().unwrap();
+    // Never resent; the next goes through.
+    let calls = mutations(&harness);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].1["text"], "/queue another prompt");
 }
 
 #[test]

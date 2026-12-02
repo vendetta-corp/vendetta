@@ -42,29 +42,28 @@ fn uncertain_topic_deletion_expires_as_deleted_without_another_request() {
 }
 
 #[test]
-fn uncertain_input_expires_once_with_a_notice_and_is_never_resent() {
-    let (_directory, harness, mut router) = platform_fixture("idle", true);
+fn unconfirmed_input_settles_at_the_first_look_with_one_notice_and_is_never_resent() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
     router.state.topics[0].pending = Some(Pending::Input { sequence: 0 });
     router.save().unwrap();
     router.tick().unwrap();
     router.tick().unwrap();
-    assert!(router.state.topics[0].pending.is_some());
-    assert!(
-        !sent_text(&harness)
-            .iter()
-            .any(|text| text.contains("could not be confirmed"))
-    );
-    backdate_fences(&mut router);
-    router.tick().unwrap();
-    router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_none());
     let notices: Vec<_> = sent_text(&harness)
         .into_iter()
-        .filter(|text| text.contains("prompt delivery here could not be confirmed"))
+        .filter(|text| text.contains("may not have arrived"))
         .collect();
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(mutations(&harness).is_empty());
+    let persisted: Value =
+        serde_json::from_slice(&fs::read(directory.path().join("state.json")).unwrap()).unwrap();
+    assert_eq!(
+        persisted["topics"][0]["retired_operations"][0]["disposition"],
+        "unconfirmed"
+    );
+    drop(router);
+    reopen(&directory, &harness);
 }
 
 #[test]
