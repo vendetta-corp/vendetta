@@ -205,7 +205,8 @@ struct UiSparklineView: View {
                 }
             }
             if line.bars {
-                UiSparkBars(heights: line.heights, color: color).frame(height: 28)
+                // Many bars side by side weigh more than a line: untoned, they are grey.
+                UiSparkBars(heights: line.heights, color: line.tone == nil ? Quiet.muted : color).frame(height: 28)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ZStack {

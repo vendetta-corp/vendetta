@@ -69,10 +69,26 @@ menu() {
 }
 live() {
   open
-  look live-before
   # The CPU gauge's figure moves off the fixture's within a few ticks.
   wait_for not grep -q 'text=91%$'
   look live; to "shot $out/live.png"
+}
+# The Overview: on an iPad on its side its strip's Hosts row, on a phone arch's warnings first; each opens the page.
+overview() {
+  until_says Master
+  # Landscape: the Overview is wide enough beside the chats for its strip.
+  to "rotate left; wait 3"
+  until_has ui-row-strip:resources
+  look overview; to "shot $out/overview.png; tapid ui-row-strip:resources"
+  until_has ui-section-studio
+  look overview-open; to "shot $out/overview-open.png"
+}
+notices() {
+  until_says Master; to "openurl vendetta://page/dashboard/overview"
+  until_says "27.2 GiB free on /"
+  look notices; to "shot $out/notices.png; taptext 27.2 GiB free on /"
+  until_has ui-section-studio
+  look notices-open
 }
 
 want() { [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]; }
@@ -87,6 +103,8 @@ want single && { drive single single MUX_RESOURCES=single $still; cases_done; }
 want measuring && { drive measuring measuring MUX_RESOURCES=measuring $still; cases_done; }
 want menu && { drive menu menu MUX_RESOURCES=1 $still; cases_done; }
 want live && { drive live live MUX_RESOURCES=1; cases_done; }
+want overview && { ISIM_DEVICE=ipadpro13 drive overview overview MUX_RESOURCES=1 $still; cases_done; }
+want notices && { drive notices notices MUX_RESOURCES=1 $still; cases_done; }
 
 if [ -n "${CASES:-}" ]; then
   if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
@@ -121,8 +139,14 @@ check not says measuring "Processes"
 check has menu resources
 check says menu "88%"
 check has menu-page ui-section-studio
-# The figures move.
-check says live-before "91%"
+# The figures move, and nothing else does.
+check not grep -q 'text=91%$' "$out/live.txt"
+check has live ui-section-studio
+# The Overview's Hosts row and warnings open the page (plugin_page).
+check says overview "Hosts"
+check says overview "97%"
+check has overview-open ui-section-studio
+check has notices-open ui-section-studio
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
 exit $failed
