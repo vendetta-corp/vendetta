@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::PathBuf,
 };
 use vendetta_protocol::process::process_start;
 
@@ -106,104 +105,29 @@ fn launch_environment(
     public: &Tmux,
     destination: &LaunchDestination<'_>,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
-    use std::os::unix::{ffi::OsStrExt, fs::FileTypeExt};
     if !public.server_running()? {
         return Ok(std::env::vars_os()
             .filter(|(key, _)| key != "TMUX" && key != "TMUX_PANE")
             .collect());
     }
-    if matches!(destination, LaunchDestination::New { .. }) {
-        return global_environment(public);
-    }
-    let server = public.server_key()?;
-    let root = vendetta_protocol::state_directory().join("managed-storage");
-    // launch holds lock(), which creates and validates this private handoff directory.
-    let path = root.join(format!("env-{}", nonce()?));
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-    unsafe extern "C" {
-        fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> i32;
-    }
-    // SAFETY: name is a live NUL-terminated path; mkfifo retains no pointer.
-    if unsafe { mkfifo(name.as_ptr(), 0o600) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    struct Remove(PathBuf);
-    impl Drop for Remove {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
-        }
-    }
-    let _remove = Remove(path.clone());
-    let mut stream = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&path)?;
-    let metadata = stream.metadata()?;
-    ensure!(
-        metadata.file_type().is_fifo()
-            && metadata.uid() == fs::metadata(&root)?.uid()
-            && metadata.mode() & 0o077 == 0,
-        "Invalid environment handoff FIFO"
-    );
-    // Empty NUL records cannot occur in env output, so the final one proves
-    // successful completion. nocreat prevents a late producer recreating an
-    // already-cleaned FIFO as a regular file containing environment secrets.
-    // Use an explicit POSIX shell regardless of tmux's configured shell.
-    let script = queue(&[
-        "/usr/bin/timeout",
-        "5s",
-        "/bin/sh",
-        "-c",
-        "(/usr/bin/env -0 && printf '\\0') | /usr/bin/dd of=\"$1\" conv=nocreat oflag=nofollow status=none",
-        "vendetta-environment",
-        path.to_str().context("Non-UTF8 environment FIFO")?,
-    ]);
     let LaunchDestination::Existing { session_id, .. } = destination else {
-        unreachable!("new sessions use the global environment");
+        return tmux_environment(public, None);
     };
-    let args = ["run-shell", "-b", "-t", session_id, &script];
-    public.call(&args)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    use std::io::Read;
-    let mut data = Vec::new();
-    let mut buffer = [0u8; 8192];
-    loop {
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "Public environment handoff timed out"
-        );
-        let count = match stream.read(&mut buffer) {
-            Ok(0) if !data.is_empty() => anyhow::bail!("Public environment capture failed"),
-            Ok(0) => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                continue;
-            }
-            Ok(count) => count,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                continue;
-            }
-            Err(error) => return Err(error.into()),
-        };
-        ensure!(
-            data.len() + count <= 8 * 1024 * 1024,
-            "Public environment exceeds handoff limit"
-        );
-        data.extend_from_slice(&buffer[..count]);
-        if data == [0] || data.ends_with(&[0, 0]) {
-            break;
-        }
-    }
+    // What a process tmux starts in that session gets: the global environment
+    // with the session's own changes over it. Read from tmux itself, never by
+    // a job in the session, so it needs no GNU tools (macOS has neither
+    // `timeout` nor a `dd` with `conv=nocreat`).
+    let server = public.server_key()?;
+    let mut environment = tmux_environment(public, Some(session_id))?;
     ensure!(
         public.server_key()? == server,
         "Public environment server changed"
     );
-    let mut environment = parse_environment(&data)?;
     if DISPLAY_KEYS
         .iter()
         .any(|key| !environment.iter().any(|(name, _)| name == key))
     {
-        restore_display(&mut environment, &global_environment(public)?);
+        restore_display(&mut environment, &tmux_environment(public, None)?);
     }
     Ok(environment)
 }
@@ -228,20 +152,37 @@ fn restore_display(
 }
 
 // A new project session starts from the server's global environment, as a
-// client-less new-session would. run-shell without a target borrows whichever
+// client-less new-session would; a launch into an existing session from the
+// global environment with that session's changes (`session`), as tmux gives
+// the processes it starts there. run-shell without a target borrows whichever
 // session tmux picks, and a session created without a display would spread
 // its removed DISPLAY/WAYLAND_DISPLAY to every project launched after it.
-fn global_environment(public: &Tmux) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+fn tmux_environment(
+    public: &Tmux,
+    session: Option<&str>,
+) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
     use std::io::Write;
-    let output = public
-        .command()
-        .args(["show-environment", "-g", "-s"])
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "Cannot read the global environment"
-    );
-    // tmux quotes -s output for a POSIX shell; evaluate it in an empty one.
+    let mut scopes = vec![vec!["show-environment", "-g", "-s"]];
+    if let Some(session) = session {
+        scopes.push(vec!["show-environment", "-s", "-t", session]);
+    }
+    let mut script = Vec::new();
+    for scope in scopes {
+        let output = public.command().args(&scope).output()?;
+        ensure!(
+            output.status.success(),
+            "Cannot read the {} environment",
+            if scope.contains(&"-g") {
+                "global"
+            } else {
+                "session's"
+            }
+        );
+        script.extend_from_slice(&output.stdout);
+        script.push(b'\n');
+    }
+    // tmux quotes -s output for a POSIX shell, `unset` for a removed name;
+    // evaluate it in an empty one.
     let mut shell = std::process::Command::new("/bin/sh")
         .arg("-s")
         .env_clear()
@@ -249,13 +190,13 @@ fn global_environment(public: &Tmux) -> Result<Vec<(std::ffi::OsString, std::ffi
         .stdout(std::process::Stdio::piped())
         .spawn()?;
     let mut stdin = shell.stdin.take().context("Missing shell input")?;
-    stdin.write_all(&output.stdout)?;
-    stdin.write_all(b"\nexec /usr/bin/env -0\n")?;
+    stdin.write_all(&script)?;
+    stdin.write_all(b"exec /usr/bin/env -0\n")?;
     drop(stdin);
     let output = shell.wait_with_output()?;
     ensure!(
         output.status.success(),
-        "Cannot evaluate the global environment"
+        "Cannot evaluate the tmux environment"
     );
     parse_environment(&output.stdout)
 }
@@ -851,6 +792,53 @@ mod tests {
                 .iter()
                 .any(|(key, found)| key == "VENDETTA_TEST_DISPLAY" && found == value)
         );
+        assert!(environment.iter().all(|(key, _)| key != "TMUX"));
+    }
+    #[test]
+    fn an_existing_session_uses_the_global_environment_with_its_own_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("owned.sock"),
+        };
+        let run = |args: &[&str]| {
+            let status = tmux.command().args(args).status().unwrap();
+            assert!(status.success(), "{args:?}");
+        };
+        run(&["-f", "/dev/null", "new-session", "-d", "-s", "work"]);
+        let value = "session \"$quoted\" `x` \\\nnext";
+        run(&["set-environment", "-g", "VENDETTA_TEST_KEPT", "global"]);
+        run(&["set-environment", "-g", "VENDETTA_TEST_OVER", "global"]);
+        run(&["set-environment", "-g", "VENDETTA_TEST_GONE", "global"]);
+        run(&["set-environment", "-t", "work", "VENDETTA_TEST_OVER", value]);
+        run(&["set-environment", "-t", "work", "-r", "VENDETTA_TEST_GONE"]);
+        let session = String::from_utf8(
+            tmux.command()
+                .args(["display-message", "-p", "-t", "work", "#{session_id}"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        let environment = launch_environment(
+            &tmux,
+            &LaunchDestination::Existing {
+                server: "owned",
+                session_id: session.trim(),
+            },
+        );
+        let _ = tmux.command().arg("kill-server").status();
+        let environment = environment.unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        let get = |name: &str| {
+            environment
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, found)| found.to_string_lossy().into_owned())
+        };
+        assert_eq!(get("VENDETTA_TEST_KEPT").as_deref(), Some("global"));
+        assert_eq!(get("VENDETTA_TEST_OVER").as_deref(), Some(value));
+        assert_eq!(get("VENDETTA_TEST_GONE"), None);
         assert!(environment.iter().all(|(key, _)| key != "TMUX"));
     }
     fn saved() -> String {
