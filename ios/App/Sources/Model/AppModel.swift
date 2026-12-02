@@ -2373,8 +2373,17 @@ final class AppModel {
         case uncertain(String)
     }
 
+    /// How long a request waits for its reply: 45 s, or `VENDETTA_TEST_REQUEST_MS` in a
+    /// debug build's tests, as isim's slow frames can hold a reply past it.
+    static let requestTimeout: Double = {
+        #if DEBUG
+            if let ms = ProcessInfo.processInfo.environment["VENDETTA_TEST_REQUEST_MS"].flatMap(Double.init) { return ms / 1000 }
+        #endif
+        return 45
+    }()
+
     /// Sends one request and waits for its own reply.
-    func request(_ kind: String, _ action: String, _ args: JSON = .null, timeout: Double = 45) async -> RequestOutcome {
+    func request(_ kind: String, _ action: String, _ args: JSON = .null, timeout: Double = AppModel.requestTimeout) async -> RequestOutcome {
         var frame: [String: JSON] = ["type": .string(kind), "action": .string(action)]
         if args != .null { frame["args"] = args }
         return await request(frame, timeout: timeout)
@@ -2383,7 +2392,7 @@ final class AppModel {
     /// Sends a frame under a fresh request ID and waits for its own reply. A
     /// read the server refused as busy, having run nothing, is asked again
     /// under the same ID after a pause; nothing else is ever resent.
-    func request(_ fields: [String: JSON], id: String = UUID().uuidString, timeout: Double = 45) async -> RequestOutcome {
+    func request(_ fields: [String: JSON], id: String = UUID().uuidString, timeout: Double = AppModel.requestTimeout) async -> RequestOutcome {
         var outcome = await requestOnce(fields, id: id, timeout: timeout)
         guard RequestRetry.isRead(fields) else {
             busyRefused.remove(id)
