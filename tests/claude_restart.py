@@ -245,6 +245,22 @@ def main():
         wait(lambda: idle(other_than=after['pid']), lambda: f'Not back after the CLI restart: {claude()}',
              timeout=90)
         print('PASS vendetta agent restart restarts an idle agent')
+    except AssertionError:
+        # The owned worker's log says why, before its folder goes.
+        for _, directory, *_ in tmux_control.TMUX_HOSTS.values():
+            log = Path(directory) / 'worker.log'
+            for intent in (root / 'state').rglob('conversation-launches/*.json'):
+                print(intent.name, intent.read_text(), file=sys.stderr)
+                pane = json.loads(intent.read_text()).get('receipt', {}).get('pane_pid')
+                if pane:
+                    cmd = Path(f'/proc/{pane}/cmdline')
+                    print('pane root', pane, cmd.read_bytes().replace(b'\0', b' ') if cmd.exists() else 'gone',
+                          file=sys.stderr)
+                    print(tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid} #{pane_dead} #{pane_current_command}'),
+                          file=sys.stderr)
+            if log.exists():
+                print(''.join(log.read_text(errors='replace').splitlines(True)[-40:]), file=sys.stderr)
+        raise
     finally:
         if rpc is not None:
             rpc.close()
