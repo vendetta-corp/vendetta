@@ -902,7 +902,7 @@ fn main() -> Result<()> {
 For other methods, `vendetta_protocol::Client` has `call`, `call_timeout`, `subscribe`,
 and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
 `vendetta_ui_common::plugin::load_config` parses the config file the worker named.
-[plugins/terminal-tmux](../plugins/terminal-tmux/src/main.rs) is the smallest real plugin to read.
+[plugins/terminal-tmux](https://github.com/vendetta-sh/vendetta/blob/main/plugins/terminal-tmux/src/main.rs) is the smallest real plugin to read.
 
 ## Publishing a plugin
 
@@ -975,7 +975,7 @@ add an entry to
 - Install the binary from `install.sh`.
 - Have its config reject unknown keys while accepting `command` and `enabled` (and, for
   one Vendetta does not ship, its manifest keys), as
-  [the tmux plugin's](../plugins/terminal-tmux/src/main.rs) does.
+  [the tmux plugin's](https://github.com/vendetta-sh/vendetta/blob/main/plugins/terminal-tmux/src/main.rs) does.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
@@ -1056,7 +1056,7 @@ directory, with one JSON line per request and per response:
 ```
 
 [Terminal protocol](/running/terminal-protocol/) is the wire contract: identities, types, and every method.
-Rust terminal plugins implement `Backend` in [crates/terminal](../crates/terminal/src/lib.rs) and call
+Rust terminal plugins implement `Backend` in [crates/terminal](https://github.com/vendetta-sh/vendetta/blob/main/crates/terminal/src/lib.rs) and call
 `vendetta_terminal::rpc::serve`.
 
 The rules:

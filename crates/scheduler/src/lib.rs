@@ -243,7 +243,7 @@ pub struct ScheduleArgs {
     /// A folder inside the checkout.
     #[arg(long, requires = "project_id")]
     pub subdir: Option<String>,
-    /// The host of [hosts] a run makes the project's own container
+    /// The host of [hosts] a run makes the project's own sandbox
     /// place on, when it has none yet.
     #[arg(long = "host", value_name = "HOST", requires = "project_id")]
     pub on_host: Option<String>,

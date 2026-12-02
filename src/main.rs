@@ -178,7 +178,7 @@ enum Action {
         #[command(subcommand)]
         command: agents::pages::Command,
     },
-    /// Add, connect, update, and remove people: a Vendetta each under your account, their agents in containers.
+    /// Add, connect, update, and remove people: a Vendetta each under your account, their agents in sandboxes.
     People {
         #[command(subcommand)]
         command: people::members::Command,
@@ -198,7 +198,7 @@ enum Action {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
-    /// Project sandboxes: containers that run a project's agents on a private clone.
+    /// Sandboxes: a project's own isolated place (a container) that runs its agents on a private clone.
     Sandbox {
         #[command(subcommand)]
         command: people::sandboxes::cli::Command,
