@@ -39,7 +39,7 @@ public enum UiOn: Equatable, Hashable, Sendable {
     /// The app pages a `navigate` names.
     public static let routes: Set<String> = [
         "chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home",
-        "page_view",
+        "page_view", "plugin_page",
     ]
 
     /// A click this app can follow; nil for an unknown kind or route.
@@ -68,6 +68,8 @@ public enum UiOn: Equatable, Hashable, Sendable {
             // A chat or terminal names its topic: one messaging left unnamed (a
             // chat not this person's, or not yet known) is no click.
             if name == "chat" || name == "terminal", fields["topic"]?.isEmpty ?? true { return nil }
+            // Another plugin's page names both.
+            if name == "plugin_page", fields["plugin"]?.isEmpty ?? true || fields["page"]?.isEmpty ?? true { return nil }
             // A page_view's page is read by the kit; its preview is no text.
             if name == "page_view" {
                 guard let view = PageView(route: json["navigate"]) else { return nil }
@@ -90,6 +92,8 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
     public var icon: UiIcon
     public var symbol: String? { icon.symbol }
     public var badge: Int
+    /// `status` (`nav`): a short figure drawn in the badge's place, which then leaves the count total.
+    public var status: UiStatus?
     public var home: Bool
     public var modes: [String]?
     public var order: Double
@@ -103,7 +107,7 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
 
     public init(
         plugin: String, name: String, slot: String, label: String, symbol: String? = nil, image: String? = nil, badge: Int = 0,
-        home: Bool = false, modes: [String]? = nil, order: Double = 0, live: Bool? = nil, inline: Bool = false, on: UiOn
+        status: UiStatus? = nil, home: Bool = false, modes: [String]? = nil, order: Double = 0, live: Bool? = nil, inline: Bool = false, on: UiOn
     ) {
         self.plugin = plugin
         self.name = name
@@ -111,6 +115,7 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
         self.label = label
         self.icon = UiIcon(symbol: symbol, image: image)
         self.badge = badge
+        self.status = status
         self.home = home
         self.modes = modes
         self.order = order
@@ -127,7 +132,8 @@ public struct UiContribution: Equatable, Hashable, Sendable, Identifiable {
             else { return nil }
             return UiContribution(
                 plugin: plugin, name: name, slot: slot, label: label, symbol: item["icon"]["symbol"].string,
-                image: item["icon"]["image"].string, badge: max(0, item["badge"].int ?? 0), home: item["home"].bool ?? false,
+                image: item["icon"]["image"].string, badge: max(0, item["badge"].int ?? 0), status: UiStatus(item["status"]),
+                home: item["home"].bool ?? false,
                 modes: item["modes"].array.map { $0.compactMap(\.string) }, order: item["order"].number ?? 0,
                 live: item["when"]["live"].bool, inline: item["inline"].bool ?? false, on: on)
         }
@@ -249,7 +255,7 @@ public struct UiPage: Equatable, Sendable {
     public static let kinds: Set<String> = [
         "stack", "lanes", "lane", "list", "grid", "sections", "section", "tabs", "tab", "header", "text", "badge", "button",
         "row", "notice", "filter_bar", "empty", "agent", "usage", "provider", "toggle_row",
-        "segmented", "picker", "file_tree", "diff_file", "diff_hunk", "thread", "page_preview",
+        "segmented", "picker", "file_tree", "diff_file", "diff_hunk", "thread", "page_preview", "meter", "sparkline", "table",
     ]
 
     public init(rev: UInt64, title: String, root: String, nodes: [String: JSON]) {
