@@ -1,5 +1,5 @@
-//! Kitty as a Vendetta host, supervised by the notification worker: serves the
-//! host protocol over Kitty's remote control until the worker goes away, and
+//! Kitty as a Vendetta terminal, supervised by the notification worker: serves the
+//! terminal protocol over Kitty's remote control until the worker goes away, and
 //! keeps Vendetta's shortcuts in Kitty from its `keys` table.
 mod discover;
 mod kitty;

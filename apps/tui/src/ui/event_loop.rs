@@ -12,7 +12,7 @@ pub fn run(
     // An explicit popup client takes precedence over inherited pane variables.
     // The origin is its session name plus the exact active pane, which selects
     // the current agent when its row is visible.
-    // Launches started here follow the host the owner is looking through.
+    // Launches started here follow the terminal the owner is looking through.
     let viewport = terminals.current_viewport(client.as_deref()).ok().flatten();
     let launch_terminal = viewport
         .as_deref()

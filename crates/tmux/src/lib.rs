@@ -1,4 +1,4 @@
-//! The tmux host Vendetta shows agents in: the pane tree, navigation, screen
+//! The tmux terminal Vendetta shows agents in: the pane tree, navigation, screen
 //! capture, typed input pinned to a pane's exact process, and the native
 //! panes Vendetta launches into each project's Agents window. It knows
 //! nothing about agents; a pane carries whatever its caller places in it.

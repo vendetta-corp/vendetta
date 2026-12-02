@@ -3,9 +3,9 @@
 //! The core finds, identifies, and controls agents on its own. Terminals only answer
 //! where an agent is shown and what can be done there: their panes, the project
 //! sessions that hold them, typed input, screen capture, and placing a launch.
-//! [`Terminals`] is every host this user has, each behind `vendetta_terminal::Backend`;
+//! [`Terminals`] is every terminal this user has, each behind `vendetta_terminal::Backend`;
 //! the core's launch rules (`crate::agents::launch`) run on top. Agents outside every
-//! host need none of this.
+//! terminal need none of this.
 use crate::{
     agents::discovery::Agent,
     agents::master_start::{Guard, Receipt},
@@ -23,7 +23,7 @@ pub(crate) use vendetta_terminal::{
     Viewport, is_shell,
 };
 
-/// A host pane with the agents the core placed in it.
+/// A terminal pane with the agents the core placed in it.
 pub(crate) type Pane = vendetta_terminal::Pane<Agent>;
 
 /// Input pinned to one pane's exact process. Each call rechecks that the
@@ -45,7 +45,7 @@ pub(crate) fn at(socket: &Path) -> Arc<Terminals> {
     Arc::new(Terminals::new(socket.to_owned()))
 }
 
-/// Every host of this user ([`vendetta_terminal::client::Terminals`]), with the
+/// Every terminal of this user ([`vendetta_terminal::client::Terminals`]), with the
 /// worker's own rules: where launches go, and the [`Terminal`] the launch rules
 /// run on.
 #[derive(Clone)]
@@ -104,17 +104,17 @@ fn local_tmux(_: &Path) -> Vec<Arc<dyn Backend>> {
 }
 
 pub(crate) trait Terminal: Send + Sync {
-    /// The host's own address. It scopes the Master, Personal Hub, and the
-    /// launches the scheduler makes into this host.
+    /// The terminal's own address. It scopes the Master, Personal Hub, and the
+    /// launches the scheduler makes into this terminal.
     fn socket(&self) -> &Path;
 
-    /// The current host lifetime; placed agents carry it as their server.
+    /// The current terminal lifetime; placed agents carry it as their server.
     fn server_key(&self) -> Result<String>;
 
     /// Every pane, without agents placed into them yet.
     fn panes(&self) -> Result<Vec<Pane>>;
 
-    /// Project sessions, with the host lifetime they were read in.
+    /// Project sessions, with the terminal lifetime they were read in.
     fn sessions(&self) -> Result<(String, Vec<Session>)>;
 
     /// The last `lines` lines of a pane's screen and scrollback.
@@ -135,11 +135,11 @@ pub(crate) trait Terminal: Send + Sync {
 
     fn pin(&self, pane: &Pane) -> Result<Box<dyn Input>>;
 
-    /// The project a launch destination names, checked against the live host.
+    /// The project a launch destination names, checked against the live terminal.
     fn launch_project(&self, destination: &LaunchDestination<'_>) -> Result<String>;
 
     /// Start `command` in a fresh pane of the destination's project. The core
-    /// has already checked and fenced the launch; the host only places it.
+    /// has already checked and fenced the launch; the terminal only places it.
     fn place(
         &self,
         cwd: &str,
@@ -246,7 +246,7 @@ impl Terminal for Terminals {
     }
 
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
-        // Back in the kind of host it ran in, wherever new launches go now.
+        // Back in the kind of terminal it ran in, wherever new launches go now.
         let kind = vendetta_terminal::server_kind(&entry.server).map(str::to_owned);
         crate::agents::launch::restore(&self.preferring(kind), entry)
     }

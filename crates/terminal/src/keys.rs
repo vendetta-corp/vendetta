@@ -1,4 +1,4 @@
-//! The shortcuts that work anywhere. Each host has its own `keys` table, turns it
+//! The shortcuts that work anywhere. Each terminal has its own `keys` table, turns it
 //! into its terminal's bindings, and keeps them applied: [`Applied`] renders the
 //! bindings again when the config changes and has the terminal load them.
 use anyhow::{Context, Result};
@@ -10,7 +10,7 @@ use std::{
     time::SystemTime,
 };
 
-/// A host's `keys` table: each action's key, as `alt+s` or `alt+shift+a`. An
+/// A terminal's `keys` table: each action's key, as `alt+s` or `alt+shift+a`. An
 /// action the table does not name, or names with an empty key, is unbound.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -57,7 +57,7 @@ fn stamp(path: &Path) -> Stamp {
     Some((metadata.modified().ok()?, metadata.len(), metadata.ino()))
 }
 
-/// A host's bindings file, kept as the config says: rendered again when the
+/// A terminal's bindings file, kept as the config says: rendered again when the
 /// config file changes, and loaded into the terminal until it has them.
 pub struct Applied {
     path: PathBuf,
@@ -179,7 +179,7 @@ pub enum ChooserView {
 }
 
 impl ChooserView {
-    /// The view a host key's action opens: `chooser`, `history`, or
+    /// The view a terminal key's action opens: `chooser`, `history`, or
     /// `overview`; none for another action.
     pub fn of_action(action: &str) -> Option<Self> {
         Some(match action {

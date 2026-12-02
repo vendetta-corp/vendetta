@@ -1,4 +1,4 @@
-//! Kitty as a host: every Kitty process of this user that listens on a socket.
+//! Kitty as a terminal: every Kitty process of this user that listens on a socket.
 use crate::{
     rc,
     tree::{self, CHOOSER_VAR, OsWindow, PROJECT_VAR},
@@ -130,7 +130,7 @@ impl Kitty {
         self.kitten.to_str().context("Non-UTF8 kitten path")
     }
 
-    /// Every running Kitty this host serves.
+    /// Every running Kitty this terminal serves.
     pub fn instances(&self) -> Vec<Instance> {
         let mut known = self
             .instances

@@ -1,5 +1,5 @@
-//! tmux as a Vendetta host, supervised by the notification worker: serves the
-//! host protocol for the worker's tmux server until the worker goes away, keeps
+//! tmux as a Vendetta terminal, supervised by the notification worker: serves the
+//! terminal protocol for the worker's tmux server until the worker goes away, keeps
 //! Vendetta's shortcuts bound there from its `keys` table, and with `tab_labels`
 //! titles tmux windows after their agents.
 mod labels;
@@ -118,7 +118,7 @@ fn run() -> Result<()> {
     // The worker's server, so every Vendetta process agrees on it.
     let socket = client.welcome().tmux_socket.clone();
     let tmux = Tmux::new(Some(socket.clone()))?;
-    // Without it the host serves on, its panes carrying no program status.
+    // Without it the terminal serves on, its panes carrying no program status.
     let taps = settings
         .program_status
         .then(|| programs::start(Tmux::new(Some(socket.clone()))?))

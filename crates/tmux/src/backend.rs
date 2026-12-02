@@ -1,4 +1,4 @@
-//! tmux as a Vendetta host.
+//! tmux as a Vendetta terminal.
 use crate::{Tmux, input};
 use anyhow::{Context, Result};
 use vendetta_terminal::{

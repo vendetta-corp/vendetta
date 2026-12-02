@@ -1,5 +1,5 @@
 //! `vendetta shortcut`: a desktop-wide key, bound by the shortcuts plugin. The
-//! focused desktop window decides what it does. A host whose window it is takes
+//! focused desktop window decides what it does. A terminal whose window it is takes
 //! the key as its own, as Kitty's mapping would; a multiplexer's client inside
 //! it acts as that multiplexer's binding would; anywhere else the chooser floats
 //! over the window, and the agent it opens comes forward wherever it runs.
@@ -50,7 +50,7 @@ pub(super) fn focused_window() -> Result<u32> {
     Ok(u32::try_from(window.pid).unwrap_or(0))
 }
 
-/// The `vendetta` a host runs for the key, with the config this one read.
+/// The `vendetta` a terminal runs for the key, with the config this one read.
 fn program(config: Option<&Path>) -> Result<Vec<String>> {
     // A worker outlives the binary an install replaces; name the file there now.
     let mut program = vec![
