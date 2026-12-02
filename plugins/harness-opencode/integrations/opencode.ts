@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
-import { createInteractiveBridge, logicalProject, preflightRejection, rejection } from "./.vendetta/interactive.ts";
+import { createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection } from "./.vendetta/interactive.ts";
 import type { Identity, InteractiveBridge, Question, Request } from "./.vendetta/interactive.ts";
 import type { QuestionRequest, OpencodeClient, OpencodeClientConfig } from "@opencode-ai/sdk/v2/client";
 
@@ -42,8 +42,7 @@ function managedProject(owner: string, metadata: string, rootPid: string): strin
       || typeof saved.start !== "string" || !saved.start
       || typeof saved.project !== "string" || !saved.project
       || /[\u0000-\u001f\u007f-\u009f]/.test(saved.project)) return;
-    const stat = readFileSync(`/proc/${rootPid}/stat`, "utf8");
-    const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
+    const start = processIdentity([rootPid]).starts.get(rootPid);
     if (start && start === saved.start) return saved.project;
   } catch { /* Invalid provenance is never a logical project. */ }
 }
@@ -316,23 +315,21 @@ const vendetta: Plugin = async ({ client, directory }) => {
     } finally { mutating = false; }
   }
 
-  function startTime(pid: string | number): string {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const start = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19];
-    return /^\d+$/.test(start || "") ? start : "";
-  }
-  try { processStart = startTime(process.pid); } catch { /* Process-only fallback. */ }
+  // This boot, this process's start, and its tmux server's, read once: from /proc, or
+  // on macOS from the worker's `vendetta process-identity`.
+  let bootId = "";
   try {
     const tmux = process.env.TMUX;
     const pane = process.env.TMUX_PANE;
-    if (tmux && pane && tmux.includes(",")) {
-      const socketAndPid = tmux.slice(0, tmux.lastIndexOf(","));
-      const pid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
-      const start = /^\d+$/.test(pid) ? startTime(pid) : "";
-      const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-      if (start && boot) tmuxIdentity = { server: `${socketAndPid},${start},${boot}`, pane,
-        tmux_session: "$" + tmux.slice(tmux.lastIndexOf(",") + 1) };
-    }
+    const socketAndPid = tmux && pane && tmux.includes(",") ? tmux.slice(0, tmux.lastIndexOf(",")) : "";
+    const serverPid = socketAndPid.slice(socketAndPid.lastIndexOf(",") + 1);
+    const known = processIdentity([process.pid, ...(socketAndPid && /^\d+$/.test(serverPid) ? [serverPid] : [])]);
+    bootId = known.boot;
+    const own = known.starts.get(String(process.pid)) ?? "";
+    if (/^\d+$/.test(own)) processStart = own;
+    const start = known.starts.get(serverPid) ?? "";
+    if (socketAndPid && /^\d+$/.test(start) && bootId) tmuxIdentity = { server: `${socketAndPid},${start},${bootId}`,
+      pane: pane!, tmux_session: "$" + tmux!.slice(tmux!.lastIndexOf(",") + 1) };
   } catch { /* Missing tmux identity must not disable current state. */ }
 
   function atomic(file: string, value: unknown) {
@@ -346,8 +343,7 @@ const vendetta: Plugin = async ({ client, directory }) => {
   }
 
   function journal(signal: Signal) {
-    let boot = "";
-    try { boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); } catch { /* Unknown boot. */ }
+    const boot = bootId;
     if (!boot) return;
     const signature = `${tmuxIdentity?.server}:${tmuxIdentity?.pane}:${signal.session_id}:${signal.activity}`;
     if (signature === historyLast) return;
