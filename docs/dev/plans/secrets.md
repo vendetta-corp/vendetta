@@ -109,6 +109,26 @@ vendetta secret grants | revoke ID | status
   reveal from the owner's terminal alerts the apps: items, vaults, program.
   A non-agent caller that is not the owner (cron, a script) is refused.
 
+### Filling a page
+
+brave-mcp's `type_secret` types a value into the owner's Brave for an agent, which never
+sees it (issue #58; the owner's choices, 2026-12-02):
+
+- Who asks: brave-mcp's header helper runs as the agent's child, so it gets a token with
+  `vendetta secret caller` (`secret_caller`, agents only) and sends it as the
+  `X-Vendetta-Caller` MCP header. The token signs the agent's process key, so it names
+  that process alone and ends with it; the tab's `agent` name is never trusted.
+- Who gets the value: `secret_fill` answers only a process inside a systemd user unit
+  `[secrets] fillers` names, with no agent among its ancestors. Adding a filler loosens
+  the policy, so it waits for the owner's confirmation.
+- The page: its origin must be the host of an item URL, or an https page on the same
+  registrable domain (public suffix list), checked before any card; the provider's
+  `urls` reads them. The read is `secret_reveal`'s, for the agent the token names: the
+  same grants, YOLO, and card, whose command reads `type_secret ORIGIN`. The audit keeps
+  `program` `type_secret` and the page's `origin`.
+- Fields: `password`, `username` (Proton Pass reads the login's email when the username
+  is empty), and `totp`, which Proton Pass answers with the current code, never the seed.
+
 ## Grants
 
 | Scope | Who | Ends |
@@ -265,6 +285,8 @@ The owner's, 2026-11-18:
 - People approve their own agents on vaults the admin shares; the admin gets audit
   entries and can unshare at any time.
 - Updating an existing item: later. `--tty`: later, only if needed.
+- Filling pages (2026-12-02): the caller by a signed token from the agent's own header
+  helper; the value only to a confirmed filler unit.
 - The owner's terminal: no card in vaults agents see; elsewhere a card or `--any-vault`;
   every reveal alerts the apps (replaces the first answer, after review finding 5).
 - Telegram and Discord call requests, decide, grants, and revoke; policy set and confirm

@@ -1533,6 +1533,7 @@ A plugin serving scheme `S` serves the service `secrets-S`, every method declare
 | `describe {reference}` | `{item, field}`: the item a reference names and the field it reads. A provider may leave checking the field to `reveal`, which answers `secrets_no_field`. |
 | `reveal {vault, item, field, reason}` | `{value}`, by the ids `describe` gave. `reason` is the provider's audit context, such as Proton Pass's `PROTON_PASS_AGENT_REASON`. |
 | `save {vault, title, username?, urls?, fields: {NAME: value}, note?, reason}` | `{item}`: a new item in vault id `vault`; never changes an existing one. `note` is non-secret provenance. |
+| `urls {vault, item, reason}` | `{urls}`: the login URLs the item lists, by the ids `describe` gave, for `secret_fill`'s origin check. A provider without them answers `secrets_failed`, and nothing is filled. |
 
 An item: `{id, vault: {id, name}, title, kind, fields: [NAME], username?, urls?}`,
 metadata alone: never a value or a note's text. Errors start with a code:
@@ -1561,6 +1562,8 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_policy {}` | the owner, `approves_secrets` plugins | `{effective, config, app, config_pending?}`: policies (below). |
 | `secret_policy_set {policy}` | the owner, the app plugin | Replaces the apps' part: `{}`. |
 | `secret_policy_confirm {hash}` | the owner, the app plugin | Applies config's `[secrets]`, its `{ secret }` references with their tables' `command`, and new providers, as `config_pending` showed them; `changed` when they differ. |
+| `secret_caller {}` | agents | `{token}`: names the calling agent's process (its key, signed with the worker's `secrets/caller.key`), so it ends with that process. A filler hands it back in `secret_fill`; brave-mcp's header helper gets it with `vendetta secret caller`. |
+| `secret_fill {caller, reference, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names, run by no agent | `{value, granted}`: one value for the live agent `caller` names, to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
 | `secret_config {reference, wait_ms?}` | supervised plugins | `{value}`: a `{ secret = REF }` that the caller's own `[plugins.NAME]` table names, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. `TokenSource` calls it for a plugin. Waits for the provider to declare its service (30 s by default, at most 60 s). |
 
 "Agents" are callers with an agent of this worker among them and their ancestors, the
@@ -1587,12 +1590,12 @@ ends at its call. A conversation grant follows its conversation as teams do: fro
 process key to the conversation key once the provider names one, and across resumes; a new
 conversation in the same process (Claude's `/clear`) has none.
 
-An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, reason?, person?,
+An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, origin?, reason?, person?,
 outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `revoke`, or
 `policy`; `actor` a requester, `{kind: plugin, name, path}` (a config reference), or
 `{kind: owner}`; `person` the person whose call used a vault the admin shares;
 `program` the file name `exec` ran,
-never its arguments; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
+never its arguments, or `type_secret` for a fill, with `origin` its page; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
 the newest 10,000.
 
 A policy, config's `[secrets]` or the apps' part, which add up:
@@ -1603,6 +1606,7 @@ yolo = false                                  # grant every request; still audit
 approvals = { telegram = true, discord = true }  # approval cards per platform
 agent_vaults = ["pass://Agents"]              # vaults agents see; "pass://*" for all
 save_vaults = ["pass://Agents"]               # saves there need no approval
+fillers = ["brave-mcp.service"]               # systemd user units that may call secret_fill
 
 [[secrets.allow]]                             # read without asking
 item = "pass://Agents/GitHub PAT"             # every field, or the one named
@@ -1612,7 +1616,7 @@ projects = ["vendetta"]                       # every project when absent
 Config's `[secrets]` and its `{ secret }` references apply once the owner confirms them.
 Until then config's part in force is, field by field, what both the confirmed and the
 current config allow, so tightening applies at once and loosening (YOLO on, a vault, `*`, an
-allow entry for more projects or every field) waits in `config_pending` and alerts the
+allow entry for more projects or every field, a filler) waits in `config_pending` and alerts the
 owner, as does a new or changed reference or a changed `command` of a table holding one.
 Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`) or Settings.
 
@@ -1634,7 +1638,8 @@ command?}`) until the owner confirms it; until then calls for its scheme are
 `secrets_unavailable` and it is never sent a reference or a value.
 
 Errors besides the provider's: `secrets_unavailable` (no plugin serves the scheme),
-`secrets_denied` (the owner said no), `secrets_pending`, and `secrets_expired`. An agent's
+`secrets_denied` (the owner said no), `secrets_pending`, `secrets_expired`, and
+`secrets_origin` (a fill's page is not on the item's site). An agent's
 reference outside its visible vaults is `secrets_not_found`, with no card.
 
 When the owner decides an agent's request and none of its calls is waiting, the worker sends
