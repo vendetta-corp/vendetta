@@ -4,10 +4,10 @@ Rules for `crates/chat-router`: routing between agents and one chat platform, it
 
 ## Files
 
-- `src/transport.rs`: the `Transport` trait, owner input, rendered messages, `StatusDrawing`, and the settings and limits all platforms share. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
-- `src/run.rs`: each platform's router thread: connect, subscribe, event pump, heartbeat ticks, reconnect anew.
+- `src/transport.rs`: the `Transport` trait, owner input, rendered messages, `StatusDrawing`, and shared settings and limits. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
+- `src/run.rs`: each platform's router thread.
 - `src/router.rs`: the router's state and loop; owner input runs `src/input.rs`'s stages in order, guards before submission; areas in `#[path]` files beside it: `targets.rs` (discovery, Master, exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress, replies), `progress.rs` (Progress), `status.rs` (status cards, dashboard), `voice.rs` (voice notes, marked sends), `topics.rs` (adopting, renaming, archiving, history), `reset.rs` (/new, /delete, /stop, deletions).
-- `src/router/harness.rs`: the scripted worker (`Harness`) and fake transport. With `testing`, each plugin's `src/router_tests/` use it over their transport, reaching internals only via `src/testing.rs`. Tests: `src/router/tests/`.
+- `src/router/harness.rs`: scripted worker (`Harness`) and fake transport, also for plugins' `src/router_tests/` (`testing`; internals via `src/testing.rs`). Tests: `src/router/tests/`.
 
 ## Behavior to preserve
 
@@ -47,10 +47,8 @@ and use the existing durable interrupt path; never terminate or approve.
 Text, voice, and photo prompts use normal submission while idle, ready, or
 running, never a separate automatic interrupt. Preserve question, approval,
 identity, and ambiguity guards through final submission.
-A prompt or answer whose delivery can't be confirmed (any harness, any chat) is
-never resent: its own message is marked and the owner told it may not have
-arrived; it never blocks the chat's next message, which goes to the live agent
-(owner, 2026-12-02). One a restart left unconfirmed settles at the next look.
+An unconfirmed prompt or answer is never resent; its message says it may not
+have arrived, and the next goes to the live agent (owner, 2026-12-02).
 Refusals for an open question show its card; state changes sync at once.
 A refusal before sending is settled; it never stops the router.
 
