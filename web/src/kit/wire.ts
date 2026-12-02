@@ -1418,6 +1418,12 @@ export interface Topic {
 	 */
 	background?: TopicBackground;
 	/**
+	 * While `running` a turn (not `background`): when the turn began, by the
+	 * worker, so its elapsed time reads the same on every client and open;
+	 * live state, never history.
+	 */
+	turn_started_ms?: number;
+	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once
 	 * `FORCE_STOP_AFTER_MS` passed; live state, never history.

@@ -6719,6 +6719,7 @@ public struct KitTopic {
     public var limitResetsMs: Int64?
     public var backgroundJobs: UInt32?
     public var backgroundSinceMs: Int64?
+    public var turnStartedMs: Int64?
     public var stoppingMs: Int64?
     /**
      * `wire::StaleBuild` as JSON, while its agent runs an older build.
@@ -6749,7 +6750,7 @@ public struct KitTopic {
     public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, stoppingMs: Int64?, 
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
@@ -6783,6 +6784,7 @@ public struct KitTopic {
         self.limitResetsMs = limitResetsMs
         self.backgroundJobs = backgroundJobs
         self.backgroundSinceMs = backgroundSinceMs
+        self.turnStartedMs = turnStartedMs
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletesMs = deletesMs
@@ -6868,6 +6870,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.backgroundSinceMs != rhs.backgroundSinceMs {
             return false
         }
+        if lhs.turnStartedMs != rhs.turnStartedMs {
+            return false
+        }
         if lhs.stoppingMs != rhs.stoppingMs {
             return false
         }
@@ -6929,6 +6934,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(limitResetsMs)
         hasher.combine(backgroundJobs)
         hasher.combine(backgroundSinceMs)
+        hasher.combine(turnStartedMs)
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(deletesMs)
@@ -6974,6 +6980,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 limitResetsMs: FfiConverterOptionInt64.read(from: &buf), 
                 backgroundJobs: FfiConverterOptionUInt32.read(from: &buf), 
                 backgroundSinceMs: FfiConverterOptionInt64.read(from: &buf), 
+                turnStartedMs: FfiConverterOptionInt64.read(from: &buf), 
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
@@ -7011,6 +7018,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.limitResetsMs, into: &buf)
         FfiConverterOptionUInt32.write(value.backgroundJobs, into: &buf)
         FfiConverterOptionInt64.write(value.backgroundSinceMs, into: &buf)
+        FfiConverterOptionInt64.write(value.turnStartedMs, into: &buf)
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)

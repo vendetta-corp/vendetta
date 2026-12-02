@@ -105,6 +105,7 @@ mod tests {
             stale_build: None,
             stopping_ms: None,
             background: None,
+            turn_started_ms: None,
         }
     }
 

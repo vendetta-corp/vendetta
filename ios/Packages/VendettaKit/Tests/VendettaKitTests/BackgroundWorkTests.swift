@@ -37,6 +37,19 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertNil(saved.topics["t1"]?.background)
     }
 
+    func testATopicCarriesItsTurnStartOnlyWhileItRunsATurn() throws {
+        let started: JSON = .number(Double(nowMs - 15 * minute))
+        XCTAssertEqual(chat(["turn_started_ms": started]).turnStartedMs, nowMs - 15 * minute)
+        XCTAssertNil(chat(["state": "idle", "turn_started_ms": started]).turnStartedMs)
+        XCTAssertNil(chat(["background": ["jobs": 1, "since_ms": 5_000], "turn_started_ms": started]).turnStartedMs)
+        // Through the kit, live state, never saved.
+        var state = ChatState()
+        _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["turn_started_ms": 4_000])])
+        XCTAssertEqual(state.topics["t1"]?.turnStartedMs, 4_000)
+        let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
+        XCTAssertNil(saved.topics["t1"]?.turnStartedMs)
+    }
+
     func testItSaysItsJobsAndTheTimeSinceItsTurnEnded() {
         XCTAssertEqual(
             backgroundLine(WireTopicBackground(jobs: 2, since_ms: nowMs - 12 * minute), now: now),

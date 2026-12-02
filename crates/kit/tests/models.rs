@@ -275,3 +275,21 @@ fn a_chat_running_only_for_background_work_says_so_since_its_turn_ended() {
         assert_eq!(words::background(jobs, since, 12 * minute + 1_000), said);
     }
 }
+
+#[test]
+fn a_running_chat_carries_when_its_turn_began_only_while_it_runs_one() {
+    let topic = |state: &str, background: bool| {
+        let mut wire = json!({
+            "id": "t1", "title": "Refactor", "state": state, "turn_started_ms": 4_000,
+            "read": "0", "created_ms": 1, "master": false, "manager": false, "muted": false,
+            "kept": false, "ephemeral": false, "reload_pending": false, "pins": [], "tools": []});
+        if background {
+            wire["background"] = json!({"jobs": 1, "since_ms": 5_000});
+        }
+        Topic::from_wire(serde_json::from_value::<vendetta_app_wire::Topic>(wire).unwrap())
+    };
+    assert_eq!(topic("running", false).turn_started_ms, Some(4_000));
+    assert_eq!(topic("idle", false).turn_started_ms, None);
+    // Running only for background work: its line says since the turn ended.
+    assert_eq!(topic("running", true).turn_started_ms, None);
+}

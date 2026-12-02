@@ -266,7 +266,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   useEffect(() => {
     if (running) setSeen(Date.now());
   }, [running, topic]);
-  const since = running ? turnStart(windowed, seen) : undefined;
+  const since = running ? turnStart(windowed, seen, info?.turnStartedMs) : undefined;
   // Running only for background work its ended turn left: no turn's timer, the worker's time since it ended.
   const background = running && info?.backgroundJobs !== undefined ? { jobs: info.backgroundJobs, sinceMs: info.backgroundSinceMs } : undefined;
   // Simple's working line: a message sent to a conversation that is not running starts it, quietly.

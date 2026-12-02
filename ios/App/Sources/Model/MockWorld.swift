@@ -202,6 +202,10 @@ extension MockSocket {
         if id == ProcessInfo.processInfo.environment["MUX_BACKGROUND"], topic["state"] == "running" {
             topic["background"] = ["jobs": 2, "since_ms": .number((Date().timeIntervalSince1970 * 1000).rounded() - 12 * 60_000)]
         }
+        // MUX_TURN_STARTED names a running chat whose turn began fifteen minutes ago, by the worker.
+        if id == ProcessInfo.processInfo.environment["MUX_TURN_STARTED"], topic["state"] == "running" {
+            topic["turn_started_ms"] = .number((Date().timeIntervalSince1970 * 1000).rounded() - 15 * 60_000)
+        }
         // Its agent ran on after the owner's Stop.
         if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }

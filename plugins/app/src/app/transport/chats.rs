@@ -230,6 +230,7 @@ impl App {
                     stale_ms: chat.stale_ms,
                     limit_resets_ms: chat.limit_resets_ms,
                     background: chat.background,
+                    turn_started_ms: chat.turn_started_ms,
                     stopping_ms: chat.stopping_ms,
                     stale_build: chat.stale_build.clone(),
                     master: chat.master,

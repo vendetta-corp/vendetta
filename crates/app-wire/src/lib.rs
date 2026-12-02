@@ -2260,6 +2260,11 @@ pub struct Topic {
     /// turn ended, never as a running turn; live state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<TopicBackground>,
+    /// While `running` a turn (not `background`): when the turn began, by the
+    /// worker, so its elapsed time reads the same on every client and open;
+    /// live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_ms: Option<Millis>,
     /// When the owner's Stop reached its agent, while it has not exited: clients
     /// show it stopping, and Force stop (`agents force_stop`) once
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.

@@ -384,6 +384,28 @@ fn app_chats_show_background_work_since_their_turn_ended() {
 }
 
 #[test]
+fn app_chats_show_when_their_running_turn_began() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("turn_started_ms").is_none());
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["turn_started_ms"] = json!(4_000);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["turn_started_ms"], json!(4_000));
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["turn_started_ms"] == 4_000
+        }),
+        "every device hears of it"
+    );
+    // Ended: no turn start, and none for a state other than running.
+    harness.lock().agents[0]["state"] = json!("idle");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("turn_started_ms").is_none());
+}
+
+#[test]
 fn app_chats_show_since_when_a_stop_has_not_ended_their_agent() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
     router.tick().unwrap();

@@ -328,3 +328,21 @@ test("an agent running only for background work its turn left says so, with the 
   await expect(strip.locator(".working__label")).toHaveText("Working");
   await expect(strip.locator(".working__elapsed")).toBeVisible();
 });
+
+test("a running turn's timer counts from when the worker says it began, the same on every open", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  // A turn no owner prompt started (a manager's send, background work's wake), 15 minutes ago.
+  await fetch(`${MOCK}/state?topic=t4&state=running&started=${15 * 60_000}`);
+  const elapsed = () => page.getByRole("main", { name: "Checkout copy" }).locator(".working .working__elapsed");
+  await expect(elapsed()).toHaveText(/^15m \d+s$/);
+  // Opened again, and after a reconnect: still the worker's time, never this device's first sight.
+  await page.reload();
+  await expect(elapsed()).toHaveText(/^15m \d+s$/);
+  // A state change republished mid-turn keeps it.
+  await fetch(`${MOCK}/state?topic=t4&state=running&started=${15 * 60_000}`);
+  await expect(elapsed()).toHaveText(/^15m \d+s$/);
+  // The next turn starts its own.
+  await fetch(`${MOCK}/state?topic=t4&state=idle`);
+  await fetch(`${MOCK}/state?topic=t4&state=running&started=0`);
+  await expect(elapsed()).toHaveText(/^\d+s$/);
+});

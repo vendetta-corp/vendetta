@@ -24,4 +24,13 @@ describe("the working line's elapsed time", () => {
     expect(turnStart([prompt, final, step], 9_000)).toBe(9_000);
     expect(turnStart([], 9_000)).toBe(9_000);
   });
+
+  it("counts from the worker's turn start whenever it says, whatever the messages", () => {
+    const prompt = fromWire(wire({ id: "1", from: "owner", ts: 1_000 }));
+    const final = fromWire(wire({ id: "3", from: "agent", ts: 3_000, format: "markdown" }));
+    // A turn a manager or background work started: no prompt after the last reply.
+    expect(turnStart([prompt, final], 9_000, 4_000)).toBe(4_000);
+    expect(turnStart([], 9_000, 4_000)).toBe(4_000);
+    expect(turnStart([prompt], 9_000, 1_200)).toBe(1_200);
+  });
 });

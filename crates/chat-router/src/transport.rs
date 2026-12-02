@@ -742,6 +742,8 @@ pub struct Chat {
     /// While it reads running only for background work its ended turn left:
     /// how many jobs and when the turn ended.
     pub background: Option<vendetta_protocol::agent::BackgroundWork>,
+    /// While it runs a turn: when the turn began, the same on every client.
+    pub turn_started_ms: Option<i64>,
     /// When a Stop reached its agent, which has not exited since: after
     /// `FORCE_STOP_AFTER_MS`, Force stop.
     pub stopping_ms: Option<i64>,

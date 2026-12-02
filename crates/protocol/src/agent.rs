@@ -67,6 +67,10 @@ pub struct Agent {
     /// While it reads running only for background work its ended turn left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<BackgroundWork>,
+    /// While it runs a turn: when that turn began, kept through approvals and
+    /// questions, by the worker; never while running only for background work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_ms: Option<i64>,
 }
 
 /// A turn that ended on the provider refusing the login, as its harness
@@ -255,6 +259,10 @@ pub struct AgentInfo {
     /// While it reads running only for background work its ended turn left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<BackgroundWork>,
+    /// While it runs a turn: when that turn began, kept through approvals and
+    /// questions, by the worker; never while running only for background work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_ms: Option<i64>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,

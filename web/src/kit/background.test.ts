@@ -20,4 +20,10 @@ describe("a chat running only for background work", () => {
     expect(backgroundWords(1, now - 10_000, now)).toBe("Background · 1 job · just now");
     expect(backgroundWords(0, undefined, now)).toBe("Background");
   });
+
+  test("carries the worker's turn start only while a turn runs", () => {
+    expect(engineTopic(topic({ turn_started_ms: now - 15 * minute })).turnStartedMs).toBe(now - 15 * minute);
+    expect(engineTopic(topic({ state: "idle", turn_started_ms: now })).turnStartedMs).toBeUndefined();
+    expect(engineTopic(topic({ background: { jobs: 1, since_ms: now }, turn_started_ms: now })).turnStartedMs).toBeUndefined();
+  });
 });

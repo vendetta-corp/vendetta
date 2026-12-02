@@ -287,6 +287,16 @@ fn state_icon(state: Option<Shown>, icons: &IconSet) -> &'static str {
 }
 
 /// How long ago, briefly.
+/// Since when an agent card's age counts: a running turn from when the worker
+/// says it began, as the apps' working line does; else its state's last change.
+pub(crate) fn agent_since(agent: &Value) -> i64 {
+    agent["turn_started_ms"]
+        .as_i64()
+        .filter(|_| agent["state"] == "running")
+        .or_else(|| agent["updated_ms"].as_i64())
+        .unwrap_or_default()
+}
+
 pub(crate) fn ago(ms: i64, now: DateTime<Utc>) -> String {
     if ms <= 0 {
         return String::new();
@@ -1675,7 +1685,7 @@ impl View {
             }
             title => title,
         };
-        let age = ago(agent["updated_ms"].as_i64().unwrap_or_default(), look.now);
+        let age = ago(agent_since(agent), look.now);
         let tags = match self.beneath.borrow().as_deref() {
             Some(manager) => look
                 .teams

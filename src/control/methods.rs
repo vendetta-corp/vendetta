@@ -2562,6 +2562,7 @@ impl Control {
                 &identity.executable,
             ),
             background: agent.background,
+            turn_started_ms: agent.turn_started_ms,
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();

@@ -19,6 +19,7 @@ fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        turn_started_ms: None,
     });
     let now = chrono::Utc::now().timestamp_millis();
     assert!(refresh_from(dir.path(), &[], &[found], 10, now).is_empty());
@@ -69,6 +70,7 @@ fn agents_outside_tmux_are_live_history_entries() {
         limit_resets_ms: None,
         auth_failed: None,
         background: None,
+        turn_started_ms: None,
     });
     let entries = refresh_from(dir.path(), &[], &[found], 10, 2);
     assert_eq!(entries.len(), 1);
@@ -302,6 +304,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
             limit_resets_ms: None,
             auth_failed: None,
             background: None,
+            turn_started_ms: None,
         }],
     };
     assert!(
@@ -780,6 +783,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
             limit_resets_ms: None,
             auth_failed: None,
             background: None,
+            turn_started_ms: None,
         }],
     };
     let observed = live_entries(std::slice::from_ref(&pane), &[]);
@@ -994,6 +998,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
             limit_resets_ms: None,
             auth_failed: None,
             background: None,
+            turn_started_ms: None,
         }],
     };
     let mut resumed = live_entries(&[pane], &[]).remove(0);
