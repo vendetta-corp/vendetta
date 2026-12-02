@@ -30,76 +30,7 @@ pub fn detail(id: &str, state: &str) -> String {
     format!("{id}-native-{state}")
 }
 
-/// What became of a prompt after its settlement, as the helper saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Delivery {
-    Waiting,
-    Read,
-    Dropped,
-    /// The owner withdrew it while it was still held: it never reached the agent.
-    Cancelled,
-}
-
-/// A permission dialog as the Mod describes it: which call asks, the first
-/// line of each string field of its input, and why Claude asks.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct Approval {
-    pub id: String,
-    pub tool: String,
-    pub input: std::collections::BTreeMap<String, String>,
-    /// The command, or an edit's text and replacement, a write's content,
-    /// whole as far as the Mod clips them, for the owner deciding.
-    #[serde(default)]
-    pub full: std::collections::BTreeMap<String, String>,
-    pub reason: Option<String>,
-}
-impl Approval {
-    pub fn validate(&self) -> Result<()> {
-        let line = |text: &str, chars: usize| {
-            text.chars().count() <= chars && !text.chars().any(|c| c.is_control())
-        };
-        ensure!(
-            self.id.len() == 32
-                && self
-                    .id
-                    .bytes()
-                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-            "Invalid approval id"
-        );
-        ensure!(
-            !self.tool.is_empty() && line(&self.tool, 128),
-            "Invalid approval tool"
-        );
-        ensure!(
-            self.input.len() <= 16
-                && self
-                    .input
-                    .iter()
-                    .all(|(key, value)| !key.is_empty() && line(key, 64) && line(value, 200)),
-            "Invalid approval input"
-        );
-        ensure!(
-            self.full.iter().all(|(key, value)| {
-                matches!(
-                    key.as_str(),
-                    "command" | "old_string" | "new_string" | "content"
-                ) && value.chars().count() <= 2000
-                    && !value
-                        .chars()
-                        .any(|c| c.is_control() && c != '\n' && c != '\t')
-            }),
-            "Invalid approval text"
-        );
-        ensure!(
-            self.reason
-                .as_deref()
-                .is_none_or(|reason| line(reason, 300)),
-            "Invalid approval reason"
-        );
-        Ok(())
-    }
-}
+pub use vendetta_protocol::relayed::{Approval, Delivery, Subagent, SubagentStatus};
 pub use vendetta_protocol::{Dialog, DialogAnswer, DialogChoice, DialogKey, DialogOption};
 /// The account's rate-limit windows as Claude's responses reported them, each
 /// as of when its value last changed, and what the session has cost so far.
@@ -138,69 +69,6 @@ impl Usage {
 }
 /// The most subagents a session's state lists.
 pub const MAX_SUBAGENTS: usize = 16;
-/// A subagent its session lists as working, as the apps show it: what it was
-/// asked, its type and model, when it started, and what it is doing. Display
-/// only: no state reads it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Subagent {
-    pub id: String,
-    /// Its task, as the call that started it described it.
-    pub description: String,
-    pub status: SubagentStatus,
-    /// Its agent type, such as `Explore`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_ms: Option<i64>,
-    /// What its harness says it is doing now, when that differs from its task.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity: Option<String>,
-    /// Its calls in flight, oldest first, or with none open its newest, done.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<crate::wire::ToolCall>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SubagentStatus {
-    Pending,
-    Running,
-    /// Waiting on a permission dialog or its parent.
-    Waiting,
-}
-impl Subagent {
-    pub fn valid(&self) -> bool {
-        let short = |text: &Option<String>| {
-            text.as_ref()
-                .is_none_or(|text| !text.is_empty() && text.len() <= 256)
-        };
-        !self.id.is_empty()
-            && self.id.len() <= 128
-            && !self.description.is_empty()
-            && self.description.len() <= 1024
-            && short(&self.kind)
-            && short(&self.name)
-            && short(&self.model)
-            && self
-                .activity
-                .as_ref()
-                .is_none_or(|text| !text.is_empty() && text.len() <= 1024)
-            && self.started_ms.is_none_or(|at| at > 0)
-            && self.tools.len() <= 4
-            && self.tools.iter().all(|tool| {
-                !tool.name.is_empty()
-                    && tool.name.len() <= 256
-                    && tool
-                        .detail
-                        .as_ref()
-                        .is_none_or(|detail| detail.len() <= 1024)
-            })
-    }
-}
 /// How a prompt names its session: not at all (a manager's brief or team
 /// update), or from this text, the owner's request, rather than the prompt.
 /// Left out, the Mod names a fresh session from its first prompt.

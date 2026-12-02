@@ -612,7 +612,8 @@ fn launchable_ids() -> String {
 
 /// What a creating client offers: the default provider, and each launchable
 /// provider's suggested models and what its manager's agents use.
-pub(crate) fn options() -> Result<serde_json::Value> {
+pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
+    use vendetta_protocol::rpc::agents::{LaunchChoices, LaunchProvider, TeamChoice};
     let settings = settings();
     let providers: Vec<_> = registry::launchable()
         .filter_map(|registered| {
@@ -621,17 +622,22 @@ pub(crate) fn options() -> Result<serde_json::Value> {
             if !resolves(provider) {
                 return None;
             }
-            Some(serde_json::json!({
-                "provider": provider,
-                "models": harness.offered(provider),
-                "team": {"model": harness.team.model, "effort": harness.team.effort},
-            }))
+            Some(LaunchProvider {
+                provider: provider.to_string(),
+                models: harness.offered(provider),
+                team: TeamChoice {
+                    model: harness.team.model.clone(),
+                    effort: harness.team.effort.clone(),
+                },
+            })
         })
         .collect();
-    Ok(
-        serde_json::json!({"default_provider": settings.default_provider()?.as_str(),
-        "ephemeral_after_ms": crate::agents::auto_delete::ephemeral_after_ms(), "providers": providers}),
-    )
+    Ok(LaunchChoices {
+        default_provider: settings.default_provider()?.as_str().to_owned(),
+        ephemeral_after_ms: crate::agents::auto_delete::ephemeral_after_ms(),
+        providers,
+        ..LaunchChoices::default()
+    })
 }
 
 #[cfg(test)]

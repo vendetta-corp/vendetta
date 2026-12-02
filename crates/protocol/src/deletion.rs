@@ -12,7 +12,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 /// Where a bound topic lives and what it is called, for a confirmation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Place {
     /// Where it lives, such as `telegram`, as the plugin that bound it says.
     pub platform: String,
@@ -20,7 +20,7 @@ pub struct Place {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Session,
@@ -38,7 +38,7 @@ impl From<Kind> for Scope {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectionScope {
     Project(String),
@@ -81,7 +81,7 @@ impl SelectionScope {
 
 /// What one confirmation closes and deletes, with the identities it must still
 /// match when carried out.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Deletion {
     pub targets: Vec<(Kind, TerminalRef)>,
     pub panes: Vec<(String, String, u32, String)>,

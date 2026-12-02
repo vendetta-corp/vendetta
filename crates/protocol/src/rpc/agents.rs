@@ -1,13 +1,14 @@
 //! Listing, reading, naming, waiting on, and closing agents; history
 //! listings; project items.
 
-use super::{request, requests};
-use crate::{Profile, State};
+use super::{off, request};
+use crate::{InputBlockReason, Profile, State};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The live agents.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListAgents {}
 
@@ -15,7 +16,7 @@ request!(ListAgents = "list_agents" => AgentList);
 
 /// The live agents, each an entry this client can read; one it cannot, from
 /// a worker of another build or an unknown provider, is left out.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentList {
     #[serde(default, deserialize_with = "readable")]
     pub agents: Vec<crate::AgentInfo>,
@@ -34,7 +35,7 @@ fn readable<'de, D: serde::Deserializer<'de>>(
 /// The one agent the desktop window of process `pid` shows: in the pane its
 /// terminal's innermost host shows, or running there outside every host. With
 /// no terminal in that window, the agent in the most recently used viewport.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentInWindow {
     pub pid: u32,
@@ -43,7 +44,7 @@ pub struct AgentInWindow {
 request!(AgentInWindow = "agent_in_window" => AgentShown);
 
 /// What [`AgentInWindow`] found: no agent when none, or several, could be it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentShown {
     #[serde(default)]
     pub agent: Option<crate::AgentInfo>,
@@ -53,29 +54,194 @@ pub struct AgentShown {
     pub in_window: bool,
 }
 
-requests! {
-    /// What creating an agent offers: providers, models, and efforts.
-    LaunchOptions = "launch_options" {};
-    ListTmuxSessions = "list_tmux_sessions" {};
-    /// Untrusted terminal output, for clients that draw it themselves.
-    Screen = "screen" {id};
-    IdleAgentStatus = "idle_agent_status" {id};
-    /// Whether an exact process is proven gone.
-    ProcessGone = "process_gone" {process_key};
+/// What creating an agent offers: providers, models, and efforts.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchOptions {}
+
+request!(LaunchOptions = "launch_options" => LaunchChoices);
+
+/// What [`LaunchOptions`] offers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LaunchChoices {
+    /// The provider preselected for a new agent: `[harnesses] default`.
+    pub default_provider: String,
+    /// How long an ephemeral conversation stays idle before it goes.
+    pub ephemeral_after_ms: i64,
+    /// Each launchable provider, in registry order.
+    pub providers: Vec<LaunchProvider>,
+    /// Whether `start_master` may start the Master here.
+    #[serde(default)]
+    pub master_start: bool,
+    /// Whether agents start in a terminal window of their own (`[launch] terminal`).
+    #[serde(default)]
+    pub terminal: bool,
+    /// The kind of host a launch with no place to follow goes to (`[launch] host`).
+    #[serde(default)]
+    pub host: String,
+    /// With a coordinator: every place a launch can name, `host`, this
+    /// worker's machines, then each other linked worker and
+    /// `WORKER/MACHINE` for its machines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<String>,
+}
+
+/// One provider a new agent can run.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LaunchProvider {
+    pub provider: String,
+    /// The models its harness's picker offers.
+    pub models: Vec<crate::relayed::OfferedModel>,
+    /// What a manager's agents of this provider run with when its team chose
+    /// nothing: `[harnesses.PROVIDER] team`.
+    pub team: TeamChoice,
+}
+
+/// A model and effort, each null for the provider's own default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TeamChoice {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// The open terminal sessions a new agent can start in, and the other
+/// projects whose folder the worker knows.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListTmuxSessions {}
+
+request!(ListTmuxSessions = "list_tmux_sessions" => TmuxSessions);
+
+/// What [`ListTmuxSessions`] found.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TmuxSessions {
+    pub sessions: Vec<TmuxSession>,
+    /// Projects with no open session, newest first, which a launch opens a
+    /// session for; each once by name, only while its folder is there.
+    pub projects: Vec<KnownProject>,
+}
+
+/// An open terminal session.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TmuxSession {
+    /// Its handle for this connection.
+    pub id: String,
+    pub tmux_session_id: String,
+    pub tmux_session_name: String,
+    pub cwd: String,
+    pub attached_clients: u32,
+}
+
+/// A project by its name and folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct KnownProject {
+    pub name: String,
+    pub cwd: String,
+}
+
+/// Untrusted terminal output, for clients that draw it themselves.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Screen {
+    pub id: String,
+}
+
+request!(Screen = "screen" => ScreenShown);
+
+/// An agent's visible screen: each row as styled runs, without trailing
+/// blanks. Untrusted terminal output.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ScreenShown {
+    pub id: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub lines: Vec<Vec<ScreenRun>>,
+    /// Changes when anything shown changes.
+    pub hash: String,
+}
+
+/// Text of one style. A color is `0` to `15`, the terminal's own palette,
+/// or `#rrggbb`; absent, the terminal's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ScreenRun {
+    pub t: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    /// Bold.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub b: bool,
+    /// Dim.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub d: bool,
+    /// Italic.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub i: bool,
+    /// Underlined.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub u: bool,
+    /// Inverse.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub v: bool,
+}
+
+/// Whether an agent may be stopped for inactivity now, and the activity key
+/// `close_idle_agent` takes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdleAgentStatus {
+    pub id: String,
+}
+
+request!(IdleAgentStatus = "idle_agent_status" => IdleStatus);
+
+/// What [`IdleAgentStatus`] found.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct IdleStatus {
+    pub id: String,
+    pub eligible: bool,
+    /// `safely idle`, or why not.
+    pub reason: String,
+    /// Empty when not eligible.
+    pub activity_key: String,
+}
+
+/// Whether an exact process is proven gone.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessGone {
+    pub process_key: String,
+}
+
+request!(ProcessGone = "process_gone" => Gone);
+
+/// What [`ProcessGone`] proved: never inferred from an absence from listings.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Gone {
+    pub gone: bool,
+    /// Its machine's project was removed.
+    pub project_removed: bool,
 }
 
 /// Whether `previous` exited and `current` replaced it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessReplaced {
     pub previous: String,
     pub current: String,
 }
 
-request!(ProcessReplaced = "process_replaced");
+request!(ProcessReplaced = "process_replaced" => Replaced);
+
+/// What [`ProcessReplaced`] found.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Replaced {
+    pub replaced: bool,
+}
 
 /// An agent's terminal text.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAgent {
     pub id: String,
@@ -85,10 +251,33 @@ pub struct ReadAgent {
     pub check_input: bool,
 }
 
-request!(ReadAgent = "read_agent");
+request!(ReadAgent = "read_agent" => AgentText);
+
+/// An agent's terminal text, its last `lines` lines (200 when omitted, at
+/// most 2000) and at most 256 KiB. Untrusted terminal output.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentText {
+    pub id: String,
+    /// Empty for an agent outside every terminal, read with `check_input`.
+    pub text: String,
+    /// Its start was cut to fit.
+    pub truncated: bool,
+    pub untrusted: bool,
+    /// With `check_input`: whether it takes a prompt now.
+    #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+    pub input: Option<InputCheck>,
+}
+
+/// Whether an agent takes a prompt now.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct InputCheck {
+    pub input_ready: bool,
+    /// Why not; null when ready.
+    pub input_blocked_reason: Option<InputBlockReason>,
+}
 
 /// Names a conversation, by a live agent's handle or its key.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenameAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,10 +287,18 @@ pub struct RenameAgent {
     pub name: String,
 }
 
-request!(RenameAgent = "rename_agent");
+request!(RenameAgent = "rename_agent" => Renamed);
+
+/// What [`RenameAgent`] named.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Renamed {
+    pub conversation_key: String,
+    /// The name as kept.
+    pub name: String,
+}
 
 /// A conversation, by a handle or its key: `agent_info` and `agent_commands`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,31 +308,64 @@ pub struct Conversation {
 }
 
 /// A conversation's provider, session, and place.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct AgentInfo(pub Conversation);
 
-request!(AgentInfo = "agent_info");
+request!(AgentInfo = "agent_info" => ConversationInfo);
+
+/// A conversation's model, context, usage, and plan limits, as its harness
+/// records them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ConversationInfo {
+    #[serde(flatten)]
+    pub info: crate::relayed::Info,
+    /// The handle it was asked by; null when asked by its key.
+    #[serde(default)]
+    pub id: Option<String>,
+    pub conversation_key: String,
+}
 
 /// The slash commands a conversation's provider offers.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct AgentCommands(pub Conversation);
 
-request!(AgentCommands = "agent_commands");
+request!(AgentCommands = "agent_commands" => ConversationCommands);
+
+/// The slash commands a message can run in a conversation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ConversationCommands {
+    pub provider: String,
+    /// The list came from the running agent.
+    pub live: bool,
+    pub commands: Vec<crate::relayed::Command>,
+    /// The handle it was asked by; null when asked by its key.
+    #[serde(default)]
+    pub id: Option<String>,
+    pub conversation_key: String,
+}
 
 /// Closes an agent that has stayed idle since `activity_key`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloseIdleAgent {
     pub id: String,
     pub activity_key: String,
 }
 
-request!(CloseIdleAgent = "close_idle_agent");
+request!(CloseIdleAgent = "close_idle_agent" => ClosedIdle);
+
+/// What [`CloseIdleAgent`] did: stopped it, or nothing.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClosedIdle {
+    pub id: String,
+    pub terminated: bool,
+    pub rejected: bool,
+}
 
 /// Stops an agent.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloseAgent {
     pub id: String,
@@ -143,23 +373,51 @@ pub struct CloseAgent {
     pub guard_state: bool,
 }
 
-request!(CloseAgent = "close_agent");
+request!(CloseAgent = "close_agent" => Closed);
+
+/// What [`CloseAgent`] did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Closed {
+    pub id: String,
+    /// It exited.
+    pub terminated: bool,
+    /// It got the SIGTERM but has not exited yet: `kill_agent` may force it.
+    #[serde(default, skip_serializing_if = "off")]
+    pub stopping: bool,
+    /// Nothing was signalled.
+    #[serde(default, skip_serializing_if = "off")]
+    pub rejected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
 
 /// Force stop: SIGKILL to the exact process a Stop's SIGTERM did not end
 /// (its listing has `stopping_ms`), never to another run of its conversation.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KillAgent {
     pub id: String,
 }
 
-request!(KillAgent = "kill_agent");
+request!(KillAgent = "kill_agent" => Killed);
+
+/// What [`KillAgent`] did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Killed {
+    pub id: String,
+    pub killed: bool,
+    #[serde(default, skip_serializing_if = "off")]
+    pub rejected: bool,
+    /// Why nothing was force stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
 
 /// Restart: the owner's alone. Stops the exact process and resumes its
 /// conversation in its place on the harness build a launch starts now,
 /// declared agents too; prompts its bridge still held are sent again once.
 /// Refused while a turn runs, a question or approval is open, unless `force`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RestartAgent {
     pub id: String,
@@ -167,10 +425,31 @@ pub struct RestartAgent {
     pub force: bool,
 }
 
-request!(RestartAgent = "restart_agent");
+request!(RestartAgent = "restart_agent" => Restarted);
+
+/// What [`RestartAgent`] did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Restarted {
+    pub id: String,
+    pub restarted: bool,
+    #[serde(default, skip_serializing_if = "off")]
+    pub rejected: bool,
+    /// Why nothing was restarted: a code (`gone`, `busy`, `unsupported`,
+    /// `master`), a colon, and words for the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Where its conversation resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    /// How many prompts are sent again once it takes input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resending: Option<usize>,
+}
 
 /// Binds a session profile to the agent a launch started.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BindSessionProfile {
     pub id: String,
@@ -179,11 +458,18 @@ pub struct BindSessionProfile {
     pub expected_server_key: String,
 }
 
-request!(BindSessionProfile = "bind_session_profile");
+request!(BindSessionProfile = "bind_session_profile" => ProfileBound);
+
+/// [`BindSessionProfile`] bound the profile.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProfileBound {
+    pub id: String,
+    pub bound: bool,
+}
 
 /// A project folder's file: `trust_project`, `start_declared`, and
 /// `approve_project_item`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectItem {
     /// The project's root as `project_files` names it, or another checkout of it.
@@ -204,26 +490,55 @@ pub struct ProjectItem {
     pub id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct TrustProject(pub ProjectItem);
 
-request!(TrustProject = "trust_project");
+request!(TrustProject = "trust_project" => Trust);
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// A project's trust as `trust_project` left it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Trust {
+    /// Its root; absent when untrusted by `project_id` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Its project's record id.
+    pub id: String,
+    pub trusted: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct StartDeclared(pub ProjectItem);
 
-request!(StartDeclared = "start_declared");
+request!(StartDeclared = "start_declared" => DeclaredStarted);
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// A declared agent the owner started again.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DeclaredStarted {
+    pub folder: String,
+    pub id: String,
+    pub started: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct ApproveProjectItem(pub ProjectItem);
 
-request!(ApproveProjectItem = "approve_project_item");
+request!(ApproveProjectItem = "approve_project_item" => Approved);
+
+/// An agent or schedule the owner approved.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Approved {
+    pub folder: String,
+    /// `agent` or `schedule`.
+    pub kind: String,
+    pub id: String,
+    pub approved: bool,
+}
 
 /// Waits for an agent to reach a state.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitForAgent {
     pub id: String,
@@ -233,10 +548,83 @@ pub struct WaitForAgent {
     pub timeout_seconds: Option<u64>,
 }
 
-request!(WaitForAgent = "wait_for_agent");
+request!(WaitForAgent = "wait_for_agent" => Waited);
+
+/// What [`WaitForAgent`] saw: the agent once it reached the state, or any
+/// change when none was named, or at the timeout; or that it is gone.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Waited {
+    /// The handle, for an agent that became unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "off")]
+    pub unavailable: bool,
+    /// Why it is unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Described>,
+    /// Its state, update time, or session changed since the call.
+    pub changed: bool,
+    pub timed_out: bool,
+}
+
+/// A live agent as the worker finds it, before `list_agents` adds its teams,
+/// sessions, and marks.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Described {
+    pub id: String,
+    pub provider: String,
+    pub title: String,
+    pub state: State,
+    pub pid: u32,
+    pub session_id: String,
+    pub conversation_key: String,
+    pub process_key: String,
+    pub project: String,
+    /// Its project's record.
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<super::projects::CheckoutRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub cwd: String,
+    /// Empty outside every host, as each pane field.
+    pub pane: String,
+    pub window: String,
+    pub updated_ms: i64,
+    /// What it is doing or asks, as its provider says.
+    pub detail: String,
+    pub tmux_session_id: String,
+    pub tmux_session_name: String,
+    pub managed: bool,
+    pub launch_token: Option<String>,
+    pub server_key: String,
+    /// Where its status came from.
+    pub source: String,
+    pub question_pending: bool,
+    pub pane_index: u32,
+    pub window_index: u32,
+    pub window_name: String,
+    pub starting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_stale_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_resets_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_failed: Option<crate::AuthFailed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_build: Option<crate::StaleBuild>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<crate::agent::BackgroundWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopping_ms: Option<i64>,
+}
 
 /// The history's conversations, newest first.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListHistory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -246,7 +634,63 @@ pub struct ListHistory {
     pub conversation_key: Option<String>,
 }
 
-request!(ListHistory = "list_history");
+request!(ListHistory = "list_history" => HistoryList);
+
+/// The history's conversations, newest first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HistoryList {
+    pub entries: Vec<HistoryListing>,
+}
+
+/// One conversation of the history, as its journal keeps it and the worker
+/// marks it.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HistoryListing {
+    #[serde(flatten)]
+    pub entry: crate::history::Entry,
+    /// Its handle for this connection, which `resume_agent` takes.
+    pub id: String,
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<super::projects::CheckoutRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Its process ended.
+    pub exited: bool,
+    pub starting: bool,
+    /// This connection resumed it.
+    pub resumed: bool,
+    /// Its title is a name the owner gave it.
+    pub named: bool,
+    pub conversation_key: String,
+    pub process_key: String,
+    #[serde(default, skip_serializing_if = "off")]
+    pub master: bool,
+    pub manager: bool,
+    pub managers: Vec<String>,
+    pub muted: bool,
+    pub kept: bool,
+    pub team_working: bool,
+    pub ephemeral: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<crate::Declared>,
+    /// Supervised plugins' annotations, by plugin, then key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub annotations: BTreeMap<String, BTreeMap<String, Value>>,
+    /// The project machine it ran in, set by the host's merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<crate::Machine>,
+    /// Another worker of the coordinator ran it, set by the merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<crate::AgentWorker>,
+    /// Another person shares it, set by the merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<crate::Shared>,
+}
 
 #[cfg(test)]
 mod tests {
@@ -272,6 +716,31 @@ mod tests {
         );
         let second = &list.agents[1];
         assert!(second.managed && second.declared.is_none());
+    }
+
+    /// The worker reads its marked listing back as typed: every field the
+    /// marks add survives, as they wrote it.
+    #[test]
+    fn a_marked_history_entry_reads_back_unchanged() {
+        let entry: Value = serde_json::from_str(
+            r#"{
+            "boot": "b", "server": "", "managed": false, "pane": "", "tmux_session": "",
+            "provider": "claude", "pid": 1, "process_start": "9", "session_id": "s",
+            "cwd": "/p", "session_file": "/t", "state": "idle", "activity": null,
+            "detail": "", "updated_ms": 5, "title": "t", "project": "p", "tab": "",
+            "id": "history-1", "project_id": "p1", "project_name": "P",
+            "checkout": {"place": "host", "path": "/p"}, "branch": "main",
+            "exited": true, "starting": false, "resumed": false, "named": true,
+            "conversation_key": "c", "process_key": "k", "master": true,
+            "manager": false, "managers": ["m"], "muted": true, "kept": false,
+            "team_working": false, "ephemeral": false, "deletes_ms": 7,
+            "declared": {"folder": "/p", "id": "a", "paused": false, "idle_stopped": false},
+            "annotations": {"forges": {"pr": 3}}
+        }"#,
+        )
+        .unwrap();
+        let listing: HistoryListing = serde_json::from_value(entry.clone()).unwrap();
+        assert_eq!(serde_json::to_value(listing).unwrap(), entry);
     }
 
     #[test]
@@ -302,7 +771,7 @@ mod tests {
 /// Puts a device in or out of command mode, where the owner talks with the
 /// Master aloud and the worker sends the Master the command feed. Supervised
 /// plugins only; held while the connection that set it lasts.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetCommandMode {
     /// The caller's name for the device.
@@ -314,7 +783,7 @@ request!(SetCommandMode = "set_command_mode" => CommandMode);
 
 /// What [`SetCommandMode`] left: the device's mode, and how many devices are
 /// in command mode now.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CommandMode {
     #[serde(default)]
     pub on: bool,
@@ -325,7 +794,7 @@ pub struct CommandMode {
 /// Takes the command feed's waiting events for the owner's words to the
 /// Master, which carry the notice after them; the feed never sends those
 /// events again. Supervised plugins only.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandFeedTake {}
 
@@ -333,7 +802,7 @@ request!(CommandFeedTake = "command_feed_take" => CommandFeedNotice);
 
 /// What [`CommandFeedTake`] took: the notice, starting with
 /// [`COMMAND_FEED_PENDING`], absent when nothing waited.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CommandFeedNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,

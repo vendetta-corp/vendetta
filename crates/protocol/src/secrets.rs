@@ -64,7 +64,7 @@ pub const AUDIT_KEPT: usize = 10_000;
 
 /// A secret's value. Serialized as its text; `Debug` shows only its length,
 /// so a value in a struct never reaches a log through `{:?}`.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct SecretValue(String);
 
@@ -90,7 +90,7 @@ impl fmt::Debug for SecretValue {
 
 /// An error's code, the text a `service_reply` or a worker method's error
 /// starts with; the rest of the text, if any, never names a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum ErrorCode {
     /// No plugin serves `secrets-SCHEME`; the worker waited as long as it could.
     #[serde(rename = "secrets_unavailable")]
@@ -161,7 +161,7 @@ impl ErrorCode {
 // ---- The provider's service ----
 
 /// `status {}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderStatus {
     /// The provider as the owner knows it, such as "Proton Pass".
@@ -193,7 +193,7 @@ impl ProviderStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderState {
     Ready,
@@ -203,7 +203,7 @@ pub enum ProviderState {
     Error,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Vault {
     /// The provider's stable id.
@@ -215,7 +215,7 @@ pub struct Vault {
 
 /// `search {query, vaults?, limit}`: items whose title matches `query`; a
 /// provider may match usernames and URLs too. Metadata only.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchArgs {
     pub query: String,
@@ -226,14 +226,14 @@ pub struct SearchArgs {
     pub limit: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchResult {
     pub items: Vec<Item>,
 }
 
 /// An item's metadata: never a value, never a note's text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
     /// The provider's stable id, unique within its vault.
@@ -251,7 +251,7 @@ pub struct Item {
     pub urls: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VaultName {
     pub id: String,
@@ -260,13 +260,13 @@ pub struct VaultName {
 
 /// `describe {reference}`: the item a reference names and the field it reads,
 /// checked to exist. `secrets_ambiguous` rather than a first match.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DescribeArgs {
     pub reference: SecretRef,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Described {
     pub item: Item,
@@ -276,7 +276,7 @@ pub struct Described {
 /// `reveal {vault, item, field, reason}`, by ids as `describe` gave them.
 /// `reason` is the provider's audit context (Proton Pass's
 /// `PROTON_PASS_AGENT_REASON`), never a value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevealArgs {
     pub vault: String,
@@ -285,7 +285,7 @@ pub struct RevealArgs {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Revealed {
     pub value: SecretValue,
@@ -293,7 +293,7 @@ pub struct Revealed {
 
 /// `save {vault, title, ...}`: a new item in vault `vault` (an id), values in
 /// `fields`. Never updates an existing item.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SaveArgs {
     pub vault: String,
@@ -310,14 +310,14 @@ pub struct SaveArgs {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Saved {
     pub item: Item,
 }
 
 /// `urls {vault, item}`, by the ids `describe` gave.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UrlsArgs {
     pub vault: String,
@@ -326,7 +326,7 @@ pub struct UrlsArgs {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ItemUrls {
     pub urls: Vec<String>,
@@ -336,14 +336,14 @@ pub struct ItemUrls {
 
 /// `secret_status {}`: each provider and the vaults the caller may use
 /// (agents: those `agent_vaults` names; the owner and plugins: all).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusAnswer {
     pub providers: Vec<ProviderSummary>,
     pub yolo: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderSummary {
     pub scheme: String,
@@ -355,7 +355,7 @@ pub struct ProviderSummary {
 }
 
 /// `secret_search {query, scheme?, limit?}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretSearchArgs {
     pub query: String,
@@ -365,7 +365,7 @@ pub struct SecretSearchArgs {
     pub limit: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretSearchAnswer {
     pub items: Vec<Found>,
@@ -373,14 +373,26 @@ pub struct SecretSearchAnswer {
 
 /// An item as the caller names it next: its reference (names, the default
 /// field) and what the provider says of it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Found {
     pub reference: SecretRef,
     pub item: Item,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
     Read,
@@ -388,7 +400,7 @@ pub enum Access {
 }
 
 /// How long an owner's yes lasts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// One reveal or save.
@@ -404,7 +416,7 @@ pub enum Scope {
 
 /// `secret_request {references, reason?, command?, wait_ms?, request?}`: asks
 /// for a read grant without any value. A save asks in `secret_save` itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRequestArgs {
     pub references: Vec<SecretRef>,
@@ -421,7 +433,7 @@ pub struct SecretRequestArgs {
     pub request: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRequestAnswer {
     pub state: RequestState,
@@ -433,7 +445,7 @@ pub struct SecretRequestAnswer {
     pub granted: Option<GrantedBy>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestState {
     Granted,
@@ -444,7 +456,7 @@ pub enum RequestState {
 
 /// What let a call through: an owner's grant, an allow entry, the YOLO
 /// switch, the owner calling, or the owner's config.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GrantedBy {
     Grant {
@@ -460,7 +472,7 @@ pub enum GrantedBy {
 
 /// `secret_reveal {references, ...}`: `secret_request`'s arguments; the
 /// values once granted. Only `vendetta secret exec` calls it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRevealArgs {
     pub references: Vec<SecretRef>,
@@ -478,14 +490,14 @@ pub struct SecretRevealArgs {
     pub any_vault: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRevealAnswer {
     pub values: Vec<RevealedValue>,
     pub granted: GrantedBy,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevealedValue {
     pub reference: SecretRef,
@@ -494,7 +506,7 @@ pub struct RevealedValue {
 
 /// `secret_caller {}`: a token naming the calling agent's process, which a
 /// filler (`[secrets] fillers`) hands back in `secret_fill`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CallerAnswer {
     pub token: String,
@@ -503,7 +515,7 @@ pub struct CallerAnswer {
 /// `secret_fill {caller, reference, origin, ...}`: one value for a filler to
 /// type into the page at `origin` for the agent `caller` names, under that
 /// agent's grants, once `origin` is on a site the item lists.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretFillArgs {
     pub caller: String,
@@ -518,7 +530,7 @@ pub struct SecretFillArgs {
     pub request: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretFillAnswer {
     pub value: SecretValue,
@@ -527,7 +539,7 @@ pub struct SecretFillAnswer {
 
 /// `secret_save {scheme, vault, title, fields, ...}`: a new item. The values
 /// stay in the worker's memory while the owner decides, never on disk.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretSaveArgs {
     pub scheme: String,
@@ -549,7 +561,7 @@ pub struct SecretSaveArgs {
     pub request: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretSaveAnswer {
     pub reference: SecretRef,
@@ -558,7 +570,7 @@ pub struct SecretSaveAnswer {
 }
 
 /// An open request, as approval cards show it (`secret_requests {}`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRequest {
     pub id: String,
@@ -582,7 +594,7 @@ pub struct SecretRequest {
     pub scopes: Vec<Scope>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequestedItem {
     pub reference: SecretRef,
@@ -593,7 +605,7 @@ pub struct RequestedItem {
     pub field: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SaveTarget {
     pub provider: String,
@@ -608,7 +620,7 @@ pub struct SaveTarget {
 }
 
 /// Who asked or acted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Actor {
     Agent(AgentRef),
@@ -621,7 +633,7 @@ pub enum Actor {
     Owner,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRef {
     pub conversation_key: String,
@@ -640,7 +652,7 @@ pub struct AgentRef {
 }
 
 /// `secret_decide {request, allow, scope?, minutes?}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecideArgs {
     pub request: String,
@@ -656,7 +668,7 @@ pub struct DecideArgs {
     pub vault: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecideAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -664,7 +676,7 @@ pub struct DecideAnswer {
 }
 
 /// An owner's yes that outlives one call, kept in `secrets/grants.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
     pub id: String,
@@ -679,7 +691,7 @@ pub struct Grant {
     pub request: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Subject {
     Conversation {
@@ -693,7 +705,7 @@ pub enum Subject {
 }
 
 /// A read grant names an item and field; a save grant only a vault.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrantItem {
     pub scheme: String,
@@ -707,21 +719,34 @@ pub struct GrantItem {
     pub field: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrantsAnswer {
     pub grants: Vec<Grant>,
 }
 
+/// What `secret_requests {}` answers: the open requests, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequestsAnswer {
+    pub requests: Vec<SecretRequest>,
+}
+
+/// What a method that only acts answers: `secret_revoke`,
+/// `secret_policy_set`, and `secret_policy_confirm`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DoneAnswer {}
+
 /// `secret_revoke {grant}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevokeArgs {
     pub grant: String,
 }
 
 /// One line of `secrets/audit.jsonl`: who, what, when, how, never a value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuditEntry {
     /// Rises by one per entry.
@@ -751,7 +776,7 @@ pub struct AuditEntry {
     pub outcome: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditAction {
     Reveal,
@@ -764,7 +789,7 @@ pub enum AuditAction {
     Policy,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuditItem {
     pub scheme: String,
@@ -776,7 +801,7 @@ pub struct AuditItem {
 
 /// `secret_audit {before?, limit?}`: newest first, entries with `seq` below
 /// `before`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuditArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -785,7 +810,7 @@ pub struct AuditArgs {
     pub limit: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuditAnswer {
     pub entries: Vec<AuditEntry>,
@@ -794,7 +819,7 @@ pub struct AuditAnswer {
 
 /// What agents may see and use without asking: config's `[secrets]`, and the
 /// same shape set from the apps (`secret_policy_set`). The two add up.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     /// Every request granted without asking; still audited, still never shown.
@@ -823,7 +848,7 @@ pub struct Policy {
 
 /// An item agents read without asking: every field, or the one its reference
 /// names; in every project, or those listed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AllowEntry {
     pub item: SecretRef,
@@ -832,7 +857,9 @@ pub struct AllowEntry {
 }
 
 /// `SCHEME://VAULT`, or `SCHEME://*` for every vault of the provider.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct VaultSelector {
     pub scheme: String,
@@ -896,7 +923,7 @@ impl From<VaultSelector> for String {
 }
 
 /// `secret_policy {}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyView {
     /// What applies now: the confirmed config's and the app's together.
@@ -912,7 +939,7 @@ pub struct PolicyView {
     pub config_pending: Option<PendingConfig>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PendingConfig {
     pub hash: String,
@@ -930,7 +957,7 @@ pub struct PendingConfig {
 /// A `{ secret = REF }` at `path` in `[plugins.PLUGIN]`, with the
 /// `command` that table runs, confirmed together: a changed command needs
 /// confirming again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigReference {
     pub plugin: String,
@@ -943,7 +970,7 @@ pub struct ConfigReference {
 }
 
 /// A plugin serving `secrets-SCHEME`, with the command its table runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderClaim {
     pub scheme: String,
@@ -953,7 +980,7 @@ pub struct ProviderClaim {
 }
 
 /// `secret_policy_set {policy}`: replaces the app's part.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PolicySetArgs {
     pub policy: Policy,
@@ -961,7 +988,7 @@ pub struct PolicySetArgs {
 
 /// `secret_policy_confirm {hash}`: applies config's `[secrets]` and its
 /// `{ secret }` references as `config_pending` showed them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyConfirmArgs {
     pub hash: String,
@@ -970,7 +997,7 @@ pub struct PolicyConfirmArgs {
 /// `secret_config {reference}`: the value of a `{ secret = REF }` that the
 /// calling plugin's own `[plugins.NAME]` table names, at a path the owner
 /// confirmed it at.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigSecretArgs {
     pub reference: SecretRef,
@@ -978,20 +1005,20 @@ pub struct ConfigSecretArgs {
     pub wait_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigSecretAnswer {
     pub value: SecretValue,
 }
 
 /// The `secrets` event: what to read again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretsEvent {
     pub changed: Vec<Changed>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Changed {
     /// `secret_requests`.

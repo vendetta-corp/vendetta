@@ -1,8 +1,7 @@
 //! The owner's marks on lines of plugin pages, as the apps send them: the
 //! kit checks and words them ([`vendetta_kit::page_marks`]); here, a
 //! message's content key over its block and the marks a `send` carries.
-use anyhow::{Context, Result, bail};
-use serde_json::Value;
+use anyhow::{Result, ensure};
 use vendetta_kit::ui::Page;
 
 use crate::app_wire::PageMark;
@@ -31,12 +30,8 @@ pub(crate) fn key(block: &str) -> String {
 }
 
 /// The marks a `send` carries, as sent.
-pub(crate) fn from_send(value: &Value) -> Result<Vec<PageMark>> {
-    match value {
-        Value::Null => Ok(Vec::new()),
-        Value::Array(marks) if marks.len() <= MAX_MARKS => {
-            serde_json::from_value(value.clone()).context("Invalid page marks")
-        }
-        _ => bail!("Send 1 to {MAX_MARKS} page marks"),
-    }
+pub(crate) fn from_send(marks: Option<Vec<PageMark>>) -> Result<Vec<PageMark>> {
+    let marks = marks.unwrap_or_default();
+    ensure!(marks.len() <= MAX_MARKS, "Send 1 to {MAX_MARKS} page marks");
+    Ok(marks)
 }

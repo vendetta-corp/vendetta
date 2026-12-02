@@ -1,7 +1,14 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
-use vendetta_protocol::rpc::launch::{CreateAgent, DeliverFirst, Placement};
+use vendetta_protocol::rpc::control::{
+    ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, MasterFeed, Told,
+};
+use vendetta_protocol::rpc::launch::{
+    Checked, CreateAgent, Created, DeliverFirst, InTerminal, Launched, Managed, Placement,
+    ResumeAgent, Resumed,
+};
+use vendetta_protocol::rpc::people::{MasterStarted, StartMaster};
 
 pub(super) const METHODS: &[Method] = &[
     ("start_master", start_master),
@@ -18,11 +25,10 @@ pub(super) const METHODS: &[Method] = &[
 /// socket. A launch's call waits for a starting plugin as the worker's do.
 fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    let harness = arguments["harness"]
-        .as_str()
-        .context("harness_call names its harness")?;
+    let call: HarnessCall = serde_json::from_value(arguments)?;
+    let harness = call.harness.as_str();
     let mut request: vendetta_harness::rpc::Request =
-        serde_json::from_value(arguments["request"].clone()).context("Invalid harness request")?;
+        serde_json::from_value(call.request).context("Invalid harness request")?;
     // A headless answer runs the program this worker runs the harness through.
     if let vendetta_harness::rpc::Request::CompleteCommand(complete) = &mut request
         && crate::agents::harnesses::configured(harness)
@@ -30,16 +36,22 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
         complete.program = crate::agents::harnesses::program(harness, std::path::Path::new("/"))?;
     }
     let link = crate::agents::harness_link::held(harness)?;
-    vendetta_harness::rpc::answer(link.get(), request)
+    let answer = HarnessAnswer(vendetta_harness::rpc::answer(link.get(), request)?);
+    Ok(serde_json::to_value(answer)?)
 }
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let StartMaster {} = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(master_started(control)?)?)
+}
+
+fn master_started(control: &mut Control) -> Result<MasterStarted> {
     // Another worker runs the Master: it starts there, through the coordinator.
     if let crate::worker::coordinator::MasterPlace::Elsewhere(_) =
         crate::worker::coordinator::master_place()
     {
-        return crate::worker::fleet::master_call("start_master", json!({}));
+        let started = crate::worker::fleet::master_call("start_master", json!({}))?;
+        return Ok(serde_json::from_value(started)?);
     }
     if let Some(why) = crate::agents::master_start::elsewhere() {
         anyhow::bail!(why);
@@ -47,7 +59,7 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let (project, folder, settings) = crate::agents::master_start::settings()?;
     let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &project)?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
-        return Ok(Control::master_result(&project, &pane, false));
+        return Control::master_result(&project, &pane, false);
     }
     let sessions = control.discover_sessions()?;
     let mut matching = sessions
@@ -57,7 +69,7 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
     ensure!(matching.next().is_none(), "Ambiguous Master tmux sessions");
     // Recheck after discovery, while the shared launch lock is held.
     if let Some((_, pane)) = control.master_candidate(&project)? {
-        return Ok(Control::master_result(&project, &pane, false));
+        return Control::master_result(&project, &pane, false);
     }
     let destination = match selected {
         Some(session) => LaunchDestination::Existing {
@@ -76,36 +88,38 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let target = receipt.target;
     let (session, rest) = target.split_once(':').context("Invalid launch target")?;
     let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
-    Ok(
-        json!({"target":target, "tmux_session_id":session, "window":window,
-            "pane":pane, "server_key":receipt.server_key, "project":project, "created":true}),
-    )
+    Ok(MasterStarted {
+        tmux_session_id: session.to_owned(),
+        window: window.to_owned(),
+        pane: pane.to_owned(),
+        server_key: receipt.server_key,
+        project: Some(project),
+        created: true,
+        target,
+        receipt: Default::default(),
+    })
 }
 
 /// The command feed's prompt from another worker, for this worker's Master:
 /// only through the coordinator's link. `{refused?}`.
 fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Feed {
-        text: String,
-        name: String,
-    }
     anyhow::ensure!(
         control.is_coordinator_link(),
         "master_feed is the coordinator's link's"
     );
-    let feed: Feed = serde_json::from_value(arguments)?;
+    let feed: MasterFeed = serde_json::from_value(arguments)?;
     anyhow::ensure!(
         feed.name == crate::agents::command_feed::NAME,
         "Not the command feed: {}",
         feed.name
     );
-    Ok(json!({"refused": control.tell_master(&feed.text, &feed.name)}))
+    Ok(serde_json::to_value(Told {
+        refused: control.tell_master(&feed.text, &feed.name),
+    })?)
 }
 
 fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: crate::agents::master_start::Confirmation = serde_json::from_value(arguments)?;
+    let args: ConfirmMasterStart = serde_json::from_value(arguments)?;
     let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &args.project)?;
     let (id, pane) = control
         .master_candidate(&args.project)?
@@ -126,7 +140,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
         .context("Master disappeared before startup confirmation")?;
     ensure!(current == id, "Master changed before startup confirmation");
     guard.confirm(&control.master_receipt(&pane.location())?)?;
-    Ok(json!({"confirmed":true}))
+    Ok(serde_json::to_value(Confirmed { confirmed: true })?)
 }
 
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -300,7 +314,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 || (!args.project.is_empty() && !args.project.chars().any(char::is_control)),
             "Invalid project label"
         );
-        return Ok(json!({"checked": true}));
+        return Ok(serde_json::to_value(Created::Checked(Checked {
+            checked: true,
+            machine: None,
+        }))?);
     }
     if args.placement == Placement::Terminal {
         // Outside tmux, the project is the directory's git root.
@@ -315,14 +332,15 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             &choice,
             &named,
         )?;
-        return Ok(json!({
-            "placement":"terminal",
-            "project":discovery::project(&args.cwd),
-            "cwd":args.cwd,
-            "provider":provider,
-            "launch_token":launch_token,
-            "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
-        }));
+        return Ok(serde_json::to_value(Created::Launched(Box::new(
+            Launched::Terminal(InTerminal {
+                project: discovery::project(&args.cwd),
+                cwd: args.cwd,
+                provider: provider.to_string(),
+                launch_token,
+                next: NEXT.into(),
+            }),
+        )))?);
     }
     ensure!(
         !args.project.is_empty() && !args.project.chars().any(char::is_control),
@@ -440,51 +458,54 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let target = receipt.target.clone();
     let (session, rest) = target.split_once(':').context("Invalid launch target")?;
     let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
-    let mut receipt = json!({
-        "target":target,
-        "tmux_session_id":session,
-        "window":window,
-        "pane":pane,
-        "project":args.project,
-        "provider":provider,
-        "launch_token":receipt.launch_token,
-        "server_key":receipt.server_key,
-        "placement":"managed",
-        "muted":muted,
-        "ephemeral":ephemeral,
-        "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
-    });
-    if let Ok(key) = &started {
-        receipt["process_key"] = json!(key);
-    }
+    let mut launched = Managed {
+        target: target.clone(),
+        tmux_session_id: session.into(),
+        window: window.into(),
+        pane: pane.into(),
+        project: args.project,
+        provider: provider.to_string(),
+        launch_token: receipt.launch_token,
+        server_key: receipt.server_key,
+        muted,
+        ephemeral,
+        next: NEXT.into(),
+        process_key: started.ok(),
+        conversation_key: None,
+        prompted: None,
+        prompt_error: None,
+        manager: false,
+        briefed: None,
+        brief_error: None,
+        team: None,
+        team_error: None,
+        machine: None,
+        shared: None,
+    };
     if let Some((conversation, sent)) = prompted {
         if !conversation.is_empty() {
-            receipt["conversation_key"] = json!(conversation);
+            launched.conversation_key = Some(conversation);
         }
-        match sent {
-            Ok(()) => receipt["prompted"] = json!(true),
-            Err(reason) => {
-                receipt["prompted"] = json!(false);
-                receipt["prompt_error"] = json!(reason);
-            }
-        }
+        launched.prompted = Some(sent.is_ok());
+        launched.prompt_error = sent.err();
     }
     if let Some((conversation, briefed)) = briefing {
-        receipt["manager"] = json!(true);
-        receipt["conversation_key"] = json!(conversation);
-        match briefed {
-            Ok(()) => receipt["briefed"] = json!(true),
-            Err(reason) => {
-                receipt["briefed"] = json!(false);
-                receipt["brief_error"] = json!(reason);
-            }
-        }
+        launched.manager = true;
+        launched.conversation_key = Some(conversation);
+        launched.briefed = Some(briefed.is_ok());
+        launched.brief_error = briefed.err();
     }
-    Ok(receipt)
+    Ok(serde_json::to_value(Created::Launched(Box::new(
+        Launched::Managed(Box::new(launched)),
+    )))?)
 }
 
+/// What a launch's receipt tells its caller to do next.
+const NEXT: &str =
+    "Call list_agents after startup; human trust/setup prompts may require intervention";
+
 fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: ResumeAgent = serde_json::from_value(arguments)?;
     ensure!(
         !control.resumed.contains(&args.id),
         "This history entry has already been resumed by this connection"
@@ -555,10 +576,13 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         let _ = crate::projects::file::settle_owner_resume(claim, failed);
     }
     let receipt = receipt?;
-    Ok(
-        json!({"target":receipt.target,"server_key":receipt.server_key,
-            "launch_token":receipt.launch_token,"next":"Call list_agents after startup"}),
-    )
+    Ok(serde_json::to_value(Resumed {
+        target: receipt.target,
+        server_key: receipt.server_key,
+        launch_token: receipt.launch_token,
+        next: "Call list_agents after startup".into(),
+        ..Resumed::default()
+    })?)
 }
 
 /// The longest request a new manager's brief carries.

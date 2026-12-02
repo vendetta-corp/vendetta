@@ -12,6 +12,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
 use vendetta_protocol::Event;
+use vendetta_protocol::rpc::people as wire;
+use vendetta_protocol::rpc::ui;
 use vendetta_secrets::sealed::{Kept, Sealed, public_key, valid_name};
 
 const CALL_TIME: Duration = Duration::from_secs(20);
@@ -65,25 +67,18 @@ impl vendetta_secrets::Synced for Page {
     fn list(&self) -> Option<Vec<vendetta_secrets::SyncedRow>> {
         me().ok()?;
         let rows = match list() {
-            Ok(answer) => answer["credentials"]
-                .as_array()
+            Ok(answer) => answer
+                .credentials
                 .into_iter()
-                .flatten()
                 .map(|entry| vendetta_secrets::SyncedRow {
-                    name: entry["name"].as_str().unwrap_or_default().to_owned(),
-                    version: entry["version"].as_u64().unwrap_or_default(),
-                    holders: entry["holders"].as_array().map_or(0, Vec::len),
-                    here: entry["here"] == true,
-                    pending: entry["pending_workers"]
-                        .as_array()
+                    name: entry.name,
+                    version: entry.version,
+                    holders: entry.holders.len(),
+                    here: entry.here,
+                    pending: entry
+                        .pending_workers
                         .into_iter()
-                        .flatten()
-                        .map(|worker| {
-                            (
-                                worker["id"].as_str().unwrap_or_default().to_owned(),
-                                worker["name"].as_str().unwrap_or_default().to_owned(),
-                            )
-                        })
+                        .map(|worker| (worker.id, worker.name))
                         .collect(),
                 })
                 .collect(),
@@ -224,7 +219,7 @@ fn current(name: &str) -> Result<Option<Sealed>> {
 }
 
 /// Pushes `sealed`, with this worker's epoch of `refresh:NAME` when it holds it.
-fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<Value> {
+fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<wire::CredentialPushed> {
     let job = format!("refresh:{}", sealed.name);
     let epoch = epoch.or_else(|| {
         crate::worker::leases::held()
@@ -236,7 +231,7 @@ fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<Value> {
     if let Some(epoch) = epoch {
         params["lease"] = json!({"job": job, "epoch": epoch});
     }
-    let answer = ask("credential_put", params)?;
+    let answer = serde_json::from_value(ask("credential_put", params)?)?;
     keep(sealed)?;
     changed();
     Ok(answer)
@@ -245,7 +240,7 @@ fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<Value> {
 /// `credential_sync`: a value synced, new or changed. A new credential is
 /// sealed to every enrolled worker; a changed one, under a fresh key, to the
 /// workers that hold it now, so a removed worker gets no later version.
-pub fn sync(name: &str, value: &[u8], epoch: Option<u64>) -> Result<Value> {
+pub fn sync(name: &str, value: &[u8], epoch: Option<u64>) -> Result<wire::CredentialPushed> {
     ensure!(valid_name(name), "Not a credential name: {name:?}");
     let normalized;
     let value = if name == CLAUDE {
@@ -277,7 +272,7 @@ pub fn sync(name: &str, value: &[u8], epoch: Option<u64>) -> Result<Value> {
 
 /// `credential_approve`: the owner gives worker `worker` (its name or id)
 /// the key of `name`, which this worker holds.
-pub fn approve(name: &str, worker: &str) -> Result<Value> {
+pub fn approve(name: &str, worker: &str) -> Result<wire::CredentialPushed> {
     let me = me()?;
     let current = current(name)?.with_context(|| format!("No credential {name} is synced"))?;
     let (id, _, public) = recipients()?
@@ -299,27 +294,25 @@ pub fn approve(name: &str, worker: &str) -> Result<Value> {
 /// for approval; `here` when this worker keeps its current version, sealed
 /// to its id now. Until then this worker is not among its holders, whatever
 /// the coordinator's record is sealed to.
-pub fn list() -> Result<Value> {
-    let mut answer = ask("credential_list", json!({}))?;
+pub fn list() -> Result<wire::Credentials> {
+    let mut answer: wire::Credentials = serde_json::from_value(ask("credential_list", json!({}))?)?;
     let me = me()?;
-    if let Some(list) = answer["credentials"].as_array_mut() {
-        for entry in list {
-            let name = entry["name"].as_str().unwrap_or_default().to_owned();
-            let version = entry["version"].as_u64().unwrap_or(u64::MAX);
-            let here = mine(&name).is_some_and(|sealed| sealed.version >= version);
-            entry["here"] = json!(here);
-            if !here && let Some(holders) = entry["holders"].as_array_mut() {
-                holders.retain(|holder| holder.as_str() != Some(me.as_str()));
-            }
+    for entry in &mut answer.credentials {
+        entry.here = mine(&entry.name).is_some_and(|sealed| sealed.version >= entry.version);
+        if !entry.here {
+            entry.holders.retain(|holder| *holder != me);
         }
     }
     Ok(answer)
 }
 
 /// `credential_forget`: `name` is synced no more; each worker keeps what it had.
-pub fn forget(name: &str) -> Result<Value> {
+pub fn forget(name: &str) -> Result<wire::CredentialForgotten> {
     ensure!(valid_name(name), "Not a credential name: {name:?}");
-    ask("credential_forget", json!({"name": name}))
+    Ok(serde_json::from_value(ask(
+        "credential_forget",
+        json!({"name": name}),
+    )?)?)
 }
 
 /// The Claude login's synced credential (#39): `claudeAiOauth.accessToken`
@@ -344,26 +337,36 @@ fn claude_value(bytes: &[u8]) -> Result<Vec<u8>> {
 /// `claude_sync {has_login}`, the Claude proxy's only: whether the owner
 /// synced the `claude` credential here, and then whether this worker, with
 /// its own login, holds `refresh:claude`. Any other gets the synced token.
-pub fn claude_sync(params: &Value) -> Result<Value> {
+pub fn claude_sync(params: &ui::ClaudeSync) -> Result<ui::ClaudeSynced> {
     if mine(CLAUDE).is_none() {
-        return Ok(json!({"synced": false}));
+        return Ok(ui::ClaudeSynced::default());
     }
     // Only a worker with Claude's own login asks for the lease, and so refreshes.
-    if params["has_login"] == true && crate::worker::leases::gate(CLAUDE_JOB) {
-        return Ok(json!({"synced": true, "holder": true}));
+    if params.has_login && crate::worker::leases::gate(CLAUDE_JOB) {
+        return Ok(ui::ClaudeSynced {
+            synced: true,
+            holder: Some(true),
+            token: None,
+        });
     }
     let Some(value) = value(CLAUDE)? else {
-        return Ok(json!({"synced": false}));
+        return Ok(ui::ClaudeSynced::default());
     };
     let file: Value = serde_json::from_slice(&value)?;
     let oauth = &file["claudeAiOauth"];
-    Ok(json!({"synced": true, "holder": false,
-        "token": {"access": oauth["accessToken"], "expires_ms": oauth["expiresAt"]}}))
+    Ok(ui::ClaudeSynced {
+        synced: true,
+        holder: Some(false),
+        token: Some(ui::SyncedToken {
+            access: oauth["accessToken"].as_str().map(str::to_owned),
+            expires_ms: oauth["expiresAt"].as_u64(),
+        }),
+    })
 }
 
 /// `claude_push {access, expires_ms}`, the Claude proxy's only: the
 /// holder's refreshed token, pushed back sealed under its epoch.
-pub fn claude_push(params: &Value) -> Result<Value> {
+pub fn claude_push(params: &ui::ClaudePush) -> Result<ui::Pushed> {
     ensure!(
         mine(CLAUDE).is_some(),
         "The claude credential is not synced here"
@@ -378,12 +381,11 @@ pub fn claude_push(params: &Value) -> Result<Value> {
                 vendetta_protocol::rpc::coordinator::LEASE_STALE
             )
         })?;
-    let access = params["access"]
-        .as_str()
-        .context("claude_push names a token")?;
     let value = serde_json::to_vec(
-        &json!({"claudeAiOauth": {"accessToken": access, "expiresAt": params["expires_ms"]}}),
+        &json!({"claudeAiOauth": {"accessToken": params.access, "expiresAt": params.expires_ms}}),
     )?;
     let answer = sync(CLAUDE, &value, Some(epoch))?;
-    Ok(json!({"version": answer["version"]}))
+    Ok(ui::Pushed {
+        version: Some(answer.version),
+    })
 }

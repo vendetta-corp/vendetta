@@ -163,7 +163,7 @@ pub fn is_shell(command: &str) -> bool {
 
 /// A session, tab, or pane of one host's lifetime: `session`,
 /// `session:window`, or `session:window.pane`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TerminalRef {
     pub server: String,
     pub target: String,

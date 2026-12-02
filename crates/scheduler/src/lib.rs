@@ -15,7 +15,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Local, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -334,7 +334,8 @@ pub enum Command {
 }
 
 pub use vendetta_schedule::{
-    Conversation, Cron, Outcome, Placement, Record, Run, Schedule, Snapshot, Source, Target,
+    Conversation, Cron, History, Outcome, Placement, Preview, Record, Removed, Run, RunOutcome,
+    Running, Saved, Schedule, Snapshot, Source, Status, StatusRecord, Target, Worker,
     describe_cron, finished, next_run, parse_at, parse_plain_at, preview, zone,
 };
 
@@ -353,8 +354,27 @@ fn conversation_started(
             .as_str()
             .filter(|file| Path::new(file).is_absolute())
             .map(str::to_owned),
-        ..Conversation::new(provider, session, since_ms)
+        ..conversation(provider, session, since_ms)
     })
+}
+
+/// A reusing schedule's conversation with `provider`'s `session`, started at `since_ms`.
+fn conversation(provider: &str, session: &str, since_ms: i64) -> Conversation {
+    Conversation {
+        provider: provider.into(),
+        session_id: session.into(),
+        conversation_key: vendetta_protocol::conversation_key("", provider, 0, "", session),
+        session_file: None,
+        since_ms,
+    }
+}
+
+/// [`conversation`], whose transcript was found at `file`.
+fn found_conversation(provider: &str, session: &str, file: PathBuf, since_ms: i64) -> Conversation {
+    Conversation {
+        session_file: file.to_str().map(str::to_owned),
+        ..conversation(provider, session, since_ms)
+    }
 }
 
 /// Read an atomically published state without waiting for a dispatch/state lock.
@@ -408,29 +428,6 @@ struct State {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
-}
-
-#[derive(Serialize, Deserialize)]
-struct History {
-    id: String,
-    occurrence: String,
-    scheduled_minute: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    scheduled_at: Option<String>,
-    started_ms: i64,
-    finished_ms: Option<i64>,
-    provider: String,
-    session_id: Option<String>,
-    status: String,
-    receipt: Option<serde_json::Value>,
-    error: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct Worker {
-    pid: u32,
-    start: String,
-    id: String,
 }
 
 struct Paths {
@@ -641,7 +638,7 @@ fn seed(agents: &dyn Agents, history: &[History], schedule: &Schedule) -> Option
             let found = agents
                 .reusable(schedule, &started.session_id, hint)
                 .ok()??;
-            Some(Conversation::found(
+            Some(found_conversation(
                 &schedule.provider,
                 &started.session_id,
                 found,
@@ -1018,26 +1015,26 @@ fn request_at(
             let running = worker_running(paths, worker.as_ref())?;
             let now = Utc::now();
             // When each schedule next runs and its cron in words, for display.
-            let schedules: Vec<serde_json::Value> = paths
+            let schedules = paths
                 .state()?
                 .records
-                .iter()
-                .map(|record| {
-                    let mut value = serde_json::to_value(record)?;
-                    value["next_run"] = serde_json::json!(
-                        next_run(record, now)
-                            .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true))
-                    );
-                    value["description"] =
-                        serde_json::json!(record.schedule.cron.as_deref().and_then(describe_cron));
-                    Ok(value)
+                .into_iter()
+                .map(|record| StatusRecord {
+                    next_run: next_run(&record, now)
+                        .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
+                    description: record.schedule.cron.as_deref().and_then(describe_cron),
+                    record,
                 })
-                .collect::<Result<_>>()?;
-            Ok(serde_json::json!({
-                "running": running, "worker": worker, "schedules": schedules,
-                "now": now.to_rfc3339_opts(SecondsFormat::Secs, true),
-                "local_now": now.with_timezone(&Local).to_rfc3339_opts(SecondsFormat::Secs, false),
-            }))
+                .collect();
+            Ok(serde_json::to_value(Status {
+                running,
+                worker,
+                schedules,
+                now: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+                local_now: now
+                    .with_timezone(&Local)
+                    .to_rfc3339_opts(SecondsFormat::Secs, false),
+            })?)
         }
         command => {
             let _lock = paths.lock("state.lock")?;
@@ -1242,7 +1239,7 @@ fn request_at(
                             .context(
                                 "That conversation cannot be reused: it was deleted, its transcript is gone, or it ran in another folder",
                             )?;
-                        state.records[index].conversation = Some(Conversation::found(
+                        state.records[index].conversation = Some(found_conversation(
                             &schedule.provider,
                             session,
                             found,
@@ -1252,11 +1249,10 @@ fn request_at(
                         state.records[index].conversation = seed(agents, &state.history, &schedule);
                     }
                     store(agents, paths, &before, &mut state)?;
-                    let mut value = serde_json::to_value(&schedule)?;
-                    if let Some(conversation) = &state.records[index].conversation {
-                        value["conversation"] = serde_json::to_value(conversation)?;
-                    }
-                    Ok(value)
+                    Ok(serde_json::to_value(Saved {
+                        conversation: state.records[index].conversation.clone(),
+                        schedule,
+                    })?)
                 }
                 Command::List => Ok(serde_json::to_value(&state.records)?),
                 Command::History { id } => {
@@ -1275,7 +1271,7 @@ fn request_at(
                     let index = find(&state, &id)?;
                     state.records.remove(index);
                     store(agents, paths, &before, &mut state)?;
-                    Ok(serde_json::json!({"removed": id}))
+                    Ok(serde_json::to_value(Removed { removed: id })?)
                 }
                 Command::Enable {
                     id,
@@ -1692,7 +1688,11 @@ pub const MAX_PLUGIN_SCHEDULES: usize = 256;
 /// A supervised plugin adds or replaces one of its schedules
 /// (`schedule_upsert`): its record afterwards. The core never prunes a
 /// plugin's schedules; the plugin removes them.
-pub fn plugin_upsert(agents: &dyn Agents, plugin: &str, schedule: Value) -> Result<Value> {
+pub fn plugin_upsert(
+    agents: &dyn Agents,
+    plugin: &str,
+    schedule: Value,
+) -> Result<vendetta_protocol::rpc::plugins::PluginSchedule> {
     let paths = Paths::new()?;
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
@@ -1702,8 +1702,10 @@ pub fn plugin_upsert(agents: &dyn Agents, plugin: &str, schedule: Value) -> Resu
     // With a coordinator, the worker whose plugin keeps it runs it: an
     // upsert from a new holder moves it here, as a change.
     if let Some(me) = agents.coordinated()
-        && let Some(id) = result["id"].as_str()
-        && let Some(record) = state.records.iter_mut().find(|r| r.schedule.id == id)
+        && let Some(record) = state
+            .records
+            .iter_mut()
+            .find(|r| r.schedule.id == result.id)
         && !fires_here(Some(&me), record)
     {
         record.target = None;
@@ -1721,7 +1723,7 @@ fn plugin_upsert_in(
     plugin: &str,
     schedule: Value,
     now: i64,
-) -> Result<(bool, Value)> {
+) -> Result<(bool, vendetta_protocol::rpc::plugins::PluginSchedule)> {
     let mut schedule: Schedule = serde_json::from_value(schedule).context("Read the schedule")?;
     ensure!(
         schedule.source.is_none(),
@@ -1740,12 +1742,19 @@ fn plugin_upsert_in(
         .with_context(|| {
             format!("A plugin's schedule id begins with {plugin}- and checks as any schedule")
         })?;
-    let view = |record: &Record| {
-        json!({"id": record.schedule.id, "schedule": record.schedule,
-            "last_claimed_at": record.last_claimed_at, "recovery_needed": record.recovery_needed,
-            "last_outcome": record.last_outcome.as_ref().map(|outcome| json!({
-                "at_ms": outcome.at_ms, "occurrence": outcome.occurrence, "status": outcome.status,
-                "finished": outcome.finished}))})
+    let view = |record: &Record| vendetta_protocol::rpc::plugins::PluginSchedule {
+        id: record.schedule.id.clone(),
+        schedule: serde_json::to_value(&record.schedule).unwrap_or_default(),
+        last_claimed_at: record.last_claimed_at.clone(),
+        recovery_needed: record.recovery_needed,
+        last_outcome: record.last_outcome.as_ref().map(|outcome| {
+            vendetta_protocol::rpc::plugins::ScheduleOutcome {
+                at_ms: outcome.at_ms,
+                occurrence: outcome.occurrence.clone(),
+                status: outcome.status.clone(),
+                finished: outcome.finished,
+            }
+        }),
     };
     if let Some(record) = state
         .records
@@ -2009,6 +2018,27 @@ fn hooked_prompt(prompt: &str, trigger: &Trigger, data: &str) -> String {
     format!("{prompt}{intro}{shown}{end}{cut}")
 }
 
+/// One schedule's run as `run_schedule` and the scheduler tell it.
+fn outcome(
+    id: &str,
+    status: &str,
+    worker: Option<String>,
+    error: Option<String>,
+) -> serde_json::Value {
+    serde_json::to_value(RunOutcome {
+        id: id.to_owned(),
+        status: status.to_owned(),
+        worker,
+        error,
+    })
+    .expect("an outcome serializes")
+}
+
+/// Whether the scheduler runs, as a start or stop answers it.
+fn running(running: bool, pid: Option<u32>) -> Result<serde_json::Value> {
+    Ok(serde_json::to_value(Running { running, pid })?)
+}
+
 /// Run one schedule for a plugin's trigger, as Run now does but only while
 /// it is enabled. A paused one answers `disabled` and nothing runs.
 pub fn trigger(
@@ -2095,10 +2125,12 @@ fn execute_with(
         // With a coordinator, only its target fires it.
         if !fires_here(me.as_deref(), record) {
             if explicit == Some(record.schedule.id.as_str()) {
-                outcomes.push(
-                    serde_json::json!({"id": record.schedule.id, "status": "elsewhere",
-                    "worker": record.target.as_ref().map(|target| &target.worker)}),
-                );
+                outcomes.push(outcome(
+                    &record.schedule.id,
+                    "elsewhere",
+                    record.target.as_ref().map(|target| target.worker.clone()),
+                    None,
+                ));
             }
             continue;
         }
@@ -2131,12 +2163,12 @@ fn execute_with(
             } else {
                 "completed"
             };
-            outcomes.push(serde_json::json!({"id": record.schedule.id, "status": status}));
+            outcomes.push(outcome(&record.schedule.id, status, None, None));
             continue;
         }
         // Pausing a schedule pauses the triggers that run it.
         if trigger.is_some() && !record.schedule.enabled && !record.recovery_needed {
-            outcomes.push(serde_json::json!({"id": record.schedule.id, "status": "disabled"}));
+            outcomes.push(outcome(&record.schedule.id, "disabled", None, None));
             continue;
         }
         // A reusing schedule's run goes to the conversation it remembers.
@@ -2162,7 +2194,7 @@ fn execute_with(
                         && other.recovery_needed
                 }));
         if blocked {
-            outcomes.push(serde_json::json!({"id": schedule.id, "status": "blocked_uncertain"}));
+            outcomes.push(outcome(&schedule.id, "blocked_uncertain", None, None));
             continue;
         }
         let occurrence = if let Some(trigger) = trigger {
@@ -2217,9 +2249,7 @@ fn execute_with(
                     state.records[index] = unclaimed;
                     state.history.pop();
                     paths.save("state.json", &state)?;
-                    outcomes.push(
-                        serde_json::json!({"id": schedule.id, "status": "stale", "error": error}),
-                    );
+                    outcomes.push(outcome(&schedule.id, "stale", None, Some(error)));
                     continue;
                 }
                 None => paths.save("state.json", &state)?,
@@ -2272,10 +2302,10 @@ fn execute_with(
         if record.recovery_needed {
             record.schedule.enabled = false;
         }
-        let outcome = record.last_outcome.as_mut().unwrap();
-        outcome.status = status.into();
-        outcome.at_ms = finished_ms;
-        outcome.finished = true;
+        let last = record.last_outcome.as_mut().unwrap();
+        last.status = status.into();
+        last.at_ms = finished_ms;
+        last.finished = true;
         let event = state.history.last_mut().unwrap();
         event.status = status.into();
         event.finished_ms = Some(finished_ms);
@@ -2287,7 +2317,7 @@ fn execute_with(
             eprintln!("Schedule {}: its outcome: {error}", schedule.id);
         }
         paths.save("state.json", &state)?;
-        outcomes.push(serde_json::json!({"id": schedule.id, "status": status}));
+        outcomes.push(outcome(&schedule.id, status, None, None));
     }
     Ok(outcomes)
 }
@@ -2445,7 +2475,7 @@ fn user_manager() -> bool {
 fn start(agents: &dyn Agents, paths: &Paths, socket: &Path) -> Result<serde_json::Value> {
     let _launch = paths.lock("launch.lock")?;
     if acquire_worker(paths)?.is_none() {
-        return Ok(serde_json::json!({"running": true}));
+        return running(true, None);
     }
     let id = nonce()?;
     let mut arguments: Vec<std::ffi::OsString> = vec!["--socket".into(), socket.into()];
@@ -2510,7 +2540,7 @@ fn start(agents: &dyn Agents, paths: &Paths, socket: &Path) -> Result<serde_json
             let pid = paths
                 .load::<Worker>("worker.json")?
                 .map(|worker| worker.pid);
-            return Ok(serde_json::json!({"running": true, "pid": pid}));
+            return running(true, pid);
         }
         if Instant::now() >= deadline {
             paths.save("stop.json", &id)?;
@@ -2523,7 +2553,7 @@ fn start(agents: &dyn Agents, paths: &Paths, socket: &Path) -> Result<serde_json
 fn stop(paths: &Paths) -> Result<serde_json::Value> {
     let _launch = paths.lock("launch.lock")?;
     if acquire_worker(paths)?.is_some() {
-        return Ok(serde_json::json!({"running": false}));
+        return running(false, None);
     }
     let worker: Worker = paths
         .load("worker.json")?
@@ -2536,7 +2566,7 @@ fn stop(paths: &Paths) -> Result<serde_json::Value> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if paths.try_lock("worker.lock")?.is_some() {
-            return Ok(serde_json::json!({"running": false}));
+            return running(false, None);
         }
         ensure!(
             Instant::now() < deadline,

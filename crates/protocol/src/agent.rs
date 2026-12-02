@@ -2,7 +2,9 @@ use crate::ProviderId;
 use serde::{Deserialize, Serialize};
 
 /// What a live agent is doing, as the status icons and ranking use it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Running,
@@ -69,7 +71,9 @@ pub struct Agent {
 
 /// A turn that ended on the provider refusing the login, as its harness
 /// reports it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct AuthFailed {
     /// The login its harness keeps changed after the process started: a new
     /// process of the same build would read it.
@@ -80,7 +84,9 @@ pub struct AuthFailed {
 /// An agent running another build of its harness than the one a launch
 /// starts now: what a restart moves it to. A version is shown where the
 /// build's file names one.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct StaleBuild {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<String>,
@@ -90,7 +96,7 @@ pub struct StaleBuild {
 
 /// Background work that keeps an agent's ended turn reading running: how many
 /// jobs, other than servers, and when the turn ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BackgroundWork {
     pub jobs: u32,
     pub since_ms: i64,
@@ -98,7 +104,7 @@ pub struct BackgroundWork {
 
 /// Where a linked window shows an agent's pane. One entry per tmux session
 /// that contains the window.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Placement {
     pub tmux_session_id: String,
@@ -113,7 +119,7 @@ pub const FORCE_STOP_AFTER_MS: i64 = 10_000;
 /// A `list_agents` entry, as every client reads it. Other fields are ignored;
 /// fields added later default when an older core omits them, and an optional
 /// part a client cannot read, from a worker of another build, is left out.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentInfo {
     /// Its handle, valid only on the connection that listed it.
     #[serde(default)]
@@ -287,7 +293,7 @@ fn unknown_is_managed() -> bool {
 }
 
 /// The `vendetta.toml` that declares an agent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Declared {
     /// The project folder.
     pub folder: String,
@@ -308,7 +314,9 @@ pub struct Declared {
 }
 
 /// Whether the sharer's worker answers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SharedState {
     #[default]
@@ -318,7 +326,7 @@ pub enum SharedState {
 }
 
 /// A received share, on the entry of an agent another person shares.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Shared {
     /// The sharer's display name.
@@ -332,7 +340,7 @@ pub struct Shared {
 
 /// A given share, on the sharer's own entry: its project shared with one
 /// person, in full.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ShareGiven {
     pub id: String,
@@ -343,7 +351,9 @@ pub struct ShareGiven {
 }
 
 /// Whether a project machine can be reached, as its agents' entries say.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum MachineState {
     /// Its container runs and its link answers.
@@ -362,7 +372,7 @@ pub enum MachineState {
 }
 
 /// Another worker's agent, as this worker lists it through the coordinator.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentWorker {
     /// The worker's id at the coordinator.
     pub id: String,
@@ -382,7 +392,7 @@ pub struct AgentWorker {
 /// and its host tmux fields are empty: `pid`, `pane`, `window`, and `session`
 /// here are the machine's own, meaningless on the host, and `host_pane` is the
 /// host pane attached to the machine's tmux, which navigation selects first.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Machine {
     pub name: String,

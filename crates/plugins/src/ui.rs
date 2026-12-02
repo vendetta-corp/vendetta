@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 use vendetta_kit::ui::{Page, Patch, VERSION};
+use vendetta_protocol::rpc::ui::{ContributionList, PagePatches, PageRead};
 
 const MAX_CONTRIBUTIONS: usize = 16;
 const MAX_PAGES: usize = 8;
@@ -635,7 +636,7 @@ pub fn forget(connection: u64) -> Option<String> {
 }
 
 /// Every contribution, each with its plugin, by slot, order, plugin, id.
-pub fn contributions() -> Value {
+pub fn contributions() -> ContributionList {
     let registry = registry().lock().unwrap();
     let mut all: Vec<Value> = registry
         .plugins
@@ -659,12 +660,19 @@ pub fn contributions() -> Value {
         };
         key(a).cmp(&key(b))
     });
-    json!({"version": VERSION, "contributions": all})
+    ContributionList {
+        version: VERSION,
+        // Each checked by `contribution`, so each reads back.
+        contributions: all
+            .into_iter()
+            .filter_map(|contribution| serde_json::from_value(contribution).ok())
+            .collect(),
+    }
 }
 
 /// A page: the patches since `since` when the log still reaches it, else
 /// the whole page.
-pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> {
+pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<PageRead> {
     let registry = registry().lock().unwrap();
     let held = registry
         .plugins
@@ -673,7 +681,10 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
         .with_context(|| format!("ui_page_unknown: {plugin} has no page {page}"))?;
     if let Some(since) = since {
         if since == held.page.rev {
-            return Ok(json!({"rev": since, "patches": []}));
+            return Ok(PageRead::Patches(PagePatches {
+                rev: since,
+                patches: Vec::new(),
+            }));
         }
         if let Some(start) = held.log.iter().position(|(base, _)| *base == since) {
             let patches: Vec<Patch> = held
@@ -682,14 +693,17 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
                 .skip(start)
                 .map(|(_, patch)| patch.patch())
                 .collect();
-            return Ok(json!({"rev": held.page.rev, "patches": patches}));
+            return Ok(PageRead::Patches(PagePatches {
+                rev: held.page.rev,
+                patches,
+            }));
         }
     }
-    Ok(json!({
-        "rev": held.page.rev,
-        "title": held.page.title,
-        "root": held.page.root,
-        "nodes": held.page.nodes(),
+    Ok(PageRead::Whole(Page {
+        rev: held.page.rev,
+        title: held.page.title.clone(),
+        root: held.page.root.clone(),
+        nodes: held.page.nodes().into_iter().collect(),
     }))
 }
 
@@ -1016,22 +1030,20 @@ mod tests {
         assert!(format!("{error:#}").contains("navigate"), "{error:#}");
 
         assert!(set_page(901, "p-one", &lanes([&["c1"], &[]])).unwrap());
-        let first = read_page("p-one", "board", None).unwrap();
+        let read = |since| read_page("p-one", "board", since).map(|read| json!(read));
+        let first = read(None).unwrap();
         let rev = first["rev"].as_u64().unwrap();
         assert!(!set_page(901, "p-one", &lanes([&["c1"], &[]])).unwrap());
         assert!(set_page(901, "p-one", &lanes([&[], &["c1"]])).unwrap());
-        let since = read_page("p-one", "board", Some(rev)).unwrap();
+        let since = read(Some(rev)).unwrap();
         let patches = since["patches"].as_array().unwrap();
         assert_eq!(patches.len(), 1);
         let set = patches[0]["set"].as_object().unwrap();
         assert_eq!(set.keys().collect::<Vec<_>>(), ["a", "b"]);
         let now = since["rev"].as_u64().unwrap();
         assert!(now > rev);
-        assert_eq!(
-            read_page("p-one", "board", Some(now)).unwrap()["patches"],
-            json!([])
-        );
-        assert!(read_page("p-one", "board", Some(rev - 1)).unwrap()["nodes"].is_object());
+        assert_eq!(read(Some(now)).unwrap()["patches"], json!([]));
+        assert!(read(Some(rev - 1)).unwrap()["nodes"].is_object());
         assert_eq!(forget(901).as_deref(), Some("p-one"));
         assert!(read_page("p-one", "board", None).is_err());
     }
@@ -1186,7 +1198,7 @@ mod tests {
             {"id": "home", "slot": "nav", "label": "Board", "home": true, "on": {"page": "board"}},
         ]), &Value::Null, &Value::Null)
         .unwrap();
-        let listed = contributions();
+        let listed = json!(contributions());
         let listed = listed["contributions"].as_array().unwrap();
         let note = listed.iter().find(|c| c["id"] == "note").unwrap();
         assert!(note.get("secret").is_none());
@@ -1351,7 +1363,7 @@ mod tests {
             )
         );
         assert!(
-            contributions()["contributions"]
+            json!(contributions())["contributions"]
                 .as_array()
                 .unwrap()
                 .iter()

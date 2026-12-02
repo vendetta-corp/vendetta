@@ -27,7 +27,12 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
+use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
+
+fn answer(answer: impl serde::Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(answer)?)
+}
 
 /// What a peer may subscribe to.
 pub(super) const TOPICS: [Topic; 8] = [
@@ -626,22 +631,37 @@ impl Session {
                     self.directory().me.admin && !self.person.admin,
                     "admin_only: only the admin says what it gives a person"
                 );
-                crate::people::sharing::overview::sharing_for(&self.person.name)
+                answer(crate::people::sharing::overview::sharing_for(
+                    &self.person.name,
+                )?)
             }
             // Notes between the people of a shared chat, written as the
             // person this socket names.
             "chat_people" | "person_notes" | "add_person_note" => {
-                let key = params["conversation_key"]
-                    .as_str()
-                    .context("Missing conversation_key")?;
+                let note: Option<wire::AddPersonNote> = match method {
+                    "add_person_note" => Some(serde_json::from_value(params.clone())?),
+                    _ => None,
+                };
+                let key = match &note {
+                    Some(note) => note.conversation_key.clone(),
+                    None if method == "chat_people" => {
+                        serde_json::from_value::<wire::ChatPeople>(params)?.conversation_key
+                    }
+                    None => serde_json::from_value::<wire::PersonNotes>(params)?.conversation_key,
+                };
                 ensure!(
-                    self.shares().covering(&self.person.name, &[key]).is_some(),
+                    self.shares().covering(&self.person.name, &[&key]).is_some(),
                     "share_none: this is not shared with you, or no longer"
                 );
-                match method {
-                    "chat_people" => super::notes::people(key),
-                    "person_notes" => super::notes::list(key),
-                    _ => super::notes::add(key, &self.person.name, &params),
+                match &note {
+                    None if method == "chat_people" => answer(super::notes::people(&key)?),
+                    None => answer(super::notes::list(&key)?),
+                    Some(note) => answer(super::notes::add(
+                        &key,
+                        &self.person.name,
+                        &note.text,
+                        &note.mentions,
+                    )?),
                 }
             }
             "admin_services" | "admin_service_call" => {
@@ -786,7 +806,11 @@ impl Session {
             .into_iter()
             .filter_map(|prompt| serde_json::to_value(prompt).ok())
             .collect();
-        listed.extend(crate::people::machines::route::machine_prompts());
+        listed.extend(
+            crate::people::machines::route::machine_prompts()
+                .into_iter()
+                .filter_map(|prompt| serde_json::to_value(prompt).ok()),
+        );
         let prompts: Vec<Value> = listed
             .into_iter()
             .filter(|prompt| {
@@ -820,7 +844,8 @@ impl Session {
     }
 
     fn leave(&self, params: Value) -> Result<Value> {
-        let id = params["id"].as_str().context("leave_share takes an id")?;
+        let wire::LeaveShare { id } = serde_json::from_value(params)?;
+        let id = id.as_str();
         let person = self.person.name.clone();
         let removed = super::shares::update(|shares| {
             Ok(shares.retain(|share| !(share.id == id && share.person == person)))
@@ -829,7 +854,7 @@ impl Session {
         (self.peers.context.publish)(&Event::Shares);
         (self.peers.context.publish)(&Event::Agents);
         (self.peers.context.publish)(&Event::History);
-        Ok(json!({"left": id}))
+        answer(wire::Left { left: id.into() })
     }
 
     /// The current share for what a handle names: revoked when none is.
@@ -1019,7 +1044,8 @@ impl Session {
             self.directory().me.admin && !self.person.admin,
             "admin_only: only the admin's proxies serve an instance's machines"
         );
-        let machine = params["machine"].as_str().unwrap_or_default();
+        let wire::ProxyTarget { machine } = serde_json::from_value(params)?;
+        let machine = machine.as_str();
         let changed = crate::proxies::request_instance_machine(&self.person.name, machine)?;
         if changed {
             (self.peers.context.publish)(&Event::ProxyTargets);
@@ -1036,12 +1062,16 @@ impl Session {
             &crate::people::sharing::What::Claude(None),
         );
         crate::people::sharing::overview::record_claude(&self.person.name, machine, claude_login);
-        Ok(json!({
-            "claude": crate::claude_proxy::person_machine_dir(&self.person.name, machine),
-            "git": crate::git_proxy::person_machine_dir(&self.person.name, machine),
-            "git_served": git_served,
-            "claude_login": claude_login,
-        }))
+        answer(wire::ProxyFolders {
+            claude: crate::claude_proxy::person_machine_dir(&self.person.name, machine)
+                .to_string_lossy()
+                .into_owned(),
+            git: crate::git_proxy::person_machine_dir(&self.person.name, machine)
+                .to_string_lossy()
+                .into_owned(),
+            git_served,
+            claude_login,
+        })
     }
 
     /// The admin's container project and machine calls, carried out here as

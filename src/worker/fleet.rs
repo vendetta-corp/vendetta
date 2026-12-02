@@ -158,7 +158,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(None)
         }
         "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
-        "list_machines" => listing(control, &link, name, args, "machines", false).map(Some),
+        "list_machines" => machines(control, &link, args).map(Some),
         "overview" => overview(control, &link, args).map(Some),
         "list_projects" => projects(control, &link, args).map(Some),
         "create_agent" => create(control, &link, args),
@@ -474,6 +474,31 @@ fn listing(
     Ok(listing)
 }
 
+/// This worker's machines, then each other linked worker's, marked with it.
+fn machines(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    use vendetta_protocol::rpc::people as wire;
+    let mut listing: wire::MachineList =
+        serde_json::from_value(control.call_inner("list_machines", args.clone())?)?;
+    for (id, name, result) in fleet(link, "list_machines", args) {
+        let Ok(theirs) = serde_json::from_value::<wire::MachineList>(result) else {
+            continue;
+        };
+        listing.machines.extend(
+            theirs
+                .machines
+                .into_iter()
+                .map(|machine| wire::MachineEntry {
+                    worker: Some(wire::MachineWorker {
+                        id: id.clone(),
+                        name: name.clone(),
+                    }),
+                    ..machine
+                }),
+        );
+    }
+    Ok(serde_json::to_value(listing)?)
+}
+
 fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut board = control.call_inner("overview", args.clone())?;
     for (id, name, result) in fleet(link, "overview", args) {
@@ -634,22 +659,23 @@ fn missing_places(
 /// What a launch takes, with every place it can name: this worker's own
 /// (`host` and its machines), then each other linked worker and its machines.
 fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
-    let mut options = control.call_inner("launch_options", args.clone())?;
-    let mut places = vec![json!(vendetta_protocol::rpc::projects::HOST)];
+    let mut options: vendetta_protocol::rpc::agents::LaunchChoices =
+        serde_json::from_value(control.call_inner("launch_options", args.clone())?)?;
+    let mut places = vec![vendetta_protocol::rpc::projects::HOST.to_owned()];
     let own = control
         .call_inner("list_machines", json!({}))
         .unwrap_or_default();
-    places.extend(machine_names(&own).into_iter().map(|name| json!(name)));
+    places.extend(machine_names(&own));
     for (_, name, result) in fleet(link, "list_machines", &json!({})) {
-        places.push(json!(name));
-        places.extend(
-            machine_names(&result)
-                .into_iter()
-                .map(|machine| json!(format!("{name}/{machine}"))),
-        );
+        let machines: Vec<String> = machine_names(&result)
+            .into_iter()
+            .map(|machine| format!("{name}/{machine}"))
+            .collect();
+        places.push(name);
+        places.extend(machines);
     }
-    options["places"] = json!(places);
-    Ok(options)
+    options.places = places;
+    Ok(serde_json::to_value(options)?)
 }
 
 fn machine_names(listing: &Value) -> Vec<String> {

@@ -6,8 +6,9 @@
 
 use anyhow::Result;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
+use vendetta_protocol::rpc::ui::{GitReport, GitStatus, GitTarget, GitTargetList, PluginState};
 
 /// Where a machine sees its git proxy folder: the `gitconfig` the image's
 /// `/etc/gitconfig` includes.
@@ -124,8 +125,19 @@ pub fn current_targets() -> Result<Vec<Target>> {
     Ok(targets)
 }
 
-pub fn targets_value() -> Result<Value> {
-    Ok(json!({ "targets": current_targets()? }))
+pub fn targets_value() -> Result<GitTargetList> {
+    let targets = current_targets()?
+        .into_iter()
+        .map(|target| GitTarget {
+            id: target.id,
+            kind: target.kind.to_owned(),
+            instance: target.instance,
+            machine: target.machine,
+            dir: target.dir,
+            inside: target.inside,
+        })
+        .collect();
+    Ok(GitTargetList { targets })
 }
 
 static REPORT: crate::proxies::Report = crate::proxies::Report::new();
@@ -171,7 +183,8 @@ fn valid(report: &Value) -> bool {
 }
 
 /// The plugin's report, kept until the next. Returns whether it changed.
-pub fn report(report: Value) -> Result<bool> {
+pub fn report(report: &GitReport) -> Result<bool> {
+    let report = serde_json::to_value(report)?;
     anyhow::ensure!(valid(&report), "git_report takes {{source, targets}}");
     Ok(REPORT.keep(report))
 }
@@ -182,8 +195,23 @@ pub fn forget() -> bool {
 }
 
 /// `git_login`: the latest report, or that the plugin is not running.
+pub fn status_answer() -> GitStatus {
+    match REPORT
+        .get()
+        .and_then(|report| serde_json::from_value::<GitReport>(report).ok())
+    {
+        Some(report) => GitStatus {
+            source: Some(report.source),
+            targets: report.targets,
+            plugin: PluginState::Running,
+        },
+        None => GitStatus::default(),
+    }
+}
+
+/// [`status_answer`] as JSON, for the worker's own readers.
 pub fn status() -> Value {
-    REPORT.status()
+    serde_json::to_value(status_answer()).unwrap_or_default()
 }
 
 /// Whether the git proxy serves a host now: what people may take.
@@ -197,6 +225,7 @@ pub fn serving(status: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::collections::BTreeMap;
 
     #[test]

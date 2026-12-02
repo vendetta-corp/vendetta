@@ -5,6 +5,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 use vendetta_protocol::reference;
+use vendetta_protocol::rpc::control::{CheckLinks, Links, Unresolved};
 
 pub(super) const METHODS: &[Method] = &[("check_links", check_links)];
 
@@ -17,9 +18,7 @@ const BUDGET: Duration = Duration::from_millis(2500);
 const HISTORY: usize = 60;
 
 fn check_links(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let text = arguments["text"]
-        .as_str()
-        .context("check_links takes {text}")?;
+    let CheckLinks { text } = serde_json::from_value(arguments)?;
     let deadline = Instant::now() + BUDGET;
     let mut unresolved = Vec::new();
     let mut listed: Option<Vec<Value>> = None;
@@ -32,10 +31,10 @@ fn check_links(control: &mut Control, _name: &str, arguments: Value) -> Result<V
             break;
         }
         if let Some(why) = broken(control, &link, &mut listed, deadline) {
-            unresolved.push(json!({"link": link, "reason": why}));
+            unresolved.push(Unresolved { link, reason: why });
         }
     }
-    Ok(json!({ "unresolved": unresolved }))
+    Ok(serde_json::to_value(Links { unresolved })?)
 }
 
 /// Each distinct `vendetta://` link in `text`, as written: a Markdown link's

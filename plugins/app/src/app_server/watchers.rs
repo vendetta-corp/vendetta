@@ -41,10 +41,11 @@ pub(super) fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
         // Listens only while a plugin serves tasks.
         |shared| shared.tasks.load(Ordering::Relaxed),
         |shared| {
-            let frame = tasks(shared);
-            if frame["available"] != true {
+            let list = tasks(shared);
+            if !list.available {
                 return None;
             }
+            let frame = wire::tagged("tasks", &list);
             let mut stable = frame.clone();
             stable["as_of"] = Value::Null;
             Some((frame, stable.to_string()))
@@ -149,7 +150,7 @@ pub(super) fn watch_teams(shared: Arc<Shared>) -> Result<()> {
         .name("app-teams".into())
         .spawn(move || {
             let mut events: Option<vendetta_protocol::Client> = None;
-            let mut teams: Option<Value> = None;
+            let mut teams: Option<vendetta_protocol::rpc::teams::TeamsView> = None;
             let mut stamp: Option<u64> = None;
             let mut checked: Option<Instant> = None;
             while !shared.stop.load(Ordering::Acquire) {
@@ -240,7 +241,7 @@ pub(super) fn state_stamp(shared: &Shared) -> u64 {
 /// Each bound chat's place in the core's `teams`.
 pub(super) fn placements(
     bindings: &std::collections::HashMap<String, Value>,
-    teams: &Value,
+    teams: &vendetta_protocol::rpc::teams::TeamsView,
 ) -> std::collections::HashMap<String, crate::app::Placement> {
     let chats: std::collections::HashMap<&str, &str> = bindings
         .iter()
@@ -250,20 +251,18 @@ pub(super) fn placements(
         .collect();
     let mut placements: std::collections::HashMap<String, crate::app::Placement> =
         std::collections::HashMap::new();
-    for team in teams["teams"].as_array().into_iter().flatten() {
-        if let Some(topic) = team["manager"].as_str().and_then(|key| chats.get(key)) {
+    for team in &teams.teams {
+        if let Some(topic) = chats.get(team.manager.as_str()) {
             placements.entry((*topic).to_owned()).or_default().manager = true;
         }
     }
-    for (member, managers) in teams["managers"].as_object().into_iter().flatten() {
+    for (member, managers) in &teams.managers {
         let Some(topic) = chats.get(member.as_str()) else {
             continue;
         };
         placements.entry((*topic).to_owned()).or_default().managers = managers
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|key| chats.get(key.as_str()?))
+            .iter()
+            .filter_map(|key| chats.get(key.as_str()))
             .map(|topic| (*topic).to_owned())
             .collect();
     }

@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Duration};
 use vendetta_protocol::secrets::{
     self as wire, AgentRef, AuditAnswer, AuditArgs, CallerAnswer, ConfigSecretAnswer,
-    ConfigSecretArgs, DecideAnswer, DecideArgs, GrantsAnswer, PolicyConfirmArgs, PolicySetArgs,
-    RevokeArgs, SecretFillAnswer, SecretFillArgs, SecretRequestAnswer, SecretRequestArgs,
-    SecretRevealAnswer, SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs, SecretSearchAnswer,
-    SecretSearchArgs,
+    ConfigSecretArgs, DecideAnswer, DecideArgs, DoneAnswer, GrantsAnswer, PolicyConfirmArgs,
+    PolicySetArgs, RequestsAnswer, RevokeArgs, SecretFillAnswer, SecretFillArgs,
+    SecretRequestAnswer, SecretRequestArgs, SecretRevealAnswer, SecretRevealArgs, SecretSaveAnswer,
+    SecretSaveArgs, SecretSearchAnswer, SecretSearchArgs,
 };
 
 /// Whether `method` is one of these.
@@ -166,7 +166,9 @@ pub fn serve_as(
         wire::SECRET_REQUESTS => {
             owner_or(secrets, method, who, Role::Cards)?;
             empty(&params)?;
-            json!({"requests": secrets.requests()})
+            serde_json::to_value(RequestsAnswer {
+                requests: secrets.requests(),
+            })?
         }
         wire::SECRET_DECIDE => {
             owner_or(secrets, method, who, Role::Cards)?;
@@ -190,7 +192,7 @@ pub fn serve_as(
             }
             let args: RevokeArgs = args(params)?;
             secrets.revoke(who, &args.grant)?;
-            json!({})
+            serde_json::to_value(DoneAnswer {})?
         }
         wire::SECRET_AUDIT => {
             owner_or(secrets, method, who, Role::Approver)?;
@@ -207,13 +209,13 @@ pub fn serve_as(
             owner_or(secrets, method, who, Role::Apps)?;
             let args: PolicySetArgs = args(params)?;
             secrets.set_app_policy(who, args.policy)?;
-            json!({})
+            serde_json::to_value(DoneAnswer {})?
         }
         wire::SECRET_POLICY_CONFIRM => {
             owner_or(secrets, method, who, Role::Apps)?;
             let args: PolicyConfirmArgs = args(params)?;
             secrets.confirm(who, &args.hash)?;
-            json!({})
+            serde_json::to_value(DoneAnswer {})?
         }
         wire::SECRET_CONFIG => {
             let Who::Plugin { name, .. } = who else {

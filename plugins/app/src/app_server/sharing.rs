@@ -29,12 +29,12 @@ pub(super) fn request(
     connection: u64,
     kind: &str,
     request: String,
-    value: &Value,
+    frame: wire::ActionRequest,
 ) -> Result<()> {
-    let action = value["action"].as_str().unwrap_or_default().to_owned();
-    let args = match &value["args"] {
+    let action = frame.action.unwrap_or_default();
+    let args = match frame.args {
         Value::Null => json!({}),
-        args @ Value::Object(_) => args.clone(),
+        args @ Value::Object(_) => args,
         _ => bail!("Arguments must be an object"),
     };
     let admin = shared.admin.load(Ordering::Acquire);

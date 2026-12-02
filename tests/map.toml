@@ -85,6 +85,12 @@ within = "tests/rust-tests"
 note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's range) against the host: refused at once with protocol mismatch naming machine update-all, its reporter ended, no relink before BACKOFF_MOST; a hello alone never resets the backoff; a bridge whose server ends every connection at once reconnects a handful of times, not thousands."
 
 [[test]]
+run = "cargo nextest run -p vendetta-protocol -p vendetta-app-wire schema && cargo nextest run -p vendetta --bin vendetta schema_tests && cargo nextest run -p vendetta-app schema_tests"
+paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "src/people/peers/route.rs", "src/people/machines/route.rs", "src/worker/fleet.rs", "src/people/admin/mod.rs", "src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs"]
+within = "tests/rust-tests"
+note = "The control socket's and app protocol's schemas: every method the worker serves listed, none it doesn't, each named in its page, docs/schema/*.json current (`UPDATE_SCHEMA=1 cargo test -p vendetta-protocol -p vendetta-app-wire schema` rewrites them)."
+
+[[test]]
 run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
@@ -1402,7 +1408,7 @@ note = "The build downloads the site's videos from R2 (website/README.md, \"Medi
 
 [[test]]
 run = "cd website/docs && bun run check:sync && bun run build && bun run check:links"
-paths = ["website/docs/**", "website/shared/**", "website/media/manifest/**", "docs/*.md", "docs/images/**"]
+paths = ["website/docs/**", "website/shared/**", "website/media/manifest/**", "docs/*.md", "docs/images/**", "docs/schema/**"]
 before = ["website-docs"]
 note = "check:sync fails when the docs/ pages the docs site copies changed: run `cd website/docs && bun run sync` and commit what it writes."
 

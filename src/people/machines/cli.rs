@@ -658,10 +658,25 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
         }
         ProjectCommand::List { .. } => {
             let context = Machines::load(config)?;
-            let machines = status_entries(&context, None)?;
+            use vendetta_protocol::rpc::people as wire;
+            let machines = wire::MachineList {
+                machines: status_entries(&context, None)?
+                    .into_iter()
+                    .map(|entry| wire::MachineEntry {
+                        name: entry["name"].as_str().unwrap_or_default().to_owned(),
+                        state: serde_json::from_value(entry["state"].clone())
+                            .unwrap_or(wire::ContainerState::Unreachable),
+                        image_current: entry["image_current"] == true,
+                        memory: entry["memory"].as_str().unwrap_or_default().to_owned(),
+                        error: entry["error"].as_str().map(str::to_owned),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
             println!(
                 "{}",
-                serde_json::to_string_pretty(&container::listing(&json!({"machines": machines}))?)?
+                serde_json::to_string_pretty(&container::listing(&machines)?)?
             );
             Ok(())
         }

@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::chooser::history::Recorded as _;
+use vendetta_protocol::rpc::control::Done;
 use vendetta_protocol::rpc::deletions::{
-    DeleteHistory, DeleteSelection, DeletionsTransition, PlanSelection, PlannedSelection,
+    AutoDeletePlan, DeleteHistory, DeleteSelection, Deletions, DeletionsList,
+    DeletionsRecoverPrepared, DeletionsTransition, HistoryDeletionPlan, HistoryPlan,
+    PlanHistoryDeletion, PlanSelection, PlannedSelection, Recovered,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -19,7 +22,7 @@ pub(super) const METHODS: &[Method] = &[
 
 fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
-    empty(&arguments)?;
+    let _: DeletionsList = serde_json::from_value(arguments)?;
     let requests = crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())?
         .into_iter()
         .map(|request| vendetta_protocol::Deletion {
@@ -31,8 +34,8 @@ fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result
             topics: request.topics,
             state: request.state,
         })
-        .collect::<Vec<_>>();
-    Ok(json!({"requests":requests}))
+        .collect();
+    Ok(serde_json::to_value(Deletions { requests })?)
 }
 
 fn deletions_transition(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -44,7 +47,7 @@ fn deletions_transition(control: &mut Control, name: &str, arguments: Value) -> 
         args.expected,
         args.next,
     )?;
-    Ok(json!({}))
+    Ok(serde_json::to_value(Done {})?)
 }
 
 /// The request is looked up by ID in the core's own journal, never
@@ -55,13 +58,15 @@ fn deletions_recover_prepared(
     arguments: Value,
 ) -> Result<Value> {
     control.require_supervised(name)?;
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: DeletionsRecoverPrepared = serde_json::from_value(arguments)?;
     let directory = crate::agents::lifecycle::directory();
     let request = crate::agents::lifecycle::list(&directory)?
         .into_iter()
         .find(|request| request.id == args.id)
         .context("Unknown deletion request")?;
-    Ok(json!({"recovered":crate::agents::lifecycle::recover_prepared(&directory, &request)?}))
+    Ok(serde_json::to_value(Recovered {
+        recovered: crate::agents::lifecycle::recover_prepared(&directory, &request)?,
+    })?)
 }
 
 /// A deletion the owner confirmed in the chooser: rebuilt from the
@@ -73,14 +78,14 @@ fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Resu
         serde_json::from_value(arguments)?;
     control.require_kept_deletion(name, &args.plan)?;
     crate::agents::deletion::carry_out(&args.plan, &control.host, control.caller())?;
-    Ok(json!({}))
+    Ok(serde_json::to_value(Done {})?)
 }
 
 /// What deleting one exited history entry deletes, for the owner to
 /// confirm: the conversation and every topic and chat bound to it.
 fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: PlanHistoryDeletion = serde_json::from_value(arguments)?;
     let listed = control
         .archives
         .get(&args.id)
@@ -89,10 +94,11 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
     let entry = control.exited_history(&listed)?;
     let plan = crate::agents::deletion::exited(&control.host.server_key()?, entry.clone())?;
     control.require_kept_deletion(name, &plan)?;
-    let topics: Vec<_> = plan.entries[0]
+    let topics = plan.entries[0]
         .1
         .iter()
         .filter_map(|topic| plan.place(topic))
+        .cloned()
         .collect();
     let title = if crate::agents::master_start::is_master(
         control.master_project(),
@@ -103,11 +109,14 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
     } else {
         entry.title.clone()
     };
-    Ok(
-        json!({"plan":plan, "title":title, "provider":entry.provider,
-            "project":entry.project, "conversation_key":crate::agents::lifecycle::conversation(&entry),
-            "topics":topics}),
-    )
+    Ok(serde_json::to_value(HistoryDeletionPlan {
+        conversation_key: crate::agents::lifecycle::conversation(&entry),
+        plan: HistoryPlan::Here(plan),
+        title,
+        provider: entry.provider,
+        project: entry.project,
+        topics,
+    })?)
 }
 
 /// The plan for what the owner selected, for them to confirm: built from
@@ -148,13 +157,17 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
     );
     control.require_kept_deletion(name, &fresh)?;
     crate::agents::deletion::carry_out(&fresh, &control.host, control.caller())?;
-    Ok(json!({}))
+    Ok(serde_json::to_value(
+        vendetta_protocol::rpc::deletions::HistoryDeleted {},
+    )?)
 }
 
 /// What the next auto-delete pass would delete, and why the rest
 /// stay; deletes nothing.
 fn auto_delete_plan(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: AutoDeletePlan = serde_json::from_value(arguments)?;
     let (entries, master, _) = control.auto_delete_view()?;
-    crate::agents::auto_delete::plan(&entries, master, chrono::Utc::now().timestamp_millis())
+    let plan =
+        crate::agents::auto_delete::plan(&entries, master, chrono::Utc::now().timestamp_millis());
+    Ok(serde_json::to_value(plan)?)
 }

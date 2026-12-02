@@ -81,6 +81,22 @@ enum ToolsCommand {
     },
 }
 
+/// `vendetta api`.
+#[derive(Subcommand)]
+enum ApiCommand {
+    /// The control socket's methods as an OpenRPC document, or with --app the
+    /// app protocol's frames as JSON Schema: names alone, or with --json the
+    /// document, which docs.vendetta.sh/schema/ publishes.
+    Schema {
+        /// The app protocol (docs/app-protocol.md) instead of the control socket.
+        #[arg(long)]
+        app: bool,
+        /// Print the whole document.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Action {
@@ -232,7 +248,7 @@ enum Action {
         at: Option<String>,
         /// The sound devices play.
         #[arg(long, value_enum, default_value = "ping")]
-        sound: worker::alerts::Sound,
+        sound: worker::alerts::SoundArg,
         /// Cancel the pending alert or timer with this ID instead.
         #[arg(long, value_name = "ID", conflicts_with_all = ["text", "after", "at"])]
         cancel: Option<u64>,
@@ -246,7 +262,7 @@ enum Action {
         text: Option<String>,
         /// The sound devices play.
         #[arg(long, value_enum, default_value = "ping")]
-        sound: worker::alerts::Sound,
+        sound: worker::alerts::SoundArg,
     },
     /// Show a Live Activity on the owner's iPhone: what this agent is doing,
     /// with progress, a timer, and counters. One per agent.
@@ -278,6 +294,11 @@ enum Action {
         #[command(subcommand)]
         command: update::Update,
     },
+    /// The control socket's and app protocol's machine-readable schemas.
+    Api {
+        #[command(subcommand)]
+        command: ApiCommand,
+    },
     /// Plugins from a Git repository: install, list, update, remove, turn
     /// on or off, and search the public index.
     #[command(name = "plugin")]
@@ -288,6 +309,35 @@ enum Action {
     /// A command a plugin registers, such as `tui`.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
+}
+
+/// `vendetta api schema`: each method's or request's name, or with `json`
+/// the document.
+fn api_schema(app: bool, json: bool) -> Result<()> {
+    let (document, expand) = if app {
+        (
+            vendetta_app_wire::schema::document(),
+            vendetta_app_wire::schema::EXPAND,
+        )
+    } else {
+        (
+            vendetta_protocol::schema::control(),
+            vendetta_protocol::schema::EXPAND,
+        )
+    };
+    if json {
+        print!("{}", vendetta_app_wire::schema::text(&document, expand));
+        return Ok(());
+    }
+    let (list, key) = if app {
+        (&document["oneOf"], "title")
+    } else {
+        (&document["methods"], "name")
+    };
+    for entry in list.as_array().into_iter().flatten() {
+        println!("{}", entry[key].as_str().unwrap_or_default());
+    }
+    Ok(())
 }
 
 /// The commands built into `vendetta`, which a plugin's never replace.
@@ -438,7 +488,7 @@ fn main() -> Result<()> {
             text: text.unwrap_or_default(),
             after,
             at,
-            sound,
+            sound: sound.into(),
         };
         return worker::alerts::command(&request, "Alert");
     }
@@ -451,7 +501,7 @@ fn main() -> Result<()> {
         let timer = worker::alerts::Timer {
             duration,
             text,
-            sound,
+            sound: sound.into(),
         };
         return worker::alerts::command(&timer.into(), "Timer");
     }
@@ -498,6 +548,12 @@ fn main() -> Result<()> {
     }) = &cli.command
     {
         return tools::status_command(*json);
+    }
+    if let Some(Action::Api {
+        command: ApiCommand::Schema { app, json },
+    }) = &cli.command
+    {
+        return api_schema(*app, *json);
     }
     if let Some(Action::McpBridge { socket }) = &cli.command {
         return vendetta_tools::mcp_bridge::run(socket, claude_proxy::admin_name());

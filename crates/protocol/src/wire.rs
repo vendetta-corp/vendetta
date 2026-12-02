@@ -15,7 +15,7 @@ pub const MAX_FRAME: usize = 160 * 1024 * 1024;
 pub const SOCKET_ENV: &str = "VENDETTA_CONTROL_SOCKET";
 
 /// One line on the control socket.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Frame {
     Request {
@@ -39,7 +39,7 @@ pub enum Frame {
 
 /// Change hints. They carry identity, never content: subscribers reread
 /// through the guarded methods, so every read keeps the core's checks.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
     /// The live agent set or an agent's observable fields changed.
@@ -159,7 +159,9 @@ pub enum Event {
 /// process (`pid` and `start_time`, its start in clock ticks since boot, as
 /// `/proc/PID/stat` gives it), its keys, harness, folder, project, and the
 /// terminal host's server it shows in (empty outside every host).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct AgentLifecycle {
     pub pid: u32,
     pub start_time: String,
@@ -215,7 +217,7 @@ impl Event {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Topic {
     Agents,
@@ -257,7 +259,7 @@ pub enum Topic {
     Resync,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Hello {
     pub plugin: String,
@@ -266,7 +268,7 @@ pub struct Hello {
 
 /// What a worker runs: its package version, the commit `install.sh` built it
 /// from (none for another build), and a hash of its executable.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BuildInfo {
     #[serde(default)]
     pub version: String,
@@ -277,7 +279,7 @@ pub struct BuildInfo {
 }
 
 /// `hello`'s answer, read leniently: a field a client cannot read is left out.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Welcome {
     pub protocol: u32,
     /// The tmux server this socket controls.
@@ -287,7 +289,7 @@ pub struct Welcome {
     pub build: BuildInfo,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Subscribe {
     pub topics: Vec<Topic>,

@@ -77,7 +77,7 @@ pub struct BoundTopic {
 }
 
 /// Who may call a method. The worker itself may always call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CallerKind {
     /// The worker, in its own process: voice for people, its own features.
@@ -94,7 +94,7 @@ pub enum CallerKind {
 }
 
 /// One method of a service, as its plugin declares it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MethodDeclaration {
     pub name: String,
@@ -130,7 +130,7 @@ pub struct MethodDeclaration {
 
 /// A worker that may call another's copy of a method, one way only: a host
 /// into its machines, the admin into a person's worker. Never sideways.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Remote {
     /// The host worker of the machine this worker runs in; the plugin sees
@@ -147,7 +147,7 @@ pub const ON_BEHALF_ADMIN: &str = "admin";
 
 /// Where a `service_call` goes when not to this worker's own plugins:
 /// `{"machine": NAME}`, `{"machines": "all"}`, or `{"person": NAME}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum At {
     Machine(String),
@@ -156,7 +156,7 @@ pub enum At {
 }
 
 /// `"all"`: every machine this worker links.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Every {
     All,
@@ -165,7 +165,7 @@ pub enum Every {
 /// How people under the admin's account use the admin's copy of a method
 /// (docs/protocol.md, "Services for people"). The worker checks who they
 /// are and these bounds; the plugin sees each call `on_behalf` of the person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PeopleDeclaration {
     /// Calls one person has in flight at once.
@@ -183,7 +183,7 @@ pub struct PeopleDeclaration {
 }
 
 /// A service, as its plugin declares it with `set_services`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceDeclaration {
     pub name: String,
@@ -195,7 +195,7 @@ pub struct ServiceDeclaration {
 
 /// Who a call came from, as the worker found it: the plugin reads it with
 /// the call and may scope its own state, such as open readings, by it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Caller {
     pub kind: CallerKind,
@@ -208,7 +208,7 @@ pub struct Caller {
 }
 
 /// A call as its plugin reads it with `service_take`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceCall {
     pub call: u64,

@@ -5,9 +5,8 @@
 //! no prompt, transcript, or machine sees them. Who wrote a note is the worker's
 //! own person, or the person a link's socket names, never what a caller says.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -17,6 +16,7 @@ use std::{
     sync::Mutex,
 };
 use vendetta_protocol::machine_identity;
+use vendetta_protocol::rpc::people as wire;
 
 const DIRECTORY: &str = "person-notes";
 /// The most notes a chat keeps; the oldest go first.
@@ -228,22 +228,29 @@ pub fn members(conversation_key: &str) -> Option<Vec<Member>> {
     Some(members)
 }
 
-fn member_json(members: &[Member], name: &str) -> Value {
+fn member(members: &[Member], name: &str) -> wire::NotePerson {
     let display = members
         .iter()
         .find(|member| member.name == name)
         .map_or(name, |member| member.display_name.as_str());
-    json!({"name": name, "display_name": display})
+    wire::NotePerson {
+        name: name.to_owned(),
+        display_name: display.to_owned(),
+    }
 }
 
-fn note_json(members: &[Member], note: &Note) -> Value {
-    json!({
-        "id": note.id,
-        "at_ms": note.at_ms,
-        "from": member_json(members, &note.from),
-        "text": note.text,
-        "mentions": note.mentions.iter().map(|name| member_json(members, name)).collect::<Vec<_>>(),
-    })
+fn shown(members: &[Member], note: &Note) -> wire::PersonNote {
+    wire::PersonNote {
+        id: note.id,
+        at_ms: note.at_ms,
+        from: member(members, &note.from),
+        text: note.text.clone(),
+        mentions: note
+            .mentions
+            .iter()
+            .map(|name| member(members, name))
+            .collect(),
+    }
 }
 
 fn shared_members(conversation_key: &str) -> Result<Vec<Member>> {
@@ -251,43 +258,47 @@ fn shared_members(conversation_key: &str) -> Result<Vec<Member>> {
 }
 
 /// `chat_people`: who sees one of this worker's shared chats.
-pub fn people(conversation_key: &str) -> Result<Value> {
+pub fn people(conversation_key: &str) -> Result<wire::ChatPeopleList> {
     let members = shared_members(conversation_key)?;
-    Ok(
-        json!({"people": members.iter().map(|member| member_json(&members, &member.name)).collect::<Vec<_>>()}),
-    )
+    Ok(wire::ChatPeopleList {
+        people: members
+            .iter()
+            .map(|one| member(&members, &one.name))
+            .collect(),
+    })
 }
 
 /// `person_notes`: a shared chat's notes, oldest first.
-pub fn list(conversation_key: &str) -> Result<Value> {
+pub fn list(conversation_key: &str) -> Result<wire::NoteList> {
     let members = shared_members(conversation_key)?;
     let notes = read(&directory(), conversation_key)?;
-    Ok(json!({"notes": notes.iter().map(|note| note_json(&members, note)).collect::<Vec<_>>()}))
+    Ok(wire::NoteList {
+        notes: notes.iter().map(|note| shown(&members, note)).collect(),
+    })
 }
 
 /// `add_person_note`: a note by `from`, which the caller has checked is the
 /// worker's own person or a link's.
-pub fn add(conversation_key: &str, from: &str, args: &Value) -> Result<Value> {
+pub fn add(
+    conversation_key: &str,
+    from: &str,
+    text: &str,
+    mentions: &[String],
+) -> Result<wire::NoteAdded> {
     let members = shared_members(conversation_key)?;
-    let text = args["text"].as_str().context("Missing text")?;
-    let mentions: Vec<String> = match &args["mentions"] {
-        Value::Array(names) => names
-            .iter()
-            .map(|name| name.as_str().map(str::to_owned).context("Invalid mentions"))
-            .collect::<Result<_>>()?,
-        _ => bail!("Missing mentions"),
-    };
     let note = add_in(
         &directory(),
         conversation_key,
         &members,
         from,
         text,
-        &mentions,
+        mentions,
         chrono::Utc::now().timestamp_millis(),
     )?;
     publish(conversation_key);
-    Ok(json!({"note": note_json(&members, &note)}))
+    Ok(wire::NoteAdded {
+        note: shown(&members, &note),
+    })
 }
 
 /// Removes a deleted chat's notes.
@@ -420,11 +431,14 @@ mod tests {
             text: "hi".into(),
             mentions: names(&["bob", "gone"]),
         };
-        let value = note_json(&members(), &note);
-        assert_eq!(value["from"], json!({"name": "ana", "display_name": "ANA"}));
+        let value = serde_json::to_value(shown(&members(), &note)).unwrap();
+        assert_eq!(
+            value["from"],
+            serde_json::json!({"name": "ana", "display_name": "ANA"})
+        );
         assert_eq!(
             value["mentions"][1],
-            json!({"name": "gone", "display_name": "gone"})
+            serde_json::json!({"name": "gone", "display_name": "gone"})
         );
     }
 }

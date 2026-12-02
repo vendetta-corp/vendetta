@@ -997,7 +997,7 @@ impl Reconciler {
             let run = self.runs.entry(key).or_default();
             run.idle = None;
             match closed {
-                Ok(closed) if closed["terminated"] == true => {
+                Ok(closed) if closed.terminated => {
                     // Not an exit: nothing counts toward a crash loop.
                     run.started = None;
                     eprintln!(

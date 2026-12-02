@@ -745,7 +745,7 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
     )
     .unwrap();
     // Nothing is kept while nobody reads them.
-    assert_eq!(server.notify(json!({"agent": "Unread", "text": "x"})), None);
+    assert_eq!(server.notify(notice("Unread", "x")), None);
     assert!(!server.notifications_wanted());
     let display = Client::connect(server.path(), "hud").unwrap();
     display.subscribe(&[Topic::Notifications]).unwrap();
@@ -753,13 +753,13 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
         display.call("notifications", json!({})).unwrap(),
         json!({"notifications": []})
     );
-    server.notify(json!({"agent": "Fix the build", "text": "Done."}));
+    server.notify(notice("Fix the build", "Done."));
     assert_eq!(
         display.next_event(Duration::from_secs(5)).unwrap(),
         Some(Event::Notifications)
     );
     for index in 0..NOTIFICATIONS {
-        server.notify(json!({"agent": format!("Agent {index}"), "text": "needs input"}));
+        server.notify(notice(&format!("Agent {index}"), "needs input"));
     }
     let read = display.call("notifications", json!({})).unwrap();
     let list = read["notifications"].as_array().unwrap();
@@ -773,7 +773,13 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
     display.drain_events().unwrap();
     server.push(
         id,
-        json!({"title": "t", "body": "b", "chat": null, "expires_ms": 1}),
+        vendetta_protocol::rpc::plugins::Push {
+            title: "t".into(),
+            body: "b".into(),
+            chat: None,
+            expires_ms: 1,
+            test: false,
+        },
     );
     assert_eq!(
         display.next_event(Duration::from_secs(5)).unwrap(),
@@ -1011,4 +1017,13 @@ fn a_service_whose_enabled_plugin_has_not_served_it_yet_is_starting() {
         Some(&enabled),
     );
     assert!(method.to_string().starts_with("service_unknown"));
+}
+
+/// A notification about `agent`, as the worker adds one.
+fn notice(agent: &str, text: &str) -> vendetta_protocol::rpc::plugins::Notification {
+    vendetta_protocol::rpc::plugins::Notification {
+        agent: agent.into(),
+        text: text.into(),
+        ..Default::default()
+    }
 }

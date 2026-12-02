@@ -4,19 +4,27 @@
 //! failed, sent again once it takes input.
 
 use super::*;
-use vendetta_protocol::rpc::agents::RestartAgent;
+use vendetta_protocol::rpc::agents::{RestartAgent, Restarted};
 
 pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
 
 fn restart_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let args: RestartAgent = serde_json::from_value(arguments)?;
     control.require_owner_or_worker(name)?;
-    control.restart(&args.id, args.force, None)
+    Ok(serde_json::to_value(
+        control.restart(&args.id, args.force, None)?,
+    )?)
 }
 
 /// Why nothing was restarted, as a receipt: `reason` starts with a code.
-fn refused(id: &str, reason: &str) -> Value {
-    json!({"id": id, "restarted": false, "rejected": true, "reason": reason})
+fn refused(id: &str, reason: &str) -> Restarted {
+    Restarted {
+        id: id.to_owned(),
+        restarted: false,
+        rejected: true,
+        reason: Some(reason.to_owned()),
+        ..Restarted::default()
+    }
 }
 
 pub(crate) const GONE: &str = "gone: It is no longer running; nothing was restarted.";
@@ -32,7 +40,7 @@ impl Control {
         id: &str,
         force: bool,
         failed_since: Option<i64>,
-    ) -> Result<Value> {
+    ) -> Result<Restarted> {
         let Ok((pane, agent)) = self.controllable(id) else {
             return Ok(refused(id, GONE));
         };
@@ -195,10 +203,14 @@ impl Control {
                 resend,
             );
         }
-        Ok(
-            json!({"id": id, "restarted": true, "target": receipt.target,
-            "conversation_key": conversation, "resending": resent}),
-        )
+        Ok(Restarted {
+            id: id.to_owned(),
+            restarted: true,
+            target: Some(receipt.target),
+            conversation_key: Some(conversation),
+            resending: Some(resent),
+            ..Restarted::default()
+        })
     }
 
     /// The prompts a restart sends again: each its bridge still held,

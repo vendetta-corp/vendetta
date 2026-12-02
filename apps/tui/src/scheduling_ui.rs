@@ -164,10 +164,11 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
         } => typed(rpc::EnableSchedule {
             id,
             acknowledge_uncertain,
+            expected: None,
         })?,
-        Command::Disable { id } => typed(rpc::DisableSchedule { id })?,
-        Command::Remove { id } => typed(rpc::DeleteSchedule { id })?,
-        Command::RunNow { id } => typed(rpc::RunSchedule { id })?,
+        Command::Disable { id } => typed(rpc::DisableSchedule { id, expected: None })?,
+        Command::Remove { id } => typed(rpc::DeleteSchedule { id, expected: None })?,
+        Command::RunNow { id } => typed(rpc::RunSchedule { id, expected: None })?,
         Command::Start => typed(rpc::StartScheduler {})?,
         Command::Stop => typed(rpc::StopScheduler {})?,
     };
@@ -576,6 +577,7 @@ impl Manager {
                 place: place.clone(),
                 subdir: subdir.clone(),
                 on_box: on_box.clone(),
+                expected: None,
             })
         } else {
             Command::Add(rpc::ScheduleConfig {
@@ -597,6 +599,7 @@ impl Manager {
                 place,
                 subdir,
                 on_box,
+                expected: None,
             })
         };
         self.saving = true;

@@ -404,13 +404,12 @@ fn fence(control: &Client) -> Result<()> {
 /// The plugin's schedules as the scheduler records them.
 fn own_records(control: &Client) -> Result<Vec<Value>> {
     let snapshot = control.request(&vendetta_protocol::rpc::schedules::ScheduleSnapshot {})?;
-    Ok(snapshot["records"]
-        .as_array()
-        .context("schedule_snapshot lists records")?
-        .iter()
-        .filter(|record| record["schedule"]["plugin"] == PLUGIN)
-        .cloned()
-        .collect())
+    snapshot
+        .records
+        .into_iter()
+        .filter(|record| record.schedule.plugin.as_deref() == Some(PLUGIN))
+        .map(|record| Ok(serde_json::to_value(record)?))
+        .collect()
 }
 
 /// The vault's tasks folder and inbox, as names, sizes, and times.

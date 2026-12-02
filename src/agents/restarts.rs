@@ -138,8 +138,8 @@ fn act(control: &mut crate::control::methods::Control, agent: &Value, due: Due) 
                 .to_owned()
         }
         Due::Recover { since_ms } => match control.restart(id, false, Some(*since_ms)) {
-            Ok(receipt) if receipt["restarted"] == true => {
-                if receipt["resending"].as_u64().unwrap_or(0) > 0 {
+            Ok(receipt) if receipt.restarted => {
+                if receipt.resending.unwrap_or(0) > 0 {
                     "Login expired: restarted on the renewed login, and its last message sent again."
                         .to_owned()
                 } else {
@@ -149,7 +149,7 @@ fn act(control: &mut crate::control::methods::Control, agent: &Value, due: Due) 
             Ok(receipt) => {
                 eprintln!(
                     "Agent restarts: {id} not restarted: {}",
-                    receipt["reason"].as_str().unwrap_or("refused")
+                    receipt.reason.as_deref().unwrap_or("refused")
                 );
                 return;
             }
@@ -159,7 +159,7 @@ fn act(control: &mut crate::control::methods::Control, agent: &Value, due: Due) 
             }
         },
         Due::Refresh { installed } => match control.restart(id, false, None) {
-            Ok(receipt) if receipt["restarted"] == true => {
+            Ok(receipt) if receipt.restarted => {
                 let provider = agent["provider_name"]
                     .as_str()
                     .or_else(|| agent["provider"].as_str())

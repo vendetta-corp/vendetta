@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub const MAX_CURSOR_BYTES: usize = 8 * 1024;
 pub const MAX_MESSAGE_ID_BYTES: usize = 256;
 
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct MessageImage {
     pub mime_type: String,
     pub data: String,
@@ -21,7 +21,7 @@ impl std::fmt::Debug for MessageImage {
 }
 
 /// Durable identity only: never contains assistant text or image data.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FinalReference {
     pub provider: String,
@@ -82,7 +82,7 @@ impl FinalReference {
 
 pub const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProgressContent {
     pub commentary: bool,
@@ -160,7 +160,8 @@ pub fn trim_progress(text: &mut String) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// Why an agent took no input: a code clients name the case by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InputBlockReason {
     Unavailable,

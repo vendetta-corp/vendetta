@@ -1,10 +1,17 @@
 //! Talking to an agent: its messages, progress, questions, approvals, prompts, and interrupts.
 
 use super::*;
+use vendetta_protocol::rpc::control::{
+    AgentPlace, Caller, CallerIdentity, Flagged, NotifyReply, WorkTree,
+};
 use vendetta_protocol::rpc::conversation::{
-    AnswerAgentApproval, AnswerAgentDialog, AnswerAgentQuestion, CancelPrompt, ReadAgentHistory,
-    ReadAgentMessages, ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage, SetAgentChoice,
-    SetAgentPlan,
+    AgentApproval, AgentDialog, AgentHistory, AgentMessage, AgentMessages, AgentPlan,
+    AgentProgress, AgentQuestion, AgentTodos, AnswerAgentApproval, AnswerAgentDialog,
+    AnswerAgentQuestion, ApprovalAnswered, CancelPrompt, Cancelled, ChoiceApplied, ChoiceSet,
+    DialogAnswered, FinalText, InterruptAgent, Interrupted, Plan, PlanSet, PrepareAgentMessages,
+    Prepared, QuestionAnswered, ReadAgentApproval, ReadAgentDialog, ReadAgentHistory,
+    ReadAgentMessages, ReadAgentProgress, ReadAgentQuestion, ReadAgentTodos, ReadFinal,
+    RecordPrompt, Recorded, Refused, SendMessage, SendRefusal, Sent, SetAgentChoice, SetAgentPlan,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -37,7 +44,9 @@ pub(super) const METHODS: &[Method] = &[
 /// What chats and the apps read beside the agent calls.
 fn read_final(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadFinal = serde_json::from_value(arguments)?;
-    Ok(json!({"text":transcripts::read_final(&args.reference)?}))
+    Ok(serde_json::to_value(FinalText {
+        text: transcripts::read_final(&args.reference)?,
+    })?)
 }
 
 fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -60,17 +69,27 @@ fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> R
             .flatten()
             .filter_map(|entry| entry.anchor.clone()),
     );
-    Ok(json!({"supported":entries.is_some(),"messages":entries.unwrap_or_default()}))
+    Ok(serde_json::to_value(AgentHistory {
+        supported: entries.is_some(),
+        messages: entries
+            .unwrap_or_default()
+            .into_iter()
+            .map(transcripts::HistoryEntry::shown)
+            .collect(),
+    })?)
 }
 
 fn prepare_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: PrepareAgentMessages = serde_json::from_value(arguments)?;
     control.prompt_preflight(&args.id, true, false)?;
     let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
     let cursor =
         transcripts::prepare_input(&provider, &session_id, &conversation, hint.as_deref())?;
     control.resolve(&args.id)?;
-    Ok(json!({"id": args.id, "cursor": cursor}))
+    Ok(serde_json::to_value(Prepared {
+        id: args.id,
+        cursor,
+    })?)
 }
 
 fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -103,26 +122,20 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             .iter()
             .map(|message| vendetta_protocol::reference::reply_anchor(&message.text)),
     );
-    let messages: Vec<_> = result
+    let mut messages: Vec<AgentMessage> = result
         .messages
         .iter()
-        .map(|message| {
-            let mut value =
-                json!({"id":message.id,"text":message.text,"schedule_run":message.schedule_run});
-            if !message.images.is_empty() {
-                value["images"] = json!(message.images);
-            }
-            if !message.image_refs.is_empty() {
-                value["image_refs"] = json!(message.image_refs);
-            }
-            if let Some(reference) = &message.final_reference {
-                value["final_reference"] = json!(reference);
-            }
-            value
+        .map(|message| AgentMessage {
+            id: message.id.clone(),
+            text: message.text.clone(),
+            schedule_run: message.schedule_run.clone(),
+            images: message.images.clone(),
+            image_refs: message.image_refs.clone(),
+            final_reference: message.final_reference.clone(),
+            images_error: None,
         })
         .collect();
     let local_root = result.local_root.clone();
-    let mut messages = messages;
     if crate::people::machines::inside::inside() {
         // In a machine, its own images go out as bytes: the host
         // never opens a path of the machine's.
@@ -130,60 +143,59 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             .resolve_recent(&args.id)
             .map(|(_, agent)| agent.cwd)
             .unwrap_or_default();
-        for (value, message) in messages.iter_mut().zip(&result.messages) {
+        for (shown, message) in messages.iter_mut().zip(&result.messages) {
             if message.image_refs.is_empty() {
                 continue;
             }
-            if let Some(map) = value.as_object_mut() {
-                map.remove("image_refs");
-            }
+            shown.image_refs.clear();
             match crate::people::machines::inside::load_references(
                 &message.image_refs,
                 &message.images,
                 &cwd,
                 local_root.as_deref(),
             ) {
-                Ok(loaded) => {
-                    let mut images = message.images.clone();
-                    images.extend(loaded);
-                    value["images"] = json!(images);
-                }
-                Err(error) => value["images_error"] = json!(format!("{error:#}")),
+                Ok(loaded) => shown.images.extend(loaded),
+                Err(error) => shown.images_error = Some(format!("{error:#}")),
             }
         }
     }
-    Ok(json!({
-        "id": args.id,
-        "cursor": result.cursor,
-        "messages": messages,
-        "supported": result.supported,
-        "has_more": result.has_more,
-        "reset": result.reset,
-        "untrusted": true,
-        "local_root": local_root,
-    }))
+    Ok(serde_json::to_value(AgentMessages {
+        id: args.id,
+        cursor: result.cursor,
+        messages,
+        supported: result.supported,
+        has_more: result.has_more,
+        reset: result.reset,
+        untrusted: true,
+        local_root,
+    })?)
 }
 
 fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    use vendetta_protocol::rpc::people as wire;
     ensure!(
         crate::people::machines::inside::inside(),
         "{name} is for a machine agent"
     );
-    let id = arguments["id"]
-        .as_str()
-        .context("Name the agent by its id")?
-        .to_owned();
-    control.resolve_recent(&id)?;
-    control.still(&id)?;
     if name == "read_agent_file_image" {
-        let path = arguments["path"]
-            .as_str()
-            .context("Name the image's path")?;
-        let image = crate::people::machines::inside::file_image(path)?;
-        Ok(json!({"id": id, "image": image}))
+        let args: wire::ReadAgentFileImage = serde_json::from_value(arguments)?;
+        control.resolve_recent(&args.id)?;
+        control.still(&args.id)?;
+        let image = crate::people::machines::inside::file_image(&args.path)?;
+        Ok(serde_json::to_value(wire::AgentFileImage {
+            id: args.id,
+            image,
+        })?)
     } else {
-        let page = arguments["page"].as_str().context("Name the page")?;
-        Ok(json!({"id": id, "page": page, "data": crate::people::machines::inside::page(page)?}))
+        let args: wire::ReadAgentPage = serde_json::from_value(arguments)?;
+        control.resolve_recent(&args.id)?;
+        control.still(&args.id)?;
+        let data = crate::people::machines::inside::page(&args.page)?;
+        Ok(serde_json::to_value(wire::AgentPage {
+            id: args.id,
+            page: args.page,
+            data,
+        })?)
     }
 }
 
@@ -221,23 +233,28 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         subagents.extend(listed);
     }
     subagents.truncate(vendetta_harness::native::MAX_SUBAGENTS);
-    Ok(json!({
-        "id": args.id,
-        "supported": result.supported,
-        "cursor": result.cursor,
-        "text": result.text,
-        "tools": tools,
-        "subagents": subagents,
-        "turn_id": result.turn_id,
-        "schedule_run": result.schedule_run,
-        "reset": result.reset,
-    }))
+    Ok(serde_json::to_value(AgentProgress {
+        id: args.id,
+        supported: result.supported,
+        cursor: result.cursor,
+        text: result.text,
+        tools,
+        subagents,
+        turn_id: result.turn_id,
+        schedule_run: result.schedule_run,
+        reset: result.reset,
+    })?)
 }
 
 /// The agent's todos: the plan it set itself, unless its harness reported a
 /// newer list, else the harness's.
 fn read_agent_todos(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: ReadAgentTodos = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(todos(control, args.id)?)?)
+}
+
+fn todos(control: &mut Control, id: String) -> Result<AgentTodos> {
+    let args = ReadAgentTodos { id };
     let (_, agent) = control.resolve_recent(&args.id)?;
     let identity = control
         .agents
@@ -248,7 +265,11 @@ fn read_agent_todos(control: &mut Control, _name: &str, arguments: Value) -> Res
     control.still(&args.id)?;
     let (conversation, process) = plan_keys(&identity);
     let (supported, todos) = crate::agents::plans::shown(&conversation, &process, harness)?;
-    Ok(json!({"id":args.id,"supported":supported,"todos":todos}))
+    Ok(AgentTodos {
+        id: args.id,
+        supported,
+        todos,
+    })
 }
 
 /// A plan's conversation and the process that holds it.
@@ -302,22 +323,26 @@ fn set_agent_plan(control: &mut Control, _name: &str, arguments: Value) -> Resul
         vendetta_protocol::process_identity(key)
             .is_some_and(|(_, _, pid, start)| discovery::process_start(pid) == start)
     });
-    Ok(json!({"conversation_key":conversation,"todos":todos}))
+    Ok(serde_json::to_value(PlanSet {
+        conversation_key: conversation,
+        todos,
+    })?)
 }
 
 /// The calling agent's todos as clients show them.
-fn agent_plan(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+fn agent_plan(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let _: AgentPlan = serde_json::from_value(arguments)?;
     let (id, conversation) = calling_handle(control)?;
-    let shown = read_agent_todos(control, name, json!({"id": id}))?;
-    Ok(
-        json!({"conversation_key":conversation,"supported":shown["supported"],
-        "todos":shown["todos"]}),
-    )
+    let shown = todos(control, id)?;
+    Ok(serde_json::to_value(Plan {
+        conversation_key: conversation,
+        supported: shown.supported,
+        todos: shown.todos,
+    })?)
 }
 
 fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: ReadAgentQuestion = serde_json::from_value(arguments)?;
     let (_, agent) = control.resolve_recent(&args.id)?;
     let start = &control
         .agents
@@ -326,18 +351,21 @@ fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> 
         .start;
     let inspection = crate::agents::interactive::inspect(&agent, start)?;
     control.still(&args.id)?;
-    Ok(json!({
-        "id":args.id,
-        "question_pending":agent.question_pending,
-        "question":inspection.as_ref().and_then(|inspection| inspection.question.as_ref()),
-        "images_supported":inspection.as_ref().is_some_and(|inspection| inspection.images_supported),
-    }))
+    let images_supported = inspection
+        .as_ref()
+        .is_some_and(|inspection| inspection.images_supported);
+    Ok(serde_json::to_value(AgentQuestion {
+        id: args.id,
+        question_pending: agent.question_pending,
+        question: inspection.and_then(|inspection| inspection.question),
+        images_supported,
+    })?)
 }
 
 /// The main loop's permission dialog a Mod-bridged agent has open, which
 /// the owner can answer from the app.
 fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: ReadAgentApproval = serde_json::from_value(arguments)?;
     let (_, agent) = control.resolve(&args.id)?;
     let start = control
         .agents
@@ -350,7 +378,10 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
     } else {
         None
     };
-    Ok(json!({"id": args.id, "approval": approval}))
+    Ok(serde_json::to_value(AgentApproval {
+        id: args.id,
+        approval,
+    })?)
 }
 
 /// A dialog a Mod-bridged agent waits on in its terminal that its bridge did
@@ -359,7 +390,7 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
 /// `answer` says how the owner can answer it from an app, absent where only
 /// the terminal can: an agent in no tmux pane, or a dialog typed into once.
 fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: ReadAgentDialog = serde_json::from_value(arguments)?;
     let (pane, agent) = control.resolve(&args.id)?;
     let start = control
         .agents
@@ -373,7 +404,10 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
     } else {
         None
     };
-    Ok(json!({"id": args.id, "dialog": dialog}))
+    Ok(serde_json::to_value(AgentDialog {
+        id: args.id,
+        dialog,
+    })?)
 }
 
 /// The owner's answer to that dialog, from an app device through the
@@ -384,9 +418,15 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
 fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: AnswerAgentDialog = serde_json::from_value(arguments)?;
-    let refused = |reason: &str| {
-        Ok(json!({"id": args.id, "answered": false, "rejected": true, "reason": reason}))
+    let answered = |answered: bool, rejected: bool, reason: Option<&str>| {
+        Ok(serde_json::to_value(DialogAnswered {
+            id: args.id.clone(),
+            answered,
+            rejected,
+            reason: reason.map(str::to_owned),
+        })?)
     };
+    let refused = |reason: &str| answered(false, true, Some(reason));
     let choice = match (args.option, args.text.clone()) {
         (Some(index), None) => vendetta_harness::native::DialogChoice::Option(index),
         (None, Some(text)) => vendetta_harness::native::DialogChoice::Text(text),
@@ -413,9 +453,9 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
         &args.dialog_id,
         &choice,
     )? {
-        Outcome::Answered => Ok(json!({"id": args.id, "answered": true})),
+        Outcome::Answered => answered(true, false, None),
         Outcome::Refused(reason) => refused(reason),
-        Outcome::NotClosed => Ok(json!({"id": args.id, "answered": false, "reason": "not_closed"})),
+        Outcome::NotClosed => answered(false, false, Some("not_closed")),
     }
 }
 
@@ -425,12 +465,19 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
 fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
-    let refused = |reason: &str| json!({"id": args.id, "answered": false, "rejected": true, "reason": reason});
+    let refused = |reason: &str| {
+        Ok(serde_json::to_value(ApprovalAnswered {
+            id: args.id.clone(),
+            rejected: true,
+            reason: Some(reason.to_owned()),
+            ..ApprovalAnswered::default()
+        })?)
+    };
     let Ok((_, agent)) = control.resolve(&args.id) else {
-        return Ok(refused("exited"));
+        return refused("exited");
     };
     if agent.state != State::Approval {
-        return Ok(refused("closed"));
+        return refused("closed");
     }
     let start = control
         .agents
@@ -439,18 +486,29 @@ fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) ->
         .start
         .clone();
     match crate::agents::interactive::approve(&agent, &start, &args.approval_id, args.allow) {
-        Ok(()) => Ok(json!({"id": args.id, "answered": true, "allow": args.allow})),
-        Err(error) if crate::agents::interactive::rejected(&error) => Ok(refused(
+        Ok(()) => Ok(serde_json::to_value(ApprovalAnswered {
+            id: args.id.clone(),
+            answered: true,
+            allow: Some(args.allow),
+            ..ApprovalAnswered::default()
+        })?),
+        Err(error) if crate::agents::interactive::rejected(&error) => refused(
             crate::agents::interactive::refusal_of(&error).map_or("unreachable", |why| why.code()),
-        )),
+        ),
         Err(error) => Err(error),
     }
 }
 
 fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: AnswerAgentQuestion = serde_json::from_value(arguments)?;
-    let refused =
-        |reason: &str| Ok(json!({"id":args.id,"submitted":false,"rejected":true,"reason":reason}));
+    let refused = |reason: &str| {
+        Ok(serde_json::to_value(QuestionAnswered {
+            id: args.id.clone(),
+            submitted: false,
+            rejected: true,
+            reason: Some(reason.to_owned()),
+        })?)
+    };
     let (_, agent) = match control.writable(&args.id, false) {
         Ok(target) => target,
         Err(_) if control.resolve(&args.id).is_err() => return refused("exited"),
@@ -468,7 +526,11 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
         &args.answers,
         args.cancel,
     ) {
-        Ok(()) => Ok(json!({"id":args.id,"submitted":true})),
+        Ok(()) => Ok(serde_json::to_value(QuestionAnswered {
+            id: args.id.clone(),
+            submitted: true,
+            ..QuestionAnswered::default()
+        })?),
         Err(error) if crate::agents::interactive::rejected(&error) => refused(
             crate::agents::interactive::refusal_of(&error).map_or("unreachable", |why| why.code()),
         ),
@@ -492,8 +554,13 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
         && let Ok((conversation, process)) = control.identity_keys(&args.id)
         && crate::projects::file::is_declared(&conversation, &process)
     {
-        return Ok(json!({"id":args.id,"submitted":false,"rejected":true,
-                "reason":"declared: its project's vendetta.toml keeps it running; only the owner stops it"}));
+        return Ok(serde_json::to_value(Sent {
+            reason: Some(SendRefusal::Other(
+                "declared: its project's vendetta.toml keeps it running; only the owner stops it"
+                    .into(),
+            )),
+            ..Sent::refused(&args.id)
+        })?);
     }
     let valid_text = vendetta_protocol::text_ok(&args.text, 64 * 1024);
     let ready = if valid_text {
@@ -510,7 +577,10 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let target = match ready {
         Ok(target) => target,
         Err(reason) => {
-            return Ok(json!({"id":args.id,"submitted":false,"rejected":true,"reason":reason}));
+            return Ok(serde_json::to_value(Sent {
+                reason: Some(SendRefusal::Blocked(reason)),
+                ..Sent::refused(&args.id)
+            })?);
         }
     };
     let (_, agent) = control.resolve(&args.id)?;
@@ -549,7 +619,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
             Ok(submitted) => {
                 control.prompted(&args.id);
                 control.named(named, &agent.provider);
-                let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
+                let mut receipt = Sent::submitted(&args.id);
                 match submitted {
                     // A slash command the Mod holds behind its turn waits as a prompt does.
                     Some((command, delivery))
@@ -573,7 +643,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                         watch,
                     ),
                 }
-                Ok(receipt)
+                Ok(serde_json::to_value(receipt)?)
             }
             Err(error) if crate::agents::interactive::rejected(&error) => {
                 // Escape in its terminal: the harness itself dropped the prompt.
@@ -581,17 +651,19 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     .ok()
                     .flatten()
                     .is_some_and(|inspection| inspection.stopped);
-                let mut receipt = json!({"id":args.id,"submitted":false,"rejected":true});
-                if stopped {
-                    receipt["reason"] = json!(InputBlockReason::Stopped);
-                }
-                Ok(receipt)
+                Ok(serde_json::to_value(Sent {
+                    reason: stopped.then_some(SendRefusal::Blocked(InputBlockReason::Stopped)),
+                    ..Sent::refused(&args.id)
+                })?)
             }
             // A slash command whose dialog waits in the terminal.
             Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
                 let reason = InputBlockReason::TerminalPrompt;
-                Ok(json!({"id":args.id,"submitted":false,"rejected":true,
-                    "reason":reason,"message":reason.message()}))
+                Ok(serde_json::to_value(Sent {
+                    reason: Some(SendRefusal::Blocked(reason)),
+                    message: Some(reason.message().into()),
+                    ..Sent::refused(&args.id)
+                })?)
             }
             Err(error) => Err(error),
         };
@@ -599,7 +671,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
     target.submit(&args.text)?;
     control.prompted(&args.id);
     control.named(named, &agent.provider);
-    let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
+    let mut receipt = Sent::submitted(&args.id);
     if !slash {
         control.track_prompt(
             &mut receipt,
@@ -609,7 +681,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
             watch,
         );
     }
-    Ok(receipt)
+    Ok(serde_json::to_value(receipt)?)
 }
 
 /// Moves a running agent to another model, effort, or both through its
@@ -634,10 +706,16 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
     let (_, agent) = control.resolve(&id)?;
     let commands = crate::agents::harnesses::live_commands(&agent.provider, &choice)?;
     let reject = |reason: InputBlockReason| {
-        Ok(
-            json!({"id":id,"changed":false,"rejected":true,"reason":reason,
-            "message":reason.message()}),
-        )
+        Ok(serde_json::to_value(ChoiceSet {
+            id: id.clone(),
+            changed: false,
+            refused: Some(Refused {
+                rejected: true,
+                reason,
+                message: reason.message().into(),
+            }),
+            applied: None,
+        })?)
     };
     // Typed commands would reach a working agent's turn: only while idle.
     let queued = agent.state == State::Running;
@@ -704,16 +782,29 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
         &identity.session_id,
         &choice,
     );
-    Ok(json!({"id":id,"changed":true,"queued":queued,
-        "model":choice.model,"effort":choice.effort,
-        "saved":saved.as_ref().is_ok_and(|saved| *saved),
-        "save_error":saved.err().map(|error| format!("{error:#}"))}))
+    Ok(serde_json::to_value(ChoiceSet {
+        id,
+        changed: true,
+        refused: None,
+        applied: Some(ChoiceApplied {
+            queued,
+            model: choice.model,
+            effort: choice.effort,
+            saved: saved.as_ref().is_ok_and(|saved| *saved),
+            save_error: saved.err().map(|error| format!("{error:#}")),
+        }),
+    })?)
 }
 
 fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: InterruptAgent = serde_json::from_value(arguments)?;
     let reject = |reason: InputBlockReason| {
-        Ok(json!({"id":args.id,"interrupt_sent":false,"rejected":true,"reason":reason}))
+        Ok(serde_json::to_value(Interrupted {
+            id: args.id.clone(),
+            interrupt_sent: false,
+            rejected: true,
+            reason: Some(reason),
+        })?)
     };
     // Checks before sending are read-only; their rejection sends nothing.
     let (pane, agent) = match control.writable(&args.id, true) {
@@ -756,7 +847,11 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
             .pin(&pane)?
             .key(crate::hosts::host::KeyPress::ctrl('c'))?;
     }
-    Ok(json!({"id":args.id,"interrupt_sent":true}))
+    Ok(serde_json::to_value(Interrupted {
+        id: args.id,
+        interrupt_sent: true,
+        ..Interrupted::default()
+    })?)
 }
 
 /// Who sent a prompt the scheduler submitted from its own process.
@@ -790,7 +885,7 @@ fn record_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
         args.origin,
         chrono::Utc::now().timestamp_millis(),
     );
-    Ok(json!({ "prompt": id }))
+    Ok(serde_json::to_value(Recorded { prompt: id })?)
 }
 
 /// Withdraws a waiting prompt where its harness still holds it: the owner's
@@ -804,16 +899,21 @@ fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
         .prompts
         .clone()
         .context("Prompts are not tracked here")?;
-    let refused =
-        |reason: &str| json!({"prompt": args.prompt, "cancelled": false, "reason": reason});
+    let refused = |reason: &str| {
+        Ok(serde_json::to_value(Cancelled {
+            prompt: args.prompt.clone(),
+            cancelled: false,
+            reason: Some(reason.to_owned()),
+        })?)
+    };
     let withdrawable = prompts.lock().unwrap().withdrawable(&args.prompt);
     let (target, command) = match withdrawable {
         Ok(held) => held,
-        Err(why) => return Ok(refused(why.reason())),
+        Err(why) => return refused(why.reason()),
     };
     // Only the exact process it went to can still hold it.
     if crate::agents::discovery::process_start(target.pid) != target.start {
-        return Ok(refused("gone"));
+        return refused("gone");
     }
     match crate::agents::prompts::withdraw(&target, &command) {
         Ok(()) => {
@@ -821,10 +921,14 @@ fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
                 .lock()
                 .unwrap()
                 .cancel(&args.prompt, chrono::Utc::now().timestamp_millis());
-            Ok(json!({"prompt": args.prompt, "cancelled": true}))
+            Ok(serde_json::to_value(Cancelled {
+                prompt: args.prompt.clone(),
+                cancelled: true,
+                reason: None,
+            })?)
         }
         // No longer held: it went to the agent, or is going.
-        Err(error) if crate::agents::interactive::rejected(&error) => Ok(refused("delivered")),
+        Err(error) if crate::agents::interactive::rejected(&error) => refused("delivered"),
         Err(error) => {
             eprintln!(
                 "vendetta: withdrawing prompt {} is uncertain: {error:#}",
@@ -840,44 +944,62 @@ fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
 /// For a machine's agent the host asks the machine, which reads its own.
 fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised("agent_place")?;
-    let id = arguments["id"]
-        .as_str()
-        .context("agent_place names an agent id")?;
+    let AgentPlace { id } = serde_json::from_value(arguments)?;
     let pid = control
         .agents
-        .get(id)
+        .get(&id)
         .map(|identity| identity.pid)
         .context("Unknown agent handle; call list_agents first")?;
     let cwd =
         std::fs::read_link(format!("/proc/{pid}/cwd")).context("Its working directory is gone")?;
     let place = crate::people::machines::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
-    Ok(json!({"top": place["top"], "branch": place["branch"]}))
+    let text = |key: &str| place[key].as_str().map(str::to_owned);
+    Ok(serde_json::to_value(WorkTree {
+        top: text("top"),
+        branch: text("branch"),
+    })?)
 }
 
 /// Who is calling, as a plugin command's plugin is told: the nearest agent
 /// among the caller's ancestors, its working directory, and whether it is
 /// the owner (a supervised plugin, the chooser, or no agent's process).
 fn caller_identity(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: CallerIdentity = serde_json::from_value(arguments)?;
     let owner = control.is_owner();
     let agent = if owner { None } else { control.launcher() };
     let cwd = control
         .peer
         .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
         .map(|path| path.display().to_string());
-    Ok(json!({"conversation_key": agent, "cwd": cwd, "owner": owner || agent.is_none()}))
+    Ok(serde_json::to_value(Caller {
+        owner: owner || agent.is_none(),
+        conversation_key: agent,
+        cwd,
+    })?)
 }
 
 /// A manager's quiet turn, the calling agent's, needs the owner after all.
 fn notify_reply(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: NotifyReply = serde_json::from_value(arguments)?;
     let caller = control
         .launcher()
         .context("Only an agent flags its own reply; the caller is not one")?;
-    Ok(if crate::agents::relay::flag(&caller) {
-        json!({"conversation_key": caller, "flagged": true})
+    let flagged = if crate::agents::relay::flag(&caller) {
+        Flagged {
+            conversation_key: caller,
+            flagged: true,
+            ..Flagged::default()
+        }
     } else {
-        json!({"conversation_key": caller, "flagged": false, "rejected": true,
-                "reason": "No quiet turn of yours is running: replies to the owner's prompts reach them anyway"})
-    })
+        Flagged {
+            conversation_key: caller,
+            flagged: false,
+            rejected: true,
+            reason: Some(
+                "No quiet turn of yours is running: replies to the owner's prompts reach them anyway"
+                    .into(),
+            ),
+        }
+    };
+    Ok(serde_json::to_value(flagged)?)
 }
