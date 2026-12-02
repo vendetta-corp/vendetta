@@ -48,3 +48,9 @@ first) and answers them itself:
   a plugin an agent adds to config can't press a switch.
 - Building one never calls a plugin: it reads what the worker holds, rebuilt in a
   watched loop, so `ui_page` and `ui_call` never wait on a provider.
+
+Plugins (`plugins`, advanced mode, `src/plugins/install/page.rs`): installed plugins with
+an on/off switch (its `ask` lists what the plugin asks for before it turns on), Update, and
+Remove; what waits for the owner (fetching, then Install or Update with what it asks for,
+new lines marked, pinned to the commit shown); and the public index's plugins with Review.
+Install from a repository is a button whose ask takes the source.

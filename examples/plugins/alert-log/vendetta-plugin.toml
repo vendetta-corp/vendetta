@@ -1,0 +1,7 @@
+name = "alert-log"
+version = "0.1.0"
+description = "Writes a line to a file for each alert"
+command = ["python3", "./alert-log.py"]
+
+[config]
+path = "~/vendetta-alerts.log"
