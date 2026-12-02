@@ -77,3 +77,18 @@ opens the page's web link (the worker's `app_address`, else its file in the page
 with the system's opener when there is a display, the line saying so or giving the link;
 `{chat: {}}` without a topic, and `o` (`open_chat`), open the agent of the node's
 `chat_key` conversation. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+
+## The web
+
+The web draws the figures in `web/src/ui/plugin/Figures.tsx`, read by `web/src/kit/figures.ts`,
+styled in `web/src/styles/figures.css`: a `meter` as a 4 px bar under its title and figure
+(`compact`, 64 px wide), a `sparkline` as an SVG line with a fill fading downward and a break at
+each `null`, `bars` at most 14 px each, a `table` as an HTML table with `narrow: false` columns
+left out on a phone. A `section` with a `subtitle`, `tone`, or `trailing` has a title line of
+its own (`SectionLine` in `PluginPage.tsx`): chevron, tone dot, title, subtitle, and trailing
+meters at the end, the subtitle and meters under the title on a phone; the whole line opens a
+`collapsed` one, kept open per page on the device (`ui:PLUGIN:PAGE:open`). Sibling lines keep
+the chevron's and dot's places so their titles line up. A `nav` entry's `status` takes the
+count's place in the sidebar and the phone's dock. The mock's `resources` plugin
+(`web/mock/resources.ts`) serves the fixtures, on with `MOCK_RESOURCES=1` (or `measuring`,
+`single`) or `/resources?on=1&variant=…&move=0`.

@@ -821,7 +821,8 @@ function SectionLine({ k, node, keys, trailing, open, onToggle, body }: { k: str
   const id = useId();
   const name = (
     <>
-      {tone && <span className={cx("ui-section__dot", `is-${tone}`)} aria-hidden />}
+      {/* Without a tone, its place is kept when a sibling's line has one, so titles line up. */}
+      <span className={cx("ui-section__dot", `is-${tone ?? "none"}`)} aria-hidden />
       <span className="ui-section__name">{title}</span>
     </>
   );
@@ -837,7 +838,7 @@ function SectionLine({ k, node, keys, trailing, open, onToggle, body }: { k: str
           ) : (
             <span className="ui-section__toggle is-still">
               {/* Beside others that open, its title lines up with theirs. */}
-              {folds && <span className="ui-section__chevron is-space" aria-hidden />}
+              <span className="ui-section__chevron is-space" aria-hidden />
               {name}
             </span>
           )}
