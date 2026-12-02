@@ -526,10 +526,11 @@ pub fn status() -> Value {
         .filter(|_| crate::worker::proxies::claude());
     let mut targets: Vec<Value> = Vec::new();
     let listed = current_targets().unwrap_or_default();
-    // This worker's own agents on their own login: no proxy, but a row.
-    if !listed
-        .iter()
-        .any(|target| target.id == crate::coordinator::proxies::HOST)
+    // Joined, this worker's own agents on their own login: no proxy, but a row.
+    if coordinator_state != "off"
+        && !listed
+            .iter()
+            .any(|target| target.id == crate::coordinator::proxies::HOST)
         && !crate::people::person::is_person()
     {
         targets.push(
@@ -554,13 +555,17 @@ pub fn status() -> Value {
                 .find(|row| row["id"] == target.id.as_str())
                 .cloned()
         });
-        let mut row = reported.unwrap_or_else(|| {
-            json!({"id": target.id, "kind": target.kind, "instance": target.instance,
-                "machine": target.machine, "state": "waiting", "last_used_ms": null,
-                "requests": 0, "input_tokens": 0, "output_tokens": 0, "error": null})
-        });
+        let why = unserved(target.login, coordinator_state);
+        // One its side serves comes once that side reports it.
+        let mut row = match (reported, why) {
+            (Some(row), _) => row,
+            (None, Some(_)) => json!({"id": target.id, "kind": target.kind,
+                "instance": target.instance, "machine": target.machine, "last_used_ms": null,
+                "requests": 0, "input_tokens": 0, "output_tokens": 0}),
+            (None, None) => continue,
+        };
         row["login"] = json!(target.login);
-        if let Some(why) = unserved(target.login, coordinator_state) {
+        if let Some(why) = why {
             row["state"] = json!("unavailable");
             row["error"] = json!(why);
         }
