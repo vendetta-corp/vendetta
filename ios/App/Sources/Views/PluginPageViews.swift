@@ -70,10 +70,12 @@ struct UiScope {
     func node(_ key: String) -> JSON { page.nodes[key] ?? .null }
 
     /// Whether a shown node draws anything: a grid or section only while one
-    /// of its children does, so a section of grids the filter emptied goes too.
+    /// of its children does, so a section of grids the filter emptied goes too;
+    /// a section with a subtitle keeps its title line.
     func draws(_ key: String) -> Bool {
         let node = node(key)
         guard node["kind"] == "grid" || node["kind"] == "section" else { return true }
+        if node["kind"] == "section", node["subtitle"].string != nil { return true }
         let children = page.keys(node)
         return children.isEmpty || shown(node).contains { draws($0) }
     }
@@ -378,7 +380,7 @@ struct UiNodeView: View {
         case "lane": UiLaneColumn(key: key, node: node, scope: scope)
         case "list": UiList(node: node, scope: scope)
         case "grid": UiGrid(node: node, scope: scope)
-        case "sections", "section": UiSections(node: node, scope: scope)
+        case "sections", "section": UiSections(key: key, node: node, scope: scope)
         case "tabs": UiTabs(node: node, scope: scope)
         case "tab": UiChildren(node: node, scope: scope)
         case "text": UiText(node: node)
@@ -398,6 +400,9 @@ struct UiNodeView: View {
         case "segmented": UiSegmented(node: node, scope: scope)
         case "picker": UiPicker(node: node, scope: scope)
         case "thread": UiThread(key: key, node: node)
+        case "meter": UiMeterView(meter: UiMeter(node))
+        case "sparkline": UiSparklineView(line: UiSparkline(node))
+        case "table": UiTableView(table: UiTable(node))
         // The header sits in the navigation bar; this app has no usage summary to draw yet.
         default: EmptyView()
         }
@@ -846,6 +851,7 @@ struct UiMediaStackView: View {
 
 struct UiSections: View {
     @Environment(\.uiSectionDepth) private var depth
+    var key: String
     var node: JSON
     var scope: UiScope
     /// `collapsed`: closed until its title is pressed, on this device only.
@@ -855,45 +861,85 @@ struct UiSections: View {
         // A child layout with nothing left to draw counts as hidden.
         let keys = scope.shown(node).filter { scope.draws($0) }
         let title = node["kind"] == "section" ? node["title"].string : nil
-        let collapsible = node["collapsed"] == true && title != nil
-        if !keys.isEmpty || scope.page.keys(node).isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                if let title {
-                    if collapsible {
-                        Button {
-                            Haptics.select()
-                            withAnimation(.quietMotion) { open.toggle() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .rotationEffect(.degrees(open ? 90 : 0))
-                                Text(title)
-                                Spacer(minLength: 0)
+        let rich = title != nil && UiSectionHead.rich(node)
+        // One with nothing to open (a host that only says it is unreachable) is its title line alone.
+        let collapsible = node["collapsed"] == true && title != nil && (!keys.isEmpty || !rich)
+        if !keys.isEmpty || scope.page.keys(node).isEmpty || (rich && node["subtitle"].string != nil) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let title, rich {
+                    // Its dot, subtitle, and gauges on the title line, whether open or not.
+                    let head = UiSectionHead(
+                        node: node, scope: scope, depth: depth, open: collapsible ? open : nil, dotColumn: scope.dotColumn(key))
+                    Group {
+                        if collapsible {
+                            Button {
+                                Haptics.select()
+                                withAnimation(.quietMotion) { open.toggle() }
+                            } label: {
+                                head
                             }
-                            .font(depth > 0 ? Quiet.Fonts.meta : Quiet.Fonts.section)
-                            .foregroundStyle(Quiet.muted)
-                            .frame(minHeight: 32)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, depth > 0 ? 4 : 16)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityValue(open ? "Open" : "Closed")
-                        .accessibilityIdentifier("ui-section-\(title)")
-                    } else {
-                        Text(title).font(depth > 0 ? Quiet.Fonts.meta : Quiet.Fonts.section).foregroundStyle(Quiet.muted)
-                            .padding(.top, depth > 0 ? 4 : 16)
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
                             .accessibilityAddTraits(.isHeader)
+                            .accessibilityValue(open ? "Open" : "Closed")
+                        } else {
+                            head.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                        }
                     }
+                    .accessibilityIdentifier("ui-section-\(title)")
                     if depth == 0 { Hairline() }
-                }
-                if !collapsible || open {
-                    ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+                    if !collapsible || open {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+                        }
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
+                    }
+                } else {
+                    plain(title: title, keys: keys, collapsible: collapsible)
                 }
             }
             .environment(\.uiSectionDepth, node["kind"] == "section" ? depth + 1 : depth)
             .padding(.horizontal, node["kind"] == "sections" ? Quiet.Metrics.gutter : 0)
+        }
+    }
+
+    /// A section headed by its title alone.
+    @ViewBuilder private func plain(title: String?, keys: [String], collapsible: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                if collapsible {
+                    Button {
+                        Haptics.select()
+                        withAnimation(.quietMotion) { open.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                            Text(title)
+                            Spacer(minLength: 0)
+                        }
+                        .font(depth > 0 ? Quiet.Fonts.meta : Quiet.Fonts.section)
+                        .foregroundStyle(Quiet.muted)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, depth > 0 ? 4 : 16)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityValue(open ? "Open" : "Closed")
+                    .accessibilityIdentifier("ui-section-\(title)")
+                } else {
+                    Text(title).font(depth > 0 ? Quiet.Fonts.meta : Quiet.Fonts.section).foregroundStyle(Quiet.muted)
+                        .padding(.top, depth > 0 ? 4 : 16)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if depth == 0 { Hairline() }
+            }
+            if !collapsible || open {
+                ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+            }
         }
     }
 }
