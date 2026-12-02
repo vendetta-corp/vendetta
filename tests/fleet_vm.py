@@ -46,6 +46,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy as forge  # noqa: E402
@@ -236,12 +237,15 @@ class Vm:
              '-display', 'none', '-serial', f'file:{self.root / "serial.log"}',
              '-pidfile', str(self.root / 'qemu.pid'), '-daemonize'])
 
-    def ssh(self, command, user='owner', check=True, timeout=120, input=None):
-        """COMMAND in a login shell of USER's, as a person's SSH session runs it."""
+    def ssh(self, command, user='owner', check=True, timeout=120, input=None, tty=False):
+        """COMMAND in a login shell of USER's, as a person's SSH session runs it; with `tty`, at a
+        terminal, as the owner types what only the owner may do (stdout and stderr then merge)."""
         done = subprocess.run(['ssh', '-F', str(self.config), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
-                               user, 'bash -lc ' + shlex.quote(command)],
+                               *(['-tt'] if tty else []), user, 'bash -lc ' + shlex.quote(command)],
                               capture_output=True, text=True, timeout=timeout, input=input,
                               stdin=None if input is not None else subprocess.DEVNULL)
+        if tty:
+            done.stdout = done.stdout.replace('\r\n', '\n')
         if check and done.returncode != 0:
             raise AssertionError(f'In the VM, {command!r} exited {done.returncode}:\n'
                                  f'{done.stdout[-4000:]}\n{done.stderr[-4000:]}')
@@ -487,8 +491,8 @@ credentials = "{home / 'no-credentials.json'}"
         def shim_log():
             return vm.ssh('cat ~/macshim.log 2>/dev/null || true').stdout.strip()
 
-        def vt(arguments, check=True, timeout=120):
-            return vm.ssh(f'{path} vendetta {arguments}', check=check, timeout=timeout)
+        def vt(arguments, check=True, timeout=120, tty=False):
+            return vm.ssh(f'{path} vendetta {arguments}', check=check, timeout=timeout, tty=tty)
 
         # The worker at login, as docs/notifications.md says.
         vm.ssh(f'{path} vendetta notify stop >/dev/null 2>&1; systemctl --user enable --now vendetta-notify.service')
@@ -595,7 +599,7 @@ git -C /tmp/app push -q origin main
         # The coordinator's MCP tool, through vm's tools gateway, for its own agents.
         waiting.wait(lambda: vt('tools status', check=False).returncode == 0,
                      lambda: 'vm\'s tools plugin never ran:\n' + vt('tools status', check=False).stdout, timeout=60)
-        shared = vt('share host --mcp cstand@coordinator', check=False)
+        shared = vt('share host --mcp cstand@coordinator', check=False, tty=True)
         assert shared.returncode == 0, f'share host --mcp cstand@coordinator failed:\n{shared.stdout}\n{shared.stderr}'
         done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
                   timeout=180)
@@ -623,7 +627,7 @@ EOF''')
 
         # Restart (#55): a new process, the same conversation, still answering.
         old = pid
-        restarted = vt(f'agent restart {shlex.quote(key)}', check=False, timeout=120)
+        restarted = vt(f'agent restart {shlex.quote(key)}', check=False, timeout=120, tty=True)
         assert restarted.returncode == 0, f'agent restart failed:\n{restarted.stdout}\n{restarted.stderr}'
 
         def new_pid():
@@ -661,6 +665,8 @@ EOF''')
                 # What the VM's owner would look at: its worker's log, agents, and every tmux pane.
                 seen = vm.ssh(DIAGNOSE, check=False, timeout=60)
                 print('--- the VM\n' + seen.stdout[-12000:] + seen.stderr[-2000:], file=sys.stderr)
+        if failed:
+            traceback.print_exc()
         if options.keep and vm:
             # Everything stays up, the coordinator and arch too, until `touch SCRATCH/done`.
             print(f'kept {scratch}; ssh -F {vm.config} owner; touch {scratch}/done to end')
