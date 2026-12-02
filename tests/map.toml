@@ -979,6 +979,13 @@ paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/hosts/shortcut.
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/foreign_state.py"
+paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/projects/registry.rs", "plugins/host-kitty/src/discover.rs", "tests/foreign_state.py"]
+before = ["itest"]
+needs = "a Wayland or X11 display, not a lit monitor"
+exclusive = "desktop"  # the real display
+
+[[test]]
 run = "python3 tests/kitty_host.py"
 paths = ["crates/host/**", "src/hosts/host.rs", "src/hosts/shortcut.rs", "plugins/host-kitty/**", "plugins/host-tmux/**", "apps/tui/src/ui.rs"]
 before = ["itest"]
