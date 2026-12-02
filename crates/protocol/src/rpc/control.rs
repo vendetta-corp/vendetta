@@ -280,7 +280,7 @@ request!(FleetResources = "fleet_resources" => FleetHosts);
 request!(CallerIdentity = "caller_identity" => Caller);
 request!(NotifyReply = "notify_reply" => Flagged);
 
-/// Every other linked worker's host; none without a coordinator.
+/// Every other enrolled worker's host; none without a coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FleetHosts {
     #[serde(default)]
@@ -291,6 +291,10 @@ pub struct FleetHosts {
 pub struct WorkerResources {
     pub id: String,
     pub name: String,
-    /// Its `resources_snapshot`.
-    pub result: HostResources,
+    /// Its `resources_snapshot`; absent when it did not answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<HostResources>,
+    /// It is enrolled but did not answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unreachable: bool,
 }

@@ -586,7 +586,41 @@ A plugin's stderr goes to the worker's log,
 or to the journal under a service manager.
 
 Plugins run as you, with your permissions and no sandbox. Enable only programs you
-trust.
+trust. To install one someone published, see [Installing one](#installing-one).
+
+## Installing one
+
+`vendetta plugin` installs a plugin someone published in a Git repository:
+
+```sh
+vendetta plugin search alerts                 # the public index, vendetta.sh/plugins.json
+vendetta plugin install me/notes              # github.com/me/notes
+vendetta plugin install git.example.com/me/tools/plugins/notes   # a forge, a folder in the repository
+vendetta plugin install https://git.example.com/me/tools.git//plugins/notes --ref v1.2
+```
+
+It fetches the repository, reads its [manifest](#publishing-a-plugin), and shows what
+the plugin asks for: the command it runs, its build or download, its roles, the services
+it serves, where it adds to the apps, the secrets it asks for, and the `vendetta` commands
+it adds. Once you confirm, it builds the plugin (or downloads the prebuilt file for this
+computer and checks its sha256) under `~/.local/share/vendetta/plugins/NAME/`, and adds
+`[plugins.NAME]` to your config, off. Turn it on with `vendetta plugin enable NAME`, or set
+`enabled = true` in its table, whose other keys are the plugin's settings.
+
+| Command | Does |
+|---|---|
+| `vendetta plugin list` | Installed plugins: version, on or off, commit, source |
+| `vendetta plugin update [NAME]` | Fetches each again and, for a new commit, shows what changed in what it asks for; installs once you confirm. Your settings and on or off stay. `--check` only lists new commits |
+| `vendetta plugin enable NAME`, `disable NAME` | Turns it on or off |
+| `vendetta plugin remove NAME` | Removes its table and its folder |
+
+Nothing updates without your say. Install and update ask at the terminal; `--yes` answers
+for you. In the apps, Settings → Plugins (advanced mode) lists what you installed, with a
+switch, Update, and Remove, and the index's plugins to review and install; each shows what it
+asks for before anything is built. Only you decide there: a plugin an agent adds can't.
+
+A plugin runs as you, with your permissions and no sandbox, and its build runs as you too.
+Install only those you trust.
 
 ## Do you need a plugin?
 
@@ -861,6 +895,58 @@ For other methods, `vendetta_protocol::Client` has `call`, `call_timeout`, `subs
 and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
 `vendetta_ui_common::plugin::load_config` parses the config file the worker named.
 [plugins/host-tmux](../plugins/host-tmux/src/main.rs) is the smallest real plugin to read.
+
+## Publishing a plugin
+
+Put a `vendetta-plugin.toml` beside the plugin, at the repository's root or in a folder:
+
+```toml
+name = "alert-log"                  # its [plugins.NAME]; lowercase letters, digits, hyphens
+version = "0.1.0"
+description = "Writes a line to a file for each alert"
+command = ["python3", "./alert-log.py"]   # ./ is the plugin's folder once installed
+
+# What it asks for, shown before anyone installs it. All optional.
+roles = []                          # exposes, proxies, proxies_git, shares_tools, serves_apps
+host_only = false                   # the manifest keys of "Turning one on"
+delivers_alerts = false
+live_keys = false
+harness = false
+# lease = "forges"
+services = []                       # services it serves
+slots = []                          # nav, chat_menu, settings, connections, new_project, people
+secrets = []                        # in words: "A Forgejo token with repo access"
+
+[[commands]]                        # vendetta commands it adds
+name = "alert-log"
+description = "Your alert log"
+args = ["cli"]
+
+[config]                            # the settings its table starts with
+path = "~/vendetta-alerts.log"
+
+[build]                             # run in its folder after you confirm; optional
+command = ["cargo", "build", "--release", "--locked"]
+# [build.macos]
+# command = ["cargo", "build", "--release", "--locked", "--features", "mac"]
+
+[download.linux-x86_64]             # a prebuilt file instead of a build, per platform
+url = "https://example.com/alert-log-linux-x86_64"
+sha256 = "..."
+path = "target/release/alert-log"   # where it goes, as command names it
+```
+
+A platform is `OS-ARCH`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`. A computer
+with no download of its own runs the build; a plugin with neither, such as a script, runs
+as it is. Unknown keys are refused, as is a `config` key the core reads.
+
+[examples/plugins/alert-log](../examples/plugins/alert-log) is a small one: the plugin of
+[Write one](#write-one) with its manifest.
+
+To list it in the public index, tag the repository with the topic `vendetta-plugin` and
+add an entry to
+[website/site/public/plugins.json](../website/site/public/plugins.json): `name`,
+`description`, `source` (what `vendetta plugin install` takes), and `tags`.
 
 ## Troubleshooting
 

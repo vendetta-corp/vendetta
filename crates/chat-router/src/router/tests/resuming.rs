@@ -513,39 +513,29 @@ fn dead_photo_keeps_native_bytes_and_literal_caption() {
 }
 
 #[test]
-fn resumed_input_uncertainty_survives_restart_without_resubmission() {
+fn resumed_input_uncertainty_is_never_resent_and_never_blocks_the_next() {
     let (directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();
     prepare_dead_resume(&harness);
     harness.lock().fail_input = true;
     update(&mut router, &harness, 1, "uncertain input", false);
-    let _ = router.tick();
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
     drop(router);
     harness.lock().fail_input = false;
     let mut router = reopen(&directory, &harness);
     update(&mut router, &harness, 1, "uncertain input", false);
-    update(
-        &mut router,
-        &harness,
-        2,
-        "cannot bypass uncertain input",
-        false,
-    );
-    let _ = router.tick();
+    update(&mut router, &harness, 2, "the next message", false);
+    router.tick().unwrap();
     assert_eq!(resume_calls(&harness).len(), 1);
-    assert_eq!(mutations(&harness).len(), 1);
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
+    let calls = mutations(&harness);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].1["text"], "the next message");
+    assert!(router.state.topics[0].pending.is_none());
 }
 
 #[test]
-fn dead_input_retirement_requires_exact_proven_exited_process() {
+fn an_earlier_unconfirmed_input_never_blocks_a_resume() {
     for exact in [false, true] {
         let (_directory, harness, mut router) = fixture("idle");
         router.tick().unwrap();
@@ -556,9 +546,8 @@ fn dead_input_retirement_requires_exact_proven_exited_process() {
             harness.lock().history[0]["process_key"] = json!("different-process");
         }
         let result = router.prompt_target(0, 2, Duration::ZERO, None);
-        assert_eq!(result.is_ok(), exact);
-        assert_eq!(resume_calls(&harness).len(), usize::from(exact));
-        assert_eq!(router.state.topics[0].retired_input.is_some(), exact);
+        assert!(result.is_ok(), "{exact}");
+        assert_eq!(resume_calls(&harness).len(), 1);
         assert!(mutations(&harness).is_empty());
     }
 }

@@ -2758,6 +2758,14 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	}
 }
 
+/// What a place is (docs/protocol.md, "Projects").
+public enum WirePlaceKind: String, Codable, Equatable, Sendable {
+	/// This computer, or another worker of the coordinator's.
+	case host
+	/// A project machine: a container that runs only its own project.
+	case sandbox
+}
+
 /// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
 public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 	/// No project has that id.
@@ -2769,6 +2777,9 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 	case projectNoCheckout = "project_no_checkout"
 	/// Its remote does not answer from there.
 	case projectUnreachable = "project_unreachable"
+	/// The place is another worker that does not answer now: not linked to
+	/// the coordinator, or its answer failed.
+	case workerUnreachable = "worker_unreachable"
 }
 
 /// A place a new agent could start on: `host`, this computer, or a project
@@ -2776,6 +2787,11 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
 public struct WireProjectPlace: Codable, Equatable, Sendable {
 	public let place: String
+	/// A computer (`host`: this one or another worker; also when absent) or
+	/// a project's sandbox; pickers list computers first.
+	public let kind: WirePlaceKind?
+	/// A sandbox's computer by its worker's name; none for this computer.
+	public let on: String?
 	/// `linux` or `macos`; empty when the place did not say.
 	public let os: String
 	public let tags: [String]
@@ -2787,8 +2803,10 @@ public struct WireProjectPlace: Codable, Equatable, Sendable {
 	/// Why it cannot start there, for people.
 	public let reason: String?
 
-	public init(place: String, os: String, tags: [String], checkout: String?, clonable: Bool, refused: WireProjectRefusal?, reason: String?) {
+	public init(place: String, kind: WirePlaceKind?, on: String?, os: String, tags: [String], checkout: String?, clonable: Bool, refused: WireProjectRefusal?, reason: String?) {
 		self.place = place
+		self.kind = kind
+		self.on = on
 		self.os = os
 		self.tags = tags
 		self.checkout = checkout

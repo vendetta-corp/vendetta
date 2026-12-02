@@ -29,6 +29,7 @@ export const footer = [
       { href: "/tour", label: "Tour" },
       { href: "/install", label: "Install" },
       { href: "/pricing", label: "Pricing" },
+      { href: "/plugins", label: "Plugins" },
       { href: "/changelog", label: "Changelog" },
     ],
   },

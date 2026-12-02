@@ -299,6 +299,13 @@ enum Action {
         #[command(subcommand)]
         command: ApiCommand,
     },
+    /// Plugins from a Git repository: install, list, update, remove, turn
+    /// on or off, and search the public index.
+    #[command(name = "plugin")]
+    PluginInstall {
+        #[command(subcommand)]
+        command: plugins::install::cli::Command,
+    },
     /// A command a plugin registers, such as `tui`.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
@@ -456,6 +463,9 @@ fn main() -> Result<()> {
             }
         }
         return vendetta_plugins::commands::exec(registered, &globals, rest);
+    }
+    if let Some(Action::PluginInstall { command }) = cli.command {
+        return plugins::install::cli::run(command, cli.config);
     }
     if let Some(Action::MigrateProjectGroups(args)) = cli.command {
         return migrate_project_groups::command(args);

@@ -269,9 +269,22 @@ pub struct Dialog {
 /// What a place offers a launch, in words: its os and tags, then its
 /// checkout, a clone, or why it cannot start there.
 fn place_words(choice: &PlaceChoice) -> String {
-    let mut words = vec![choice.place.clone()];
-    if !choice.os.is_empty() {
-        words.push(choice.os.clone());
+    let sandbox = choice.kind == vendetta_protocol::rpc::projects::PlaceKind::Sandbox;
+    let on = if choice.on.is_empty() {
+        "this computer"
+    } else {
+        choice.on.as_str()
+    };
+    let mut words = vec![match (sandbox, &choice.checkout) {
+        (false, _) => choice.place.clone(),
+        (true, None) => format!("new sandbox on {on}"),
+        (true, Some(_)) => format!("sandbox {} on {on}", choice.place),
+    }];
+    match choice.os.as_str() {
+        "" => {}
+        "linux" => words.push("Linux".into()),
+        "macos" => words.push("macOS".into()),
+        os => words.push(os.to_owned()),
     }
     if !choice.tags.is_empty() {
         words.push(choice.tags.join(", "));
@@ -299,6 +312,7 @@ fn refusal(reason: &str) -> String {
         refusals::UNREACHABLE => "its remote does not answer from there".into(),
         refusals::PLACE_UNKNOWN => "no such place".into(),
         refusals::UNKNOWN => "the worker has no such project".into(),
+        refusals::WORKER_UNREACHABLE => "that computer does not answer now".into(),
         _ => reason.to_owned(),
     }
 }
