@@ -375,6 +375,7 @@ fn entry(
             .as_deref()
             .map(|program| clean(program.rsplit('/').next().unwrap_or_default(), 64))
             .filter(|program| !program.is_empty()),
+        origin: None,
         reason: (!reason.is_empty()).then_some(reason),
         person: Some(person.to_owned()),
         outcome: match result {

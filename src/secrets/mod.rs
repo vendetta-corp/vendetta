@@ -203,6 +203,23 @@ impl Providers for Served {
         }
         Ok(providers::save(scheme, args, stop)?.item)
     }
+    fn urls(
+        &self,
+        scheme: &str,
+        args: &vendetta_protocol::secrets::UrlsArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<Vec<String>> {
+        if (scheme == synced::SCHEME && synced::served())
+            || self.admin_serves(scheme, asker.project.as_deref())
+        {
+            return Err(coded(
+                ErrorCode::Failed,
+                "fills read only this worker's own password managers",
+            ));
+        }
+        providers::urls(scheme, args, stop)
+    }
     fn given(&self, agent: &AgentRef) -> Given {
         crate::people::secrets::given_for_agent(agent)
     }

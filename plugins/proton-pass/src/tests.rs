@@ -39,6 +39,15 @@ fn fixtures() -> Value {
         json!({"password": "pp-fixture-old-Hn6Kd3Bv"}),
     );
     trashed["state"] = json!("Trashed");
+    let mut google = item(
+        "i-google",
+        "s-agents",
+        "workspace.google.com",
+        "login",
+        json!({"password": "pp-fixture-google-Ks8Wd2Pq", "username": "", "email": "admin@example.org"}),
+    );
+    google["urls"] = json!(["https://workspace.google.com/", "https://admin.google.com"]);
+    google["totp"] = json!({"totp": "492039"});
     json!({
         "token": TOKEN,
         "name": "vendetta-test",
@@ -60,8 +69,9 @@ fn fixtures() -> Value {
             trashed,
             item("i-bank", "s-personal", "Bank", "credit_card", json!({"number": BANK})),
             item("i-token", "s-twin-1", "Token", "login", json!({"password": "pp-fixture-twin-Rt5Wq8Ey"})),
+            google,
         ],
-        "values": [GITHUB, NPM, BANK, KEY, "pp-fixture-dup-one-Pf2Lx9Cw", "pp-fixture-twin-Rt5Wq8Ey"],
+        "values": [GITHUB, NPM, BANK, KEY, "pp-fixture-dup-one-Pf2Lx9Cw", "pp-fixture-twin-Rt5Wq8Ey", "pp-fixture-google-Ks8Wd2Pq"],
     })
 }
 
@@ -407,12 +417,13 @@ fn search_matches_titles_in_the_vaults_asked_for() {
             "Duplicate",
             "Duplicate",
             "Too big",
+            "workspace.google.com",
             "Bank",
             "Token"
         ]
     );
-    assert_eq!(all["items"][6]["kind"], "card");
-    assert_eq!(all["items"][6]["fields"], json!(["number"]));
+    assert_eq!(all["items"][7]["kind"], "card");
+    assert_eq!(all["items"][7]["fields"], json!(["number"]));
     assert_eq!(all["items"][2]["fields"], json!(["private_key"]));
     // An empty list of vaults is none of them; only no list is every one.
     let none = fixture
@@ -433,7 +444,7 @@ fn search_matches_titles_in_the_vaults_asked_for() {
     let capped = fixture
         .call("search", json!({"query": "", "limit": 1000}))
         .unwrap();
-    assert_eq!(capped["items"].as_array().unwrap().len(), 8);
+    assert_eq!(capped["items"].as_array().unwrap().len(), 9);
     // Lists are kept: the searches above listed each vault once.
     assert_eq!(fixture.runs(&["item", "list"]).len(), 6);
     assert_eq!(fixture.runs(&["share", "list"]).len(), 1);
@@ -800,6 +811,42 @@ fn a_taken_call_is_always_answered() {
 }
 
 #[test]
+fn a_fill_reads_urls_the_sign_in_name_and_the_current_code() {
+    let mut fixture = Fixture::new();
+    let reveal = |item: &str, field: &str| json!({"vault": "s-agents", "item": item, "field": field, "reason": "fill"});
+    let urls = fixture
+        .call(
+            "urls",
+            json!({"vault": "s-agents", "item": "i-google", "reason": "check"}),
+        )
+        .unwrap();
+    assert_eq!(
+        urls,
+        json!({"urls": ["https://workspace.google.com/", "https://admin.google.com"]})
+    );
+    let views = fixture.runs(&["item", "view"]);
+    assert_eq!(views[0]["reason"], "check");
+    assert_eq!(views[0]["argv"][4], "--output=json");
+    // An empty username falls back to the login's email.
+    let name = fixture
+        .call("reveal", reveal("i-google", "username"))
+        .unwrap();
+    assert_eq!(name["value"], "admin@example.org");
+    let name = fixture
+        .call("reveal", reveal("i-github", "username"))
+        .unwrap();
+    assert_eq!(name["value"], "fixture-bot");
+    // totp is the current code, never the seed.
+    let code = fixture.call("reveal", reveal("i-google", "totp")).unwrap();
+    assert_eq!(code["value"], "492039");
+    let runs = fixture.runs(&["item", "totp"]);
+    assert_eq!(runs[0]["reason"], "fill");
+    let error = fixture.error("reveal", reveal("i-github", "totp"));
+    assert!(error.starts_with("secrets_no_field"), "{error}");
+    fixture.clean();
+}
+
+#[test]
 fn the_service_is_the_workers_alone() {
     let declared = serde_json::to_value(declaration()).unwrap();
     assert_eq!(declared["name"], "secrets-pass");
@@ -816,7 +863,10 @@ fn the_service_is_the_workers_alone() {
             method["name"].as_str().unwrap()
         })
         .collect();
-    assert_eq!(methods, ["status", "search", "describe", "reveal", "save"]);
+    assert_eq!(
+        methods,
+        ["status", "search", "describe", "reveal", "urls", "save"]
+    );
 }
 
 #[test]

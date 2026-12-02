@@ -5,9 +5,11 @@
 //! The worker gives [`Secrets`] its [`Providers`]: the plugins serving each
 //! scheme, the admin's over a person's link, and what the sharing store gives.
 
+mod caller;
 pub mod cli;
 pub mod exec;
 pub mod methods;
+mod origin;
 pub mod page;
 pub mod policy;
 pub mod requests;
@@ -32,7 +34,7 @@ use vendetta_protocol::{
         MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
         ProviderSummary, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs,
         RevealedValue, SaveArgs, SaveTarget, Scope, SearchArgs, SearchResult, SecretRef,
-        SecretRequest, SecretValue, StatusAnswer, Subject, VaultName,
+        SecretRequest, SecretValue, StatusAnswer, Subject, UrlsArgs, VaultName,
     },
 };
 
@@ -49,6 +51,8 @@ fn project_minute_ms() -> u64 {
 }
 /// Search results when the caller names no limit.
 const SEARCH_DEFAULT: usize = 20;
+/// The program a fill's audit entries and cards name.
+pub const FILL_PROGRAM: &str = "type_secret";
 /// A request's command as shown, at most.
 const MAX_COMMAND: usize = 200;
 
@@ -99,6 +103,19 @@ pub trait Providers: Send + Sync {
     ) -> Result<SecretValue>;
     fn save(&self, scheme: &str, args: &SaveArgs, asker: &Asker, stop: &AtomicBool)
     -> Result<Item>;
+    /// The login URLs an item lists, for a fill's origin check.
+    fn urls(
+        &self,
+        _scheme: &str,
+        _args: &UrlsArgs,
+        _asker: &Asker,
+        _stop: &AtomicBool,
+    ) -> Result<Vec<String>> {
+        Err(error(
+            ErrorCode::Failed,
+            "this password manager lists no URLs",
+        ))
+    }
     /// What the sharing store gives an agent of this worker's beside the
     /// policy: the entries of the container project it runs in.
     fn given(&self, _agent: &AgentRef) -> Given {
@@ -216,6 +233,17 @@ pub(crate) struct Ask {
     pub request: Option<String>,
     /// The owner's terminal: read outside the vaults agents see without a card.
     pub any_vault: bool,
+}
+
+/// What a fill asks: `secret_fill`, for the agent its caller token names.
+#[derive(Clone, Debug)]
+pub(crate) struct Fill {
+    pub reference: SecretRef,
+    /// The page's URL; only its scheme and host are used and kept.
+    pub origin: String,
+    pub reason: Option<String>,
+    pub wait_ms: Option<u64>,
+    pub request: Option<String>,
 }
 
 /// What a save asks: `secret_save`.
@@ -377,6 +405,7 @@ impl Secrets {
             granted: None,
             scope: None,
             program: None,
+            origin: None,
             reason: None,
             person: None,
             outcome: outcome.to_owned(),
@@ -1125,6 +1154,104 @@ impl Secrets {
         ask: &Ask,
         stop: &AtomicBool,
     ) -> Result<(Vec<RevealedValue>, GrantedBy)> {
+        self.reveal_for(who, ask, None, stop)
+    }
+
+    /// Whether a process in systemd user unit `unit` may call `secret_fill`:
+    /// `[secrets] fillers` names it, as confirmed.
+    pub fn filler(&self, unit: &str) -> bool {
+        self.effective()
+            .is_ok_and(|policy| policy.fillers.iter().any(|known| known == unit))
+    }
+
+    /// A signed token naming the process key of the agent that asks
+    /// (`secret_caller`).
+    pub(crate) fn caller_token(&self, process_key: &str) -> Result<String> {
+        caller::token(&self.dir, process_key)
+    }
+
+    /// The process key a caller token names, if this worker signed it.
+    pub fn caller_process(&self, token: &str) -> Option<String> {
+        caller::process_key(&self.dir, token)
+    }
+
+    /// `secret_fill`: one value for a filler to type into the page at
+    /// `fill.origin` for `agent`, once that page is on a site the item lists
+    /// and the agent's grants, YOLO, or the owner allow the read. Checked
+    /// before any card, so the owner is never asked for a look-alike page.
+    pub(crate) fn fill(
+        &self,
+        agent: &AgentRef,
+        fill: &Fill,
+        stop: &AtomicBool,
+    ) -> Result<(SecretValue, GrantedBy)> {
+        let shown = origin::shown(&fill.origin)
+            .ok_or_else(|| error(ErrorCode::Origin, "the page has no web origin"))?;
+        let who = Who::Agent(agent.clone());
+        let ask = Ask {
+            references: vec![fill.reference.clone()],
+            reason: fill.reason.clone(),
+            command: vec![FILL_PROGRAM.to_owned(), shown.clone()],
+            wait_ms: fill.wait_ms,
+            request: fill.request.clone(),
+            any_vault: false,
+        };
+        let effective = self.effective()?;
+        let items = self.resolve(
+            &ask.references,
+            Some(&Sight::of(&effective, &who, &*self.providers)),
+            &Asker::of(&who),
+            stop,
+        )?;
+        let resolved = items
+            .first()
+            .ok_or_else(|| error(ErrorCode::NotFound, ""))?;
+        let item = &resolved.described.item;
+        let urls = self.providers.urls(
+            resolved.scheme(),
+            &UrlsArgs {
+                vault: item.vault.id.clone(),
+                item: item.id.clone(),
+                reason: format!("Vendetta: check {shown} before filling"),
+            },
+            &Asker::of(&who),
+            stop,
+        )?;
+        if !origin::matches(&fill.origin, &urls) {
+            self.with_store(|store| {
+                let mut entry = Self::entry(
+                    AuditAction::Reveal,
+                    Actor::Agent(agent.clone()),
+                    ErrorCode::Origin.as_str(),
+                );
+                entry.items = audit_items(&items);
+                entry.program = Some(FILL_PROGRAM.to_owned());
+                entry.origin = Some(shown.clone());
+                self.audit(store, entry);
+                Ok(())
+            })?;
+            self.changed(&[Changed::Audit]);
+            return Err(error(
+                ErrorCode::Origin,
+                "the page is not on a site the item lists",
+            ));
+        }
+        let (mut values, granted) = self.reveal_for(&who, &ask, Some(&shown), stop)?;
+        let value = values
+            .pop()
+            .ok_or_else(|| error(ErrorCode::NotFound, ""))?
+            .value;
+        Ok((value, granted))
+    }
+
+    /// As [`Self::reveal`], audited with a fill's page origin.
+    fn reveal_for(
+        &self,
+        who: &Who,
+        ask: &Ask,
+        origin: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<(Vec<RevealedValue>, GrantedBy)> {
         let reason = ask
             .reason
             .as_deref()
@@ -1205,6 +1332,7 @@ impl Secrets {
             entry.items = audit_items(&items);
             entry.granted = Some(granted.clone());
             entry.program = program.clone();
+            entry.origin = origin.map(str::to_owned);
             entry.reason = reason;
             self.audit(store, entry);
             Ok(())
