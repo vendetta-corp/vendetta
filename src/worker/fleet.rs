@@ -133,6 +133,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         return Ok(None);
     };
     match name {
+        // This worker's own agents alone, as the Resources plugin reads them.
+        "list_agents" if args["local"] == true => Ok(None),
         "list_agents" => listing(control, &link, name, args, "agents", false).map(Some),
         // One conversation of this worker's own: no other worker has it, as
         // theirs are all wrapped `worker:ID:…`, so the fleet is not asked.

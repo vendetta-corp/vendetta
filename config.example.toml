@@ -141,6 +141,10 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
+# Optional: the apps' Resources page: CPU, memory, disks, network, agents, and machines
+# of this computer and every worker linked to your coordinator, with a card on the
+# Overview. See docs/plugins.md#resources.
+# [plugins.resources]
 # [plugins.forges]
 # Issues and pull requests from your projects' repositories, beside the Overview.
 # See docs/plugins.md#forges.

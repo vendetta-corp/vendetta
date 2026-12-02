@@ -194,6 +194,22 @@ impl Runtime {
     /// Every named container that exists: through the runtime's Engine API
     /// socket when it serves one, as the reporter runs, so a poll starts no
     /// provisioner and runtime CLI process; else in one provisioner call.
+    /// Each running container's CPU and memory, and each sized one's
+    /// writable layer (`Request::Stats`), by container name.
+    pub fn stats(
+        &self,
+        running: &[String],
+        sized: &[String],
+    ) -> Result<HashMap<String, vendetta_provision::Stats>> {
+        if running.is_empty() && sized.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.call(Request::Stats {
+            running: running.to_vec(),
+            sized: sized.to_vec(),
+        })
+    }
+
     pub fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
         if names.is_empty() {
             return Ok(HashMap::new());
