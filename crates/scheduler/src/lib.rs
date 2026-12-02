@@ -15,7 +15,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Local, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -1692,7 +1692,11 @@ pub const MAX_PLUGIN_SCHEDULES: usize = 256;
 /// A supervised plugin adds or replaces one of its schedules
 /// (`schedule_upsert`): its record afterwards. The core never prunes a
 /// plugin's schedules; the plugin removes them.
-pub fn plugin_upsert(agents: &dyn Agents, plugin: &str, schedule: Value) -> Result<Value> {
+pub fn plugin_upsert(
+    agents: &dyn Agents,
+    plugin: &str,
+    schedule: Value,
+) -> Result<vendetta_protocol::rpc::plugins::PluginSchedule> {
     let paths = Paths::new()?;
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
@@ -1702,8 +1706,10 @@ pub fn plugin_upsert(agents: &dyn Agents, plugin: &str, schedule: Value) -> Resu
     // With a coordinator, the worker whose plugin keeps it runs it: an
     // upsert from a new holder moves it here, as a change.
     if let Some(me) = agents.coordinated()
-        && let Some(id) = result["id"].as_str()
-        && let Some(record) = state.records.iter_mut().find(|r| r.schedule.id == id)
+        && let Some(record) = state
+            .records
+            .iter_mut()
+            .find(|r| r.schedule.id == result.id)
         && !fires_here(Some(&me), record)
     {
         record.target = None;
@@ -1721,7 +1727,7 @@ fn plugin_upsert_in(
     plugin: &str,
     schedule: Value,
     now: i64,
-) -> Result<(bool, Value)> {
+) -> Result<(bool, vendetta_protocol::rpc::plugins::PluginSchedule)> {
     let mut schedule: Schedule = serde_json::from_value(schedule).context("Read the schedule")?;
     ensure!(
         schedule.source.is_none(),
@@ -1740,12 +1746,19 @@ fn plugin_upsert_in(
         .with_context(|| {
             format!("A plugin's schedule id begins with {plugin}- and checks as any schedule")
         })?;
-    let view = |record: &Record| {
-        json!({"id": record.schedule.id, "schedule": record.schedule,
-            "last_claimed_at": record.last_claimed_at, "recovery_needed": record.recovery_needed,
-            "last_outcome": record.last_outcome.as_ref().map(|outcome| json!({
-                "at_ms": outcome.at_ms, "occurrence": outcome.occurrence, "status": outcome.status,
-                "finished": outcome.finished}))})
+    let view = |record: &Record| vendetta_protocol::rpc::plugins::PluginSchedule {
+        id: record.schedule.id.clone(),
+        schedule: serde_json::to_value(&record.schedule).unwrap_or_default(),
+        last_claimed_at: record.last_claimed_at.clone(),
+        recovery_needed: record.recovery_needed,
+        last_outcome: record.last_outcome.as_ref().map(|outcome| {
+            vendetta_protocol::rpc::plugins::ScheduleOutcome {
+                at_ms: outcome.at_ms,
+                occurrence: outcome.occurrence.clone(),
+                status: outcome.status.clone(),
+                finished: outcome.finished,
+            }
+        }),
     };
     if let Some(record) = state
         .records
