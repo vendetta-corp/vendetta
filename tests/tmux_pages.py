@@ -322,7 +322,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
 
         assert 'Push day · Pages first · alpha' in apps, apps
         assert line_of('Push day', apps) == line_of('Update available Gym log', apps) + 1, apps
-        assert line_of('Log a session set by set', apps) == line_of('Gym log 1.1.0', apps) + 1, apps
+        assert line_of('Log a session set by set', apps) == line_of('Gym log 1.2.0', apps) + 1, apps
         # One tile after another, each name with its text, no gap where a preview was.
         assert line_of('Checklist 1.1.0', apps) == line_of('Board 1.1.0', apps) + 2, apps
         assert 'preview' not in apps.lower(), apps
