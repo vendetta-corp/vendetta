@@ -17,6 +17,7 @@ pub const RETRIED: &[&str] = &[
     "interrupt_agent",
     "close_agent",
     "kill_agent",
+    "restart_agent",
     "answer_agent_question",
     "answer_agent_approval",
     "answer_agent_dialog",

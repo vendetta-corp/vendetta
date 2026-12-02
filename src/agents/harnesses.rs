@@ -49,6 +49,7 @@ struct Overrides {
 struct Configuration {
     default: Option<String>,
     resume_after_limit: bool,
+    restart_stale_when_idle: bool,
     /// `[harnesses.PROVIDER]`, one per launchable provider.
     #[serde(flatten)]
     providers: BTreeMap<String, Overrides>,
@@ -67,6 +68,9 @@ pub(crate) struct Settings {
     /// `[harnesses] resume_after_limit`: an agent whose turn ended on its
     /// usage limit is prompted to continue once the limit resets.
     resume_after_limit: bool,
+    /// `[harnesses] restart_stale_when_idle`: an agent long idle on an older
+    /// build of its harness is restarted onto the one a launch starts now.
+    restart_stale_when_idle: bool,
 }
 
 impl Default for Settings {
@@ -85,6 +89,7 @@ impl Settings {
             harnesses: BTreeMap::new(),
             machine,
             resume_after_limit: false,
+            restart_stale_when_idle: false,
         }
     }
 
@@ -117,6 +122,7 @@ impl<'de> Deserialize<'de> for Settings {
             settings.default = Some(provider(&default)?);
         }
         settings.resume_after_limit = configuration.resume_after_limit;
+        settings.restart_stale_when_idle = configuration.restart_stale_when_idle;
         for (name, overrides) in configuration.providers {
             let provider = provider(&name)?;
             let mut harness = settings.default_harness();
@@ -365,6 +371,11 @@ pub(crate) fn configure(settings: &Settings) {
 /// `[harnesses] resume_after_limit`, as the worker last read it.
 pub(crate) fn resume_after_limit() -> bool {
     settings().resume_after_limit
+}
+
+/// `[harnesses] restart_stale_when_idle`, as the worker last read it.
+pub(crate) fn restart_stale_when_idle() -> bool {
+    settings().restart_stale_when_idle
 }
 
 pub(crate) fn default_provider() -> Result<vendetta_protocol::ProviderId> {
@@ -684,7 +695,10 @@ mod tests {
             toml::from_str("resume_after_limit = true\ndefault = \"fixture\"\n[fixture]\n")
                 .unwrap();
         assert!(settings.resume_after_limit);
+        assert!(!settings.restart_stale_when_idle);
         assert_eq!(settings.named().count(), 2, "no harness is named after it");
+        let stale: Settings = toml::from_str("restart_stale_when_idle = true").unwrap();
+        assert!(stale.restart_stale_when_idle && stale.named().count() == 0);
         assert!(toml::from_str::<Settings>("resume_after_limit = \"yes\"").is_err());
     }
 

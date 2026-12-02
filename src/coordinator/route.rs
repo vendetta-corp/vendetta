@@ -49,6 +49,7 @@ const BOUNDS: Bounds = Bounds {
         "delete_agent",
         "close_agent",
         "kill_agent",
+        "restart_agent",
         "close_idle_agent",
     ],
     long: Duration::from_secs(180),

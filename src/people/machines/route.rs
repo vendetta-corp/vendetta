@@ -68,6 +68,7 @@ const BOUNDS: Bounds = Bounds {
         "delete_agent",
         "close_agent",
         "kill_agent",
+        "restart_agent",
         "close_idle_agent",
     ],
     long: Duration::from_secs(180),
@@ -136,6 +137,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         | "interrupt_agent"
         | "close_agent"
         | "kill_agent"
+        | "restart_agent"
         | "close_idle_agent"
         | "idle_agent_status"
         | "wait_for_agent"

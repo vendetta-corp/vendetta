@@ -115,8 +115,17 @@ pub(crate) const LIMITED: &str = "Usage limit reached";
 /// The detail of an agent whose usage limit has reset since its turn ended on it.
 pub(crate) const LIMIT_RESET: &str = "Usage limit reset";
 
-/// `signal` as shown now: a limit whose reset time has passed reads idle.
+/// The detail of an agent whose last turn ended on its login refused.
+pub(crate) const LOGIN_REFUSED: &str = "Login expired";
+
+/// `signal` as shown now: a limit whose reset time has passed reads idle; a
+/// refused login reads so while it waits.
 fn limit_shown(mut signal: Signal, now_ms: i64) -> Signal {
+    if !matches!(signal.state, State::Idle | State::Input) {
+        signal.auth_failed = None;
+    } else if signal.auth_failed.is_some() {
+        signal.detail = LOGIN_REFUSED.into();
+    }
     if signal.state != State::Limited {
         signal.limit_resets_ms = None;
     } else if signal.limit_resets_ms.is_some_and(|at| at <= now_ms) {

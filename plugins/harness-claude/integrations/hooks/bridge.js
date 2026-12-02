@@ -187,6 +187,14 @@ export function limitHit(e) {
   return { message: [...line].slice(0, 200).join('') };
 }
 
+/** Whether a StopFailure says the provider refused the main loop's login:
+ * Claude's `authentication_failed`, or its words asking for /login. */
+export function authFailed(e) {
+  if (e?.error === 'authentication_failed') return true;
+  const text = typeof e?.last_assistant_message === 'string' ? e.last_assistant_message : '';
+  return /Please run \/login|Login expired|OAuth token revoked/.test(text);
+}
+
 /** The rate-limit windows and cost of `$.session.usage()` or a measurement,
  * as the helper takes them. */
 export function shownUsage(usage) {
@@ -371,6 +379,8 @@ export class NativeBridge {
     this.session = null;
     /** The usage limit the main loop's last turn ended on, until another starts. */
     this.limit = null;
+    /** The main loop's last turn ended on a refused login, until another starts. */
+    this.authFailed = false;
     /** Shared skills that came or went at a reload, for the next prompt sent. */
     this.reminder = null;
     this.cwd = null;
@@ -790,7 +800,8 @@ export class NativeBridge {
       ...(approval ? { approval } : {}), ...(this.terminalPrompt ? { terminal_prompt: this.terminalPrompt } : {}),
       ...(this.dialog ? { dialog: { id: this.dialog.id, ...this.dialog.shown } } : {}),
       background: this.suspended ? [] : this.background(),
-      ...(this.limit && !this.suspended ? { limit: this.limit } : {}) };
+      ...(this.limit && !this.suspended ? { limit: this.limit } : {}),
+      ...(this.authFailed && !this.suspended ? { auth_failed: true } : {}) };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {

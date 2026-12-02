@@ -98,6 +98,8 @@ struct WireSnapshot {
     background: Option<Value>,
     #[serde(default)]
     limit: Option<Value>,
+    #[serde(default)]
+    auth_failed: Option<Value>,
 }
 /// A part of a snapshot in this build's shape, or left out.
 fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<T> {
@@ -141,6 +143,8 @@ struct Snapshot {
     background: Vec<Background>,
     /// The usage limit the main loop's last turn ended on, until another starts.
     limit: Option<limit::Hit>,
+    /// The main loop's last turn ended on Claude's login refused, until another starts.
+    auth_failed: bool,
 }
 impl Snapshot {
     fn read(bytes: &[u8]) -> Result<Self> {
@@ -172,6 +176,7 @@ impl Snapshot {
             dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
             background: part(wire.background).unwrap_or_default(),
             limit: part::<limit::Hit>(wire.limit).filter(limit::Hit::valid),
+            auth_failed: part::<bool>(wire.auth_failed).unwrap_or(false),
         })
     }
 }
@@ -1030,6 +1035,20 @@ impl Host {
             ),
             None => (state, None),
         };
+        // A turn that ended on its login refused, settled: whether the login
+        // Claude keeps changed since this process read it.
+        let auth_failed = self
+            .snapshot
+            .as_ref()
+            .filter(|s| {
+                s.auth_failed
+                    && self.fresh()
+                    && !question
+                    && matches!(state, State::Idle | State::Input)
+            })
+            .map(|_| vendetta_protocol::AuthFailed {
+                login_renewed: login_renewed(&self.identity.process_start),
+            });
         let detail = native::detail(
             ID,
             match state {
@@ -1080,6 +1099,7 @@ impl Host {
             stale: false,
             background,
             limit_resets_ms,
+            auth_failed,
         };
         let known = if state == State::Unknown {
             known
@@ -1776,5 +1796,32 @@ impl Executable {
 }
 
 mod limit;
+
+/// Whether the login Claude keeps on this computer was written after the
+/// process that started at `process_start` read it: another session renewed
+/// it, and a new process would use it. Linux keeps it in a file; elsewhere it
+/// is never known.
+fn login_renewed(process_start: &str) -> bool {
+    let Some(started) = vendetta_protocol::process::started_ms(process_start) else {
+        return false;
+    };
+    let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")))
+    else {
+        return false;
+    };
+    renewed_after(&dir.join(".credentials.json"), started)
+}
+
+fn renewed_after(credentials: &std::path::Path, started_ms: i64) -> bool {
+    fs::metadata(credentials)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|at| i64::try_from(at.as_millis()).ok())
+        .is_some_and(|at| at > started_ms)
+}
 #[cfg(test)]
 mod tests;

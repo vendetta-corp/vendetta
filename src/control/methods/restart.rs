@@ -1,0 +1,232 @@
+//! `restart_agent`: an agent's exact process stopped and its conversation
+//! resumed where its launch placed it, on the harness build a launch starts
+//! now; the prompts its bridge held, and after a refused login the prompt that
+//! failed, sent again once it takes input.
+
+use super::*;
+use vendetta_protocol::rpc::agents::RestartAgent;
+
+pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
+
+fn restart_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let args: RestartAgent = serde_json::from_value(arguments)?;
+    control.require_owner_or_worker(name)?;
+    control.restart(&args.id, args.force, None)
+}
+
+/// Why nothing was restarted, as a receipt: `reason` starts with a code.
+fn refused(id: &str, reason: &str) -> Value {
+    json!({"id": id, "restarted": false, "rejected": true, "reason": reason})
+}
+
+pub(crate) const GONE: &str = "gone: It is no longer running; nothing was restarted.";
+pub(crate) const BUSY: &str = "busy: It is in a turn, or a question or approval is open; \
+     nothing was restarted. Force restarts it anyway.";
+
+impl Control {
+    /// Restarts agent `id`; with `force` mid-turn or with a question open.
+    /// `failed_since`: its last turn ended on a refused login, and the
+    /// newest prompt it read since then is sent again.
+    pub(crate) fn restart(
+        &mut self,
+        id: &str,
+        force: bool,
+        failed_since: Option<i64>,
+    ) -> Result<Value> {
+        let Ok((pane, agent)) = self.controllable(id) else {
+            return Ok(refused(id, GONE));
+        };
+        let identity = self
+            .agents
+            .get(id)
+            .context("Agent identity unavailable")?
+            .clone();
+        let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+        if identity.executable.as_os_str().is_empty()
+            || agent.session_id.is_empty()
+            || !capabilities.transcripts
+        {
+            return Ok(refused(
+                id,
+                "unsupported: Its conversation cannot be resumed; nothing was restarted.",
+            ));
+        }
+        if let Some(pane) = &pane
+            && crate::agents::master_start::is_master(
+                crate::agents::master_start::project(self.host.socket())?,
+                pane.project(),
+                &agent.cwd,
+            )
+        {
+            return Ok(refused(
+                id,
+                "master: The Master is not restarted this way; nothing was restarted.",
+            ));
+        }
+        if !force {
+            let (state, question, _) = idle_state(&agent, &identity.start);
+            if !matches!(state, State::Idle | State::Input | State::Limited)
+                || question
+                || self.shutdown_target(id, true).is_err()
+            {
+                return Ok(refused(id, BUSY));
+            }
+        }
+        // What its resume reads: the exact conversation, durably recorded.
+        let panes: Vec<Pane> = pane.iter().cloned().collect();
+        let unplaced: Vec<_> = self
+            .unplaced
+            .iter()
+            .filter(|found| pane.is_none() && found.agent.pid == agent.pid)
+            .cloned()
+            .collect();
+        let mut entry = history::live_entries(&panes, &unplaced)
+            .into_iter()
+            .find(|entry| entry.pid == agent.pid)
+            .context("missing exact history identity")?;
+        let hint = history::session_file(
+            &identity.boot,
+            identity.provider.as_str(),
+            identity.pid,
+            &identity.start,
+            &identity.session_id,
+        );
+        let Some(file) = crate::agents::harness::resolve_session_file(
+            &agent.provider,
+            &agent.session_id,
+            hint.as_deref(),
+        )?
+        else {
+            return Ok(refused(
+                id,
+                "unsupported: Its conversation has no transcript yet; nothing was restarted.",
+            ));
+        };
+        entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
+        if let Some(provider) = crate::agents::harness::registry::id_of(&entry.provider) {
+            crate::agents::harnesses::verify_resume(
+                provider,
+                &entry.session_id,
+                &entry.session_file,
+                &entry.cwd,
+            )?;
+        }
+        // Vendetta's launch is kept for the resume; another resumes as its
+        // harness's program resumes a conversation.
+        let _ =
+            self.host
+                .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, true);
+        history::save_before_idle_stop(&entry)?;
+        let process = match AgentProcess::pin(agent.pid) {
+            Ok(process) => process,
+            Err(_) => return Ok(refused(id, GONE)),
+        };
+        // The pidfd pins a process: check it is still the one listed.
+        if self.controllable(id).is_err() {
+            return Ok(refused(id, GONE));
+        }
+        let resend = self.withdraw_for_restart(id, failed_since);
+        let (conversation, process_key) = self.identity_keys(id)?;
+        let keys = [conversation.as_str(), process_key.as_str()];
+        // A declared agent is paused while it stops, so its project file's
+        // reconciler starts none beside the resume.
+        let declared = crate::projects::file::is_declared(keys[0], keys[1]);
+        let paused = if declared {
+            crate::projects::file::pause(&keys)?
+        } else {
+            Vec::new()
+        };
+        if let Err(error) = process.terminate() {
+            let _ = crate::projects::file::unpause(&paused, &[keys[0].into(), keys[1].into()]);
+            return Err(error);
+        }
+        if !process.exited(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))? {
+            process.kill()?;
+            process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        }
+        let claim = if declared {
+            crate::projects::file::claim_owner_resume(&keys)?
+        } else {
+            None
+        };
+        let receipt = self.host.restore(&entry);
+        if let Some(claim) = &claim {
+            let failed = receipt
+                .as_ref()
+                .err()
+                .map(|error| format!("the restart's resume may have started it ({error:#})"));
+            let _ = crate::projects::file::settle_owner_resume(claim, failed);
+        }
+        let receipt = receipt.map_err(|error| {
+            error.context(
+                "It stopped, but its conversation did not resume: resume it from its chat or history",
+            )
+        })?;
+        invalidate_scans();
+        let resent = resend.len();
+        if !resend.is_empty() {
+            crate::agents::restarts::resend(
+                self.host.socket().to_owned(),
+                conversation.clone(),
+                agent.pid,
+                resend,
+            );
+        }
+        Ok(
+            json!({"id": id, "restarted": true, "target": receipt.target,
+            "conversation_key": conversation, "resending": resent}),
+        )
+    }
+
+    /// The prompts a restart sends again: each its bridge still held,
+    /// withdrawn so it never runs twice, after the one a refused login failed.
+    fn withdraw_for_restart(
+        &mut self,
+        id: &str,
+        failed_since: Option<i64>,
+    ) -> Vec<crate::agents::prompts::Held> {
+        let (Some(prompts), Some(target)) = (self.prompts.clone(), self.prompt_target(id)) else {
+            return Vec::new();
+        };
+        let (held, failed) = {
+            let prompts = prompts.lock().unwrap();
+            (
+                prompts.held(&target),
+                failed_since.and_then(|since| prompts.last_read(&target, since)),
+            )
+        };
+        let mut resend = Vec::new();
+        if let Some(failed) = failed {
+            prompts.lock().unwrap().forget_text(&failed.id);
+            resend.push(failed);
+        }
+        for held in held {
+            // One the bridge no longer holds reached the agent, or is going.
+            if crate::agents::prompts::withdraw(&target, &held.command).is_ok() {
+                prompts
+                    .lock()
+                    .unwrap()
+                    .cancel(&held.id, chrono::Utc::now().timestamp_millis());
+                resend.push(held);
+            }
+        }
+        resend
+    }
+
+    /// Sends `text` to agent `id` as `origin` sent it first, through
+    /// `send_message`'s guards.
+    pub(crate) fn send_as(
+        &mut self,
+        id: &str,
+        text: &str,
+        origin: crate::agents::prompts::Origin,
+    ) -> Result<Value> {
+        self.sending_as = Some(origin);
+        let sent = self.call(
+            "send_message",
+            json!({"id": id, "text": text, "require_idle": false}),
+        );
+        self.sending_as = None;
+        sent
+    }
+}

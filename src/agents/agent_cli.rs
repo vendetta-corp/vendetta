@@ -13,7 +13,7 @@ use vendetta_protocol::rpc::{
     Request,
     agents::{
         AgentCommands, AgentInfo, CloseAgent, Conversation, LaunchOptions, ListAgents, ListHistory,
-        ListTmuxSessions, ReadAgent, RenameAgent,
+        ListTmuxSessions, ReadAgent, RenameAgent, RestartAgent,
     },
     conversation::{
         AgentPlan, InterruptAgent, ReadAgentHistory, ReadAgentMessages, ReadAgentQuestion,
@@ -375,6 +375,15 @@ pub(crate) enum Command {
         /// open.
         #[arg(long)]
         guard_state: bool,
+    },
+    /// The owner's: stop the exact agent process and resume its conversation
+    /// in its project, on the harness build a launch starts now; messages it
+    /// still held are sent again once. Refused mid-turn or with a question or
+    /// approval open, unless --force.
+    Restart {
+        agent: String,
+        #[arg(long)]
+        force: bool,
     },
     /// Delete a member of your team you no longer need, its task done: stops
     /// it if live and idle, then deletes its conversation from Vendetta with
@@ -833,6 +842,10 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Close { agent, guard_state } => typed(CloseAgent {
             id: resolve_id(client, &agent, Scope::Live)?,
             guard_state,
+        })?,
+        Command::Restart { agent, force } => typed(RestartAgent {
+            id: resolve_id(client, &agent, Scope::Live)?,
+            force,
         })?,
         Command::Info { agent } => typed(AgentInfo(Conversation {
             id: Some(resolve_id(client, &agent, Scope::Conversation)?),
