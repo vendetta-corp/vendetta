@@ -272,6 +272,8 @@ main() {
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
     install_binaries integrations/binaries.txt "$HOME/.local/bin" "$release"
     install_units integrations/binaries.txt "$HOME/.local/bin/vendetta"
+    # Configs and state onto this install's names, before anything reads them.
+    "$HOME/.local/bin/vendetta" migrate
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud
