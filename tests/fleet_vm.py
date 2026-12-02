@@ -91,19 +91,20 @@ refuse() {  # NAME CASE-PATTERNS...: a wrapper refusing any argument matching a 
   } > "$shim/$name"
   chmod 755 "$shim/$name"
 }
-refuse chmod -- '--' '--*'
+# The owner's Mac refused `chmod 644 --`; its mktemp and install take `--`.
+refuse chmod -- '--' '--?*'
 refuse dd 'conv=*nocreat*' 'oflag=*' 'iflag=*'
-refuse stat '-c' '-c*' '--*'
-refuse date '-d' '-d*' '--*' '-I*'
-refuse install '-D' '-t' '-T' '--*'
+refuse stat '-c' '-c*' '--?*'
+refuse date '-d' '-d*' '--?*' '-I*'
+refuse install '-D' '-t' '-T' '--?*'
 refuse cp '-T' '-t' '--?*'
 refuse mv '-T' '-t' '--?*'
-refuse readlink '-e' '-m' '--*'
+refuse readlink '-e' '-m' '--?*'
 refuse grep '-P' '-*P*' '--perl-regexp'
 refuse xargs '-r' '--no-run-if-empty'
 refuse base64 '-w' '-w*' '--wrap*'
-refuse mktemp '--*' '-p'
-refuse ps '--*'
+refuse mktemp '--?*' '-p'
+refuse ps '--?*'
 refuse find '-printf' '-regextype'
 refuse du '-b'
 refuse touch '-d' '--date*'
