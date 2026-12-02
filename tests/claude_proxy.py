@@ -4,7 +4,7 @@
 An owned worker on an owned tmux server supervises the real
 `vendetta-claude-proxy`, whose config names a synthetic credentials file, a
 stand-in `claude` that rewrites it as a refresh would, and a loopback stand-in
-upstream, with no git proxy. A fixture container project is its one target.
+upstream, with no git proxy. A fixture sandbox project is its one target.
 Checks: the socket and `claude_login`, with no git of any kind; the local hello, a refused path that never reaches
 the upstream, and the token swap with the OAuth beta; real Claude in its
 socket mode with the Mod on the owned tmux server, in a network namespace of
@@ -201,17 +201,17 @@ credentials = "{creds}"
 claude = "{stand_in}"
 upstream = "http://127.0.0.1:{upstream.server_address[1]}"
 '''
-        machine = f'''
-[machines]
+        sandbox = f'''
+[sandboxes]
 prefix = "vendetta-test-proxy-"
 '''
-        config.write_text(base + machine)
+        config.write_text(base + sandbox)
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
                    DISABLE_AUTOUPDATER='1')
-        owned_worker.container_projects(env, {'fixture': repo})
-        target = state / 'vendetta/machines/fixture/claude'
+        owned_worker.sandbox_projects(env, {'fixture': repo})
+        target = state / 'vendetta/sandboxes/fixture/claude'
         socket = target / 'claude.sock'
         log = root / 'worker.log'
         subprocess.run(['tmux', '-f', '/dev/null', '-S', tmux_socket, 'new-session', '-d', '-s', 'proxy',
@@ -226,13 +226,13 @@ prefix = "vendetta-test-proxy-"
             status = wait(lambda: (lambda s: s if s['plugin'] == 'running' and s['targets'] else None)(
                 control.call('claude_login')), 'No status from the proxy')
             assert status['plugin'] == 'running' and status['source']['present'] is True, status
-            assert [t['id'] for t in status['targets']] == ['machine:fixture'], status
+            assert [t['id'] for t in status['targets']] == ['sandbox:fixture'], status
             assert status['targets'][0]['state'] == 'ready', status
             assert not any(key.startswith('git') for key in (*status['source'], *status['targets'][0])), status
             # No git proxy: no git folder, and nothing of git's beside Claude's.
             assert not (target / 'git.sock').exists() and not (target / 'gitconfig').exists(), \
                 list(target.iterdir())
-            assert not (state / 'vendetta/machines/fixture/git/git.sock').exists()
+            assert not (state / 'vendetta/sandboxes/fixture/git/git.sock').exists()
             assert control.call('git_login')['plugin'] == 'unavailable'
             offered = control.call('people_overview')['available']
             assert offered['claude'] is True and offered['git'] is False, offered
@@ -337,7 +337,7 @@ prefix = "vendetta-test-proxy-"
             open_connection.connect(str(socket))
             open_connection.sendall(b'HEAD /api/hello HTTP/1.1\r\nhost: x\r\n\r\n')
             assert open_connection.recv(1024).startswith(b'HTTP/1.1 200')
-            owned_worker.container_projects(env, {})
+            owned_worker.sandbox_projects(env, {})
             wait(lambda: not socket.exists(), 'The removed target\'s socket stayed', timeout=30)
             open_connection.settimeout(10)
             assert open_connection.recv(1024) == b'', 'The open connection stayed'

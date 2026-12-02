@@ -3,20 +3,20 @@
 caller the browser's MCP server hears is that agent, signed by the host.
 
 An owned host worker shares a stand-in browser MCP server (HTTP on loopback,
-`type_secret` alone) with an owned machine's container project. The stand-in
+`type_secret` alone) with an owned sandbox's sandbox project. The stand-in
 runs in a transient systemd user unit of this test's own, named in
 `[secrets] fillers`, as brave-mcp does: on each call it takes the
 `X-Vendetta-Caller` header and asks the worker's `secret_fill` for the value,
 keeping only its digest. The admin's own headers carry an `X-Vendetta-Caller`
 of their own, which must never reach it.
 
-- The machine's Claude agent runs `vendetta mcp-bridge` on its gateway and
+- The sandbox's Claude agent runs `vendetta mcp-bridge` on its gateway and
   calls `type_secret`: the server hears a header the host signed, naming the
-  agent's machine-wrapped key; the owner's card names that agent and
+  agent's sandbox-wrapped key; the owner's card names that agent and
   `type_secret https://github.com`; once allowed, the value reaches the server
-  alone, and the audit has the fill with the machine and the page.
+  alone, and the audit has the fill with the sandbox and the page.
 - The same agent connects to its gateway itself and names itself with a
-  forged token, then with a host-signed one naming no agent of its machine:
+  forged token, then with a host-signed one naming no agent of its sandbox:
   the gateway refuses both, and the server hears no header at all.
 
 Everything it creates is removed by exact name; nothing is pruned.
@@ -39,7 +39,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import stand_in_secrets as fake  # noqa: E402
-from machines import BINARY, RELAY, Owner, machine_agents, proxy_fixture, run, wait  # noqa: E402
+from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 
 GITHUB = 'test://Agents/GitHub PAT'
 UNIT = f'vendetta-test-browser-{uuid.uuid4().hex[:12]}.service'
@@ -111,7 +111,7 @@ import os; os.replace(port_file + ".tmp", port_file)
 server.serve_forever()
 '''
 
-# Inside the machine: one MCP session on the gateway, as Claude's bridge or
+# Inside the sandbox: one MCP session on the gateway, as Claude's bridge or
 # straight on its socket naming a caller of its own. argv: mode (`bridge` or
 # `forged`), the gateway socket, the forged tokens, then the out file.
 SESSION = r'''
@@ -194,7 +194,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/machine_build.py: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     if not shutil.which('systemd-run') or not Path(f'/run/user/{os.getuid()}/bus').exists():
         print('SKIP gateway_caller: no systemd user manager')
@@ -229,9 +229,9 @@ claude_dir = "{admin}"
 agents_dir = "{scratch / 'admin-agents'}"
 claude_json = "{claude_json}"
 
-[machines]
+[sandboxes]
 runtime = "{runtime}"
-image = "{prefix}machine"
+image = "{prefix}sandbox"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -240,8 +240,8 @@ memory = "1g"
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''' + fake.table(vault) + f'\n[secrets]\nagent_vaults = ["test://Agents"]\nfillers = ["{UNIT}"]\n')
-    owned_worker.container_projects(env, {name: repo})
-    cli = [str(BINARY), '--config', str(config), 'machine']
+    owned_worker.sandbox_projects(env, {name: repo})
+    cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -254,12 +254,12 @@ listen = "{relay_socket}"
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=env, timeout=900)
-        tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
         inside = [runtime, 'exec', container]
-        clone = scratch / 'state/vendetta/machines' / name / name
+        clone = scratch / 'state/vendetta/sandboxes' / name / name
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
-                         check=False).returncode == 0, 'the machine\'s tmux session')
+                         check=False).returncode == 0, 'the sandbox\'s tmux session')
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
         log = scratch / 'worker.log'
@@ -285,31 +285,31 @@ listen = "{relay_socket}"
                 'type': 'http', 'url': f'http://127.0.0.1:{port}/mcp',
                 'headers': {'Authorization': 'Bearer ADMIN', 'X-Vendetta-Caller': ADMIN_CALLER}}}}))
 
-            wait(lambda: [m for m in owner.call('list_machines')['machines'] if m['state'] == 'running'],
-                 'the machine to link')
+            wait(lambda: [m for m in owner.call('list_sandboxes')['sandboxes'] if m['state'] == 'running'],
+                 'the sandbox to link')
             wait(lambda: any(item['title'] == 'browser' for item in client.call(
                 'sharing_sources', {'kind': 'mcp', 'to': f'project:{name}'})['items']),
                  'the plugin never listed the admin\'s browser server')
             client.call('sharing_set', {'to': f'project:{name}', 'what': 'mcp:browser', 'on': True})
             plugin_mcp = '/run/vendetta-claude/shared/plugin/.mcp.json'
             entry = wait(lambda: json.loads(run([*inside, 'cat', plugin_mcp], check=False).stdout or '{}')
-                         .get('mcpServers', {}).get('vendetta'), 'the gateway never reached the machine')
+                         .get('mcpServers', {}).get('vendetta'), 'the gateway never reached the sandbox')
             gateway = entry['args'][1]
             wait(lambda: run([*inside, 'test', '-S', gateway], check=False).returncode == 0,
-                 'the gateway socket never reached the machine')
+                 'the gateway socket never reached the sandbox')
 
             owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
-            agent = wait(lambda: next((a for a in machine_agents(owner) if a['state'] == 'idle'), None),
-                         'the machine agent to idle', timeout=120)
-            handle = next(a['id'] for a in machine_agents(client) if a['process_key'] == agent['process_key'])
+            agent = wait(lambda: next((a for a in sandbox_agents(owner) if a['state'] == 'idle'), None),
+                         'the sandbox agent to idle', timeout=120)
+            handle = next(a['id'] for a in sandbox_agents(client) if a['process_key'] == agent['process_key'])
             (clone / 'session.py').write_text(SESSION)
-            print('PASS a machine agent runs, its gateway carrying the admin\'s browser server')
+            print('PASS a sandbox agent runs, its gateway carrying the admin\'s browser server')
 
             def ran(arguments, out):
                 """The agent runs session.py with `arguments`; its out file's results."""
                 run([*inside, 'rm', '-f', out], check=False)
                 wait(lambda: any(a['process_key'] == agent['process_key'] and a['state'] == 'idle'
-                                 for a in machine_agents(client)), 'the agent idle', timeout=120)
+                                 for a in sandbox_agents(client)), 'the agent idle', timeout=120)
                 script = Path(out).stem + '.sh'
                 (clone / script).write_text(f'python3 session.py {arguments} {out} > {out}.log 2>&1\n')
                 sent = client.call('send_message', {'id': handle, 'text': f'run: sh {script} #'})
@@ -329,8 +329,8 @@ listen = "{relay_socket}"
             # The agent's own session through Claude's bridge: the owner's card first.
             out = ran(f'bridge {gateway}', f'{clone}/.bridge.out')
             request = wait(lambda: next((r for r in client.call('secret_requests')['requests']
-                                         if r['requester'].get('machine') == name), None),
-                           'the owner\'s card for the machine agent\'s fill', timeout=120)
+                                         if r['requester'].get('sandbox') == name), None),
+                           'the owner\'s card for the sandbox agent\'s fill', timeout=120)
             requester = request['requester']
             assert requester['conversation_key'] == agent['conversation_key'], (requester, agent)
             assert requester['project'] == name, requester
@@ -344,16 +344,16 @@ listen = "{relay_socket}"
             assert named in (agent['conversation_key'], agent['process_key']), (named, agent)
             assert named.startswith('vendetta:machine:'), named
             assert seen['caller'] != ADMIN_CALLER and seen.get('sha256') == want, seen
-            print('PASS the browser server hears a host-signed caller naming the machine agent; the owner\'s '
+            print('PASS the browser server hears a host-signed caller naming the sandbox agent; the owner\'s '
                   'card names it and the page, and the value reaches the server alone')
 
             entries = client.call('secret_audit', {'limit': 20})['entries']
             assert any(e['action'] == 'reveal' and e['outcome'] == 'ok' and e.get('program') == 'type_secret'
-                       and e.get('origin') == 'https://github.com' and e['actor'].get('machine') == name
+                       and e.get('origin') == 'https://github.com' and e['actor'].get('sandbox') == name
                        for e in entries), entries
-            print('PASS the host audits the fill with the machine and the page')
+            print('PASS the host audits the fill with the sandbox and the page')
 
-            # Forged: a tag the host never made, and a host-signed token naming no agent of this machine.
+            # Forged: a tag the host never made, and a host-signed token naming no agent of this sandbox.
             forged = seen['caller'].rsplit('.', 1)[0] + '.' + b64(b'\0' * 32)
             stranger_key = agent['conversation_key'].replace(f'/{len(name)}:{name}/', '/5:other/', 1)
             assert stranger_key != agent['conversation_key'], stranger_key
@@ -365,16 +365,16 @@ listen = "{relay_socket}"
                 assert said['content'][0]['text'].startswith('refused: no caller header'), said
             later = calls()[1:]
             assert [call['caller'] for call in later] == [None, None], later
-            assert f"machine:{name}: a session's caller token names no running agent of it" in log.read_text(), 'the gateway did not say it refused'
+            assert f"sandbox:{name}: a session's caller token names no running agent of it" in log.read_text(), 'the gateway did not say it refused'
             assert not client.call('secret_requests')['requests'], 'a forged caller made a card'
-            print('PASS a forged caller token from inside the machine is refused: no header reaches the server')
+            print('PASS a forged caller token from inside the sandbox is refused: no header reaches the server')
 
             leaked = run([*inside, 'grep', '-rlF', fake.value(GITHUB), '/home/agent', '/tmp', '/run'],
                          check=False).stdout.strip()
             assert not leaked, f'the value is in files inside: {leaked}'
             found = fake.leaks([log, scratch / 'state', record], fake.values())
             assert not found, f'values in host files: {found}'
-            print('PASS the value is in no file inside the machine or on the host')
+            print('PASS the value is in no file inside the sandbox or on the host')
     finally:
         if browser_started:
             subprocess.run(['systemctl', '--user', 'stop', UNIT], env=user_manager(), check=False,

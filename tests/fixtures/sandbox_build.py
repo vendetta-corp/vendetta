@@ -1,10 +1,10 @@
-"""Builds the machine image's binaries for the tests that build an image (`[before] machine`).
+"""Builds the sandbox image's binaries for the tests that build an image (`[before] sandbox`).
 
-`vendetta machine image build --local` copies the running vendetta and the vendetta-host-tmux,
+`vendetta sandbox image build --local` copies the running vendetta and the vendetta-host-tmux,
 vendetta-diff, vendetta-apps, and vendetta-harness-claude beside it into the image, so they must run on its
 Debian. A host with a newer glibc builds binaries the image cannot run, so this builds those from this tree
 with the itest profile in the image's own Rust base (the Dockerfile's `build` stage, as CI
-does), into `target/machine/itest`, and puts them in `target/machine/bin` beside links to
+does), into `target/sandbox/itest`, and puts them in `target/sandbox/bin` beside links to
 every other `target/itest` binary: tests run that folder's vendetta, on the host and in the
 image alike. Run it after the itest build; Podman, else Docker."""
 
@@ -22,20 +22,20 @@ except ImportError:  # run as a script
     import build  # noqa: E402
 
 IMAGE_BINARIES = ('vendetta', 'vendetta-host-tmux', 'vendetta-diff', 'vendetta-apps', 'vendetta-harness-claude')
-TARGET = build.ROOT / 'target/machine'
-MACHINE_BIN = Path(os.environ.get('VENDETTA_MACHINE_BIN') or TARGET / 'bin')
+TARGET = build.ROOT / 'target/sandbox'
+SANDBOX_BIN = Path(os.environ.get('VENDETTA_SANDBOX_BIN') or TARGET / 'bin')
 
 
 def base():
     """The Rust image the Dockerfile builds its binaries in."""
-    dockerfile = (build.ROOT / 'integrations/machine/Dockerfile').read_text()
+    dockerfile = (build.ROOT / 'integrations/sandbox/Dockerfile').read_text()
     return re.search(r'^FROM (\S+) AS build$', dockerfile, re.M).group(1)
 
 
 def main():
     runtime = shutil.which('podman') or shutil.which('docker')
     if not runtime:
-        sys.exit('machine_build: needs Podman or Docker')
+        sys.exit('sandbox_build: needs Podman or Docker')
     cargo_home = TARGET / 'cargo-home'
     cargo_home.mkdir(parents=True, exist_ok=True)
     # Rootless Podman's root is this user; Docker's runs as this user.
@@ -51,7 +51,7 @@ def main():
         'cargo', 'build', '--profile', 'itest', '--locked', *packages,
     ], check=True)
 
-    bin_dir = MACHINE_BIN
+    bin_dir = SANDBOX_BIN
     if bin_dir.exists():
         shutil.rmtree(bin_dir)
     bin_dir.mkdir(parents=True)
@@ -60,7 +60,7 @@ def main():
             (bin_dir / path.name).symlink_to(path)
     for name in IMAGE_BINARIES:
         shutil.copy2(TARGET / 'itest' / name, bin_dir / name)
-    print(f'machine binaries in {bin_dir}')
+    print(f'sandbox binaries in {bin_dir}')
 
 
 if __name__ == '__main__':

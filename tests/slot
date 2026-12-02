@@ -28,10 +28,10 @@
 # E2E_WEB_PORT and E2E_WEBKIT_PORT unless they are set.
 set -u
 # Every check runs in the user's vendetta_tests.slice, at a quarter of the CPU and IO weight of
-# the agents and the desktop beside it and never more than half the cores in all, so a machine
+# the agents and the desktop beside it and never more than half the cores in all, so a host
 # full of tests stays responsive and a runaway test meets the slice's memory cap instead of the
 # agents. VENDETTA_SLICE=0 runs bare.
-# The machine's cores, counted outside the slice, where nproc already reads its quota.
+# The host's cores, counted outside the slice, where nproc already reads its quota.
 export VENDETTA_CORES=${VENDETTA_CORES:-$(nproc)}
 if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && command -v systemd-run >/dev/null \
   && systemctl --user show-environment >/dev/null 2>&1; then
@@ -50,7 +50,7 @@ MemoryMax=80%"
 fi
 export VENDETTA_IN_SLICE=1
 # A build takes a quarter of the cores and a Rust test run half, so two builds fit the slice's
-# half of the machine without a queue of runnable threads.
+# half of the host without a queue of runnable threads.
 quarter=$(( VENDETTA_CORES / 4 > 0 ? VENDETTA_CORES / 4 : 1 ))
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$quarter}
 export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$(( quarter * 2 ))}

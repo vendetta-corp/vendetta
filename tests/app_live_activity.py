@@ -4,7 +4,7 @@
 After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_live_activity.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
-plugin (as tests/app_machine.py does), with APNs set up with a throwaway key
+plugin (as tests/app_sandbox.py does), with APNs set up with a throwaway key
 and `VENDETTA_APNS_URL` pointing its pushes at a loopback stand-in. Pairs a
 device that reports its push-to-start token, then checks: the server confirms
 the registration and logs it without tokens; the status activity push-starts at
@@ -32,7 +32,7 @@ import time
 from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from app_machine import StandIn, connect  # noqa: E402
+from app_sandbox import StandIn, connect  # noqa: E402
 from app_transport import ROOT, free_port, wait_for  # noqa: E402
 
 BUNDLE = 'dev.example.vendetta'
@@ -102,7 +102,7 @@ def lanes(overview):
 
 
 class Worker(StandIn):
-    """The machine stand-in, whose agent works or idles, its Live Activities,
+    """The sandbox stand-in, whose agent works or idles, its Live Activities,
     and the overview: its agent and a team of muted members, as the worker
     lists them."""
 
@@ -110,7 +110,7 @@ class Worker(StandIn):
         super().__init__(path)
         self.working = False
         self.live = []
-        # The team, beside the machine agent: {name: (state, updated_ms, muted)}.
+        # The team, beside the sandbox agent: {name: (state, updated_ms, muted)}.
         self.team = {}
         # A ready Codex agent, when there is one.
         self.codex = None
@@ -366,7 +366,7 @@ def main():
             assert body['aps']['event'] == 'update', body
             counts, rows = lanes(worker.overview())
             assert state['summary'] == {'needs': 0, 'working': 4} == counts, (state, counts)
-            # A row per busy project, with the app's project colour: the muted team, then the machine agent's.
+            # A row per busy project, with the app's project colour: the muted team, then the sandbox agent's.
             assert state['projects'] == rows == [{'name': 'team', 'color': 5, 'needs': 0, 'working': 3},
                                                  {'name': 'groceries', 'needs': 0, 'working': 1}], state
             assert 'subtitle' not in state and 'more' not in state, state
@@ -390,7 +390,7 @@ def main():
             assert state['subtitle'] == 'Question waiting', state
             print('PASS a muted member\'s question reaches the status at once, at priority 10')
 
-            # Back to the machine agent alone, idle: the counts follow.
+            # Back to the sandbox agent alone, idle: the counts follow.
             with worker.lock:
                 worker.team = {}
             worker.emit('agents')

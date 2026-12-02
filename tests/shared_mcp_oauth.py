@@ -31,7 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
-from shared_tools import (BINARY, TOOLS, STAND_IN, Bridge, admin_env, inside, machine_target,  # noqa: E402
+from shared_tools import (BINARY, TOOLS, STAND_IN, Bridge, admin_env, inside, sandbox_target,  # noqa: E402
                           share, share_items, wait)
 
 CLIENT = 'stand-client-' + 'c' * 8
@@ -115,7 +115,7 @@ display_name = "Georgi"
         item = wait(lambda: next((s for s in share_items(georgi)['mcp'] if s['name'] == 'shop'), None),
                     lambda: f'The server never reached the picker:\n{log()}')
         assert item['state'] == 'ok', item
-        ana_shop = machine_target(ana, people, 'ana', 'shop')
+        ana_shop = sandbox_target(ana, people, 'ana', 'shop')
         plugin = ana_shop / 'shared/plugin'
         share(georgi, 'person:ana', 'mcp:shop')
         wait(lambda: 'vendetta' in (mcp_of(plugin) or {}), lambda: f'ana never got the gateway:\n{log()}')

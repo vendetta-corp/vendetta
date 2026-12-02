@@ -6,8 +6,8 @@ chooser runs in an owned client, and georgi, a person added by the real
 `vendetta instance add` (tests/people.py) whose worker is then stopped and
 replaced by a scripted sharer: it serves the socket georgi's worker serves the
 admin on (`links/georgi/ADMIN.sock`) as a sharer's worker does, listing one
-project machine's agent and an ended conversation shared with the admin.
-(tests/sharing.py checks real sharers with a real machine; this one checks what
+project sandbox's agent and an ended conversation shared with the admin.
+(tests/sharing.py checks real sharers with a real sandbox; this one checks what
 the chooser makes of what the admin's worker lists.)
 
 Checks: the received project's own row with the sharer; the agent's mark and
@@ -15,7 +15,7 @@ preview header; its screen through the link; refusals of what the sharer keeps,
 each a sentence, with nothing sent; a refusal from the sharer shown as its
 sentence, then a resume and a new agent sent to the sharer; the
 sender label on a prompt in the overview's card; People, read-only, with the person's
-Sharing list and project; a stopped machine; and the sharer's Vendetta going away. Nothing of the user's is touched.
+Sharing list and project; a stopped sandbox; and the sharer's Vendetta going away. Nothing of the user's is touched.
 
 Usage: tests/tmux_sharing.py [--binary target/itest/vendetta] [--keep]
 """
@@ -66,13 +66,13 @@ class Sharer:
     the admin. Records every call that would change something; answers from
     `self.state`."""
 
-    MACHINE = 'groceries'
+    SANDBOX = 'groceries'
 
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
         self.calls = []
-        self.machine_state = 'running'
+        self.sandbox_state = 'running'
         self.refuse_next = None
         self.listener = None
         self.connections = []
@@ -80,34 +80,34 @@ class Sharer:
         self.subscribers = {}
         self.writing = threading.Lock()
         inner = key('process', 'boot', 'claude', '170', '1')
-        self.process_key = key('machine', self.MACHINE, inner)
-        self.conversation_key = key('machine', self.MACHINE, key('conversation', 'claude', 'live'))
-        self.ended_key = key('machine', self.MACHINE, key('conversation', 'claude', 'ended'))
-        self.ended_process = key('machine', self.MACHINE, key('process', 'boot', 'claude', '160', '1'))
+        self.process_key = key('sandbox', self.SANDBOX, inner)
+        self.conversation_key = key('sandbox', self.SANDBOX, key('conversation', 'claude', 'live'))
+        self.ended_key = key('sandbox', self.SANDBOX, key('conversation', 'claude', 'ended'))
+        self.ended_process = key('sandbox', self.SANDBOX, key('process', 'boot', 'claude', '160', '1'))
 
     def share(self):
         # A whole project, in full: a share has no kind or role.
         return {'id': 's-1'}
 
-    def machine(self):
-        return {'name': self.MACHINE, 'state': self.machine_state, 'pid': 170, 'pane': '%3',
+    def sandbox(self):
+        return {'name': self.SANDBOX, 'state': self.sandbox_state, 'pid': 170, 'pane': '%3',
                 'window': '@1', 'session': '$0', 'host_pane': None}
 
     def agent(self):
         return {'id': 'g-live', 'provider': 'claude', 'title': 'Shopping list', 'pid': 0,
                 'session_id': 'live', 'state': 'idle', 'question_pending': False, 'detail': '',
-                'updated_ms': int(time.time() * 1000), 'source': 'hook', 'project': self.MACHINE,
+                'updated_ms': int(time.time() * 1000), 'source': 'hook', 'project': self.SANDBOX,
                 'pane': '', 'window': '', 'tmux_session_id': '', 'sessions': [],
                 'process_key': self.process_key, 'conversation_key': self.conversation_key,
-                'machine': self.machine(), 'share': self.share()}
+                'sandbox': self.sandbox(), 'share': self.share()}
 
     def ended(self):
-        return {'id': 'g-ended', 'boot': 'boot', 'server': 'vendetta-machine:groceries', 'pane': '',
+        return {'id': 'g-ended', 'boot': 'boot', 'server': 'vendetta-sandbox:groceries', 'pane': '',
                 'tmux_session': '', 'provider': 'claude', 'pid': 0, 'process_start': '1',
                 'session_id': 'ended', 'state': 'idle', 'updated_ms': 1, 'title': 'Old receipts',
-                'project': self.MACHINE, 'tab': '0: Agents', 'exited': True,
+                'project': self.SANDBOX, 'tab': '0: Agents', 'exited': True,
                 'process_key': self.ended_process, 'conversation_key': self.ended_key,
-                'machine': self.machine(), 'share': self.share()}
+                'sandbox': self.sandbox(), 'share': self.share()}
 
     def answer(self, method, params):
         with self.lock:
@@ -126,7 +126,7 @@ class Sharer:
                 return {'entries': [self.ended()]}
             if method == 'shares_with_me':
                 return {'by': 'Georgi', 'person': 'georgi',
-                        'shares': [{'id': 's-1', 'project': self.MACHINE, 'created_ms': 1}]}
+                        'shares': [{'id': 's-1', 'project': self.SANDBOX, 'created_ms': 1}]}
             if method == 'overview':
                 agent = self.agent()
                 agent['peek'] = [
@@ -139,8 +139,8 @@ class Sharer:
                 return {'as_of_ms': int(time.time() * 1000), 'attention': [agent], 'running': [],
                         'ready': [], 'ended': []}
             if method == 'projects':
-                # Their container projects, as the admin's link reads them for People.
-                return {'projects': [{'name': self.MACHINE, 'machine': self.machine()}]}
+                # Their sandbox projects, as the admin's link reads them for People.
+                return {'projects': [{'name': self.SANDBOX, 'sandbox': self.sandbox()}]}
             if method == 'prompts':
                 return {'prompts': []}
             if method == 'screen':
@@ -152,17 +152,17 @@ class Sharer:
                     refusal, self.refuse_next = self.refuse_next, None
                     raise ValueError(refusal)
                 if method == 'resume_agent':
-                    return {'process_key': self.process_key, 'machine': self.machine()}
+                    return {'process_key': self.process_key, 'sandbox': self.sandbox()}
                 if method == 'create_agent':
-                    return {'process_key': self.process_key, 'machine': self.machine()}
+                    return {'process_key': self.process_key, 'sandbox': self.sandbox()}
                 return {}
             raise ValueError(f'peer_unsupported: {method} is not offered across a share')
 
-    def set_machine_state(self, state):
-        """Its machine changes state, and its listing with it: as georgi's
+    def set_sandbox_state(self, state):
+        """Its sandbox changes state, and its listing with it: as georgi's
         worker does, an `agents` event tells each subscriber."""
         with self.lock:
-            self.machine_state = state
+            self.sandbox_state = state
         with self.writing:
             for connection in list(self.subscribers):
                 self.subscribers[connection] += 1
@@ -338,7 +338,7 @@ def main():
         return 'groceries ⇄ Georgi' in line
 
     try:
-        # georgi, a person on this computer; their worker stops, and the
+        # georgi, a person on this host; their worker stops, and the
         # scripted sharer answers the admin on the socket it served.
         people.add('georgi', 'Georgi')
         subprocess.run([str(people.base / 'bin/systemctl'), '--user', 'disable', '--now',
@@ -376,7 +376,7 @@ def main():
             print('PASS the preview names the sharer and shows the agent\'s screen through the link')
 
             # What the sharer keeps: each refusal is a sentence, and nothing reaches the sharer.
-            for keys, sentence in ((('Enter',), 'run on their computer'),
+            for keys, sentence in ((('Enter',), 'run on their host'),
                                    (('S',), 'stops and deletes their own agents'),
                                    (('x',), 'stops and deletes their own agents'),
                                    (('R',), 'not ones Georgi shares with you')):
@@ -397,15 +397,15 @@ def main():
             assert len(sharer.mutations('resume_agent')) == 1
             select_row(lambda line: 'Old receipts' in line, 'the shared ended conversation')
             press('Enter')
-            shown(lambda s: "Resumed in Georgi's machine" in s, 'the resume\'s notice')
+            shown(lambda s: "Resumed in Georgi's sandbox" in s, 'the resume\'s notice')
             resumed = sharer.mutations('resume_agent')
             assert len(resumed) == 2 and resumed[-1][1]['id'] == 'g-ended', resumed
-            print('PASS Enter resumes in the sharer\'s machine; the sharer\'s refusal is a sentence')
+            print('PASS Enter resumes in the sharer\'s sandbox; the sharer\'s refusal is a sentence')
 
             press('g')
             select_row(agent_row, 'the shared agent')
             press('n')
-            shown(lambda s: "groceries · Georgi's machine" in s, 'n to offer a new agent in the shared project')
+            shown(lambda s: "groceries · Georgi's sandbox" in s, 'n to offer a new agent in the shared project')
             press('Enter')
             if not sharer.mutations('create_agent'):
                 press('Enter')
@@ -413,9 +413,9 @@ def main():
             created = sharer.mutations('create_agent')[0][1]
             assert created['project'] == 'groceries' and created['provider'], created
             assert 'cwd' not in created and 'person' not in created, created
-            shown(lambda s: "sharer's machine" in s, 'the launch\'s notice')
+            shown(lambda s: "sharer's sandbox" in s, 'the launch\'s notice')
             press('Escape')
-            print('PASS n starts an agent in the shared project, in the sharer\'s machine')
+            print('PASS n starts an agent in the shared project, in the sharer\'s sandbox')
             close_chooser()
 
             # The overview labels a shared prompt with its sender.
@@ -457,14 +457,14 @@ def main():
             print("PASS People shows Georgi's list and project read-only; keys change nothing")
             close_chooser()
 
-            # A stopped machine, then the sharer gone.
-            sharer.set_machine_state('stopped')
+            # A stopped sandbox, then the sharer gone.
+            sharer.set_sandbox_state('stopped')
             open_chooser()
             shown(lambda s: any(agent_row(line) and '■' in line for line in s.splitlines()),
-                  'the stopped machine\'s icon on the shared agent', timeout=30)
+                  'the stopped sandbox\'s icon on the shared agent', timeout=30)
             select_row(agent_row, 'the shared agent')
-            shown(lambda s: 'machine groceries · stopped' in s, 'the preview to say stopped')
-            print('PASS a stopped shared machine shows that state')
+            shown(lambda s: 'sandbox groceries · stopped' in s, 'the preview to say stopped')
+            print('PASS a stopped shared sandbox shows that state')
             sharer.stop()
             shown(lambda s: any(agent_row(line) and '⌁' in line for line in s.splitlines()),
                   'the unreachable icon on the shared agent', timeout=60)

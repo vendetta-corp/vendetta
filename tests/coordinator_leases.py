@@ -17,7 +17,7 @@ import owned_worker
 from coordinator import BINARY, Coordinator, cli
 from fixtures import waiting  # noqa: E402
 
-# Every wait below is a multiple of the lease TTL, so a loaded machine can be
+# Every wait below is a multiple of the lease TTL, so a loaded host can be
 # given more time with VENDETTA_TEST_LEASE_TTL_MS alone.
 TTL_MS = int(os.environ.get('VENDETTA_TEST_LEASE_TTL_MS', '8000'))
 TTL = TTL_MS / 1000
@@ -215,7 +215,7 @@ def main():
         join.close()
         joined = join.answer['joined']
         raw = RawLink(port, {'hello': {'worker_id': joined['worker_id'], 'token': joined['token'],
-                                       'protocol': 4, 'version': '0', 'build': 'x'}})
+                                       'protocol': 5, 'version': '0', 'build': 'x'}})
         assert 'welcome' in raw.answer, raw.answer
         stack.callback(raw.close)
         raw.send({'open': {'c': 1}})

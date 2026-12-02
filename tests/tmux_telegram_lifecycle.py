@@ -526,7 +526,7 @@ def main():
         # The worker of a smoke serves tmux here too, so every process shares its runtime.
         (root / 'runtime').mkdir(mode=0o700, exist_ok=True)
         env.update(XDG_RUNTIME_DIR=str(root / 'runtime'))
-        # Albums arrive one member per poll; on a loaded machine polls can come more than
+        # Albums arrive one member per poll; on a loaded host polls can come more than
         # the 2 s quiet window apart and split an album, so the plugin waits longer here.
         env.update(VENDETTA_TEST_ALBUM_QUIET_MS=str(ALBUM_QUIET * 1000), VENDETTA_TEST_ALBUM_DEADLINE_MS='60000')
         # Progress edits a running turn at most every 2 s in the product.

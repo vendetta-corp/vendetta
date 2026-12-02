@@ -65,7 +65,7 @@ def main():
         config = temp / 'config.toml'
         config.write_text(
             f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
-            # No `sockets`: Kitty is found from /proc, as on the owner's machine.
+            # No `sockets`: Kitty is found from /proc, as on the owner's host.
             f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n')
         kitties = []
         bare = None

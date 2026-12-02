@@ -126,10 +126,10 @@ def main():
         person.write_text(PERSON)
         (state / 'sharing.json').write_text(json.dumps({'entries': [
             {'to': 'person:ana', 'what': 'mcp:web'}, {'to': 'everyone', 'what': 'skill:notes'}]}))
-        machine = state / 'machines/shop/claude'
-        stale = [bound(machine / 'shared/mcp/0123456789ab.sock'),
-                 bound(state / 'people/ana/targets/machines/pinebox/shared/mcp/ba9876543210.sock')]
-        kept = bound(gateway_socket(machine))
+        sandbox = state / 'sandboxes/shop/claude'
+        stale = [bound(sandbox / 'shared/mcp/0123456789ab.sock'),
+                 bound(state / 'people/ana/targets/sandboxes/pinebox/shared/mcp/ba9876543210.sock')]
+        kept = bound(gateway_socket(sandbox))
         store_before = (state / 'sharing.json').read_bytes()
 
         dry = run(env, 'tools', 'migrate', '--dry-run').stdout

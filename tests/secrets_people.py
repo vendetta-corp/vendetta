@@ -88,11 +88,11 @@ def main():
             return admin.call('sharing_set', {'to': to, 'what': what, 'on': on})
         share('person:ana', 'vault:test://Agents')
         share('person:ana', 'item:test://Shared/Team wiki')
-        # Ana's container project, as `vendetta machine project add` lists it (no container
+        # Ana's sandbox project, as `vendetta sandbox project add` lists it (no container
         # runs): the admin's link reads it from her worker's `projects`.
         pinebox = scratch / 'pinebox'
         pinebox.mkdir()
-        owned_worker.container_projects(people.env_of('ana'), {'pinebox': pinebox})
+        owned_worker.sandbox_projects(people.env_of('ana'), {'pinebox': pinebox})
 
         def share_pinebox():
             frame = admin.receive(admin.send('sharing_set', {

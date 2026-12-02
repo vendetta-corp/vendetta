@@ -4,7 +4,7 @@
 After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/web_push.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
-plugin (as tests/app_machine.py does) and a push service on loopback. Pairs a
+plugin (as tests/app_sandbox.py does) and a push service on loopback. Pairs a
 device, checks the server's VAPID key in its features and the private key
 file, refuses a subscription for another key, subscribes a browser whose keys
 come from WebCrypto (tests/web_push_browser.ts, run with Bun), and checks that
@@ -28,14 +28,14 @@ import time
 from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from app_machine import StandIn, connect  # noqa: E402
+from app_sandbox import StandIn, connect  # noqa: E402
 from app_transport import ROOT, free_port, wait_for  # noqa: E402
 
 BROWSER = Path(__file__).resolve().parent / 'web_push_browser.ts'
 
 
 class Worker(StandIn):
-    """The machine stand-in, its agent replying once per `say`."""
+    """The sandbox stand-in, its agent replying once per `say`."""
 
     def __init__(self, path):
         super().__init__(path)

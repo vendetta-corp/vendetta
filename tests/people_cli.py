@@ -5,7 +5,7 @@ People live under the test's own account: each is a real Vendetta worker that
 the stand-in `systemctl` (tests/stand_in_instances.py) starts from the template
 units `people add` writes in the test's own XDG_CONFIG_HOME, in their folder
 under the test's state directory. `tailscale` is a stand-in too. Nothing here
-needs Podman: the admin's config turns people's Masters off (tests/machines.py
+needs Podman: the admin's config turns people's Masters off (tests/sandboxes.py
 makes them).
 
 `people add` writes a new person's three defaults (Claude, Git, Voice) to the
@@ -280,7 +280,7 @@ def scenario(fixture):
     check(fixture.entry('ana')['state'] == 'ready', fixture.entry('ana'))
     check('uid' not in fixture.entry('ana'), fixture.entry('ana'))
 
-    # Her agents run only in her container projects.
+    # Her agents run only in her sandbox projects.
     ana = fixture.person_env('ana')
     refused = fixture.vendetta('agent', 'create', '--cwd', str(root / 'home'), '--provider',
                                'claude', env=ana, ok=False)
@@ -288,7 +288,7 @@ def scenario(fixture):
     # Without a Master she has no Chats yet: an agent with no project is refused too.
     refused = fixture.vendetta('agent', 'create', '--provider', 'claude', env=ana, ok=False)
     check('contained' in refused.stderr, refused.stderr)
-    refused = fixture.vendetta('person', 'ana', 'machine', 'image', 'build', ok=False)
+    refused = fixture.vendetta('person', 'ana', 'sandbox', 'image', 'build', ok=False)
     check('image_unavailable' in refused.stderr, refused.stderr)
     refused = fixture.vendetta('person', 'nobody', 'notify', 'status', ok=False)
     check('not a person Vendetta added' in refused.stderr, refused.stderr)
@@ -303,17 +303,17 @@ def scenario(fixture):
     fixture.run('add', 'ana', '--no-pair', *HOST)
     check(fixture.actions() == [], f'a finished add ran something: {fixture.actions()}')
 
-    # Update: her worker restarts and her machines move; no flag says what she takes.
+    # Update: her worker restarts and her sandboxes move; no flag says what she takes.
     refused = fixture.run('update', 'ana', '--git', 'own', ok=False)
     check('--git' in refused.stderr, refused.stderr)
     result = fixture.run('update', 'ana')
     ran = fixture.actions()
     check('systemctl --user restart vendetta-person-schedule@ana.service '
           'vendetta-person-notify@ana.service' in ran, ran)
-    check('$ vendetta person ana machine image refresh' in result.stdout, result.stdout)
-    check('No machines' in result.stdout, result.stdout)
+    check('$ vendetta person ana sandbox image refresh' in result.stdout, result.stdout)
+    check('No sandboxes' in result.stdout, result.stdout)
     check(fixture.entries('ana') == defaults, 'an update changed what she gets')
-    # Her Master off, then on again: the registry follows, with no machine to stop.
+    # Her Master off, then on again: the registry follows, with no sandbox to stop.
     fixture.run('update', 'ana', '--master', 'off')
     check(fixture.entry('ana')['master'] is False, fixture.entry('ana'))
     fixture.run('update', 'ana', '--master', 'on')
@@ -496,11 +496,11 @@ def worker_scenario(fixture):
                       for c in admin.call('ui_contributions')['contributions']), 'a People page stayed')
         fixture.actions()
 
-        # The admin's machine commands in her Vendetta, through his worker.
+        # The admin's sandbox commands in her Vendetta, through his worker.
         wait(lambda: admin.call('people_overview')['people'][0]['status'] == 'online', 'not relinked')
-        listed = fixture.vendetta('machine', 'project', 'list', '--person', 'ana')
-        check(json.loads(listed.stdout) == {'projects': [], 'boxes': []}, listed.stdout)
-        refused = fixture.vendetta('machine', 'project', 'list', '--person', ADMIN,
+        listed = fixture.vendetta('sandbox', 'project', 'list', '--person', 'ana')
+        check(json.loads(listed.stdout) == {'projects': [], 'hosts': []}, listed.stdout)
+        refused = fixture.vendetta('sandbox', 'project', 'list', '--person', ADMIN,
                                    env=fixture.person_env('ana'), ok=False)
         check('admin_only' in refused.stderr or 'contained' in refused.stderr, refused.stderr)
 

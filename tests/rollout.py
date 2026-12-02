@@ -126,7 +126,7 @@ def main():
             env = environment(name, COORDINATOR_POLL=200, UPDATE_HEALTH=10_000)
             if name == 'a':
                 # A shares the coordinator's install, as a coordinator beside its worker
-                # on one computer does: the coordinator places a release there first.
+                # on one host does: the coordinator places a release there first.
                 env['VENDETTA_INSTALL_PREFIX'] = str(temp / 'coordinator/prefix')
             else:
                 install(Path(env['VENDETTA_INSTALL_PREFIX']), 'v1')
@@ -204,19 +204,19 @@ def main():
                      lambda: f'not both linked again: {listed()}', 30)
         print('PASS a rollout updates the coordinator, then both workers together, each healthy')
 
-        def machines_reported():
+        def sandboxes_reported():
             status = run(coordinator_env, 'coordinator', 'rollout', '--json', check=False,
                          binary=temp / 'coordinator/prefix/bin/vendetta')
             if status.returncode != 0:
                 return None
             workers = json.loads(status.stdout)['workers']
-            return workers if all(worker.get('machines') not in (None, 'started') for worker in workers) else None
-        reported = waiting.wait(machines_reported, lambda: f'the machines were not reported:\n{logs()}', 120, every=.5)
-        assert [worker['machines'] for worker in reported] == ['done', 'done'], reported
+            return workers if all(worker.get('sandboxes') not in (None, 'started') for worker in workers) else None
+        reported = waiting.wait(sandboxes_reported, lambda: f'the sandboxes were not reported:\n{logs()}', 120, every=.5)
+        assert [worker['sandboxes'] for worker in reported] == ['done', 'done'], reported
         assert done['phase'] == 'done', done
         shown = run(coordinator_env, 'coordinator', 'rollout', binary=temp / 'coordinator/prefix/bin/vendetta').stdout
-        assert shown.count('machines done') == 2, shown
-        print('PASS each worker\'s machines follow once healthy, reported apart in the rollout')
+        assert shown.count('sandboxes done') == 2, shown
+        print('PASS each worker\'s sandboxes follow once healthy, reported apart in the rollout')
 
         publish('bad', 'v3', BROKEN_PROBE)
         failed = rollout('bad')

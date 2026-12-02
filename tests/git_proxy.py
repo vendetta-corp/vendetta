@@ -5,7 +5,7 @@ An owned worker on an owned tmux server supervises the real
 `vendetta-git-proxy`, with no Claude proxy, whose `[plugins.git-proxy]` names two hosts
 served by a loopback stand-in (`git http-backend` over owned bare repos,
 answering 401 unless it sees the exact Basic login), with a synthetic token
-command that needs its configured environment. A fixture container project is
+command that needs its configured environment. A fixture sandbox project is
 its one target. Real git, with the target's gitconfig included, clones,
 fetches, and pushes through `git.sock`, by the https and the ssh form of the
 remote. Checks: the socket and gitconfig in the target's own git folder, with no
@@ -195,7 +195,7 @@ push = {'false' if name == PUSHLESS else 'true'}
 ''' for name in (HOST, PUSHLESS))
         config.write_text(owned_worker.tmux_table(tmux_socket) + f'''
 {hosts}
-[machines]
+[sandboxes]
 prefix = "vendetta-test-gitproxy-"
 ''')
         env = {key: value for key, value in os.environ.items()
@@ -205,8 +205,8 @@ prefix = "vendetta-test-gitproxy-"
                    XDG_CONFIG_HOME=str(root / 'xdg-config'),
                    # A refused token reloads after 1 s here, not 5 minutes.
                    VENDETTA_TEST_GIT_RELOAD_SECONDS='1')
-        owned_worker.container_projects(env, {'fixture': repo})
-        target = state / 'vendetta/machines/fixture/git'
+        owned_worker.sandbox_projects(env, {'fixture': repo})
+        target = state / 'vendetta/sandboxes/fixture/git'
         socket = target / 'git.sock'
         gitconfig = target / 'gitconfig'
         log = root / 'worker.log'
@@ -228,7 +228,7 @@ prefix = "vendetta-test-gitproxy-"
             assert oct(target.stat().st_mode & 0o777) == '0o700', oct(target.stat().st_mode)
             # No Claude proxy: no Claude folder, and nothing of Claude's beside git.
             assert sorted(p.name for p in target.iterdir()) == ['git.sock', 'gitconfig'], list(target.iterdir())
-            assert not (state / 'vendetta/machines/fixture/claude/claude.sock').exists()
+            assert not (state / 'vendetta/sandboxes/fixture/claude/claude.sock').exists()
             assert control.call('claude_login')['plugin'] == 'unavailable'
             available = lambda: control.call('people_overview')['available']
             offered = wait(lambda: (lambda c: c if c['git'] else None)(available()), available)
@@ -271,7 +271,7 @@ prefix = "vendetta-test-gitproxy-"
             assert all(CLIENT_SECRET not in (s['authorization'] or '') for s in proxied), proxied
             print('PASS git clones and lists by the https and ssh remote through the proxy, with the admin\'s token')
 
-            (clone / 'file').write_text('from the machine\n')
+            (clone / 'file').write_text('from the sandbox\n')
             git('-C', str(clone), 'add', 'file')
             git('-C', str(clone), 'commit', '-q', '-m', 'pushed through the proxy')
             git('-C', str(clone), 'push', '-q', 'origin', 'HEAD:refs/heads/main')
@@ -348,12 +348,12 @@ prefix = "vendetta-test-gitproxy-"
             described = subprocess.run([str(BINARY), '--config', str(config), 'git-proxy', 'status'],
                                        env=env, capture_output=True,
                                        text=True, timeout=30)
-            assert described.stdout.startswith('Git login for ') and 'machine:fixture' in described.stdout \
+            assert described.stdout.startswith('Git login for ') and 'sandbox:fixture' in described.stdout \
                 and 'refused' in described.stdout, \
                 f'git-proxy status exited {described.returncode}: {described.stdout!r} {described.stderr!r}'
             print('PASS the status counts the target\'s git requests and refusals')
 
-            owned_worker.container_projects(env, {})
+            owned_worker.sandbox_projects(env, {})
             wait(lambda: not socket.exists() and not gitconfig.exists(),
                  'The removed target\'s git socket or gitconfig stayed', timeout=30)
             print('PASS removing the target removes its git socket and gitconfig')

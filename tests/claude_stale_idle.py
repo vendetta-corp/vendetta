@@ -23,7 +23,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import tmux_control  # noqa: E402
-from machines import RELAY, Owner  # noqa: E402
+from sandboxes import RELAY, Owner  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import git_env  # noqa: E402

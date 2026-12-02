@@ -103,10 +103,10 @@ def tmux_table(socket):
     return f'[plugins.host-tmux]\nsocket = {json.dumps(str(socket))}\n'
 
 
-def container_projects(env, projects):
-    """Lists container projects in the worker's state, as `vendetta machine
+def sandbox_projects(env, projects):
+    """Lists sandbox projects in the worker's state, as `vendetta sandbox
     project add` would: `projects` maps each name to its repository."""
-    directory = Path(env['XDG_STATE_HOME']) / 'vendetta' / 'machines'
+    directory = Path(env['XDG_STATE_HOME']) / 'vendetta' / 'sandboxes'
     directory.mkdir(parents=True, exist_ok=True)
     for folder in (directory.parent.parent, directory.parent, directory):
         folder.chmod(0o700)

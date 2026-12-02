@@ -40,9 +40,9 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from app_machine_live import listening  # noqa: E402
+from app_sandbox_live import listening  # noqa: E402
 from app_transport import Client  # noqa: E402
-from machines import RELAY, Owner, run, wait  # noqa: E402
+from sandboxes import RELAY, Owner, run, wait  # noqa: E402
 from people import ADMIN, People, raw, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
