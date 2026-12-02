@@ -2743,6 +2743,9 @@ pub enum ProjectRefusal {
     ProjectNoCheckout,
     /// Its remote does not answer from there.
     ProjectUnreachable,
+    /// The place is another worker that does not answer now: not linked to
+    /// the coordinator, or its answer failed.
+    WorkerUnreachable,
 }
 
 /// One checkout or worktree of a project's repository on one place.

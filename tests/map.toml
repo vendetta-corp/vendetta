@@ -199,6 +199,12 @@ before = ["itest"]
 note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { machine = \"b\" } placed on B and kept there across A's restart, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
+run = "python3 tests/coordinator_fleet_places.py"
+paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/control/methods/resources.rs", "src/projects/registry.rs", "src/projects/placing.rs", "crates/protocol/src/rpc/projects.rs", "tests/coordinator_fleet_places.py"]
+before = ["itest"]
+note = "An owned coordinator, worker A with a checkout and worker mac with none: A offers mac as a place that clones first, a launch there clones and starts on mac, and with mac stopped A still offers it refused worker_unreachable and fleet_resources lists it unreachable."
+
+[[test]]
 run = "python3 tests/coordinator_claude.py"
 paths = ["plugins/claude-proxy/src/token.rs", "plugins/claude-proxy/src/main.rs", "src/claude_proxy.rs", "src/worker/credentials.rs", "src/control/server.rs", "src/coordinator/credentials.rs", "tests/coordinator_claude.py", "tests/claude_proxy.py", "tests/coordinator.py"]
 before = ["itest"]

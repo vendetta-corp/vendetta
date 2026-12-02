@@ -292,6 +292,20 @@ final class NewAgentTests: XCTestCase {
         ]
     ]
 
+    /// Another worker of the fleet: with no checkout it clones there first;
+    /// not linked now, it cannot start there and says so.
+    func testAFleetWorkerIsAPlace() {
+        let mac = WireProjectPlace(place: "mac", os: "macos", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
+        XCTAssertEqual(ProjectPlace.title(mac.place), "mac")
+        XCTAssertEqual(ProjectPlace.detail(mac), "macOS")
+        XCTAssertEqual(ProjectPlace.status(mac), "Clones it there first")
+        XCTAssertTrue(ProjectPlace.starts(mac))
+        let edge = WireProjectPlace(
+            place: "edge", os: "linux", tags: [], checkout: nil, clonable: false, refused: .workerUnreachable, reason: nil)
+        XCTAssertFalse(ProjectPlace.starts(edge))
+        XCTAssertEqual(ProjectPlace.status(edge), "Not reachable now")
+    }
+
     /// A record reads with its places, the default first, and its checkout
     /// there or on this computer as its folder.
     func testARecordReadsWithItsPlaces() {

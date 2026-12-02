@@ -41,6 +41,8 @@ export function placeStatus(place: Wire.ProjectPlace): string {
       return "No checkout there, and it cannot be cloned";
     case "project_unreachable":
       return "Its remote does not answer from there";
+    case "worker_unreachable":
+      return "Not reachable now";
     case "place_unknown":
       return "No such place";
     case "project_unknown":

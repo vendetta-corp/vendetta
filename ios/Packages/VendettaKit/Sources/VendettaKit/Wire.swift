@@ -2769,6 +2769,9 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 	case projectNoCheckout = "project_no_checkout"
 	/// Its remote does not answer from there.
 	case projectUnreachable = "project_unreachable"
+	/// The place is another worker that does not answer now: not linked to
+	/// the coordinator, or its answer failed.
+	case workerUnreachable = "worker_unreachable"
 }
 
 /// A place a new agent could start on: `host`, this computer, or a project
