@@ -134,7 +134,7 @@ def main():
         offered = waiting.wait(lambda: (lambda found: found if found and found['os'] else None)(place('mac')),
                                lambda: f'A does not offer mac: {project(a)}', 60)
         assert offered['clonable'] and not offered.get('checkout') and not offered.get('reason'), offered
-        assert offered['os'] == 'linux' and offered['worker'] == mac['id'], offered
+        assert offered['os'] == 'linux' and offered['worker'] == mac['id'] and offered['kind'] == 'host', offered
         print('PASS A offers mac, which has no checkout, as a place that clones the project first')
 
         # A launch from A on mac clones there as a job, then starts there.
@@ -174,6 +174,7 @@ def main():
             return found if (found.get('reason') or '').startswith('worker_unreachable:') else None
         gone = waiting.wait(unreachable, lambda: f'A does not show mac unreachable: {place("mac")}', 60)
         assert not gone['clonable'] and gone['checkout'] == str(into) and gone['os'] == 'linux', gone
+        assert gone['kind'] == 'host', gone
         print('PASS with mac stopped, A still offers it, refused worker_unreachable, with its checkout')
 
         fleet = a['control'].call('fleet_resources')['workers']

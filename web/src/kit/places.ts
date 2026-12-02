@@ -13,10 +13,38 @@ export function placeTitle(place: string): string {
   return at < 0 ? place : `${place.slice(at + 1)} on ${place.slice(0, at)}`;
 }
 
-/** Its system and tags, as one line: "Linux · gpu, big". */
+/** A project's sandbox, not a computer. */
+export const isSandbox = (place: Wire.ProjectPlace): boolean => place.kind === "sandbox";
+
+/** A sandbox not made yet: a start there makes it first. */
+export const isNewSandbox = (place: Wire.ProjectPlace): boolean => isSandbox(place) && !place.checkout;
+
+/** Its name in a picker: a computer by `placeTitle`, a sandbox by its own name, or one not made yet as "New sandbox for vendetta". */
+export function placeName(place: Wire.ProjectPlace, project: string): string {
+  if (!isSandbox(place)) return placeTitle(place.place);
+  if (isNewSandbox(place)) return `New sandbox for ${project}`;
+  return place.place.split("/").pop() ?? place.place;
+}
+
+/** The new chat's place chip: "On This computer", "In sandbox vendetta", "In a new sandbox". */
+export function placeChip(place: Wire.ProjectPlace, project: string): string {
+  if (!isSandbox(place)) return `On ${placeTitle(place.place)}`;
+  return isNewSandbox(place) ? "In a new sandbox" : `In sandbox ${placeName(place, project)}`;
+}
+
+/** The computer a sandbox is on: "this computer", or its worker's name. */
+export const placeComputer = (place: Wire.ProjectPlace): string => place.on ?? "this computer";
+
+/** Where a sandbox is, then its system and tags, as one line: "Linux · gpu, big", "Sandbox on mac · Linux", "On this computer · Linux". */
 export function placeDetail(place: Wire.ProjectPlace): string {
   const os = place.os === "linux" ? "Linux" : place.os === "macos" ? "macOS" : place.os;
-  return [os, place.tags.join(", ")].filter(Boolean).join(" · ");
+  const at = !isSandbox(place) ? "" : isNewSandbox(place) ? `On ${placeComputer(place)}` : `Sandbox on ${placeComputer(place)}`;
+  return [at, os, place.tags.join(", ")].filter(Boolean).join(" · ");
+}
+
+/** The places as a picker groups them: computers, then sandboxes, each in the order given. */
+export function placeGroups(places: readonly Wire.ProjectPlace[]): { computers: Wire.ProjectPlace[]; sandboxes: Wire.ProjectPlace[] } {
+  return { computers: places.filter((p) => !isSandbox(p)), sandboxes: places.filter(isSandbox) };
 }
 
 /** Whether an agent can start there. */
@@ -33,7 +61,7 @@ const home = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, 
 /** What a start there does, or why it cannot. */
 export function placeStatus(place: Wire.ProjectPlace): string {
   if (place.checkout && !place.refused) return `In ${home(place.checkout)}`;
-  if (place.clonable && !place.refused) return "Clones it there first";
+  if (place.clonable && !place.refused) return isSandbox(place) ? "Made first, with its own clone" : "Clones it there first";
   const reason = place.reason?.trim();
   if (reason) return reason;
   switch (place.refused) {
@@ -50,6 +78,14 @@ export function placeStatus(place: Wire.ProjectPlace): string {
     default:
       return "No checkout there";
   }
+}
+
+/** What starting a project's agent there does, under the new chat's place: its checkout, a clone first, a new sandbox first, or why it cannot. */
+export function placeNote(place: Wire.ProjectPlace, project: string, chats: boolean): string {
+  if (!startsThere(place, chats)) return `Can't start here: ${statusThere(place, chats)}`;
+  if (chats) return statusThere(place, chats);
+  if (isNewSandbox(place)) return `Makes a sandbox for ${project} on ${placeComputer(place)} first`;
+  return place.checkout ? statusThere(place, chats) : `Clones ${project} there first`;
 }
 
 /** What a start there does for a project, Chats when `chats`, or why it cannot. */

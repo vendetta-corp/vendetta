@@ -1715,6 +1715,9 @@ export interface HistoryEntry {
 	shared?: SharedFrom;
 }
 
+/** What a place is (docs/protocol.md, "Projects"). */
+export type PlaceKind = "host" | "sandbox";
+
 /** Why a project's agent cannot start on a place (docs/protocol.md, "Projects"). */
 export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable" | "worker_unreachable";
 
@@ -1725,6 +1728,13 @@ export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_c
  */
 export interface ProjectPlace {
 	place: string;
+	/**
+	 * A computer (`host`: this one or another worker; also when absent) or
+	 * a project's sandbox; pickers list computers first.
+	 */
+	kind?: PlaceKind;
+	/** A sandbox's computer by its worker's name; none for this computer. */
+	on?: string;
 	/** `linux` or `macos`; empty when the place did not say. */
 	os: string;
 	tags: string[];

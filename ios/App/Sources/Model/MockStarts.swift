@@ -221,6 +221,8 @@ extension MockSocket {
 extension MockSocket {
     struct MockPlace {
         var place: String
+        var kind: String?
+        var on: String?
         var os = "linux"
         var tags: [String] = []
         var checkout: String?
@@ -232,6 +234,8 @@ extension MockSocket {
             var object: [String: JSON] = [
                 "place": .string(place), "os": .string(os), "tags": .array(tags.map(JSON.string)), "clonable": .bool(clonable),
             ]
+            if let kind { object["kind"] = .string(kind) }
+            if let on { object["on"] = .string(on) }
             if let checkout { object["checkout"] = .string(checkout) }
             if let refused { object["refused"] = .string(refused) }
             if let reason { object["reason"] = .string(reason) }
@@ -290,12 +294,15 @@ extension MockSocket {
             default: break
             }
             // MUX_FLEET_PLACES=1: the fleet's other workers, as a worker linked to a coordinator
-            // lists them: mac, with no checkout, clones there first; edge is not linked now.
+            // lists them: mac, with no checkout, clones there first; edge is not linked now;
+            // and the project's own sandbox, not made yet.
             if ProcessInfo.processInfo.environment["MUX_FLEET_PLACES"] == "1" {
                 record.places += [
-                    MockPlace(place: "mac", os: "macos", clonable: true),
+                    MockPlace(place: "mac", kind: "host", os: "macos", clonable: true),
                     MockPlace(
-                        place: "edge", refused: "worker_unreachable", reason: "Not linked to the coordinator now"),
+                        place: "edge", kind: "host", refused: "worker_unreachable",
+                        reason: "Not linked to the coordinator now"),
+                    MockPlace(place: session.name, kind: "sandbox", clonable: true),
                 ]
             }
             list.append(record)

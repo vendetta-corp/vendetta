@@ -269,7 +269,17 @@ pub struct Dialog {
 /// What a place offers a launch, in words: its os and tags, then its
 /// checkout, a clone, or why it cannot start there.
 fn place_words(choice: &PlaceChoice) -> String {
-    let mut words = vec![choice.place.clone()];
+    let sandbox = choice.kind == vendetta_protocol::rpc::projects::PlaceKind::Sandbox;
+    let on = if choice.on.is_empty() {
+        "this computer"
+    } else {
+        choice.on.as_str()
+    };
+    let mut words = vec![match (sandbox, &choice.checkout) {
+        (false, _) => choice.place.clone(),
+        (true, None) => format!("new sandbox on {on}"),
+        (true, Some(_)) => format!("sandbox {} on {on}", choice.place),
+    }];
     match choice.os.as_str() {
         "" => {}
         "linux" => words.push("Linux".into()),

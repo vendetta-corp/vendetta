@@ -2714,6 +2714,13 @@ pub struct ProjectChoice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectPlace {
     pub place: String,
+    /// A computer (`host`: this one or another worker; also when absent) or
+    /// a project's sandbox; pickers list computers first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PlaceKind>,
+    /// A sandbox's computer by its worker's name; none for this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
     /// `linux` or `macos`; empty when the place did not say.
     pub os: String,
     pub tags: Vec<String>,
@@ -2727,6 +2734,18 @@ pub struct ProjectPlace {
     /// Why it cannot start there, for people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+/// What a place is (docs/protocol.md, "Projects").
+#[typeshare]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    /// This computer, or another worker of the coordinator's.
+    #[default]
+    Host,
+    /// A project machine: a container that runs only its own project.
+    Sandbox,
 }
 
 /// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").

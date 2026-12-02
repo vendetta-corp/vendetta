@@ -938,3 +938,23 @@ fn another_worker_not_linked_says_so_and_a_mac_reads_as_macos() {
         "edge · cannot start: that computer does not answer now"
     );
 }
+
+#[test]
+fn a_sandbox_reads_as_one_never_as_a_computer() {
+    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap();
+    let fresh = choice(
+        serde_json::json!({"place": "shop", "kind": "sandbox", "os": "linux", "clonable": true}),
+    );
+    assert_eq!(
+        place_words(&fresh),
+        "new sandbox on this computer · Linux · clones it there"
+    );
+    let made = choice(
+        serde_json::json!({"place": "mac/shop", "kind": "sandbox", "on": "mac",
+        "os": "linux", "checkout": "/src/shop"}),
+    );
+    assert_eq!(
+        place_words(&made),
+        "sandbox mac/shop on mac · Linux · /src/shop"
+    );
+}
