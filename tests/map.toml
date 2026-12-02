@@ -781,6 +781,12 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_restart.py"
+paths = ["src/control/methods/restart.rs", "src/agents/restarts.rs", "src/agents/prompts.rs", "src/agents/builds.rs", "src/agents/annotations.rs", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "tests/claude_restart.py"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_continue.py"
 paths = ["plugins/harness-claude/integrations/hooks/continuation.js", "plugins/harness-claude/integrations/hooks/bridge.js"]
 before = ["itest"]

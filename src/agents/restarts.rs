@@ -177,7 +177,7 @@ fn act(control: &mut crate::control::methods::Control, agent: &Value, due: Due) 
             }
         },
     };
-    crate::agents::annotations::note(None, key, &text);
+    crate::agents::annotations::worker_note(key, &text);
     let managers: Vec<String> = crate::agents::teams::current()
         .managers_of(key)
         .into_iter()
@@ -226,8 +226,7 @@ pub(crate) fn resend(
                 std::thread::sleep(Duration::from_millis(500));
             };
             let Some(id) = id else {
-                crate::agents::annotations::note(
-                    None,
+                crate::agents::annotations::worker_note(
                     &conversation_key,
                     &format!(
                         "Restarted, but it did not take input in time: {} message(s) not sent again.",

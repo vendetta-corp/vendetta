@@ -219,6 +219,16 @@ vendetta secret audit         # what was read, asked, and decided
   plan windows; omp's errors name none), and idle again once that time has passed. You
   get one alert when it happens. `[harnesses] resume_after_limit = true` has the worker
   prompt it to continue a minute after the reset, once, if it is still waiting there.
+- **Restart:** Restart in the apps and the chooser, or `vendetta agent restart KEY
+  [--force]`, stops an agent and resumes its conversation on the harness version
+  installed now, in the same chat, team, and project; messages it had queued are sent
+  again. It waits for a running turn unless forced. An agent on an older version shows
+  "Claude 2.1.330 · update available"; `[harnesses] restart_stale_when_idle = true`
+  restarts one idle for 10 minutes.
+- **Login expired:** a Claude agent whose login was refused reads *Login expired*. When
+  another session has renewed the shared login since it started, the worker restarts it
+  once and sends the refused message again, with a note in its chat; otherwise sign in
+  with `/login`.
 
 `vendetta snapshot` prints the tmux panes and their agents as JSON. Its `source` field
 shows where each state came from: `hook`, `extension`, `plugin`, `transcript`, or

@@ -208,6 +208,23 @@ pub(crate) fn change(conversation_key: &str) -> Option<(String, String)> {
     })
 }
 
+/// Tells the worker's subscribers of a note the worker wrote itself.
+static PUBLISH: std::sync::OnceLock<Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// How the worker publishes its own notes; once per process.
+pub(crate) fn publish_with(publisher: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+    let _ = PUBLISH.set(publisher);
+}
+
+/// The worker's own one-line note for an agent's chat, published at once.
+pub(crate) fn worker_note(conversation_key: &str, text: &str) {
+    note(None, conversation_key, text);
+    if let Some(publish) = PUBLISH.get() {
+        publish(&vendetta_protocol::Event::Notes);
+    }
+}
+
 /// Writes a one-line note for an agent's chat; `plugin` is absent for the
 /// worker's own.
 pub(crate) fn note(plugin: Option<&str>, conversation_key: &str, text: &str) {

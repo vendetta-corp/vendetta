@@ -73,6 +73,18 @@ These rules are the owner's: change them only when asked, and add new ones here,
   other: setting one clears the other. A check runs every minute while any is ephemeral,
   at most 4 deletions a check. `create_agent {ephemeral}` may come from any caller;
   `ephemeral_agents` is the owner's alone; the Master refuses both.
+- Restart (`restart_agent`, `src/control/methods/restart.rs`; issue 55, owner 2026-12-01)
+  is the owner's and the worker's: the exact process stops and its conversation resumes
+  through the same restore a resume uses, declared ones paused while they stop and resumed
+  as the owner's. Refused mid-turn or with a question or approval open unless forced.
+  Prompts the bridge held are withdrawn first and sent again exactly once, never on
+  failure; their text and the newest read prompt's stay in memory only. The worker
+  restarts on its own (`src/agents/restarts.rs`) only an agent whose turn ended on a
+  refused login renewed since it started, once per 30 minutes, sending again only the
+  prompt it read within ten minutes before; and, with `[harnesses]
+  restart_stale_when_idle`, one idle ten minutes on an older build, once per build. Each
+  is noted in its chat and told to its managers. `src/agents/builds.rs` judges builds
+  from executables alone.
 - An agent sets only its own plan; it or the harness's list, whichever is newer, shows,
   kept in memory while its process runs that conversation.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
@@ -100,6 +112,9 @@ owned worker and server and sees the declared team start (`--screens` prints the
 `vendetta agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.
+
+Restart changes also run `python3 tests/claude_restart.py` (real Claude on synthetic
+loopback model traffic, owned worker).
 
 Plan changes (Progress: `docs/dev/plans/progress.md`) also run `python3 tests/agent_plan.py`.
 Annotation or note changes also run `python3 tests/annotations.py`: a scripted plugin
