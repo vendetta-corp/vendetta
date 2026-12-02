@@ -37,6 +37,7 @@ import contextlib
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -279,7 +280,8 @@ class Model:
     """The stand-in model behind the coordinator's Claude proxy: `VM-PING-N` is answered
     `VM-PONG-N`; `USE-TOOL` calls the coordinator's MCP tool and answers what it returned."""
 
-    def __init__(self):
+    def __init__(self, log):
+        self.log = log
         self.requests = []
         self.lock = threading.Lock()
         self.server = model.serve(self.answer)
@@ -302,6 +304,9 @@ class Model:
         tools = [tool.get('name', '') for tool in request.get('tools') or []]
         with self.lock:
             self.requests.append({'last': last, 'tools': tools})
+            with open(self.log, 'a') as out:
+                out.write(json.dumps({'last': last[-600:], 'tools': tools[:80],
+                                      'system': str(request.get('system'))[:300]}) + '\n')
         if not tools:
             # Claude's own side requests, such as a session's title, which quote the prompt.
             return 'Fleet test'
@@ -312,9 +317,9 @@ class Model:
             if name is None:
                 return 'NO-CPING-TOOL among ' + ' '.join(tools)
             return model.tool('toolu_cping', name, {})
-        for word in last.split():
-            if word.startswith('VM-PING-'):
-                return 'VM-PONG-' + word.removeprefix('VM-PING-')
+        ping = re.search(r'VM-PING-([A-Za-z0-9-]+)', last)
+        if ping:
+            return 'VM-PONG-' + ping.group(1)
         return 'Fleet test'
 
     def seen(self, needle):
@@ -343,7 +348,7 @@ def main():
     stack = contextlib.ExitStack()
     failed = True
     try:
-        stand_in = Model()
+        stand_in = Model(scratch / 'model.log')
         stack.callback(stand_in.server.shutdown)
         forge.forge['root'] = scratch / 'forge'
         forge.expected['token'] = GIT_TOKEN
