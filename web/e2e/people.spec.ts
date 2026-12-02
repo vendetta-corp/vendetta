@@ -274,6 +274,9 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
   // Your agents here, after the people: the host's source.
   const host = page.getByRole("region", { name: "Your agents here" });
   await expect(host.getByText("Agents this worker starts on its own computer.")).toBeVisible();
+  // Its detail wraps in the narrow column, never cut short.
+  const detail = host.locator(".q-grow__sub").first();
+  expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis")).toBe(true);
   await host.getByTestId("share-claude-login").click();
   await page.getByRole("menu", { name: "Claude login" }).getByRole("menuitem", { name: "Default (Coordinator)" }).click();
   await expect(host.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
