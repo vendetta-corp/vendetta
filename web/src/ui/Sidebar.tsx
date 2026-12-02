@@ -7,6 +7,7 @@ import * as chat from "../kit/chatState";
 import { CHATS } from "../kit/constants";
 import { type AgentState, needsAttention, onWorkers, stateLabel, workerNames } from "../kit/models";
 import type { BindingId } from "../kit/keymap";
+import type { UiStatus } from "../kit/ui";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
 import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, homeTree, inHomeOrder, matchingProjects, projectSummaries } from "../kit/projects";
@@ -721,15 +722,27 @@ function StatusSummary() {
 }
 
 /** A screen in the sidebar, its key at the line's end, in the column every row's key takes. */
-function NavItem({ label, icon, count, current, onClick, action }: { label: string; icon: React.ReactNode; count?: number; current?: boolean; onClick: () => void; action: BindingId }) {
+function NavItem({ label, icon, count, status, current, onClick, action }: { label: string; icon: React.ReactNode; count?: number; status?: UiStatus; current?: boolean; onClick: () => void; action: BindingId }) {
   const key = useHint(action);
   useShortcut(action, onClick);
   return (
-    <button type="button" className="nav-item" data-action={action} data-key-badge={key} aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button type="button" className="nav-item" data-action={action} data-key-badge={key} aria-label={status ? `${label}, ${status.text}` : label} aria-current={current ? "page" : undefined} onClick={onClick}>
       {icon}
       <span className="nav-item__label">{label}</span>
-      {!!count && <span className="nav-item__count num">{count}</span>}
+      {/* A plugin's figure in the count's place, in its tone; the count is then left out. */}
+      {status ? <NavStatus status={status} className="nav-item__status" /> : !!count && <span className="nav-item__count num">{count}</span>}
     </button>
+  );
+}
+
+/** A `nav` entry's status: a figure in its tone, after a dot of that tone when it asks or alarms. */
+function NavStatus({ status, className }: { status: UiStatus; className: string }) {
+  const tone = status.tone === "ask" || status.tone === "alarm" || status.tone === "ok" || status.tone === "muted" ? status.tone : undefined;
+  return (
+    <span className={cx(className, "num", tone && `is-${tone}`)} aria-hidden>
+      {(tone === "ask" || tone === "alarm") && <span className="nav-status__dot" />}
+      {status.text}
+    </span>
   );
 }
 
@@ -757,14 +770,14 @@ function useDockExtra(personalHub: boolean, simple: boolean) {
 
 /** The chat list's floating dock on a phone, as on iOS: the other screens, and a new agent in its own circle. */
 function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boolean; openTasks: number; onNewAgent: () => void; simple: boolean }) {
-  const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
+  const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.status ? undefined : c.badge, status: c.status, onClick: () => runContribution(c) }));
   const extra = useDockExtra(personalHub, simple);
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, action: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
   // Simple's dock has room for People; Advanced's is full, and its ⋯ menu holds People instead.
   const people = usePeopleShown() && simple ? [{ label: "Sharing", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; action?: BindingId }[] = simple ? [chats, ...nav, ...people, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; status?: UiStatus; onClick: () => void; action?: BindingId }[] = simple ? [chats, ...nav, ...people, settings] : [
     chats,
     ...nav,
     ...(personalHub
@@ -790,9 +803,9 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
     <div className="dock">
       <nav className={cx("dock__bar", crowded && "is-crowded")} aria-label="Screens">
         {shown.map((item) => (
-          <button key={item.label} type="button" className="dock__item" data-action={item.action} aria-label={item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
+          <button key={item.label} type="button" className="dock__item" data-action={item.action} aria-label={item.status ? `${item.label}, ${item.status.text}` : item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
             {item.icon}
-            {!!item.count && <span className="dock__count num" aria-hidden>{item.count}</span>}
+            {item.status ? <NavStatus status={item.status} className="dock__status" /> : !!item.count && <span className="dock__count num" aria-hidden>{item.count}</span>}
           </button>
         ))}
       </nav>
@@ -1058,7 +1071,7 @@ export function Sidebar() {
       {(!simple || nav.length > 0 || people) && (
       <div className="sidebar__nav">
         {nav.map((c) => (
-          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} action={c === home ? "overview" : navId(c.plugin, c.id)} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
+          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} action={c === home ? "overview" : navId(c.plugin, c.id)} icon={navIcon(c, 15)} count={c.badge} status={c.status} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
         {people && <NavItem label="Sharing" action="sharing" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
         {!simple && personalHub && (
