@@ -352,6 +352,9 @@ public enum SharingRequest: Equatable, Sendable {
     /// One entry of the sharing store on or off: `to` is `everyone`, `person:NAME`,
     /// `project:NAME`, or `project:PERSON/NAME`.
     case sharingSet(to: String, what: String, on: Bool)
+    /// Where `to`'s Claude login comes from (`to` as for `sharingSet`, or `host`):
+    /// a source, or nil for the worker's default.
+    case sharingLogin(to: String, source: WireLoginSource?)
     /// What a picker offers: `skill`, `mcp`, or `vault`, as resolved for `to`.
     case sharingSources(kind: String, to: String)
     /// Single password items by title.
@@ -375,6 +378,8 @@ public enum SharingRequest: Equatable, Sendable {
         case .master(let name, let on): return frame("people", "master", ["name": .string(name), "on": .bool(on)])
         case .sharingSet(let to, let what, let on):
             return frame("sharing", "set", ["to": .string(to), "what": .string(what), "on": .bool(on)])
+        case .sharingLogin(let to, let source):
+            return frame("sharing", "login", ["to": .string(to), "login": .string(source?.rawValue ?? "default")])
         case .sharingSources(let kind, let to): return frame("sharing", "sources", ["kind": .string(kind), "to": .string(to)])
         case .sharingSearch(let query, let to): return frame("sharing", "search", ["query": .string(query), "to": .string(to)])
         case .addPerson(let name, let displayName):

@@ -869,10 +869,23 @@ final class MockPeople: @unchecked Sendable {
 
     // MARK: The resolver
 
+    /// The worker's `[claude] login` in the mock: the coordinator's.
+    static let defaultLogin = "coordinator"
+
+    /// Claude from any source: `claude`, `claude@own`, `claude@coordinator`.
+    static func isClaude(_ what: String) -> Bool { what == "claude" || what.hasPrefix("claude@") }
+    static func claudeSource(_ what: String) -> String? { what.hasPrefix("claude@") ? String(what.dropFirst("claude@".count)) : nil }
+
+    /// The host's agents and my own container projects always have my Claude: only its source is listed.
+    static func alwaysClaude(_ to: String) -> Bool { to == "host" || (to.hasPrefix("project:") && !to.contains("/")) }
+
     /// A target's list: Everyone's, then its person's, then its own, each item with its sources.
+    /// The host's agents take only their own entries.
     func list(_ to: String) -> [JSON] {
-        var levels: [(source: String, to: String)] = [("everyone", "everyone")]
+        let host = to == "host"
+        var levels: [(source: String, to: String)] = host ? [("project", "host")] : [("everyone", "everyone")]
         let project = to.hasPrefix("project:")
+        let always = Self.alwaysClaude(to)
         if to.hasPrefix("person:") { levels.append(("person", to)) }
         if project {
             let name = to.dropFirst("project:".count)
@@ -882,24 +895,61 @@ final class MockPeople: @unchecked Sendable {
         let own = levels.last!.source
         var order: [String] = []
         var sources: [String: [String]] = [:]
+        // Claude's: the narrowest level that names a source wins.
+        var claude: String?
         for level in levels {
             for entry in entries where entry.to == level.to {
                 if project && entry.what == "voice" { continue }
-                if sources[entry.what] == nil { order.append(entry.what) }
-                if !(sources[entry.what] ?? []).contains(level.source) { sources[entry.what, default: []].append(level.source) }
+                let isClaude = Self.isClaude(entry.what)
+                // My own projects' and agents' Claude source is their own, never Everyone's.
+                if isClaude && always && level.source != own { continue }
+                let key = isClaude ? "claude" : entry.what
+                if isClaude && (claude == nil || Self.claudeSource(entry.what) != nil) { claude = entry.what }
+                if sources[key] == nil { order.append(key) }
+                if !(sources[key] ?? []).contains(level.source) { sources[key, default: []].append(level.source) }
             }
         }
-        let items = order.map { what -> (Int, String, JSON) in
-            let known = catalog[what] ?? (String(what.split(separator: ":").first ?? ""), what, "")
-            let from = sources[what] ?? []
+        let login = self.login(to, named: claude.flatMap(Self.claudeSource))
+        let items = order.compactMap { key -> (Int, String, JSON)? in
+            if key == "claude" {
+                if always { return nil }
+                let from = sources[key] ?? []
+                let item: JSON = [
+                    "what": .string(claude ?? key), "kind": "claude", "title": "Claude", "detail": .string(Self.claudeDetail(login)),
+                    "sources": .array(from.map(JSON.string)), "here": .bool(from.contains(own)), "state": "ok",
+                    "restart": .array((restarts[to] ?? []).map(JSON.string)), "login": login,
+                ]
+                return (0, "claude", item)
+            }
+            let known = catalog[key] ?? (String(key.split(separator: ":").first ?? ""), key, "")
+            let from = sources[key] ?? []
             let item: JSON = [
-                "what": .string(what), "kind": .string(known.kind), "title": .string(known.title), "detail": .string(known.detail),
-                "sources": .array(from.map(JSON.string)), "here": .bool(from.contains(own)), "state": "ok",
-                "restart": .array((known.kind == "claude" ? restarts[to] ?? [] : []).map(JSON.string)),
+                "what": .string(key), "kind": .string(known.kind), "title": .string(known.title), "detail": .string(known.detail),
+                "sources": .array(from.map(JSON.string)), "here": .bool(from.contains(own)), "state": "ok", "restart": [],
             ]
             return (Self.kindOrder.firstIndex(of: known.kind) ?? 99, known.title.lowercased(), item)
         }
-        return items.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
+        var list = items.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
+        if always {
+            list.insert([
+                "what": "claude", "kind": "claude", "title": "Claude", "detail": .string(Self.claudeDetail(login)),
+                "sources": [], "here": false, "always": true, "state": "ok", "restart": [], "login": login,
+            ], at: 0)
+        }
+        return list
+    }
+
+    /// A Claude item's `login`: the mock's worker is joined to a coordinator, so there is a choice.
+    func login(_ to: String, named: String?) -> JSON {
+        var login: [String: JSON] = ["uses": .string(named ?? Self.defaultLogin), "default": .string(Self.defaultLogin), "choose": true]
+        if let here = entries.first(where: { $0.to == to && Self.isClaude($0.what) }).flatMap({ Self.claudeSource($0.what) }) {
+            login["here"] = .string(here)
+        }
+        return .object(login)
+    }
+
+    static func claudeDetail(_ login: JSON) -> String {
+        login["uses"].string == "own" ? "Your login, from this worker" : "Your login, from the coordinator"
     }
 
     /// The first three titles, `N more`, then the projects they own.
@@ -932,6 +982,7 @@ final class MockPeople: @unchecked Sendable {
             if let name = project["name"]?.string { lists[name] = .array(list("project:\(name)")) }
         }
         overview["projects"] = .object(lists)
+        overview["host"] = ["sharing": .array(list("host"))]
         var me = Self.object(overview["me"] ?? .null)
         let shared = myProjects.filter { !($0["shared_with"]?.array ?? []).isEmpty }
         let with = Array(Set(shared.flatMap { ($0["shared_with"]?.array ?? []).compactMap { $0["display_name"].string } })).sorted()
@@ -1005,6 +1056,8 @@ final class MockPeople: @unchecked Sendable {
             add(name, display: args["display_name"].string, ok, fail, socket)
         case ("sharing", "set"):
             set(args, ok, fail, socket)
+        case ("sharing", "login"):
+            setLogin(args, ok, fail, socket)
         case ("sharing", "sources"):
             let to = args["to"].string ?? "", kind = args["kind"].string ?? ""
             let current = list(to)
@@ -1086,26 +1139,38 @@ final class MockPeople: @unchecked Sendable {
         return "job-\(nextJob)"
     }
 
+    /// Whether `to` names Everyone, the host, a person, one of my projects, or one of a person's.
+    func knownTarget(_ to: String) -> Bool {
+        let project = to.hasPrefix("project:"), mine = project && !to.contains("/")
+        let target = String(to.drop { $0 != ":" }.dropFirst())
+        return to == "everyone" || to == "host"
+            || (to.hasPrefix("person:") && person(target) != nil)
+            || (mine && myProjects.contains { $0["name"]?.string == target })
+            || (project && !mine && person(String(target.split(separator: "/")[0])) != nil)
+    }
+
     private func set(_ args: JSON, _ ok: @escaping (JSON) -> Void, _ fail: @escaping (String, String) -> Void, _ socket: MockSocket) {
         let to = args["to"].string ?? "", what = args["what"].string ?? "", on = args["on"].bool ?? false
         let project = to.hasPrefix("project:"), mine = project && !to.contains("/")
-        if (mine && (what == "claude" || what == "git")) || (project && what == "voice") {
+        let claude = Self.isClaude(what)
+        if (mine && what == "git") || (project && what == "voice") {
             return fail("sharing_not_here", "\(catalog[what]?.title ?? what) can't be shared on a project of yours.")
         }
+        if to == "host" && !(claude || what.hasPrefix("skill:") || what.hasPrefix("mcp:") || what.hasPrefix("tool:")) {
+            return fail("sharing_not_here", "Your own agents take skills, MCP tools, and Claude's source only.")
+        }
         if to == "person:cleo" && what == "mcp:brave" && on { return fail("sharing_busy", "Sharing is being changed elsewhere; try again.") }
-        if on && catalog[what] == nil { return fail("sharing_unknown", "You have no \(what).") }
-        let target = to.dropFirst(to.firstIndex(of: ":").map { to.distance(from: to.startIndex, to: $0) + 1 } ?? to.count)
-        let known = to == "everyone"
-            || (to.hasPrefix("person:") && person(String(target)) != nil)
-            || (mine && myProjects.contains { $0["name"]?.string == String(target) })
-            || (project && !mine && person(String(target.split(separator: "/")[0])) != nil)
-        guard known else { return fail("sharing_unknown", "No such person or project.") }
-        entries.removeAll { $0.to == to && $0.what == what }
-        if on { entries.append((to, what)) }
-        if what == "claude" {
+        if on && !claude && catalog[what] == nil { return fail("sharing_unknown", "You have no \(what).") }
+        guard knownTarget(to) else { return fail("sharing_unknown", "No such person or project.") }
+        let target = String(to.drop { $0 != ":" }.dropFirst())
+        // Claude from any source is one entry; my own agents and projects always have it, so
+        // plain `claude` there clears the source chosen.
+        entries.removeAll { $0.to == to && ($0.what == what || (claude && Self.isClaude($0.what))) }
+        if on && !(claude && Self.alwaysClaude(to) && what == "claude") { entries.append((to, what)) }
+        if claude {
             // A running project takes Claude at its next restart.
             if to.hasPrefix("person:") {
-                let running = (person(String(target))?["projects"]?.array ?? []).filter { $0["owner"].string == String(target) && $0["state"].string == "running" }
+                let running = (person(target)?["projects"]?.array ?? []).filter { $0["owner"].string == target && $0["state"].string == "running" }
                 restarts[to] = running.compactMap { $0["name"].string }
             } else if project, !mine {
                 let parts = target.split(separator: "/").map(String.init)
@@ -1115,6 +1180,30 @@ final class MockPeople: @unchecked Sendable {
         }
         resolve()
         ok(["entry": ["to": .string(to), "what": .string(what)], "on": .bool(on)])
+        announce(socket)
+    }
+
+    /// `sharing` `login`: where `to`'s Claude login comes from, named on its own entry. A target
+    /// with its own Claude entry gets the source replaced; one that inherits Claude gets an entry
+    /// naming it; `default` drops the source, and on the host or my own projects the entry.
+    private func setLogin(_ args: JSON, _ ok: @escaping (JSON) -> Void, _ fail: @escaping (String, String) -> Void, _ socket: MockSocket) {
+        let to = args["to"].string ?? "", login = args["login"].string ?? ""
+        guard ["own", "coordinator", "default"].contains(login) else {
+            return fail("sharing_unknown", "Claude's source is own or coordinator, not \"\(login)\".")
+        }
+        guard knownTarget(to) else { return fail("sharing_unknown", "No such person or project.") }
+        let source = login == "default" ? nil : login
+        let what = source.map { "claude@\($0)" } ?? "claude"
+        let own = entries.firstIndex { $0.to == to && Self.isClaude($0.what) }
+        if source == nil && Self.alwaysClaude(to) {
+            entries.removeAll { $0.to == to && Self.isClaude($0.what) }
+        } else if let own {
+            entries[own].what = what
+        } else if source != nil {
+            entries.append((to, what))
+        }
+        resolve()
+        ok(["entry": ["to": .string(to), "what": .string(what)], "login": .string(login)])
         announce(socket)
     }
 

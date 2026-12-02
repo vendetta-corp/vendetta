@@ -37,6 +37,8 @@ extension WireConnect {
 /// Who a share goes to, as the store names it.
 enum ShareTarget: Hashable, Sendable {
     case everyone
+    /// The agents this worker starts on its own computer.
+    case host
     case person(String)
     /// A project, by its owner (nil: mine) and name.
     case project(owner: String?, name: String)
@@ -46,6 +48,7 @@ enum ShareTarget: Hashable, Sendable {
     var toolsPage: String? {
         switch self {
         case .everyone: "tools-_everyone"
+        case .host: "tools-_host"
         case .person(let name): "tools-\(name)"
         case .project(nil, let name): "tools-_project-\(name)"
         case .project: nil
@@ -55,6 +58,7 @@ enum ShareTarget: Hashable, Sendable {
     var to: String {
         switch self {
         case .everyone: "everyone"
+        case .host: "host"
         case .person(let name): "person:\(name)"
         case .project(nil, let name): "project:\(name)"
         case .project(let owner?, let name): "project:\(owner)/\(name)"
@@ -132,6 +136,7 @@ enum ShareRow: String, CaseIterable, Identifiable, Sendable {
     static func rows(for target: ShareTarget) -> [ShareRow] {
         switch target {
         case .everyone, .person: allCases
+        case .host: [.claude]
         case .project(nil, _): [.skills, .mcp, .passwords]
         case .project: [.claude, .git, .skills, .mcp, .passwords]
         }
@@ -158,6 +163,30 @@ extension SharingItem {
         case .ok: restart.flatMap { $0.isEmpty ? nil : "Applies when \($0.joined(separator: ", ")) restart\($0.count == 1 ? "s" : "")" }
         }
     }
+}
+
+extension WireLoginSource {
+    /// "This worker" or "Coordinator".
+    var title: String {
+        switch self {
+        case .own: "This worker"
+        case .coordinator: "Coordinator"
+        }
+    }
+}
+
+extension WireSharingLogin {
+    /// The source menu's label: the one chosen here, else "Default · This worker".
+    var shown: String { here?.title ?? "Default · \(uses.title)" }
+    /// The menu's default entry: "Default (Coordinator)".
+    var defaultTitle: String { "Default (\(self.default.title))" }
+}
+
+extension SharingItem {
+    /// Claude's source choice, when there is one to make.
+    var loginChoice: WireSharingLogin? { kind == .claude ? login.flatMap { $0.choose ? $0 : nil } : nil }
+    /// Your own agents' or project's Claude: no switch, only its source.
+    var isAlways: Bool { always == true }
 }
 
 extension SharingPerson {
@@ -231,6 +260,7 @@ extension AppModel {
         guard let overview = peopleOverview else { return [] }
         switch target {
         case .everyone: return overview.everyone?.sharing ?? []
+        case .host: return overview.host?.sharing ?? []
         case .person(let name): return overview.person(name)?.sharing ?? []
         case .project(nil, let name): return overview.projects?[name] ?? []
         case .project(let owner?, let name): return overview.person(owner)?.project_sharing?[name] ?? []
