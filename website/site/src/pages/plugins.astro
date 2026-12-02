@@ -11,8 +11,14 @@ const plugins = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
   title="Plugins: Vendetta"
   description="Plugins people publish for Vendetta, with the command that installs each."
   h1="Plugins"
-  lead="Plugins people publish in their own Git repositories. Installing one shows what it asks for, and it stays off until you turn it on. Each runs as you, so install only those you trust."
+  lead="Plugins people publish in their own Git repositories. Before you install one, Vendetta shows what it asks for, and it stays off until you turn it on. Each runs as you, so install only those you trust."
 >
+  {plugins.length === 0 && (
+    <p class="none">
+      None are listed yet. Install one straight from its repository with
+      <code>vendetta plugin install OWNER/REPO</code>, or publish your own below.
+    </p>
+  )}
   {plugins.map((plugin) => (
     <section>
       <h2>{plugin.name}</h2>
@@ -33,6 +39,9 @@ const plugins = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
   </section>
 </Text>
 <style>
+  .none {
+    margin-top: 32px;
+  }
   section {
     margin-top: 32px;
   }
