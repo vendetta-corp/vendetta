@@ -36,7 +36,7 @@ Stop any other poller for the same bot.
 1. Choose **New chat** (a conversation in Chats, in a folder of its own), a project
    (Chats first, then recently active), or type a project name or path.
 2. Choose a provider the worker launches (`[harnesses]`), and for omp or Claude a
-   profile, then press **Start**. It starts in the worker's launch terminal (`[launch] host`).
+   profile, then press **Start**. It starts in the worker's launch terminal (`[launch] terminal`).
 3. Once the agent is identified, choose whether your first message becomes its
    prompt.
 

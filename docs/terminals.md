@@ -99,7 +99,7 @@ pipes close when it stops.
 ```toml
 # ~/.config/vendetta/config.toml
 [launch]
-host = "kitty"          # where agents go when nothing says otherwise
+terminal = "kitty"      # where agents go when nothing says otherwise
 
 # For Kitty alone, leave out [plugins.terminal-tmux].
 
@@ -143,7 +143,7 @@ Enable both as above, and pick where agents go:
 
 ```toml
 [launch]
-host = "tmux"       # keeps unattended agents alive, and reachable over SSH
+terminal = "tmux"   # keeps unattended agents alive, and reachable over SSH
 
 [plugins.terminal-tmux]
 [plugins.terminal-kitty]
@@ -158,7 +158,7 @@ Generate both sets of bindings. Then:
 - **In an SSH session,** Kitty passes the keys through to the remote host.
 - **From a phone or any other terminal,** tmux handles the keys as usual.
 - **`n`** starts an agent in whichever terminal you opened the chooser through. Schedules,
-  messaging, and the Master use `[launch] host`.
+  messaging, and the Master use `[launch] terminal`.
 
 The tree groups by project, so one project can show tmux panes and Kitty windows together.
 
@@ -220,7 +220,7 @@ chooser floats through Kitty's panel, so a key outside a terminal needs Kitty ru
 |---|---|
 | tmux, Kitty | Supported |
 | Zellij, WezTerm | Not yet; their command lines offer what a terminal plugin needs |
-| Ghostty, Alacritty, foot, others | Run tmux inside them, or use [`[launch] terminal`](chooser.md#without-a-terminal) |
+| Ghostty, Alacritty, foot, others | Run tmux inside them, or use [`[launch] window`](chooser.md#without-a-terminal) |
 
 A new terminal or multiplexer is a program named `vendetta-terminal-NAME`. See
 [Writing a terminal plugin](plugins.md#writing-a-terminal-plugin).

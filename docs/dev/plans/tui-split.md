@@ -30,7 +30,7 @@ through methods.
 | `vendetta-kit`, `vendetta-app-wire` | what the apps also say: search folding, task and schedule wording, launch options |
 
 What the chooser needs from the worker is a method; one it read in process before
-became one: `conversation_topics`, `launch_options` (`terminal`, `host`),
+became one: `conversation_topics`, `launch_options` (`window`, `terminal`),
 `open_project`, and the navigation methods above.
 
 ## Next

@@ -10,7 +10,7 @@ Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and t
 - `apps/tui/src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
 - The shared kit (`crates/kit`) words and orders what the apps also show: search folding, task order and labels (through `ui-common`'s task model), schedule run labels, and cron in words.
 - `apps/tui/src/launch_options.rs`, `harnesses.rs`: the worker's `launch_options` and `harnesses`: provider names.
-- `apps/tui/src/terminal.rs`: the chooser's `vendetta_terminal::client::Terminals`, which reaches the terminals over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
+- `apps/tui/src/terminal.rs`: the chooser's `vendetta_terminal::client::Terminals`, which reaches the terminals over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] terminal`.
 - `apps/tui/src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `apps/tui/src/{tasks_ui,scheduling_ui,people_ui}.rs`: the tasks/calendar, schedules, and People screens.
 - `apps/tui/src/pages_ui.rs`: the overview (`w`, `--overview`): the home `nav` page (the dashboard's), other `nav` pages as tabs, through `ui_page` and `ui_call`; its cards open, message, answer, and hand the rest to the tree's flows.
