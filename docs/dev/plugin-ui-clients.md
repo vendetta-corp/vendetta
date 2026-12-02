@@ -81,10 +81,11 @@ with the system's opener when there is a display, the line saying so or giving t
 ## The web
 
 The web draws the figures in `web/src/ui/plugin/Figures.tsx`, read by `web/src/kit/figures.ts`,
-styled in `web/src/styles/figures.css`: a `meter` as a 4 px bar under its title and figure
-(`compact`, 64 px wide), a `sparkline` as an SVG line with a fill fading downward and a break at
-each `null`, `bars` at most 14 px each, a `table` as an HTML table with `narrow: false` columns
-left out on a phone. A `section` with a `subtitle`, `tone`, or `trailing` has a title line of
+styled in `web/src/styles/figures.css`, at iOS's sizes: a `meter` as a 4 px bar under its title and
+mono figure (`compact` 76 px wide over a 3 px bar), a `sparkline` as a 40 px SVG line with a fill at a
+tenth of its colour and a break at each `null`, `bars` 28 px tall and at most 24 px each, a `table` as an
+HTML table with `narrow: false` columns left out on a phone. A page without lanes draws its `notices`
+as a line each, the kicker in its tone after a rule of that tone. A `section` with a `subtitle`, `tone`, or `trailing` has a title line of
 its own (`SectionLine` in `PluginPage.tsx`): chevron, tone dot, title, subtitle, and trailing
 meters at the end, the subtitle and meters under the title on a phone; the whole line opens a
 `collapsed` one, kept open per page on the device (`ui:PLUGIN:PAGE:open`). Sibling lines keep
