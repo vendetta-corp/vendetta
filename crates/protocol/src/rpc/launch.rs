@@ -18,7 +18,7 @@ request!(ResumeAgent = "resume_agent" => Resumed);
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Resumed {
-    /// Its terminal host's pane, `session:window.pane`; for a sandbox's, the
+    /// Its terminal's pane, `session:window.pane`; for a sandbox's, the
     /// host's attach pane, empty without one.
     pub target: String,
     pub server_key: String,
@@ -103,9 +103,9 @@ pub struct CreateAgent {
     pub session_profile: Option<Profile>,
     #[serde(default)]
     pub placement: Placement,
-    /// The terminal host, when not `[launch] host`.
+    /// The terminal, such as tmux or kitty, when not `[launch] terminal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host: Option<String>,
+    pub terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The provider's model; its default when absent, or for an agent a
@@ -177,7 +177,7 @@ pub struct Checked {
 pub enum Launched {
     /// In a new terminal window, outside every host.
     Terminal(InTerminal),
-    /// In its project's Agents tab of a terminal host.
+    /// In its project's Agents tab of a terminal.
     Managed(Box<Managed>),
 }
 

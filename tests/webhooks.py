@@ -189,7 +189,7 @@ secret = {{ env = "OWNED_ABSENT" }}
             return rpc.call('list_agents')['agents']
 
         def worker_log():
-            return (Path(tmux_control.TMUX_HOSTS[tmux_control.state_of(env)][1])
+            return (Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1])
                     / 'worker.log').read_text(errors='replace')
 
         try:
@@ -271,7 +271,7 @@ secret = {{ env = "OWNED_ABSENT" }}
 
             state = Path(env['XDG_STATE_HOME']) / 'vendetta'
             marker = json.loads(body)['marker']
-            for path in [*state.rglob('*'), Path(tmux_control.TMUX_HOSTS[tmux_control.state_of(env)][1])]:
+            for path in [*state.rglob('*'), Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1])]:
                 if path.is_file():
                     assert marker.encode() not in path.read_bytes(), f'Body kept in {path}'
             assert marker not in worker_log()

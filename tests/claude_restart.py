@@ -247,7 +247,7 @@ def main():
         print('PASS vendetta agent restart restarts an idle agent')
     except AssertionError:
         # The owned worker's log says why, before its folder goes.
-        for _, directory, *_ in tmux_control.TMUX_HOSTS.values():
+        for _, directory, *_ in tmux_control.TMUX_TERMINALS.values():
             log = Path(directory) / 'worker.log'
             for intent in (root / 'state').rglob('conversation-launches/*.json'):
                 print(intent.name, intent.read_text(), file=sys.stderr)

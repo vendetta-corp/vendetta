@@ -160,7 +160,7 @@ impl Router {
             !providers.is_empty(),
             "The worker offers no provider to launch"
         );
-        // The running terminal hosts' project sessions, beside the history's
+        // The running terminals' project sessions, beside the history's
         // projects; with no host running, the history's alone.
         let sessions = self
             .call("list_tmux_sessions", json!({}))

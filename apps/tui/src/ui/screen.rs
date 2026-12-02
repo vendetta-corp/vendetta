@@ -29,7 +29,7 @@ pub(crate) trait Screen {
     fn poll(&mut self) {}
     /// A dispatched change is still out: the screen must stay open until it returns.
     fn busy(&self) -> bool;
-    fn key(&mut self, key: KeyEvent, context: &ScreenContext, hosts: &Hosts) -> Keyed;
+    fn key(&mut self, key: KeyEvent, context: &ScreenContext, terminals: &Terminals) -> Keyed;
     fn paste(&mut self, text: &str);
     fn draw(&self, frame: &mut Frame, context: &ScreenContext);
 }

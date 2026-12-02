@@ -189,7 +189,7 @@ if sys.argv[1] == 'panel':
 
     def write_config(hud=''):
         # The chooser's tree layout, whose history it reads.
-        config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = "{socket}"\n'
+        config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = "{socket}"\n'
                           '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
                           f'[plugins.hud-kitty]\n{hud}')
     fixture = temp / 'agent.py'
@@ -262,7 +262,7 @@ while True:
         plugin_binary = temp / 'vendetta-hud-kitty'
         shutil.copy2(BINARY, worker_binary)
         # The worker reaches tmux through the host program installed beside it.
-        shutil.copy2(BINARY.with_name('vendetta-host-tmux'), temp / 'vendetta-host-tmux')
+        shutil.copy2(BINARY.with_name('vendetta-terminal-tmux'), temp / 'vendetta-terminal-tmux')
         # Its harness plugins too: the fixtures' records are Codex's.
         for harness in BINARY.parent.glob('vendetta-harness-*'):
             if harness.is_file() and os.access(harness, os.X_OK) and harness.suffix != '.d':

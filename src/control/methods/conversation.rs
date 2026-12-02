@@ -449,7 +449,7 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
         &agent,
         &start,
         pane.as_ref(),
-        &*control.host,
+        &*control.terminals,
         &args.dialog_id,
         &choice,
     )? {
@@ -843,9 +843,9 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
             return reject(InputBlockReason::NoTerminal);
         };
         control
-            .host
+            .terminals
             .pin(&pane)?
-            .key(crate::hosts::host::KeyPress::ctrl('c'))?;
+            .key(crate::terminals::terminal::KeyPress::ctrl('c'))?;
     }
     Ok(serde_json::to_value(Interrupted {
         id: args.id,

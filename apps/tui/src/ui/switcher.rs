@@ -156,7 +156,7 @@ impl App {
     /// Goes to what an entry names: an agent's row selected in the tree, its
     /// project and managers unfolded, then opened as Enter opens it; a
     /// project's row selected. `Some` is the pane to show as the chooser closes.
-    pub(super) fn switch_to(&mut self, goal: &Goal, hosts: &Hosts) -> Option<TerminalRef> {
+    pub(super) fn switch_to(&mut self, goal: &Goal, terminals: &Terminals) -> Option<TerminalRef> {
         self.mode = Mode::Normal;
         match goal {
             Goal::Project(name) => {
@@ -171,7 +171,7 @@ impl App {
                     && let Some(pane) = self.panes.iter().position(|pane| entry.matches_pane(pane))
                 {
                     if self.reveal(pane) {
-                        return self.open_selected(hosts);
+                        return self.open_selected(terminals);
                     }
                     return Some(self.panes[pane].location());
                 }
@@ -188,15 +188,15 @@ impl App {
                 if let Some(row) = found {
                     self.selected = row;
                     self.keep_visible();
-                    return self.open_selected(hosts);
+                    return self.open_selected(terminals);
                 }
                 if let Some(position) = self.history_rows.iter().position(|i| i == index) {
                     self.focus = Focus::History;
                     self.history_selected = position;
-                    return self.open_selected(hosts);
+                    return self.open_selected(terminals);
                 }
                 if entry.exited {
-                    match restore(hosts.socket(), &self.server, &entry) {
+                    match restore(terminals.socket(), &self.server, &entry) {
                         Ok(target) => return Some(target),
                         Err(error) => self.error = error.to_string(),
                     }

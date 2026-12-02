@@ -180,7 +180,7 @@ min_width = 100
 mode = "never"
 [master]
 project = "hub"
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 socket = {json.dumps(self.socket)}
 {self.host_config}
 [plugins.dashboard]

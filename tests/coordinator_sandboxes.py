@@ -117,7 +117,7 @@ listen = "{relay_socket}"
         b_env, b_runtime = environment('b')
         b_tmux = b_runtime / 'tmux.sock'
         b_config = scratch / 'b/worker.toml'
-        b_config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(b_tmux)!r}\n')
+        b_config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(b_tmux)!r}\n')
         stack.enter_context(owned_worker.worker(BINARY, str(b_tmux), b_config, b_env, scratch / 'b.log'))
         b = owned_worker.Control(b_env, 'test-b')
         join('b', b_env, b_config)

@@ -538,7 +538,7 @@ def main():
         socket = str(root / 'tmux.sock')
         (root / 'config/vendetta').mkdir()
         (root / 'config/vendetta/config.toml').write_text(
-            '[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n'
+            '[plugins.terminal-tmux]\nsocket = ' + json.dumps(socket) + '\n'
             + owned_worker.master_start() +
             '[[master.sessions.profiles]]\nname = "reader"\nprovider = "omp"\ndescription = "Owned read-only tools"\n'
             'skills = []\ntools = ["read"]\nmodel = "openai/fixture"\n')

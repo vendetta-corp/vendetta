@@ -120,7 +120,7 @@ def main():
         script.write_text(PAGES)
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{tmux}"\n'
+            f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\npublic_url = "wss://example.invalid:{port}/v1"\n'
             f'[plugins.pages]\ncommand = ["{sys.executable}", "{script}"]\n')
         command = [str(binary), '--socket', str(tmux), 'notify']

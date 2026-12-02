@@ -167,7 +167,7 @@ class Owned:
     def configure(self, delivery):
         root, source = self.root, self.source
         self.config.write_text(f'''
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 socket = {json.dumps(self.socket)}
 
 [master.start]

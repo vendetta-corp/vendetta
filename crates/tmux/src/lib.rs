@@ -1,4 +1,4 @@
-//! The tmux host Vendetta shows agents in: the pane tree, navigation, screen
+//! The tmux terminal Vendetta shows agents in: the pane tree, navigation, screen
 //! capture, typed input pinned to a pane's exact process, and the native
 //! panes Vendetta launches into each project's Agents window. It knows
 //! nothing about agents; a pane carries whatever its caller places in it.
@@ -19,10 +19,10 @@ pub mod input;
 mod managed;
 
 pub use managed::queue;
-pub use vendetta_host::canonical_socket;
 pub use vendetta_protocol::process::server_identity;
+pub use vendetta_terminal::canonical_socket;
 
-pub use vendetta_host::{
+pub use vendetta_terminal::{
     LaunchDestination, LaunchReceipt, Pane, Root, Screen, Session, TerminalRef, is_shell,
     server_namespace, server_parts, validate_session,
 };
@@ -265,7 +265,7 @@ impl Tmux {
     /// A client sees all panes of an unzoomed window, or only its zoomed pane.
     /// Window IDs also cover a window linked into a different project session.
     pub fn pane_viewers(&self, location: &TerminalRef) -> Result<String> {
-        let (_, window, pane) = vendetta_host::split_target(&location.target)?;
+        let (_, window, pane) = vendetta_terminal::split_target(&location.target)?;
         let (window, pane) = window.zip(pane).context("Invalid pane target")?;
         let clients = self.on_server(
             &location.server,
@@ -489,7 +489,7 @@ impl Tmux {
     /// on it or unzoomed, every pane laid out and it active.
     pub fn zoom(&self, client: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()> {
         let physical = Self::at(location)?;
-        let (_, window, pane) = vendetta_host::split_target(&location.target)?;
+        let (_, window, pane) = vendetta_terminal::split_target(&location.target)?;
         let pane = window.and(pane).context("Name a pane to zoom")?;
         ensure!(exact_id(pane, '%'), "Name a pane by its ID, such as %12");
         ensure!(
@@ -545,7 +545,7 @@ impl Tmux {
             (FIT_MIN.0..=FIT_MAX).contains(&width) && (FIT_MIN.1..=FIT_MAX).contains(&height),
             "Preview size out of range"
         );
-        let (_, window, pane) = vendetta_host::split_target(&location.target)?;
+        let (_, window, pane) = vendetta_terminal::split_target(&location.target)?;
         let (window, pane) = window.zip(pane).context("Name a pane to fit")?;
         ensure!(
             exact_id(window, '@') && exact_id(pane, '%'),
@@ -1264,7 +1264,7 @@ mod tests {
                 .location()
         };
         let agent = at("0", 1);
-        let pane = vendetta_host::split_target(&agent.target)
+        let pane = vendetta_terminal::split_target(&agent.target)
             .unwrap()
             .2
             .unwrap()
@@ -1276,7 +1276,7 @@ mod tests {
             .unwrap();
         // A window someone else owns keeps its size and layout.
         let other = at("1", 0);
-        let other_pane = vendetta_host::split_target(&other.target)
+        let other_pane = vendetta_terminal::split_target(&other.target)
             .unwrap()
             .2
             .unwrap()

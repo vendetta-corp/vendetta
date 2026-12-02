@@ -5,7 +5,7 @@ use crate::{
     agents::transcripts,
     chooser::history,
     control::owner::{Owner, Refusal},
-    hosts::host::{Host, Input, LaunchDestination, Pane, TerminalRef},
+    terminals::terminal::{Input, LaunchDestination, Pane, Terminal, TerminalRef},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -243,7 +243,7 @@ impl SharedScan {
     }
 }
 pub(crate) struct Control {
-    host: Arc<crate::hosts::host::Hosts>,
+    terminals: Arc<crate::terminals::terminal::Terminals>,
     monitor: Monitor,
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
@@ -314,7 +314,7 @@ pub(crate) struct Control {
     coordinator_link: bool,
     /// Lists only sandboxes' agents and conversations, never this host's:
     /// a person's link, whose shares are sandbox projects alone, so no
-    /// listing it makes needs a scan of `/proc` or the hosts.
+    /// listing it makes needs a scan of `/proc` or the terminals.
     sandboxes_only: bool,
 }
 
@@ -478,7 +478,7 @@ fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<String>> {
 }
 
 impl Control {
-    pub(crate) fn new(host: Arc<crate::hosts::host::Hosts>) -> Self {
+    pub(crate) fn new(terminals: Arc<crate::terminals::terminal::Terminals>) -> Self {
         let namespace = format!(
             "{}-{}",
             std::process::id(),
@@ -488,7 +488,7 @@ impl Control {
                 .as_nanos()
         );
         Self {
-            host,
+            terminals,
             monitor: Monitor::default(),
             unplaced: Vec::new(),
             recent: None,
@@ -692,16 +692,16 @@ impl Control {
     }
 
     pub(crate) fn server_key(&self) -> Result<String> {
-        self.host.server_key()
+        self.terminals.server_key()
     }
 
     /// Opens a pane in `project`'s Agents window running `command`: a
     /// sandbox's attach pane, which runs no agent of the host's.
     pub(crate) fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()> {
-        self.host
+        self.terminals
             .place(
                 cwd,
-                crate::hosts::host::LaunchDestination::New { name: project },
+                crate::terminals::terminal::LaunchDestination::New { name: project },
                 command,
             )
             .map(drop)
@@ -711,7 +711,7 @@ impl Control {
         &self,
         plan: &crate::agents::deletion::Deletion,
     ) -> Result<()> {
-        crate::agents::deletion::carry_out(plan, &self.host, self.caller())
+        crate::agents::deletion::carry_out(plan, &self.terminals, self.caller())
     }
 
     /// Let plugin processes supervised by this worker use the plugin-only
@@ -882,7 +882,7 @@ impl Control {
         }
         match &self.owner {
             Some(Owner::Always) => Ok(()),
-            Some(Owner::Gate(gate)) => gate.owner(&self.host),
+            Some(Owner::Gate(gate)) => gate.owner(&self.terminals),
             None => Err(Refusal::Worker),
         }
     }
@@ -892,7 +892,7 @@ impl Control {
     pub(crate) fn terminal_owner_check(&self) -> Result<(), Refusal> {
         match &self.owner {
             Some(Owner::Always) => Ok(()),
-            Some(Owner::Gate(gate)) => gate.owner(&self.host),
+            Some(Owner::Gate(gate)) => gate.owner(&self.terminals),
             None => Err(Refusal::Worker),
         }
     }
@@ -985,10 +985,10 @@ impl Control {
         }
         // Of the generation it starts in: a change while it runs makes it stale.
         let generation = scan_generation();
-        let server = self.host.server_key()?;
-        let mut panes = self.host.panes()?;
+        let server = self.terminals.server_key()?;
+        let mut panes = self.terminals.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
-        self.host.observe_master_start(&server, &panes);
+        self.terminals.observe_master_start(&server, &panes);
         let master = self.master_project();
         for pane in &mut panes {
             let project = pane.project().to_owned();
@@ -1015,7 +1015,7 @@ impl Control {
 
     /// The project that holds the Master on this tmux server, if one does.
     pub(crate) fn master_project(&self) -> Option<&'static str> {
-        crate::agents::master_start::project(self.host.socket())
+        crate::agents::master_start::project(self.terminals.socket())
             .ok()
             .flatten()
     }
@@ -1368,7 +1368,7 @@ impl Control {
     /// last key and why not, after `BRIEF_TIMEOUT`. `who` names it in reasons.
     fn await_input(
         &mut self,
-        receipt: &crate::hosts::host::LaunchReceipt,
+        receipt: &crate::terminals::terminal::LaunchReceipt,
         started: &str,
         who: &str,
     ) -> (String, std::result::Result<String, String>) {
@@ -1440,7 +1440,7 @@ impl Control {
     /// why not; the team follows the agent the pane shows.
     fn brief_manager(
         &mut self,
-        receipt: &crate::hosts::host::LaunchReceipt,
+        receipt: &crate::terminals::terminal::LaunchReceipt,
         started: &str,
         project: &str,
         members: &[String],
@@ -1482,7 +1482,7 @@ impl Control {
     /// why not. Never retried.
     fn first_prompt(
         &mut self,
-        receipt: &crate::hosts::host::LaunchReceipt,
+        receipt: &crate::terminals::terminal::LaunchReceipt,
         started: &str,
         prompt: &str,
         provider: &str,
@@ -2262,13 +2262,13 @@ impl Control {
                     let orphaned = crate::agents::lifecycle::orphaned(conversation)?;
                     if !orphaned.is_empty() {
                         let plan = crate::agents::deletion::planned(
-                            &self.host.server_key()?,
+                            &self.terminals.server_key()?,
                             Vec::new(),
                             &[],
                             orphaned,
                         )?;
                         let topics = plan.entries.iter().map(|(_, bound)| bound.len()).sum();
-                        crate::agents::deletion::carry_out(&plan, &self.host, self.caller())?;
+                        crate::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
                         return Ok(Ok(topics));
                     }
                     let processes: Vec<String> = running
@@ -2293,9 +2293,9 @@ impl Control {
             }
             std::thread::sleep(Duration::from_millis(250));
         };
-        let plan = crate::agents::deletion::exited(&self.host.server_key()?, entry)?;
+        let plan = crate::agents::deletion::exited(&self.terminals.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
-        crate::agents::deletion::carry_out(&plan, &self.host, self.caller())?;
+        crate::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
         Ok(Ok(topics))
     }
 
@@ -2441,8 +2441,8 @@ impl Control {
         ))
     }
 
-    pub(crate) fn hosts(&self) -> &crate::hosts::host::Hosts {
-        &self.host
+    pub(crate) fn terminals(&self) -> &crate::terminals::terminal::Terminals {
+        &self.terminals
     }
 
     /// The history's current record of `listed`'s exact process and
@@ -2805,7 +2805,7 @@ impl Control {
     }
 
     /// Runs a read that composes several listings (the overview)
-    /// on one scan of /proc and the hosts instead of one per listing: the
+    /// on one scan of /proc and the terminals instead of one per listing: the
     /// newest no older than `age`, or a fresh one. Never for a write: its
     /// guards scan freshly.
     /// Runs `read` on one scan of this moment, or the open scope's: a
@@ -2984,7 +2984,7 @@ impl Control {
         ensure!(
             processes
                 .get(&agent.pid)
-                .is_some_and(|(_, name)| !crate::hosts::host::is_shell(name)),
+                .is_some_and(|(_, name)| !crate::terminals::terminal::is_shell(name)),
             "Agent has exited into a shell"
         );
         let mut parent = self.caller();
@@ -3078,7 +3078,7 @@ impl Control {
         let target = match &pane {
             _ if native => None,
             Some(pane) => Some(
-                self.host
+                self.terminals
                     .pin(pane)
                     .map_err(|_| InputBlockReason::Unavailable)?,
             ),
@@ -3249,7 +3249,7 @@ impl Control {
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
             !crate::agents::master_start::is_master(
-                crate::agents::master_start::project(self.host.socket())?,
+                crate::agents::master_start::project(self.terminals.socket())?,
                 pane.project(),
                 &agent.cwd,
             ),
@@ -3325,8 +3325,12 @@ impl Control {
         )?
         .context("missing durable transcript")?;
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
-        self.host
-            .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
+        self.terminals.validate_idle_restore(
+            &entry,
+            identity.pane_pid,
+            &identity.pane_start,
+            false,
+        )?;
         let key = self.idle_activity_key(&identity, &pane, &file)?;
         Ok((entry, key))
     }
@@ -3337,7 +3341,7 @@ impl Control {
         if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
             return Ok(());
         }
-        let composer = self.host.screen(pane).ok().and_then(|screen| {
+        let composer = self.terminals.screen(pane).ok().and_then(|screen| {
             crate::agents::harness_link::link(agent.provider.as_str())
                 .ok()?
                 .get()
@@ -3351,11 +3355,13 @@ impl Control {
     }
 
     fn idle_activity_key(&self, identity: &Identity, pane: &Pane, path: &Path) -> Result<String> {
-        let revision = self.host.input_revision(&identity.server, &identity.pane)?;
+        let revision = self
+            .terminals
+            .input_revision(&identity.server, &identity.pane)?;
         // Visibility is window/pane-local: an attached project shell must not
         // hold its hidden background agents, and a forgotten terminal showing
         // an agent must not hold it forever.
-        let viewers = self.host.pane_viewers(pane)?;
+        let viewers = self.terminals.pane_viewers(pane)?;
         Ok(serialized_key(
             "idle-input",
             &[&idle_activity_key(identity, path)?, &revision, &viewers],
@@ -3459,7 +3465,7 @@ impl Control {
         };
         let identity = self.agents.get(id).context("missing identity")?;
         if self
-            .host
+            .terminals
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, true)
             .is_err()
         {
@@ -3588,7 +3594,7 @@ impl Control {
     }
 
     fn discover_sessions(&mut self) -> Result<Vec<TmuxSession>> {
-        let (current, found) = self.host.sessions()?;
+        let (current, found) = self.terminals.sessions()?;
         if found.is_empty() {
             return Ok(Vec::new());
         }
@@ -3699,7 +3705,7 @@ impl Control {
         &mut self,
         launched: Option<(&str, &str)>,
     ) -> Result<Value> {
-        let panes = self.host.panes()?;
+        let panes = self.terminals.panes()?;
         let mut listed = self.call("list_agents", json!({}))?;
         let processes = discovery::processes();
         ensure!(
@@ -3927,7 +3933,7 @@ impl Control {
         &mut self,
         location: &TerminalRef,
     ) -> Result<crate::agents::master_start::Receipt> {
-        self.host.master_receipt(location)
+        self.terminals.master_receipt(location)
     }
 
     fn master_result(

@@ -102,7 +102,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                     continue;
                 }
                 if control.is_none() {
-                    control = crate::hosts::host::open(Some(tmux_socket.clone()))
+                    control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
                         .map(|host| crate::control::methods::Control::new(host).local_only());
                 }

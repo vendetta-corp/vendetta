@@ -763,7 +763,7 @@ pub(super) fn pass(
         };
         let conversation = crate::agents::lifecycle::conversation(&entry);
         let result = crate::agents::deletion::exited(&server, entry).and_then(|plan| {
-            crate::agents::deletion::carry_out(&plan, control.hosts(), std::process::id())
+            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id())
         });
         match result {
             Ok(()) => {
@@ -817,7 +817,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                     continue;
                 }
                 if control.is_none() {
-                    control = crate::hosts::host::open(Some(tmux_socket.clone()))
+                    control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
                         .map(|host| crate::control::methods::Control::new(host).local_only());
                 }

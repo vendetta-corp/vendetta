@@ -1,8 +1,8 @@
 //! Programs no harness knows, listed from the status they report themselves
-//! with OSC 7501, which hosts carry on their panes. A harness's agent in the
+//! with OSC 7501, which terminals carry on their panes. A harness's agent in the
 //! pane stays authoritative; such a program is shown, never prompted.
 use crate::agents::harness::registry;
-use crate::hosts::host::Pane;
+use crate::terminals::terminal::Pane;
 use vendetta_protocol::agent::Agent;
 use vendetta_protocol::pane::{ProgramState, ProgramStatus, ProgramWait, is_shell};
 use vendetta_protocol::{ProviderId, State};

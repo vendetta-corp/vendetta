@@ -52,7 +52,7 @@ pub(crate) fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Res
             let mut control = None;
             for (key, text) in queue {
                 if control.is_none() {
-                    control = crate::hosts::host::open(Some(tmux_socket.clone()))
+                    control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
                         .map(|host| crate::control::methods::Control::new(host).without_peers());
                 }

@@ -907,7 +907,7 @@ listen = "{relay_socket}"
             wait(lambda: json.loads(run(probe).stdout) != [], 'the Claude socket served again', timeout=30)
             print('PASS a link that ends is restarted, and its reporter ended with it')
 
-            owners = run([*inside, 'stat', '-c', '%U', '/usr/local/bin/vendetta', '/usr/local/bin/vendetta-host-tmux',
+            owners = run([*inside, 'stat', '-c', '%U', '/usr/local/bin/vendetta', '/usr/local/bin/vendetta-terminal-tmux',
                           '/usr/local/bin/vendetta-entrypoint', '/usr/local/bin/claude']).stdout.split()
             assert owners == ['root'] * 4, owners
             reporter = run([*inside, 'pgrep', '-f', 'vendetta sandbox-report']).stdout.split()[0]

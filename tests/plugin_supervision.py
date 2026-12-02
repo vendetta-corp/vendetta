@@ -25,7 +25,7 @@ import json
 from fixtures import build, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = ('alert-log', 'host-tmux', 'hud-kitty', 'app')
+PLUGINS = ('alert-log', 'terminal-tmux', 'hud-kitty', 'app')
 
 
 def wait_for(predicate, description, timeout=20):
@@ -124,7 +124,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
-    for name in ('app', 'telegram', 'hud-kitty', 'host-tmux'):
+    for name in ('app', 'telegram', 'hud-kitty', 'terminal-tmux'):
         assert (binary.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
     echo = binary.parent / 'examples/harness-echo'
     assert echo.is_file(), 'Build the harness-echo example: cargo build --profile itest -p vendetta-harness --example harness-echo'
@@ -147,7 +147,7 @@ def main():
         reports = root / 'harness-reports.log'
         config_file = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         base_config = (
-            f'[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.hud-kitty]\n'
+            f'[plugins.terminal-tmux]\nsocket = "{socket}"\n[plugins.hud-kitty]\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\npublic_url = "wss://127.0.0.1:{port}/v1"\n'
             '[plugins.telegram]\nowner_id = 1\ntoken = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'
             f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n'
@@ -191,7 +191,7 @@ def main():
         try:
             wait_for(running, 'Plugin did not report running')
             first = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
-            print('PASS worker supervises vendetta-app, vendetta-hud-kitty, vendetta-host-tmux, and the documented example and reports their health')
+            print('PASS worker supervises vendetta-app, vendetta-hud-kitty, vendetta-terminal-tmux, and the documented example and reports their health')
 
             alert_test()
             wait_for(lambda: logged() == 1, 'The documented plugin did not log the alert')

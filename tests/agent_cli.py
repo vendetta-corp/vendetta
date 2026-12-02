@@ -123,7 +123,7 @@ def main():
                            env=env, check=True)
             omp = int(subprocess.check_output(tmux + ['display-message', '-p', '-t', target, '#{pane_pid}'],
                                               env=env, text=True))
-            tmux_control.ensure_tmux_host(socket, env)
+            tmux_control.ensure_tmux_terminal(socket, env)
 
             def cli(*arguments, code=0, stdin=None):
                 done = subprocess.run([str(tmux_control.BINARY), 'agent', *arguments], env=env, input=stdin,
@@ -259,7 +259,7 @@ def main():
             # both are gone before it is removed.
             if omp is not None:
                 wait_session_exited(omp)
-            tmux_control.stop_tmux_host(env)
+            tmux_control.stop_tmux_terminal(env)
             server.shutdown()
             server.server_close()
             server.thread.join(timeout=5)

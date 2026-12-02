@@ -18,7 +18,7 @@ def main():
     # Without one, tmux's own default server, as Vendetta assumes.
     tmpdir = os.environ.get('TMUX_TMPDIR', '')
     default = Path(tmpdir if tmpdir.startswith('/') else '/tmp') / f'tmux-{os.getuid()}/default'
-    configured_socket = config.get('plugins', {}).get('host-tmux', {}).get('socket', str(default))
+    configured_socket = config.get('plugins', {}).get('terminal-tmux', {}).get('socket', str(default))
     if Path(socket).resolve() != Path(configured_socket).resolve():
         return 0
     state = Path(os.environ.get('XDG_STATE_HOME', str(home / '.local/state'))) / 'vendetta'
@@ -36,5 +36,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, tomllib.TOMLDecodeError):
-        print('Master autostart failed; check [master.start] and the [plugins.host-tmux] socket.', file=sys.stderr)
+        print('Master autostart failed; check [master.start] and the [plugins.terminal-tmux] socket.', file=sys.stderr)
         sys.exit(1)

@@ -4,7 +4,7 @@
 //! Same-user processes are never a security boundary; this keeps agents from
 //! owner rights by accident or quietly, and anything that passes shows on
 //! the owner's screen.
-use crate::hosts::host::{Hosts, Viewport};
+use crate::terminals::terminal::{Terminals, Viewport};
 use std::{
     collections::HashMap,
     fmt,
@@ -219,14 +219,14 @@ impl Gate {
     }
 
     /// Rules 1 and 2.
-    pub(crate) fn owner(&self, hosts: &Hosts) -> Result<(), Refusal> {
+    pub(crate) fn owner(&self, terminals: &Terminals) -> Result<(), Refusal> {
         if self.granted.load(Ordering::Acquire) {
             return Ok(());
         }
         if !self.alive() {
             return Err(Refusal::Gone);
         }
-        owner_of(self.pid, hosts, 0)?;
+        owner_of(self.pid, terminals, 0)?;
         self.granted.store(true, Ordering::Release);
         Ok(())
     }
@@ -239,13 +239,13 @@ const SSH_HOPS: usize = 3;
 /// root's sshd hides, is the owner's when its connection comes from another
 /// host; from this one, the `ssh` process that made it is judged instead,
 /// so an agent's `ssh localhost` is still an agent's.
-fn owner_of(pid: u32, hosts: &Hosts, hops: usize) -> Result<(), Refusal> {
+fn owner_of(pid: u32, terminals: &Terminals, hops: usize) -> Result<(), Refusal> {
     let processes = crate::agents::discovery::processes();
     if let Some((pid, provider)) = agent_among(pid, &processes) {
         return Err(Refusal::Agent { pid, provider });
     }
     let tty = vendetta_protocol::process::controlling_terminal(pid).ok_or(Refusal::NoTerminal)?;
-    let panes: Vec<PaneTerminal> = hosts
+    let panes: Vec<PaneTerminal> = terminals
         .panes::<()>()
         .unwrap_or_default()
         .into_iter()
@@ -259,14 +259,14 @@ fn owner_of(pid: u32, hosts: &Hosts, hops: usize) -> Result<(), Refusal> {
     match shown(
         tty,
         &panes,
-        &hosts.viewports(),
+        &terminals.viewports(),
         || vendetta_protocol::process::terminal_holders(pid),
         |pid| pid > 1 && agent_among(pid, &processes).is_none(),
     ) {
         Err(Refusal::UnknownTerminal) => over_ssh(
             vendetta_protocol::process::ssh_client(pid),
             hops,
-            |client| owner_of(client, hosts, hops + 1),
+            |client| owner_of(client, terminals, hops + 1),
         ),
         other => other,
     }

@@ -1,5 +1,5 @@
 //! `vendetta-tui`, run as `vendetta tui`: the chooser in the terminal. A client of the user's worker,
-//! through its control socket, and of the terminal hosts, through theirs.
+//! through its control socket, and of the terminal terminals, through theirs.
 
 mod chooser_layout;
 mod clipboard;
@@ -7,7 +7,6 @@ mod config;
 mod dialog;
 mod graphics;
 mod harnesses;
-mod host;
 mod keys;
 mod launch_options;
 mod launch_ui;
@@ -23,6 +22,7 @@ mod secrets_ui;
 mod server;
 mod session_ui;
 mod tasks_ui;
+mod terminal;
 mod ui;
 
 #[cfg(test)]
@@ -55,7 +55,7 @@ pub(crate) fn background<T: Send + 'static>(
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
-use vendetta_host::keys::{ChooserView, chooser_args};
+use vendetta_terminal::keys::{ChooserView, chooser_args};
 
 #[derive(Parser)]
 #[command(version, about, bin_name = "vendetta tui")]
@@ -93,16 +93,16 @@ fn main() -> Result<()> {
         None if std::env::var_os("TMUX").is_none() => worker_tmux_socket(),
         None => None,
     };
-    let hosts = host::hosts(vendetta_host::client::resolve_socket(socket)?);
+    let terminals = terminal::terminals(vendetta_terminal::client::resolve_socket(socket)?);
     if let Some(Command::Popup) = cli.command {
         let client = cli.client.as_deref().context("popup requires --client")?;
-        return popup(&hosts, client, &cli);
+        return popup(&terminals, client, &cli);
     }
     let mut config = config::Config::load(cli.config.clone())?;
     if let Some(focus) = cli.focus {
         config.focus = focus;
     }
-    ui::run(hosts, cli.client, config, cli.overview)
+    ui::run(terminals, cli.client, config, cli.overview)
 }
 
 /// The tmux server the worker serves, when one runs.
@@ -113,7 +113,7 @@ fn worker_tmux_socket() -> Option<PathBuf> {
 }
 
 /// Show the chooser in a popup over `viewport`.
-fn popup(hosts: &host::Hosts, viewport: &str, cli: &Cli) -> Result<()> {
+fn popup(terminals: &terminal::Terminals, viewport: &str, cli: &Cli) -> Result<()> {
     let view = if cli.overview {
         ChooserView::Overview
     } else if cli.focus == Some(config::Focus::History) {
@@ -124,7 +124,7 @@ fn popup(hosts: &host::Hosts, viewport: &str, cli: &Cli) -> Result<()> {
     let mut command = vec![std::env::current_exe()?.to_string_lossy().into_owned()];
     command.extend(chooser_args(
         view,
-        Some(&hosts.socket().to_string_lossy()),
+        Some(&terminals.socket().to_string_lossy()),
         Some(viewport),
         cli.config.as_deref().map(Path::to_string_lossy).as_deref(),
     ));
@@ -133,7 +133,7 @@ fn popup(hosts: &host::Hosts, viewport: &str, cli: &Cli) -> Result<()> {
         command.extend(["--focus".to_owned(), "tree".to_owned()]);
     }
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    hosts.popup(viewport, view.title(), &command)
+    terminals.popup(viewport, view.title(), &command)
 }
 
 #[cfg(test)]

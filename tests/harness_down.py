@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix='vt-hd-', dir='/tmp') as temporary:
     tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'down', '-x', '120', '-y', '30', 'sleep', '600')
     socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
-    base = f'[plugins.host-tmux]\nsocket = "{socket}"\n'
+    base = f'[plugins.terminal-tmux]\nsocket = "{socket}"\n'
     config.write_text(base)
     records = temp / 'state/vendetta'
     records.mkdir(parents=True, exist_ok=True)

@@ -2,7 +2,7 @@
 name = "vendetta-tui"
 version = "0.1.0"
 edition = "2024"
-description = "The Vendetta chooser in the terminal: a client of the worker and the terminal hosts"
+description = "The Vendetta chooser in the terminal: a client of the worker and the terminals"
 repository = "https://github.com/vendetta-corp/vendetta"
 license = "AGPL-3.0-only"
 
@@ -26,7 +26,7 @@ serde_json.workspace = true
 toml.workspace = true
 tui-term.workspace = true
 vendetta-app-wire = { path = "../../crates/app-wire" }
-vendetta-host = { path = "../../crates/host" }
+vendetta-terminal = { path = "../../crates/terminal" }
 vendetta-kit = { path = "../../crates/kit" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-schedule = { path = "../../crates/schedule" }

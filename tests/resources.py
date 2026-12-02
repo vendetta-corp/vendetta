@@ -159,7 +159,7 @@ def main():
         for name, table in (('b', '[plugins.resources]\n'), ('c', '')):
             wenv = environment(name)
             config = temp / name / 'worker.toml'
-            config.write_text(f'[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n' + table)
+            config.write_text(f'[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n' + table)
             stops[name] = contextlib.ExitStack()
             stack.callback(stops[name].close)
             stops[name].enter_context(owned_worker.worker(

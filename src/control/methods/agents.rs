@@ -64,9 +64,9 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
     let args: Screen = serde_json::from_value(arguments)?;
     let (pane, _) = control.resolve_recent(&args.id)?;
     let pane = pane.context(InputBlockReason::NoTerminal)?;
-    let screen = control.host.screen(&pane)?;
+    let screen = control.terminals.screen(&pane)?;
     control.still(&args.id)?;
-    let mut shown = crate::hosts::screen::runs(&screen);
+    let mut shown = crate::terminals::screen::runs(&screen);
     shown.id = args.id;
     Ok(serde_json::to_value(shown)?)
 }
@@ -76,8 +76,8 @@ fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Resu
     let _: LaunchOptions = serde_json::from_value(arguments)?;
     let options = LaunchChoices {
         master_start: crate::agents::master_start::startable(),
-        terminal: crate::agents::terminal::configured(),
-        host: crate::agents::terminal::default_host().to_owned(),
+        window: crate::agents::terminal::configured(),
+        terminal: crate::agents::terminal::default_terminal().to_owned(),
         ..crate::agents::harnesses::options()?
     };
     Ok(serde_json::to_value(options)?)
@@ -143,8 +143,8 @@ fn agent_in_window(control: &mut Control, name: &str, arguments: Value) -> Resul
     let args: AgentInWindow = serde_json::from_value(arguments)?;
     let listed = list_agents(control, name, json!({}))?;
     let agents = listed["agents"].as_array().cloned().unwrap_or_default();
-    let hosts = control.hosts();
-    let shown = |viewport: &str| hosts.innermost(viewport).map(|shown| shown.pane);
+    let terminals = control.terminals();
+    let shown = |viewport: &str| terminals.innermost(viewport).map(|shown| shown.pane);
     let direct: Vec<&Value> = agents
         .iter()
         .filter(|agent| agent["pane"].as_str().is_some_and(str::is_empty))
@@ -155,7 +155,7 @@ fn agent_in_window(control: &mut Control, name: &str, arguments: Value) -> Resul
                 .is_some_and(|pid| vendetta_ui_common::desktop::descendant(pid, args.pid))
         })
         .collect();
-    let in_window = hosts.viewport_in(args.pid);
+    let in_window = terminals.viewport_in(args.pid);
     let (candidates, inside): (Vec<&Value>, bool) = match (in_window, direct.is_empty()) {
         (Some(viewport), true) => {
             let pane = shown(&viewport);
@@ -165,7 +165,7 @@ fn agent_in_window(control: &mut Control, name: &str, arguments: Value) -> Resul
         (Some(_), false) => (Vec::new(), true),
         (None, false) => (direct, true),
         (None, true) => {
-            let last = hosts.viewports().into_iter().next();
+            let last = terminals.viewports().into_iter().next();
             let pane = last.and_then(|viewport| shown(&viewport.id));
             (in_pane(&agents, pane.as_deref()), false)
         }
@@ -267,7 +267,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         described["sessions"] = json!([]);
         agents.push(described);
     }
-    let moved = crate::agents::master_start::moved(control.host.socket())
+    let moved = crate::agents::master_start::moved(control.terminals.socket())
         .ok()
         .flatten();
     mark_master(&mut agents, control.master_project(), moved);
@@ -301,7 +301,7 @@ fn read_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
     // readiness is still known from its native state.
     let text = match pane {
         Some(pane) => {
-            let text = control.host.capture(&pane, lines)?;
+            let text = control.terminals.capture(&pane, lines)?;
             control.still(&args.id)?;
             text
         }

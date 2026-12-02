@@ -147,17 +147,17 @@ pub(crate) fn path(explicit: Option<PathBuf>) -> Result<Option<PathBuf>> {
 }
 
 impl Config {
-    /// What the core reads of `[plugins.host-tmux]`, which `load` validated.
-    pub fn host_tmux(&self) -> vendetta_protocol::HostTmux {
+    /// What the core reads of `[plugins.terminal-tmux]`, which `load` validated.
+    pub fn terminal_tmux(&self) -> vendetta_protocol::TerminalTmux {
         self.plugins
-            .get(vendetta_protocol::HOST_TMUX)
+            .get(vendetta_protocol::TERMINAL_TMUX)
             .and_then(|plugin| plugin.settings().ok())
             .unwrap_or_default()
     }
 
-    /// The tmux server Vendetta uses: `[plugins.host-tmux] socket`, else tmux's default.
+    /// The tmux server Vendetta uses: `[plugins.terminal-tmux] socket`, else tmux's default.
     pub fn tmux_socket(&self) -> PathBuf {
-        self.host_tmux().tmux_socket()
+        self.terminal_tmux().tmux_socket()
     }
 
     pub fn load(path: Option<PathBuf>) -> Result<Self> {

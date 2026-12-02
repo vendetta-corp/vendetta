@@ -158,7 +158,7 @@ pub enum Event {
 /// An agent process as `agent_started` and `agent_exited` tell of it: the
 /// process (`pid` and `start_time`, its start in clock ticks since boot, as
 /// `/proc/PID/stat` gives it), its keys, harness, folder, project, and the
-/// terminal host's server it shows in (empty outside every host).
+/// terminal server it shows in (empty outside every terminal).
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -170,7 +170,7 @@ pub struct AgentLifecycle {
     pub provider: String,
     pub cwd: String,
     pub project: String,
-    pub host: String,
+    pub terminal: String,
 }
 
 impl Event {

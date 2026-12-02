@@ -126,7 +126,7 @@ def main():
         def start(name):
             env = environment(name)
             config = temp / name / 'worker.toml'
-            config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n')
+            config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n')
             worker = dict(env=env, config=config)
             worker['process'] = stack.enter_context(owned_worker.worker(
                 BINARY, str(temp / name / 'tmux.sock'), config, env, temp / f'{name}.log'))

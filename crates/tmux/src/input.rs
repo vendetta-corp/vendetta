@@ -6,8 +6,8 @@ use std::{
     process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
 };
-use vendetta_host::KeyPress;
 use vendetta_protocol::process::process_start;
+use vendetta_terminal::KeyPress;
 
 pub struct Target {
     pane: String,
@@ -17,7 +17,7 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn new(pin: &vendetta_host::Pin) -> Result<Self> {
+    pub fn new(pin: &vendetta_terminal::Pin) -> Result<Self> {
         ensure!(!pin.start.is_empty(), "The preview pane has closed.");
         let pane = pin.location.pane().unwrap_or(&pin.location.target);
         ensure!(crate::exact_id(pane, '%'), "Invalid preview pane");

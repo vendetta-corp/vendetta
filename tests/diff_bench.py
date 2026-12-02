@@ -269,7 +269,7 @@ def main():
         tmux = Path(runtime) / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{tmux}"\n[plugins.diff]\n')
+            f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n[plugins.diff]\n')
         repos = []
         if args.only in (None, 'self'):
             repos.append(('self', root / 'self', self_clone))

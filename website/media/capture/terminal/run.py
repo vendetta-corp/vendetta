@@ -31,7 +31,7 @@ MANIFEST = SITE / 'media/manifest'
 WORK = W.SCRATCH / 'work'
 FPS = 30
 LIMIT = 2_400_000
-KEYS = '[plugins.host-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
+KEYS = '[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
 # Clips: 108 columns of 17 device pixels and 21 CSS pixels of margin make 1920.
 CLIP_COLS, CLIP_PAD = 108, 21
 

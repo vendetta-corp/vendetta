@@ -23,7 +23,7 @@ const MOST_ROWS: usize = 200_000;
 const FILL_ROWS: u16 = 12;
 /// How far a heading section's children sit in from its title line.
 const INDENT: u16 = 5;
-/// A heading's title column, so most hosts' subtitles line up.
+/// A heading's title column, so most terminals' subtitles line up.
 const TITLE_COLUMN: usize = 8;
 /// Between a heading's title, subtitle, and meters, and a grid's cells.
 const GAP: usize = 3;

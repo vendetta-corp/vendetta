@@ -1663,7 +1663,7 @@ impl crate::ui::Screen for Manager {
         &mut self,
         key: KeyEvent,
         context: &crate::ui::ScreenContext,
-        _hosts: &crate::host::Hosts,
+        _hosts: &crate::terminal::Terminals,
     ) -> crate::ui::Keyed {
         if context.keys.action(key) == Some(Action::Abort) && !Manager::busy(self) {
             crate::ui::Keyed::Quit

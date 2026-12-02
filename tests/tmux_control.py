@@ -37,7 +37,7 @@ YOLO = {'--dangerously-bypass-approvals-and-sandbox', '--approval-mode=yolo', '-
 
 OBSERVED_SERVERS = {}
 # Owned workers serving a test's tmux host, by its state directory.
-TMUX_HOSTS = {}
+TMUX_TERMINALS = {}
 # Seconds a stop waits for the agent it signalled to exit.
 CLOSE_EXIT = 2
 
@@ -46,7 +46,7 @@ def state_of(env):
     return Path(env['XDG_STATE_HOME']).resolve()
 
 
-def ensure_tmux_host(socket, env, config=None):
+def ensure_tmux_terminal(socket, env, config=None):
     """Vendetta reaches tmux only through the host a worker supervises, and
     agents through that worker. Start an owned one serving `socket` for `env`'s
     state, with `config` (and the tmux table it needs), unless the test's own
@@ -55,16 +55,16 @@ def ensure_tmux_host(socket, env, config=None):
     assert state and Path(state).resolve() != (Path.home() / '.local/state').resolve(), \
         'Isolate XDG_STATE_HOME before starting Vendetta'
     text = Path(config).read_text() if config is not None else ''
-    if state_of(env) in TMUX_HOSTS:
-        _, _, served, _, served_text, _ = TMUX_HOSTS[state_of(env)]
+    if state_of(env) in TMUX_TERMINALS:
+        _, _, served, _, served_text, _ = TMUX_TERMINALS[state_of(env)]
         if served == socket and (config is None or served_text == text):
             return
         # One worker per state directory serves one tmux server and config.
-        stop_tmux_host(env)
+        stop_tmux_terminal(env)
     else:
         with sockets.socket(sockets.AF_UNIX) as probe:
             try:
-                probe.connect(str(owned_worker.host_socket(env)))
+                probe.connect(str(owned_worker.terminal_socket(env)))
                 return  # The test's own worker serves it.
             except OSError:
                 pass
@@ -76,32 +76,32 @@ def ensure_tmux_host(socket, env, config=None):
         worker_config.write_text(text + '\n' + owned_worker.tmux_table(socket))
     host = owned_worker.worker(BINARY, socket, worker_config, env, Path(directory) / 'worker.log')
     host.__enter__()
-    TMUX_HOSTS[state_of(env)] = (host, directory, socket, env, text, config)
+    TMUX_TERMINALS[state_of(env)] = (host, directory, socket, env, text, config)
 
 
-def stop_tmux_host(env):
-    host, directory, *_ = TMUX_HOSTS.pop(state_of(env), (None, None))
+def stop_tmux_terminal(env):
+    host, directory, *_ = TMUX_TERMINALS.pop(state_of(env), (None, None))
     if host is not None:
         host.__exit__(None, None, None)
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def yield_tmux_host(env):
+def yield_tmux_terminal(env):
     """Stop the owned tmux host of `env`'s state, for another worker of that
     state to serve tmux; returns the arguments that start it again."""
-    entry = TMUX_HOSTS.get(state_of(env))
+    entry = TMUX_TERMINALS.get(state_of(env))
     if entry is None:
         return None
-    stop_tmux_host(env)
+    stop_tmux_terminal(env)
     return entry[2], entry[3], entry[5]
 
 
 @atexit.register
-def stop_tmux_hosts():
-    for host, directory, *_ in TMUX_HOSTS.values():
+def stop_tmux_terminals():
+    for host, directory, *_ in TMUX_TERMINALS.values():
         host.__exit__(None, None, None)
         shutil.rmtree(directory, ignore_errors=True)
-    TMUX_HOSTS.clear()
+    TMUX_TERMINALS.clear()
 
 
 def physical_tmux(receipt):
@@ -112,7 +112,7 @@ def physical_tmux(receipt):
 
 
 def cleanup_servers(socket, env):
-    stop_tmux_host(env)
+    stop_tmux_terminal(env)
     observed = OBSERVED_SERVERS.pop(socket, set())
     panes = subprocess.run(['tmux', '-S', socket, 'list-panes', '-a', '-F', '#{pane_pid}'], env=env,
                            capture_output=True, text=True, timeout=10).stdout.split()
@@ -182,7 +182,7 @@ class Worker(owned_worker.Control):
         if config is None and home and Path(home).resolve() != (Path.home() / '.config').resolve():
             default = Path(home) / 'vendetta/config.toml'
             config = default if default.exists() else None
-        ensure_tmux_host(socket, env, config)
+        ensure_tmux_terminal(socket, env, config)
         self.tmux = socket
         super().__init__(env, 'tmux-control-test', drain)
 

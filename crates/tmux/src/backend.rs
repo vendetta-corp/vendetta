@@ -1,12 +1,12 @@
-//! tmux as a Vendetta host.
+//! tmux as a Vendetta terminal.
 use crate::{Tmux, input};
 use anyhow::{Context, Result};
-use vendetta_host::{
+use vendetta_terminal::{
     Backend, Input, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope, Screen,
     Session, TMUX, TerminalRef, Viewport,
 };
 
-/// Pane IDs, newest first, recorded by the focus hooks `vendetta-host-tmux` sets.
+/// Pane IDs, newest first, recorded by the focus hooks `vendetta-terminal-tmux` sets.
 const FOCUS_OPTION: &str = "@vendetta-focus";
 
 const VIEWPORTS: &str = "#{client_name}\t#{client_pid}\t#{pane_id}\t#{session_id}\t#{session_name}\t#{window_id}\t#{client_activity}\t#{client_width}\t#{client_height}\t#{client_termname}\t#{pane_tty}\t#{window_zoomed_flag}";

@@ -335,7 +335,7 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
     };
     let mut transitions = Transitions::resumed(Some(kept()), now_ms);
     // Its first listing misses an agent whose process still runs, as before
-    // its terminal host is back.
+    // its terminal is back.
     transitions.observe(
         &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
         start,

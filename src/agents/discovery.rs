@@ -2,7 +2,7 @@
 
 use crate::agents::harness::detect::{self, needs_command_line};
 use crate::agents::harness::registry;
-use crate::hosts::host::Pane;
+use crate::terminals::terminal::Pane;
 use vendetta_protocol::Runtime;
 
 use std::{

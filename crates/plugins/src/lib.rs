@@ -257,8 +257,8 @@ const SHIPPED: [(&str, Manifest); 32] = [
     ("hud-kitty", HOST_ONLY),
     ("dictation", HOST_ONLY),
     ("hud", HOST_ONLY),
-    ("host-kitty", KEYS),
-    (vendetta_protocol::HOST_TMUX, KEYS),
+    ("terminal-kitty", KEYS),
+    (vendetta_protocol::TERMINAL_TMUX, KEYS),
     ("shortcuts", KEYS),
     ("webhooks", HOST_ONLY),
     (
@@ -859,10 +859,10 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
             holders[1]
         );
     }
-    if let Some(plugin) = plugins.get(vendetta_protocol::HOST_TMUX) {
+    if let Some(plugin) = plugins.get(vendetta_protocol::TERMINAL_TMUX) {
         plugin
-            .settings::<vendetta_protocol::HostTmux>()
-            .context("plugins.host-tmux.socket must be a path")?
+            .settings::<vendetta_protocol::TerminalTmux>()
+            .context("plugins.terminal-tmux.socket must be a path")?
             .validate()?;
     }
     Ok(())
@@ -1392,7 +1392,7 @@ mod tests {
     #[test]
     fn plugin_tables_are_opaque_except_command_and_enabled() {
         let config = load(
-            "[plugins.host-tmux]\nsocket = '/tmp/vendetta-plugin-test.sock'\n\
+            "[plugins.terminal-tmux]\nsocket = '/tmp/vendetta-plugin-test.sock'\n\
              [plugins.app]\ntelegram = { owner_id = 1 }\nanything = [1, 2]\n\
              [plugins.other]\ncommand = ['other-plugin', '--flag']\nenabled = false\n",
         )
@@ -1404,11 +1404,11 @@ mod tests {
             enabled_plugins(&config)
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["app", "host-tmux"]
+            ["app", "terminal-tmux"]
         );
         assert_eq!(
-            config["host-tmux"]
-                .settings::<vendetta_protocol::HostTmux>()
+            config["terminal-tmux"]
+                .settings::<vendetta_protocol::TerminalTmux>()
                 .unwrap()
                 .tmux_socket(),
             PathBuf::from("/tmp/vendetta-plugin-test.sock")
@@ -1486,24 +1486,24 @@ mod tests {
     fn a_keys_change_alone_restarts_no_plugin_that_reads_its_keys_itself() {
         let raw = |key: &str| -> toml::Table {
             toml::from_str(&format!(
-                "[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.host-tmux.keys]\nchooser = '{key}'\n\
+                "[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.terminal-tmux.keys]\nchooser = '{key}'\n\
                  [plugins.pager]\ncommand = ['pager']\n[plugins.pager.keys]\nchooser = '{key}'\n"
             ))
             .unwrap()
         };
         let (before, after) = (raw("alt+s"), raw("alt+x"));
-        let host = shipped_manifest(vendetta_protocol::HOST_TMUX).unwrap();
+        let host = shipped_manifest(vendetta_protocol::TERMINAL_TMUX).unwrap();
         assert!(host.live_keys && shipped_manifest("shortcuts").unwrap().live_keys);
         assert_eq!(
-            table(&before, vendetta_protocol::HOST_TMUX, host),
-            table(&after, vendetta_protocol::HOST_TMUX, host)
+            table(&before, vendetta_protocol::TERMINAL_TMUX, host),
+            table(&after, vendetta_protocol::TERMINAL_TMUX, host)
         );
         // Anything else in its table still restarts it; another plugin's keys are its settings.
         let moved: toml::Table =
-            toml::from_str("[plugins.host-tmux]\nsocket = '/tmp/y.sock'\n").unwrap();
+            toml::from_str("[plugins.terminal-tmux]\nsocket = '/tmp/y.sock'\n").unwrap();
         assert_ne!(
-            table(&before, vendetta_protocol::HOST_TMUX, host),
-            table(&moved, vendetta_protocol::HOST_TMUX, host)
+            table(&before, vendetta_protocol::TERMINAL_TMUX, host),
+            table(&moved, vendetta_protocol::TERMINAL_TMUX, host)
         );
         assert_ne!(
             table(&before, "pager", Manifest::default()),
@@ -1548,16 +1548,22 @@ mod tests {
     #[test]
     fn enabled_plugins_need_a_command_and_the_tmux_socket_must_be_absolute() {
         load("[plugins.app]\n").unwrap();
-        assert!(load("[plugins.host-tmux]\nsocket = 'relative'\n[plugins.app]\n").is_err());
-        assert!(load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\n").is_err());
+        assert!(load("[plugins.terminal-tmux]\nsocket = 'relative'\n[plugins.app]\n").is_err());
         assert!(
-            load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = []\n")
-                .is_err()
+            load("[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\n").is_err()
+        );
+        assert!(
+            load(
+                "[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = []\n"
+            )
+            .is_err()
         );
         assert!(load("[plugins.Bad_Name]\nenabled = false\n").is_err());
         load("[plugins.unknown]\nenabled = false\n").unwrap();
-        load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = ['x']\n")
-            .unwrap();
+        load(
+            "[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = ['x']\n",
+        )
+        .unwrap();
         load("").unwrap();
     }
 
@@ -1651,7 +1657,7 @@ mod tests {
 
     fn supervised_config(directory: &Path, script: &str) -> Plugins {
         load(&format!(
-            "[plugins.host-tmux]\nsocket = '{}'\n[plugins.fake]\ncommand = ['/bin/sh', '-c', '{}', 'fake']\n",
+            "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.fake]\ncommand = ['/bin/sh', '-c', '{}', 'fake']\n",
             directory.join("tmux.sock").display(),
             script.replace('\'', "'\\''")
         ))
@@ -1742,7 +1748,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let runs = directory.path().join("runs");
         let config = load(&format!(
-            "[plugins.host-tmux]\nsocket = '{}'\n[plugins.fake]\nlease = 'forges'\n\
+            "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.fake]\nlease = 'forges'\n\
              command = ['/bin/sh', '-c', 'echo run >> {}; exec sleep 600']\n",
             directory.path().join("tmux.sock").display(),
             runs.display()
@@ -1850,7 +1856,7 @@ mod tests {
     fn a_plugin_that_cannot_be_executed_never_registers() {
         let directory = tempfile::tempdir().unwrap();
         let config = load(&format!(
-            "[plugins.host-tmux]\nsocket = '{}'\n[plugins.fake]\ncommand = ['{}']\n",
+            "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.fake]\ncommand = ['{}']\n",
             directory.path().join("tmux.sock").display(),
             directory.path().join("missing-plugin").display()
         ))

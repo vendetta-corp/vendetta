@@ -103,7 +103,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 }
                 next = Instant::now() + every;
                 if control.is_none() {
-                    control = crate::hosts::host::open(Some(tmux_socket.clone()))
+                    control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
                         .map(|host| crate::control::methods::Control::new(host).local_only());
                 }
@@ -207,7 +207,7 @@ pub(crate) fn resend(
     let spawned = std::thread::Builder::new()
         .name("restart-resend".into())
         .spawn(move || {
-            let Ok(host) = crate::hosts::host::open(Some(tmux_socket)) else {
+            let Ok(host) = crate::terminals::terminal::open(Some(tmux_socket)) else {
                 return;
             };
             let mut control = crate::control::methods::Control::new(host).local_only();

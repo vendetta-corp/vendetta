@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 import owned_worker
-from hostless_control import BINARY, wait_for
+from plain_terminal_control import BINARY, wait_for
 
 
 def call(path, method, params=None):
@@ -58,7 +58,7 @@ def main():
             no_panes()
             print('PASS no host means no panes, not an error')
         # A new install's config turns the tmux host on, whether or not tmux is there.
-        shutil.copy(BINARY.with_name('vendetta-host-tmux'), alone / 'vendetta-host-tmux')
+        shutil.copy(BINARY.with_name('vendetta-terminal-tmux'), alone / 'vendetta-terminal-tmux')
         config.write_text('icons = "text"\n' + owned_worker.tmux_table(socket))
         with owned_worker.worker(binary, socket, config, env, temp / 'worker.log'):
             assert 'agents' in call(control, 'list_agents')

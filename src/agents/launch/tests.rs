@@ -1,7 +1,7 @@
 use super::*;
 use crate::agents::discovery::Agent;
 use crate::agents::harness::sessions::tests::exited_entry;
-use crate::hosts::host::tests::master_pane;
+use crate::terminals::terminal::tests::master_pane;
 
 #[test]
 fn a_restore_requires_matching_persisted_metadata() {
@@ -116,9 +116,9 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
 fn rejected_launch_does_not_consume_resume() {
     let dir = crate::test_support::tempdir().unwrap();
     let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
-    let hosts = crate::hosts::host::Hosts::new(dir.path().join("unused.sock"));
+    let terminals = crate::terminals::terminal::Terminals::new(dir.path().join("unused.sock"));
     let error = command_with_resume(
-        &hosts,
+        &terminals,
         dir.path().join("missing").to_str().unwrap(),
         LaunchDestination::New {
             name: "owned-rejected-resume",

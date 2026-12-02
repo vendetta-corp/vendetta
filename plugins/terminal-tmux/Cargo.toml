@@ -1,0 +1,25 @@
+[package]
+name = "vendetta-terminal-tmux"
+version = "0.1.0"
+edition = "2024"
+description = "tmux as a Vendetta terminal"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-terminal-tmux"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+vendetta-terminal = { path = "../../crates/terminal" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-tmux = { path = "../../crates/tmux" }
+vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

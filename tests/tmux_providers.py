@@ -66,7 +66,7 @@ while True:
         base = [str(BINARY), '--socket', socket, '--config', str(config)]
         # Vendetta reads tmux, and the chooser lists agents, through an owned worker.
         chooser_worker = temp / 'chooser-worker.toml'
-        chooser_worker.write_text(f'[plugins.host-tmux]\nsocket = "{socket}"\n')
+        chooser_worker.write_text(f'[plugins.terminal-tmux]\nsocket = "{socket}"\n')
         listing = owned_worker.worker(BINARY, socket, chooser_worker, ENV, temp / 'chooser-worker.log')
         listing.__enter__()
         hook_dir = temp / 'state/vendetta'
@@ -156,11 +156,11 @@ while True:
         listing = None
 
         with config.open('a') as handle:
-            handle.write(f'[plugins.host-tmux]\nsocket = "{socket}"\ntab_labels = true\n')
+            handle.write(f'[plugins.terminal-tmux]\nsocket = "{socket}"\ntab_labels = true\n')
         notify = [*base, 'notify']
         with (temp / 'worker.log').open('w') as log:
             worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
-        wait_for(lambda: 'host-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tmux host did not start')
+        wait_for(lambda: 'terminal-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tmux host did not start')
         for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('gemini', 'Gemini')):
             wait_for(lambda: badge in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}') and f'{provider}-task' in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}'), f'{provider} tab mislabeled')
         tmux('respawn-pane', '-k', '-t', panes['claude'], 'sleep', '300')

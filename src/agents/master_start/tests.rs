@@ -200,7 +200,7 @@ fn concurrent_startup_receipt_blocks_until_exact_ready_confirmation() {
 fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
     let dir = directory();
     let guard = Guard::at(dir.clone()).unwrap();
-    let hosts = crate::hosts::host::Hosts::new(dir.join("absent.sock"));
+    let terminals = crate::terminals::terminal::Terminals::new(dir.join("absent.sock"));
     let cwd = dir.to_str().unwrap();
     for (cwd, command, name) in [
         ("relative", vec!["fixture"], "configured-master"),
@@ -209,12 +209,12 @@ fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
         (cwd, vec!["fixture"], "bad:name"),
     ] {
         assert!(
-            crate::hosts::host::Host::launch_master_command(
-                &hosts,
+            crate::terminals::terminal::Terminal::launch_master_command(
+                &terminals,
                 &guard,
                 "configured-master",
                 cwd,
-                crate::hosts::host::LaunchDestination::New { name },
+                crate::terminals::terminal::LaunchDestination::New { name },
                 &command,
             )
             .is_err()
@@ -225,12 +225,12 @@ fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
     guard.claim("configured-master").unwrap();
     let intent = fs::read(dir.join("intent.json")).unwrap();
     assert!(
-        crate::hosts::host::Host::launch_master_command(
-            &hosts,
+        crate::terminals::terminal::Terminal::launch_master_command(
+            &terminals,
             &guard,
             "configured-master",
             cwd,
-            crate::hosts::host::LaunchDestination::New {
+            crate::terminals::terminal::LaunchDestination::New {
                 name: "configured-master"
             },
             &["fixture"],

@@ -74,7 +74,7 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
     };
     let outcomes = vendetta_scheduler::trigger(
         &crate::scheduling::Worker,
-        control.host.socket(),
+        control.terminals.socket(),
         &args.id,
         &trigger,
     )?;
@@ -242,13 +242,15 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
     let value = match &expected {
         Some(expected) => vendetta_scheduler::request_confirmed(
             &crate::scheduling::Worker,
-            control.host.socket(),
+            control.terminals.socket(),
             command,
             expected,
         )?,
-        None => {
-            vendetta_scheduler::request(&crate::scheduling::Worker, control.host.socket(), command)?
-        }
+        None => vendetta_scheduler::request(
+            &crate::scheduling::Worker,
+            control.terminals.socket(),
+            command,
+        )?,
     };
     // Personal task prompts never escape through generic worker schedule tools.
     // Replies are objects, unlike `vendetta schedule`'s arrays.
