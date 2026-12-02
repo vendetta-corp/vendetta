@@ -102,6 +102,7 @@ mod tests {
             declared: None,
             limit_resets_ms: None,
             auth_failed: None,
+            stale_build: None,
             stopping_ms: None,
         }
     }

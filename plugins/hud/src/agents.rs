@@ -240,6 +240,7 @@ mod tests {
             bridge_stale_ms: None,
             limit_resets_ms: None,
             auth_failed: None,
+            stale_build: None,
             launch_token: None,
             server_key: None,
             kept: false,

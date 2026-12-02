@@ -209,11 +209,13 @@ pub(crate) fn change(conversation_key: &str) -> Option<(String, String)> {
 }
 
 /// Tells the worker's subscribers of a note the worker wrote itself.
-static PUBLISH: std::sync::OnceLock<Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>> =
-    std::sync::OnceLock::new();
+static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+
+/// What publishes an event to the worker's subscribers.
+pub(crate) type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
 
 /// How the worker publishes its own notes; once per process.
-pub(crate) fn publish_with(publisher: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+pub(crate) fn publish_with(publisher: Publisher) {
     let _ = PUBLISH.set(publisher);
 }
 
