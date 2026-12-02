@@ -106,6 +106,7 @@ pub struct TopicRef {
 /// An explicit local deletion request as the core reports it to plugins.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "DeletionRequest")]
 pub struct Deletion {
     pub id: String,
     pub provider: String,

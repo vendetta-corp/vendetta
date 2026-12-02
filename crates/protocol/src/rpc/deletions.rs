@@ -2,17 +2,128 @@
 //! auto-delete plan. A plan is the worker's own: clients hand back the one it
 //! gave them, as `P` ([`Value`] unless they read it).
 
-use super::{Request, request, requests};
+use super::{Request, request};
 use crate::DeletionState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-requests! {
-    DeletionsList = "deletions_list" {};
-    DeletionsRecoverPrepared = "deletions_recover_prepared" {};
-    AutoDeletePlan = "auto_delete_plan" {};
-    /// One exited conversation's deletion plan.
-    PlanHistoryDeletion = "plan_history_deletion" {id};
+/// The core's journal of confirmed deletions. Supervised plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeletionsList {}
+
+request!(DeletionsList = "deletions_list" => Deletions);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Deletions {
+    #[serde(default)]
+    pub requests: Vec<crate::Deletion>,
+}
+
+/// Finishes a journalled deletion left `prepared`, looked up by its id.
+/// Supervised plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeletionsRecoverPrepared {
+    pub id: String,
+}
+
+request!(DeletionsRecoverPrepared = "deletions_recover_prepared" => Recovered);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Recovered {
+    pub recovered: bool,
+}
+
+/// What the next auto-delete pass would delete, and why the rest stay;
+/// deletes nothing.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutoDeletePlan {}
+
+request!(AutoDeletePlan = "auto_delete_plan" => AutoDeletion);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AutoDeletion {
+    pub enabled: bool,
+    /// Why `[auto_delete]` cannot be read; then nothing is planned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// How long a stopped conversation stays, as configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// How long a stopped ephemeral conversation stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ephemeral_after: Option<String>,
+    /// What the next pass deletes.
+    #[serde(default)]
+    pub delete: Vec<AutoDeleted>,
+    /// What stays, and why.
+    #[serde(default)]
+    pub stay: Vec<AutoDeleted>,
+}
+
+/// A stopped conversation as the auto-delete plan shows it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AutoDeleted {
+    pub conversation_key: String,
+    pub title: String,
+    pub project: String,
+    pub provider: String,
+    pub stopped_ms: i64,
+    pub ephemeral: bool,
+    /// When auto-delete deletes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletes_ms: Option<i64>,
+    /// Why it stays: `next_pass`, `recent`, or what keeps it, such as `kept`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// That reason in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// One exited conversation's deletion plan, for the owner to confirm.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanHistoryDeletion {
+    /// Its history handle.
+    pub id: String,
+}
+
+request!(PlanHistoryDeletion = "plan_history_deletion" => HistoryDeletionPlan);
+
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HistoryDeletionPlan {
+    /// What `delete_history` takes back.
+    pub plan: HistoryPlan,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub conversation_key: String,
+    /// Where each topic and chat bound to it lives, and its name.
+    #[serde(default)]
+    pub topics: Vec<crate::deletion::Place>,
+}
+
+/// A history deletion's plan.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum HistoryPlan {
+    /// A project machine's conversation.
+    Machine {
+        machine: String,
+        /// The machine's own plan, which goes back to it as it came.
+        inner: Value,
+        /// This computer's topics and chats bound to it.
+        host: crate::deletion::Deletion,
+    },
+    /// A conversation of this computer's.
+    Here(crate::deletion::Deletion),
 }
 
 /// Moves a confirmed deletion on, if it is still in `expected`.
@@ -24,7 +135,7 @@ pub struct DeletionsTransition {
     pub next: DeletionState,
 }
 
-request!(DeletionsTransition = "deletions_transition");
+request!(DeletionsTransition = "deletions_transition" => super::control::Done);
 
 /// Carries out a plan the owner confirmed for what they selected.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -35,7 +146,7 @@ pub struct DeleteSelection<P = Value> {
 
 impl<P: Serialize> Request for DeleteSelection<P> {
     const METHOD: &'static str = "delete_selection";
-    type Reply = Value;
+    type Reply = super::control::Done;
 }
 
 /// Carries out a conversation's deletion plan the owner confirmed.

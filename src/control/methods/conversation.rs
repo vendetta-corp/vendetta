@@ -1,6 +1,9 @@
 //! Talking to an agent: its messages, progress, questions, approvals, prompts, and interrupts.
 
 use super::*;
+use vendetta_protocol::rpc::control::{
+    AgentPlace, Caller, CallerIdentity, Flagged, NotifyReply, WorkTree,
+};
 use vendetta_protocol::rpc::conversation::{
     AgentApproval, AgentDialog, AgentHistory, AgentMessage, AgentMessages, AgentPlan,
     AgentProgress, AgentQuestion, AgentTodos, AnswerAgentApproval, AnswerAgentDialog,
@@ -941,44 +944,62 @@ fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
 /// For a machine's agent the host asks the machine, which reads its own.
 fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised("agent_place")?;
-    let id = arguments["id"]
-        .as_str()
-        .context("agent_place names an agent id")?;
+    let AgentPlace { id } = serde_json::from_value(arguments)?;
     let pid = control
         .agents
-        .get(id)
+        .get(&id)
         .map(|identity| identity.pid)
         .context("Unknown agent handle; call list_agents first")?;
     let cwd =
         std::fs::read_link(format!("/proc/{pid}/cwd")).context("Its working directory is gone")?;
     let place = crate::people::machines::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
-    Ok(json!({"top": place["top"], "branch": place["branch"]}))
+    let text = |key: &str| place[key].as_str().map(str::to_owned);
+    Ok(serde_json::to_value(WorkTree {
+        top: text("top"),
+        branch: text("branch"),
+    })?)
 }
 
 /// Who is calling, as a plugin command's plugin is told: the nearest agent
 /// among the caller's ancestors, its working directory, and whether it is
 /// the owner (a supervised plugin, the chooser, or no agent's process).
 fn caller_identity(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: CallerIdentity = serde_json::from_value(arguments)?;
     let owner = control.is_owner();
     let agent = if owner { None } else { control.launcher() };
     let cwd = control
         .peer
         .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
         .map(|path| path.display().to_string());
-    Ok(json!({"conversation_key": agent, "cwd": cwd, "owner": owner || agent.is_none()}))
+    Ok(serde_json::to_value(Caller {
+        owner: owner || agent.is_none(),
+        conversation_key: agent,
+        cwd,
+    })?)
 }
 
 /// A manager's quiet turn, the calling agent's, needs the owner after all.
 fn notify_reply(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: NotifyReply = serde_json::from_value(arguments)?;
     let caller = control
         .launcher()
         .context("Only an agent flags its own reply; the caller is not one")?;
-    Ok(if crate::agents::relay::flag(&caller) {
-        json!({"conversation_key": caller, "flagged": true})
+    let flagged = if crate::agents::relay::flag(&caller) {
+        Flagged {
+            conversation_key: caller,
+            flagged: true,
+            ..Flagged::default()
+        }
     } else {
-        json!({"conversation_key": caller, "flagged": false, "rejected": true,
-                "reason": "No quiet turn of yours is running: replies to the owner's prompts reach them anyway"})
-    })
+        Flagged {
+            conversation_key: caller,
+            flagged: false,
+            rejected: true,
+            reason: Some(
+                "No quiet turn of yours is running: replies to the owner's prompts reach them anyway"
+                    .into(),
+            ),
+        }
+    };
+    Ok(serde_json::to_value(flagged)?)
 }

@@ -4707,8 +4707,10 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
+ "vendetta-app-wire",
  "vendetta-credentials",
  "vendetta-kit",
+ "vendetta-schedule",
 ]
 
 [[package]]
@@ -4788,9 +4790,9 @@ dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
+ "schemars",
  "serde",
  "serde_json",
- "vendetta-protocol",
 ]
 
 [[package]]

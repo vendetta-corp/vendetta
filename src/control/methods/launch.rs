@@ -1,6 +1,9 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
+use vendetta_protocol::rpc::control::{
+    ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, MasterFeed, Told,
+};
 use vendetta_protocol::rpc::launch::{
     Checked, CreateAgent, Created, DeliverFirst, InTerminal, Launched, Managed, Placement,
     ResumeAgent, Resumed,
@@ -22,11 +25,10 @@ pub(super) const METHODS: &[Method] = &[
 /// socket. A launch's call waits for a starting plugin as the worker's do.
 fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    let harness = arguments["harness"]
-        .as_str()
-        .context("harness_call names its harness")?;
+    let call: HarnessCall = serde_json::from_value(arguments)?;
+    let harness = call.harness.as_str();
     let mut request: vendetta_harness::rpc::Request =
-        serde_json::from_value(arguments["request"].clone()).context("Invalid harness request")?;
+        serde_json::from_value(call.request).context("Invalid harness request")?;
     // A headless answer runs the program this worker runs the harness through.
     if let vendetta_harness::rpc::Request::CompleteCommand(complete) = &mut request
         && crate::agents::harnesses::configured(harness)
@@ -34,7 +36,8 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
         complete.program = crate::agents::harnesses::program(harness, std::path::Path::new("/"))?;
     }
     let link = crate::agents::harness_link::held(harness)?;
-    vendetta_harness::rpc::answer(link.get(), request)
+    let answer = HarnessAnswer(vendetta_harness::rpc::answer(link.get(), request)?);
+    Ok(serde_json::to_value(answer)?)
 }
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -100,27 +103,23 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
 /// The command feed's prompt from another worker, for this worker's Master:
 /// only through the coordinator's link. `{refused?}`.
 fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Feed {
-        text: String,
-        name: String,
-    }
     anyhow::ensure!(
         control.is_coordinator_link(),
         "master_feed is the coordinator's link's"
     );
-    let feed: Feed = serde_json::from_value(arguments)?;
+    let feed: MasterFeed = serde_json::from_value(arguments)?;
     anyhow::ensure!(
         feed.name == crate::agents::command_feed::NAME,
         "Not the command feed: {}",
         feed.name
     );
-    Ok(json!({"refused": control.tell_master(&feed.text, &feed.name)}))
+    Ok(serde_json::to_value(Told {
+        refused: control.tell_master(&feed.text, &feed.name),
+    })?)
 }
 
 fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: crate::agents::master_start::Confirmation = serde_json::from_value(arguments)?;
+    let args: ConfirmMasterStart = serde_json::from_value(arguments)?;
     let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &args.project)?;
     let (id, pane) = control
         .master_candidate(&args.project)?
@@ -141,7 +140,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
         .context("Master disappeared before startup confirmation")?;
     ensure!(current == id, "Master changed before startup confirmation");
     guard.confirm(&control.master_receipt(&pane.location())?)?;
-    Ok(json!({"confirmed":true}))
+    Ok(serde_json::to_value(Confirmed { confirmed: true })?)
 }
 
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

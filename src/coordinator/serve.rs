@@ -422,7 +422,9 @@ fn control_connection(
                     coordinator.leases.drop_worker(&remove.id)?;
                     coordinator.projects.drop_worker(&remove.id)?;
                     coordinator.credentials.drop_worker(&remove.id)?;
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(
+                        vendetta_protocol::rpc::control::Done {},
+                    )?)
                 }
                 _ => bail!(
                     "Unknown method {method}: this is a coordinator, which serves list_workers, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"

@@ -8,6 +8,7 @@ use vendetta_protocol::rpc::agents::{
     ListTmuxSessions, ProcessGone, ProcessReplaced, ProfileBound, ProjectItem, ReadAgent,
     RenameAgent, Renamed, Replaced, Screen, TmuxSessions, WaitForAgent, Waited,
 };
+use vendetta_protocol::rpc::control::{AdoptDeclared, Done, ProjectFiles, SetDeclared};
 use vendetta_protocol::rpc::harnesses::HarnessLogo;
 
 pub(super) const METHODS: &[Method] = &[
@@ -496,8 +497,8 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
 }
 
 fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
-    Ok(crate::projects::file::listing())
+    let _: ProjectFiles = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(crate::projects::file::listing())?)
 }
 
 /// Inside a machine, which of its agents its host's project file declares,
@@ -507,14 +508,9 @@ fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<V
         control.machine_link,
         "{name} is only for this machine's host"
     );
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Args {
-        keys: Vec<String>,
-    }
-    let args: Args = serde_json::from_value(arguments)?;
+    let args: SetDeclared = serde_json::from_value(arguments)?;
     crate::projects::file::set_machine_declared(args.keys)?;
-    Ok(json!({}))
+    Ok(serde_json::to_value(Done {})?)
 }
 
 /// The owner binds a declared agent to one already running, by its handle,
@@ -524,15 +520,7 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
     control.owner_check().map_err(|why| {
         anyhow::anyhow!("owner_only: only the owner binds a declared agent to a running one: {why}")
     })?;
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Args {
-        folder: String,
-        id: String,
-        agent: String,
-        hash: String,
-    }
-    let args: Args = serde_json::from_value(arguments)?;
+    let args: AdoptDeclared = serde_json::from_value(arguments)?;
     // Machines' agents too: a nested call lists only this host's.
     let listing = control.call_local("list_agents", json!({}))?;
     let listed = listing["agents"]
@@ -546,13 +534,14 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
         })
         .cloned()
         .context("No running agent has that handle or key; see vendetta agent list")?;
-    crate::projects::file::adopt(
+    let adopted = crate::projects::file::adopt(
         &args.folder,
         &args.id,
         &args.hash,
         control.master_project(),
         &listed,
-    )
+    )?;
+    Ok(serde_json::to_value(adopted)?)
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -573,24 +562,29 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
             .hash
             .as_deref()
             .context("approve_project_item takes the hash of the file you were shown")?;
-        return crate::projects::file::approve(
+        let approved = crate::projects::file::approve(
             &args.folder,
             kind,
             id,
             shown,
             control.master_project(),
-        );
+        )?;
+        return Ok(serde_json::to_value(approved)?);
     }
     ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
     match (name, args.trusted, args.id) {
-        ("trust_project", Some(trusted), None) => crate::projects::file::set_trust(
-            &args.folder,
-            args.project_id.as_deref(),
-            trusted,
-            args.hash.as_deref(),
-            control.master_project(),
-        ),
-        ("start_declared", None, Some(id)) => crate::projects::file::start(&args.folder, &id),
+        ("trust_project", Some(trusted), None) => {
+            Ok(serde_json::to_value(crate::projects::file::set_trust(
+                &args.folder,
+                args.project_id.as_deref(),
+                trusted,
+                args.hash.as_deref(),
+                control.master_project(),
+            )?)?)
+        }
+        ("start_declared", None, Some(id)) => Ok(serde_json::to_value(
+            crate::projects::file::start(&args.folder, &id)?,
+        )?),
         _ => bail!("trust_project takes {{folder, trusted}}; start_declared {{folder, id}}"),
     }
 }

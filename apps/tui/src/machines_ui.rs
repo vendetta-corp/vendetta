@@ -396,7 +396,10 @@ fn target(server: &str, receipt: &Value) -> Result<TerminalRef> {
 
 /// The worker's plan for deleting the exited machine conversation `process_key`,
 /// with what it deletes, listed on the chooser's connection so its `id` is valid.
-pub(crate) fn plan_deletion(tmux_socket: &std::path::Path, process_key: &str) -> Result<Value> {
+pub(crate) fn plan_deletion(
+    tmux_socket: &std::path::Path,
+    process_key: &str,
+) -> Result<vendetta_protocol::rpc::deletions::HistoryDeletionPlan> {
     let server = crate::server::shared(tmux_socket)?;
     let listed = server.call("list_history", json!({"limit": 2000}))?;
     let id = listed["entries"]

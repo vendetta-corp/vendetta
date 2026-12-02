@@ -216,6 +216,56 @@ pub fn document() -> Value {
     })
 }
 
+/// A schema document as its file holds it: the containers at `expand`
+/// (`""` the document, `a/b` a member's member) one child per line, all else
+/// on that child's line, so a file stays small and a change touches the lines
+/// of what changed.
+pub fn text(document: &Value, expand: &[&str]) -> String {
+    fn write(value: &Value, path: &str, expand: &[&str], indent: usize, out: &mut String) {
+        let compact = |value: &Value| serde_json::to_string(value).unwrap_or_default();
+        if !expand.contains(&path) {
+            out.push_str(&compact(value));
+            return;
+        }
+        let pad = "  ".repeat(indent + 1);
+        let child = |key: &str| {
+            if path.is_empty() {
+                key.to_owned()
+            } else {
+                format!("{path}/{key}")
+            }
+        };
+        match value {
+            Value::Object(map) if !map.is_empty() => {
+                out.push_str("{\n");
+                for (index, (key, item)) in map.iter().enumerate() {
+                    out.push_str(&format!("{pad}{}: ", compact(&Value::from(key.as_str()))));
+                    write(item, &child(key), expand, indent + 1, out);
+                    out.push_str(if index + 1 < map.len() { ",\n" } else { "\n" });
+                }
+                out.push_str(&format!("{}}}", "  ".repeat(indent)));
+            }
+            Value::Array(items) if !items.is_empty() => {
+                out.push_str("[\n");
+                for (index, item) in items.iter().enumerate() {
+                    out.push_str(&pad);
+                    write(item, &child("*"), expand, indent + 1, out);
+                    out.push_str(if index + 1 < items.len() { ",\n" } else { "\n" });
+                }
+                out.push_str(&format!("{}]", "  ".repeat(indent)));
+            }
+            _ => out.push_str(&compact(value)),
+        }
+    }
+    let mut out = String::new();
+    write(document, "", expand, 0, &mut out);
+    out.push('\n');
+    out
+}
+
+/// What [`text`] lays out one per line in this document.
+pub const EXPAND: &[&str] = &["", "oneOf", "x-replies", "$defs"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,7 +329,7 @@ mod tests {
     fn schema_file_is_current() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/schema/app.schema.json");
-        let expected = format!("{}\n", serde_json::to_string_pretty(&document()).unwrap());
+        let expected = text(&document(), EXPAND);
         if std::env::var_os("UPDATE_SCHEMA").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &expected).unwrap();

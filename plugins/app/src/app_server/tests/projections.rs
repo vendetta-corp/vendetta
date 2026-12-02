@@ -234,7 +234,7 @@ fn team_places_map_conversations_to_bound_chats() {
         {"manager": "conv-chatless", "members": ["conv-b", "conv-a"]},
     ], "managers": {"conv-a": ["conv-chatless", "conv-lead"], "conv-unbound": ["conv-lead"],
         "conv-b": ["conv-chatless"]}});
-    let places = placements(&bindings, &teams);
+    let places = placements(&bindings, &serde_json::from_value(teams).unwrap());
     assert!(places["t-lead"].manager && places["t-lead"].managers.is_empty());
     assert_eq!(places["t-a"].managers, vec!["t-lead".to_owned()]);
     assert!(!places["t-b"].manager && places["t-b"].managers.is_empty());

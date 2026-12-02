@@ -10,12 +10,9 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{Datelike, SecondsFormat, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, schemars::JsonSchema)]
 pub struct Schedule {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,7 +57,8 @@ pub struct Schedule {
 /// Where a schedule naming a project runs: the checkout on `place` (its
 /// default place when absent), in `subdir`, cloned there first when it has
 /// none, as `create_agent` places a launch by record.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[schemars(rename = "SchedulePlacement")]
 pub struct Placement {
     pub project_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,7 +72,8 @@ pub struct Placement {
 }
 
 /// The service method a plugin's schedule asks before each submission.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleGuard")]
 #[serde(deny_unknown_fields)]
 pub struct Guard {
     pub service: String,
@@ -84,7 +83,8 @@ pub struct Guard {
 }
 
 /// Where a schedule comes from, when not from the owner: a project file.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleSource")]
 #[serde(deny_unknown_fields)]
 pub struct Source {
     /// `file`.
@@ -99,7 +99,8 @@ pub struct Source {
 }
 
 /// The conversation a reusing schedule's runs go to.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleConversation")]
 pub struct Conversation {
     pub provider: String,
     pub session_id: String,
@@ -111,26 +112,8 @@ pub struct Conversation {
     pub since_ms: i64,
 }
 
-impl Conversation {
-    pub fn new(provider: &str, session_id: &str, since_ms: i64) -> Self {
-        Self {
-            provider: provider.into(),
-            session_id: session_id.into(),
-            conversation_key: vendetta_protocol::conversation_key("", provider, 0, "", session_id),
-            session_file: None,
-            since_ms,
-        }
-    }
-
-    pub fn found(provider: &str, session_id: &str, file: PathBuf, since_ms: i64) -> Self {
-        Self {
-            session_file: file.to_str().map(str::to_owned),
-            ..Self::new(provider, session_id, since_ms)
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleOutcome")]
 pub struct Outcome {
     pub at_ms: i64,
     pub occurrence: String,
@@ -140,7 +123,8 @@ pub struct Outcome {
     pub finished: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleRecord")]
 pub struct Record {
     pub schedule: Schedule,
     pub created_minute: i64,
@@ -161,7 +145,8 @@ pub struct Record {
 
 /// The worker a coordinated schedule runs on. `epoch` rises whenever the
 /// coordinator moves it, and a claim at any other epoch is refused.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleTarget")]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub worker: String,
@@ -183,6 +168,16 @@ impl std::fmt::Debug for Record {
     }
 }
 
+/// Names the schedule only: a prompt never reaches a log.
+impl std::fmt::Debug for Schedule {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Schedule")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Record {
     /// The exact conversation a run targets: the configured one, or the one a
     /// reusing schedule remembers.
@@ -195,7 +190,8 @@ impl Record {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "SchedulesSnapshot")]
 pub struct Snapshot {
     pub records: Vec<Record>,
     pub running: bool,
@@ -204,12 +200,118 @@ pub struct Snapshot {
 }
 
 /// A past occurrence, for display.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleRun")]
 pub struct Run {
     pub id: String,
     pub started_ms: i64,
     pub status: String,
     pub error: Option<String>,
+}
+
+/// One occurrence as the scheduler keeps it: `schedule_history`'s entries.
+#[derive(Serialize, Deserialize, Clone, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleEvent")]
+pub struct History {
+    pub id: String,
+    /// `minute:MINUTE`, `at:INSTANT`, `manual:NONCE`, or a trigger's
+    /// `SOURCE:NAME:RUN`.
+    pub occurrence: String,
+    pub scheduled_minute: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<String>,
+    pub started_ms: i64,
+    pub finished_ms: Option<i64>,
+    pub provider: String,
+    pub session_id: Option<String>,
+    pub status: String,
+    /// What the worker answered the run's dispatch, as it gave it.
+    pub receipt: Option<Value>,
+    pub error: Option<String>,
+}
+
+/// The scheduler process that runs schedules.
+#[derive(Serialize, Deserialize, Clone, schemars::JsonSchema)]
+#[schemars(rename = "SchedulerWorker")]
+pub struct Worker {
+    pub pid: u32,
+    /// Its process start time, by which it is known again.
+    pub start: String,
+    pub id: String,
+}
+
+/// Whether the scheduler runs: `start_scheduler` and `stop_scheduler`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "SchedulerRunning")]
+pub struct Running {
+    pub running: bool,
+    /// The scheduler a start just started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+}
+
+/// `scheduler_status`: whether the scheduler runs, and every schedule.
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "SchedulerState")]
+pub struct Status {
+    pub running: bool,
+    pub worker: Option<Worker>,
+    pub schedules: Vec<StatusRecord>,
+    /// Now, in UTC and in this computer's zone, RFC 3339.
+    pub now: String,
+    pub local_now: String,
+}
+
+/// A schedule's record, with when it next runs and its cron in words.
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "ScheduleStatusRecord")]
+pub struct StatusRecord {
+    #[serde(flatten)]
+    pub record: Record,
+    /// RFC 3339; none for one that runs no more.
+    pub next_run: Option<String>,
+    pub description: Option<String>,
+}
+
+/// A schedule as `create_schedule` and `update_schedule` saved it, with the
+/// conversation it reuses.
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "SavedSchedule")]
+pub struct Saved {
+    #[serde(flatten)]
+    pub schedule: Schedule,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Conversation>,
+}
+
+/// What `delete_schedule` removed.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "RemovedSchedule")]
+pub struct Removed {
+    pub removed: String,
+}
+
+/// What one schedule's run came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RunOutcome {
+    pub id: String,
+    /// Such as `succeeded`, `failed`, `uncertain`, `disabled`, `stale`, or
+    /// `elsewhere` for one another worker fires.
+    pub status: String,
+    /// `elsewhere`: the worker that fires it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// When a draft timing would next run and its cron in words.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "SchedulePreview")]
+pub struct Preview {
+    /// RFC 3339; none when it never runs.
+    pub next_run: Option<String>,
+    pub description: Option<String>,
 }
 
 pub fn parse_at(value: &str) -> Result<chrono::DateTime<Utc>> {
@@ -401,11 +503,7 @@ pub fn next_run(record: &Record, now: chrono::DateTime<Utc>) -> Option<chrono::D
 
 /// When a draft timing would next run and its cron in words, for an editor;
 /// an invalid cron, time, or time zone is an error that explains it.
-pub fn preview(
-    cron: Option<&str>,
-    at: Option<&str>,
-    timezone: Option<&str>,
-) -> Result<serde_json::Value> {
+pub fn preview(cron: Option<&str>, at: Option<&str>, timezone: Option<&str>) -> Result<Preview> {
     let now = Utc::now();
     let next = match (cron, at) {
         (Some(cron), None) => {
@@ -427,10 +525,10 @@ pub fn preview(
         }
         _ => bail!("Choose exactly one nonempty timing choice: cron or at"),
     };
-    Ok(serde_json::json!({
-        "next_run": next.map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
-        "description": cron.and_then(describe_cron),
-    }))
+    Ok(Preview {
+        next_run: next.map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
+        description: cron.and_then(describe_cron),
+    })
 }
 
 pub fn next_cron(

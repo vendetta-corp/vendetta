@@ -7,9 +7,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// This group's methods whose arguments and answer no wire type carries yet.
-pub const UNTYPED: &[&str] = &[];
-
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
 pub(crate) fn schemas() -> Vec<Typed> {
     vec![

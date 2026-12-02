@@ -17,7 +17,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::rpc::Id;
 
 pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
@@ -1667,7 +1666,7 @@ impl Control {
     }
 
     /// A manager's team as `vendetta agent team` shows it.
-    fn team(&mut self, manager: &str) -> Result<Value> {
+    fn team(&mut self, manager: &str) -> Result<vendetta_protocol::rpc::teams::TeamView> {
         let teams = crate::agents::teams::current();
         // A process key its team moved on from, once the provider named the
         // conversation, still names the same manager.
@@ -1703,11 +1702,11 @@ impl Control {
                         "ephemeral": crate::agents::kept::EPHEMERAL.current().contains(key)})
                 })
         };
-        Ok(json!({
-            "manager": find(manager),
-            "members": members.iter().map(|key| find(key)).collect::<Vec<_>>(),
-            "choices": teams.managers[manager].choices,
-        }))
+        Ok(vendetta_protocol::rpc::teams::TeamView {
+            manager: find(manager),
+            members: members.iter().map(|key| find(key)).collect(),
+            choices: teams::choices(&teams.managers[manager].choices),
+        })
     }
 
     /// Adds `manager` to each of `members`' managers, making it a manager if
@@ -2086,8 +2085,14 @@ impl Control {
     /// and topics, as the owner's deletion does. Its conversation files stay.
     /// Refuses, changing nothing, a kept one, a live one not idle, a manager
     /// whose team still has members, and, for a manager, any other agent.
-    fn delete_agent(&mut self, key: &str) -> Result<Value> {
-        let rejected = |reason: &str| json!({"agent": key, "deleted": false, "rejected": true, "reason": reason});
+    fn delete_agent(&mut self, key: &str) -> Result<vendetta_protocol::rpc::teams::AgentDeleted> {
+        let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
+            agent: key.to_owned(),
+            deleted: false,
+            rejected: true,
+            reason: Some(reason.to_owned()),
+            topics: None,
+        };
         let caller = match self.owner_check() {
             Ok(()) => None,
             Err(why) => {
@@ -2169,7 +2174,12 @@ impl Control {
             Ok(topics) => topics,
             Err(reason) => return Ok(rejected(reason)),
         };
-        Ok(json!({"agent": conversation, "deleted": true, "topics": topics}))
+        Ok(vendetta_protocol::rpc::teams::AgentDeleted {
+            agent: conversation,
+            deleted: true,
+            topics: Some(topics),
+            ..Default::default()
+        })
     }
 
     /// Stops a conversation's `running` agents, each with one SIGTERM once
@@ -3748,16 +3758,14 @@ impl Control {
     /// Gives each live overview agent with an exact transcript its newest
     /// messages as `peek`, oldest first, each one plain paragraph. A transcript
     /// that cannot be read leaves the agent without one.
-    fn peek<'a>(&mut self, lists: impl IntoIterator<Item = &'a mut Value>) {
+    fn peek<'a>(
+        &mut self,
+        lists: impl IntoIterator<Item = &'a mut Vec<vendetta_protocol::rpc::overview::OverviewAgent>>,
+    ) {
         let mut peeks = HashMap::new();
-        for list in lists {
-            let Some(agents) = list.as_array_mut() else {
-                continue;
-            };
-            for agent in agents {
-                let Some(id) = agent["id"].as_str().map(str::to_owned) else {
-                    continue;
-                };
+        for agents in lists {
+            for agent in agents.iter_mut() {
+                let id = agent.id.clone();
                 let cached = self.peeks.remove(&id);
                 // A transcript not found is searched for again only after a while.
                 if let Some(Err(missed)) = cached
@@ -3780,15 +3788,17 @@ impl Control {
                     peeks.insert(id, Err(std::time::Instant::now()));
                     continue;
                 };
-                agent["peek"] = peek
-                    .messages
-                    .iter()
-                    .map(|message| {
-                        json!({"owner":message.owner,"response":message.response,
-                            "text":crate::worker::notifications::excerpt(&message.text),
-                            "ts_ms":message.ts_ms})
-                    })
-                    .collect();
+                agent.peek = Some(
+                    peek.messages
+                        .iter()
+                        .map(|message| vendetta_protocol::rpc::overview::PeekMessage {
+                            owner: message.owner,
+                            response: message.response,
+                            text: crate::worker::notifications::excerpt(&message.text),
+                            ts_ms: message.ts_ms,
+                        })
+                        .collect(),
+                );
                 peeks.insert(id, Ok(peek));
             }
         }

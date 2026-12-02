@@ -768,26 +768,26 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 Some(provider) => provider,
                 None => crate::agents::harnesses::default_provider()?.to_string(),
             };
-            let current = &team["choices"][&provider];
+            let current = team.choices.get(&provider).cloned().unwrap_or_default();
             if model.is_none() && effort.is_none() {
                 return Ok(json!({
-                    "manager": team["manager"]["conversation_key"],
+                    "manager": team.manager["conversation_key"],
                     "provider": provider,
-                    "model": current["model"],
-                    "effort": current["effort"],
+                    "model": current.model,
+                    "effort": current.effort,
                 }));
             }
             // A part not named stays as it is; "default" clears it.
-            let part = |given: Option<String>, name: &str| match given.as_deref() {
+            let part = |given: Option<String>, kept: Option<String>| match given.as_deref() {
                 Some("default") => None,
                 Some(_) => given,
-                None => current[name].as_str().map(str::to_owned),
+                None => kept,
             };
             typed(SetTeamChoice {
                 manager,
                 provider: Some(provider),
-                model: part(model, "model"),
-                effort: part(effort, "effort"),
+                model: part(model, current.model.clone()),
+                effort: part(effort, current.effort.clone()),
             })?
         }
         Command::Team { manager } => typed(Team {
