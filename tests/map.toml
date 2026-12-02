@@ -1119,6 +1119,13 @@ needs = "Docker or Podman, and /dev/kvm, qemu, and xorriso for the VM box (skipp
 exclusive = true  # a 4 GB VM
 
 [[test]]
+run = "python3 tests/fleet_vm.py"
+paths = ["install.sh", "integrations/binaries.txt", "integrations/vendetta-*.service", "integrations/machine/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "src/coordinator/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py"]
+before = ["itest"]
+needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Claude Code installed here, whose binary alone it copies in; a cache disk in ~/.cache/vendetta-tests kept between runs"
+exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
+
+[[test]]
 run = "python3 tests/tmux_machines.py"
 paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/machines_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "src/people/remote.rs", "tests/tmux_machines.py"]
 before = ["itest", "machine"]
