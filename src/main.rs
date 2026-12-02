@@ -11,6 +11,7 @@ mod coordinator;
 mod git_proxy;
 mod hosts;
 mod listing;
+mod migrate;
 mod migrate_project_groups;
 mod people;
 mod plugins;
@@ -102,6 +103,16 @@ enum ApiCommand {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
+    /// Move configs and stored state onto this install's names. The worker
+    /// and the coordinator run it at start; a second run changes nothing.
+    Migrate {
+        /// Print what would change, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Migrate this host's coordinator (`coordinator.toml` and its state).
+        #[arg(long)]
+        coordinator: bool,
+    },
     /// Re-key messaging's project groups saved by name to their records' ids, once.
     #[command(hide = true)]
     MigrateProjectGroups(migrate_project_groups::Args),
@@ -471,6 +482,13 @@ fn main() -> Result<()> {
     }
     if let Some(Action::PluginInstall { command }) = cli.command {
         return plugins::install::cli::run(command, cli.config);
+    }
+    if let Some(Action::Migrate {
+        dry_run,
+        coordinator,
+    }) = &cli.command
+    {
+        return migrate::command(cli.config.as_deref(), *dry_run, *coordinator);
     }
     if let Some(Action::MigrateProjectGroups(args)) = cli.command {
         return migrate_project_groups::command(args);

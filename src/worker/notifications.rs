@@ -103,7 +103,8 @@ pub(crate) fn command(
         }
         Command::Run { startup_id } => {
             vendetta_protocol::exit_on_panic();
-            // Once, on the upgrade to the tools plugin, before the config is read.
+            // Before the config is read: old names first, then the tools plugin.
+            crate::migrate::on_start(config.as_deref(), false);
             crate::tools::migrate::on_start(config.as_deref(), false);
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;

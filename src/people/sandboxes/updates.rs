@@ -278,6 +278,20 @@ fn stale_tags(
         .collect()
 }
 
+/// The image's name before sandboxes (`vendetta migrate`).
+const RENAMED: &str = "vendetta-machine";
+
+/// The tags of images of the old name, local or pulled, which nothing
+/// current runs once update-all recreated every sandbox.
+fn renamed_tags(images: &[vendetta_provision::ImageEntry]) -> Vec<String> {
+    images
+        .iter()
+        .flat_map(|image| &image.tags)
+        .filter(|tag| repository(tag).rsplit('/').next() == Some(RENAMED))
+        .cloned()
+        .collect()
+}
+
 /// Removes the sandbox images nothing runs: here, all but the admin's and
 /// people's current ones; on each host, all but the one copied last. A
 /// runtime refuses an image a container still uses, so those stay.
@@ -305,7 +319,9 @@ pub fn prune(context: &Sandboxes) {
         let Ok(images) = runtime.images() else {
             return;
         };
-        for tag in stale_tags(&images, &context.settings.image, keep) {
+        let mut tags = stale_tags(&images, &context.settings.image, keep);
+        tags.extend(renamed_tags(&images));
+        for tag in tags {
             if runtime.image_remove(&tag, Duration::from_secs(60)).is_ok() {
                 println!("Removed the old image {tag}{place}");
             }
@@ -426,6 +442,27 @@ mod tests {
             [
                 "localhost/vendetta-sandbox:old",
                 "docker.io/library/vendetta-sandbox:older"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_old_names_images_go_local_or_pulled() {
+        let images = vec![vendetta_provision::ImageEntry {
+            id: "1".into(),
+            tags: vec![
+                "localhost/vendetta-machine:abc".into(),
+                "git.example.dev/o/vendetta-machine:latest".into(),
+                "localhost/vendetta-machines:x".into(),
+                "localhost/vendetta-sandbox:new".into(),
+            ],
+            layers: Vec::new(),
+        }];
+        assert_eq!(
+            renamed_tags(&images),
+            [
+                "localhost/vendetta-machine:abc",
+                "git.example.dev/o/vendetta-machine:latest"
             ]
         );
     }
