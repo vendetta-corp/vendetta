@@ -170,6 +170,9 @@ struct Teams {
     /// When a Stop reached each live agent that has not exited since, by
     /// conversation.
     stopping: HashMap<String, i64>,
+    /// The older harness build each live agent runs, while a launch starts a
+    /// newer one, by conversation.
+    builds: HashMap<String, vendetta_protocol::StaleBuild>,
     /// Project machines' agents and conversations, by their handles.
     machines: crate::machines_ui::Machines,
     /// Every container project, agents or none, as `list_machines` lists them.
@@ -367,6 +370,9 @@ impl Teams {
             }
             if let Some(at) = value["stopping_ms"].as_i64() {
                 teams.stopping.insert(key.to_owned(), at);
+            }
+            if let Ok(build) = serde_json::from_value(value["stale_build"].clone()) {
+                teams.builds.insert(key.to_owned(), build);
             }
             let managers: Vec<String> = value["managers"]
                 .as_array()
@@ -716,6 +722,12 @@ enum Mode {
         machine_plan: Option<serde_json::Value>,
     },
     Stop(Vec<StopTarget>),
+    /// Confirming a restart of one agent; `force` once the worker refused it
+    /// as busy.
+    Restart {
+        target: StopTarget,
+        force: bool,
+    },
     /// Confirming that `manager` manages the tagged `members`.
     Absorb {
         manager: TeamAgent,
@@ -743,6 +755,25 @@ struct StopTarget {
     /// When a Stop reached it, while it has not exited: past
     /// `FORCE_STOP_AFTER_MS`, confirming force stops it (`kill_agent`).
     stopping_ms: Option<i64>,
+}
+
+/// A target's name for a notice: its title, else its provider.
+fn target_name(target: &StopTarget) -> String {
+    if target.title.is_empty() {
+        crate::harnesses::name(&target.provider)
+    } else {
+        clean(&target.title)
+    }
+}
+
+/// What a restart came to.
+enum Restarted {
+    /// It resumed, as the notice says.
+    Done(String),
+    /// Refused as busy: confirming again forces it.
+    Busy(StopTarget),
+    /// Refused or failed, and why.
+    Failed(String),
 }
 
 /// How a confirmation names a planned topic: by its platform's word for it.
@@ -830,6 +861,8 @@ struct App {
     schedule_manager: Option<crate::scheduling_ui::Manager>,
     /// Stop results arrive here while agents shut down.
     stopping: Option<mpsc::Receiver<(bool, String)>>,
+    /// A restart's outcome arrives here.
+    restarting: Option<mpsc::Receiver<Restarted>>,
     /// Who manages whom, as the worker lists it.
     teams: Teams,
     /// A team change's outcome arrives here.
@@ -1260,6 +1293,7 @@ impl App {
             scheduler_running: false,
             schedule_manager: None,
             stopping: None,
+            restarting: None,
             teams: Teams::default(),
             team_change: None,
             muting: None,
@@ -1665,7 +1699,7 @@ impl App {
         let by = clean(&shared.by);
         let unreachable = shared.state == vendetta_protocol::SharedState::Unreachable;
         Some(match action {
-            Action::Close | Action::CloseTagged | Action::Stop => format!(
+            Action::Close | Action::CloseTagged | Action::Stop | Action::Restart => format!(
                 "{by} stops and deletes their own agents; you can leave the share in the apps."
             ),
             Action::Rename
@@ -3071,6 +3105,32 @@ impl App {
             ),
             _ => control.label.to_lowercase(),
         })
+    }
+
+    /// A live agent on an older harness build than a launch starts now, as
+    /// "Claude 2.1.330 · update available".
+    fn update_for(&self, entry: &vendetta_protocol::history::Entry) -> Option<String> {
+        if entry.exited {
+            return None;
+        }
+        self.update_label(&self.conversation(entry), &entry.provider)
+    }
+
+    /// The conversation `key`'s update label, while its agent runs an older build.
+    fn update_label(&self, key: &str, provider: &str) -> Option<String> {
+        let build = self.teams.builds.get(key)?;
+        Some(vendetta_kit::restart::update_label(
+            &crate::harnesses::name(provider),
+            build.running.as_deref(),
+        ))
+    }
+
+    /// The selection's update label: one live agent on an older build.
+    fn selected_update(&self) -> Option<String> {
+        match self.selected_team_agents().as_slice() {
+            [agent] => self.update_label(&agent.key, &agent.provider),
+            _ => None,
+        }
     }
 
     /// How long a live agent's status has gone unreported, as "status stale

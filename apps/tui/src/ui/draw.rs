@@ -155,6 +155,9 @@ impl App {
             if let Some(stopping) = self.stopping_for(entry) {
                 tail.push_str(&format!(" · {stopping}"));
             }
+            if let Some(update) = self.update_for(entry) {
+                tail.push_str(&format!(" · {update}"));
+            }
             if !compact {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
                 tail.push_str(&detail);
@@ -371,6 +374,70 @@ impl App {
             hints.push((keys.pair(Action::Up, Action::Down), "scroll"));
         }
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[1]);
+    }
+
+    /// The restart confirmation: the agent, its build, and what a restart
+    /// does; forcing once the worker said it is busy.
+    pub(super) fn draw_restart(&mut self, frame: &mut Frame, target: &StopTarget, force: bool) {
+        let muted = Style::default().fg(MUTED);
+        let (glyph, color) = self.icons.badge(&target.provider);
+        let key = self
+            .teams
+            .live
+            .get(&(target.provider.clone(), target.pid))
+            .cloned()
+            .unwrap_or_default();
+        let mut spans = vec![Span::styled(
+            format!("{glyph} "),
+            Style::default().fg(color),
+        )];
+        spans.extend(team_lead(&self.teams, &key));
+        spans.push(Span::styled(
+            target_name(target),
+            Style::default().fg(FG).bold(),
+        ));
+        spans.extend(team_trail(&self.teams, &key));
+        let mut about = vec![
+            target.project.clone(),
+            self.teams
+                .shown_of(Some(&key), target.state)
+                .label()
+                .to_lowercase(),
+            process_label(target.pid, target.process_key.as_deref()),
+        ];
+        if let Some(update) = self.update_label(&key, &target.provider) {
+            about.push(update);
+        }
+        let lines = vec![
+            Line::from(spans),
+            Line::styled(format!("  {}", about.join(" · ")), muted),
+            Line::raw(""),
+            Line::styled(
+                if force {
+                    vendetta_kit::restart::FORCE_RESTART_PROMPT
+                } else {
+                    "Its process stops and its conversation resumes on the installed build of its harness, with its chats and team."
+                },
+                muted,
+            ),
+        ];
+        let title = if force {
+            "Force restart?"
+        } else {
+            "Restart this agent?"
+        };
+        self.draw_confirm(
+            frame,
+            title,
+            lines,
+            84,
+            if force {
+                crate::dialog::RED
+            } else {
+                crate::dialog::PEACH
+            },
+            if force { "force restart" } else { "restart" },
+        );
     }
 
     pub(super) fn draw_stop(&mut self, frame: &mut Frame, targets: &[StopTarget]) {
@@ -808,6 +875,7 @@ impl App {
                 (Action::Mute, self.mute_hint()),
                 (Action::Keep, self.keep_hint()),
                 (Action::Stop, "stop"),
+                (Action::Restart, "restart: update available"),
                 (Action::Help, "help"),
                 (Action::Quit, "close"),
             ]
@@ -826,6 +894,8 @@ impl App {
                             .iter()
                             .any(|agent| agent.manager || !agent.managers.is_empty()))
                     && (*action != Action::Trust || self.trust_hint().is_some())
+                    // Restart is hinted where an update waits.
+                    && (*action != Action::Restart || self.selected_update().is_some())
                     && (*action != Action::OtherPlace || self.other_place().is_some())
                     // The team's model and effort only on a manager.
                     && (*action != Action::TeamChoice
@@ -887,7 +957,9 @@ impl App {
                 let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
                 self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
             }
-            Mode::Name { .. } | Mode::Kill { .. } | Mode::Stop(_) => self.draw_mode_overlay(frame),
+            Mode::Name { .. } | Mode::Kill { .. } | Mode::Stop(_) | Mode::Restart { .. } => {
+                self.draw_mode_overlay(frame)
+            }
             Mode::Switcher(switcher) => {
                 let switcher = switcher.clone();
                 self.draw_switcher(frame, &switcher);
@@ -1641,8 +1713,16 @@ impl App {
                 _ => String::new(),
             };
             let name = clean(if title.is_empty() { &p.title } else { &title });
+            // One agent on an older build: the update a restart brings.
+            let update = match p.agents.as_slice() {
+                [agent] => self
+                    .update_label(&key, agent.provider.as_str())
+                    .map(|update| format!(" · {update}"))
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
             let spans = self.tagged(
-                ("", &name, ""),
+                ("", &name, &update),
                 self.teams.managers.contains(&key),
                 self.teams.member_tag(&key).as_deref(),
                 usize::from(pieces[0].width),
@@ -1864,6 +1944,10 @@ impl App {
             Mode::Stop(targets) => {
                 let targets = targets.clone();
                 self.draw_stop(frame, &targets);
+            }
+            Mode::Restart { target, force } => {
+                let (target, force) = (target.clone(), *force);
+                self.draw_restart(frame, &target, force);
             }
             Mode::Name { .. } => self.draw_name(frame),
             _ => {}

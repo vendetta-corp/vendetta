@@ -322,6 +322,27 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 app.stopping = None;
             }
+            if let Some(outcome) = app.restarting.as_ref().and_then(|r| r.try_recv().ok()) {
+                app.restarting = None;
+                app.notice.clear();
+                match outcome {
+                    Restarted::Done(message) => app.notice = message,
+                    // Busy: ask again, to force it, unless another dialog is open.
+                    Restarted::Busy(target) if matches!(app.mode, Mode::Normal) => {
+                        app.mode = Mode::Restart {
+                            target,
+                            force: true,
+                        };
+                    }
+                    Restarted::Busy(target) => {
+                        app.error = format!(
+                            "{} is working or waiting on a question; it was not restarted.",
+                            target_name(&target)
+                        );
+                    }
+                    Restarted::Failed(message) => app.error = message,
+                }
+            }
             for mark in [Mark::Mute, Mark::Keep] {
                 let Some(outcome) = app.marking(mark).as_ref().and_then(|r| r.try_recv().ok())
                 else {
@@ -413,6 +434,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 Mode::Jump { .. }
                     | Mode::Kill { .. }
                     | Mode::Stop(_)
+                    | Mode::Restart { .. }
                     | Mode::Rename(_)
                     | Mode::Name { .. }
                     | Mode::Absorb { .. }
