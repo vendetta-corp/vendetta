@@ -479,9 +479,12 @@ fn trust_root(cwd: &Path) -> PathBuf {
 }
 
 /// Accept Claude Code's workspace trust dialog for a Vendetta launch, the
-/// documented `projects[root].hasTrustDialogAccepted` entry in `~/.claude.json`.
-/// Writes under Claude's own `<file>.lock` directory; any failure leaves the
-/// dialog to Claude.
+/// documented `projects[root].hasTrustDialogAccepted` entry in `~/.claude.json`,
+/// and, where Claude never ran, its first-run onboarding (`hasCompletedOnboarding`),
+/// whose theme picker would hold the launch before any prompt: a computer whose
+/// Claude login is the coordinator's never runs Claude by hand. A missing
+/// `~/.claude.json` is made, private. Writes under Claude's own `<file>.lock`
+/// directory; any failure leaves the dialogs to Claude.
 pub fn trust_workspace(cwd: &Path) -> Result<()> {
     let config = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
@@ -503,10 +506,24 @@ fn trust(config: &Path, root: &Path) -> Result<()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     let result = (|| -> Result<()> {
-        let mut value: Value = serde_json::from_slice(&fs::read(config)?)?;
-        let projects = value
+        let (mut value, mode): (Value, u32) = match fs::read(config) {
+            Ok(bytes) => (
+                serde_json::from_slice(&bytes)?,
+                fs::metadata(config)?.permissions().mode(),
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (Value::Object(Default::default()), 0o600)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let object = value
             .as_object_mut()
-            .context("Invalid Claude configuration")?
+            .context("Invalid Claude configuration")?;
+        let onboarded = object.contains_key("hasCompletedOnboarding");
+        if !onboarded {
+            object.insert("hasCompletedOnboarding".into(), Value::Bool(true));
+        }
+        let projects = object
             .entry("projects")
             .or_insert_with(|| Value::Object(Default::default()))
             .as_object_mut()
@@ -516,11 +533,10 @@ fn trust(config: &Path, root: &Path) -> Result<()> {
             .or_insert_with(|| Value::Object(Default::default()))
             .as_object_mut()
             .context("Invalid Claude project entry")?;
-        if project.get("hasTrustDialogAccepted") == Some(&Value::Bool(true)) {
+        if onboarded && project.get("hasTrustDialogAccepted") == Some(&Value::Bool(true)) {
             return Ok(());
         }
         project.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
-        let mode = fs::metadata(config)?.permissions().mode();
         let temporary = config.with_extension("json.vendetta");
         fs::write(&temporary, serde_json::to_vec_pretty(&value)?)?;
         fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
