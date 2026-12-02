@@ -7,7 +7,6 @@
 //! that ends after it is an uncertain error, never a retry.
 
 use anyhow::{Context, Result, anyhow, ensure};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, thread, time::Duration};
 use vendetta_protocol::{
@@ -24,15 +23,7 @@ const LINK_SLACK: Duration = Duration::from_secs(5);
 const MAX_ARGS: usize = MAX_PEOPLE_ARGS;
 
 /// A call as the far worker reads it.
-#[derive(Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct Far {
-    service: String,
-    method: String,
-    #[serde(default)]
-    args: Value,
-    deadline_ms: u64,
-}
+use vendetta_protocol::rpc::ui::RemoteServiceCall as Far;
 
 /// How long the far worker may take: the caller's deadline, or the default,
 /// within the longest any method declares.

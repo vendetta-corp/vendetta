@@ -32,17 +32,6 @@ impl Report {
     pub fn get(&self) -> Option<serde_json::Value> {
         self.0.lock().unwrap().clone()
     }
-
-    /// The latest report marked running, or that the plugin is not running.
-    pub fn status(&self) -> serde_json::Value {
-        match self.get() {
-            Some(mut report) => {
-                report["plugin"] = serde_json::json!("running");
-                report
-            }
-            None => serde_json::json!({"source": null, "targets": [], "plugin": "unavailable"}),
-        }
-    }
 }
 
 /// Each person's machines, as their link last reported them.

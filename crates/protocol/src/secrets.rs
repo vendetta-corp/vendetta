@@ -725,6 +725,19 @@ pub struct GrantsAnswer {
     pub grants: Vec<Grant>,
 }
 
+/// What `secret_requests {}` answers: the open requests, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequestsAnswer {
+    pub requests: Vec<SecretRequest>,
+}
+
+/// What a method that only acts answers: `secret_revoke`,
+/// `secret_policy_set`, and `secret_policy_confirm`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DoneAnswer {}
+
 /// `secret_revoke {grant}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
