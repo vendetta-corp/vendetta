@@ -948,8 +948,8 @@ A platform is `OS-workstation`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`
 with no download of its own runs the build; a plugin with neither, such as a script, runs
 as it is. Unknown keys are refused, as is a `config` key the core reads.
 
-[examples/plugins/alert-log](https://github.com/vendetta-sh/vendetta/tree/main/examples/plugins/alert-log) is a small one, the plugin of [Write one](#write-one),
-installable with `vendetta plugin install vendetta-sh/vendetta/examples/plugins/alert-log`.
+[examples/plugins/alert-log](https://github.com/vendetta-sh/vendetta/tree/main/examples/plugins/alert-log) is a small one: the plugin of
+[Write one](#write-one) with its manifest.
 
 To list it in the public index, tag the repository with the topic `vendetta-plugin` and
 add an entry to
