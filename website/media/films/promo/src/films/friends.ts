@@ -41,7 +41,7 @@ export const friends: FilmDef = {
       beats: [16, 32],
       land: [16, 24],
       heroes: [
-        { slab: { cap: "container-project-web", frame: "page" }, w: 520, tallW: 620, fy: 0.62, label: "The project runs in a container" },
+        { slab: { cap: "sandbox-project-web", frame: "page" }, w: 520, tallW: 620, fy: 0.62, label: "The project runs in a container" },
         { slab: { cap: "share-project", frame: "phone" }, w: 560, tallW: 641, fy: 0.36, from: 3.0, rate: 1.2, label: "She shares it with each of them" },
       ],
     },

@@ -3,7 +3,7 @@ title: Run at login
 description: Keep the worker and the scheduler running from login, on Linux with systemd and on macOS with launchd.
 ---
 
-How to have Vendetta's two long-running processes start by themselves, for whoever administers the computer. The :term[worker] (`vendetta notify`) is what the chooser, the apps, and every plugin talk to. The :term[scheduler] (`vendetta schedule`) runs schedules.
+How to have Vendetta's two long-running processes start by themselves, for whoever administers the host. The :term[worker] (`vendetta notify`) is what the chooser, the apps, and every plugin talk to. The :term[scheduler] (`vendetta schedule`) runs schedules.
 
 | | Linux | macOS |
 | --- | --- | --- |
@@ -89,12 +89,12 @@ To stop one until the next login or install:
 launchctl bootout gui/$(id -u)/dev.vendetta.notify
 ```
 
-## Project machines after a reboot
+## Sandboxes after a reboot
 
 | Runtime | After a reboot |
 | --- | --- |
-| Docker | dockerd restarts the machines |
-| Podman | Restarted only with linger and `systemctl --user enable podman-restart.service`, which `vendetta machine project add` enables for you |
+| Docker | dockerd restarts the sandboxes |
+| Podman | Restarted only with linger and `systemctl --user enable podman-restart.service`, which `vendetta sandbox project add` enables for you |
 
 ## Check it
 

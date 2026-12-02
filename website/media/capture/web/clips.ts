@@ -298,7 +298,7 @@ clips["webhook-run"] = {
   },
 };
 
-clips["container-project"] = {
+clips["sandbox-project"] = {
   world: "friends",
   async run(browser, slug, v) {
     const c = await Clip.start(browser, slug, { ...v, route: "#/project/trail-maps" });
@@ -317,7 +317,7 @@ clips["container-project"] = {
     await c.pointer(false);
     await c.run(0.4);
     c.hold(1.6);
-    await c.finish({ ...web, alt: "A container project's page: its agents run inside a machine, whose dialog shows the repository, memory, and controls to stop it, fetch branches, or recreate it" }, { poster: 4.5 });
+    await c.finish({ ...web, alt: "A sandbox project's page: its agents run inside its sandbox, whose dialog shows the repository, memory, and controls to stop it, fetch branches, or recreate it" }, { poster: 4.5 });
   },
 };
 
@@ -507,7 +507,7 @@ clips["share-project-web"] = {
     await c.pointer(false);
     await c.run(1.2);
     c.hold(2.5);
-    await c.finish({ ...phone, alt: "A container project already shared with Tom is shared with Rui too: the share sheet says what a person can and cannot do, Rui is chosen, and the share is confirmed" }, { poster: 5 });
+    await c.finish({ ...phone, alt: "A sandbox project already shared with Tom is shared with Rui too: the share sheet says what a person can and cannot do, Rui is chosen, and the share is confirmed" }, { poster: 5 });
   },
 };
 

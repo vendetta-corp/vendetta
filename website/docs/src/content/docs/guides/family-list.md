@@ -11,7 +11,7 @@ The examples follow Peter, who runs Vendetta, and Ani. The project is `groceries
 Ani's side is in [You've been invited](/guides/invited/); send it to her.
 
 If this is the first person you add, do
-[Prepare the computer, once](/guides/share-with-a-friend/#prepare-the-computer-once)
+[Prepare the host, once](/guides/share-with-a-friend/#prepare-the-host-once)
 first.
 
 ## Set it up
@@ -26,8 +26,8 @@ In the app, open **Settings**, then **People**, and choose **Add person**: **Nam
 vendetta people add ani --display-name "Ani"
 ```
 
-Her phone needs to reach your computer on your :term[tailnet]: invite her to it, or
-share the machine with her Tailscale account.
+Her phone needs to reach your host on your :term[tailnet]: invite her to it, or
+share the host with her Tailscale account.
 
 The last step shows **Pair Ani**: a QR code, a code, and a web address. On her
 iPhone, install the app from the TestFlight link on
@@ -43,11 +43,11 @@ Choose **New project**, start from **Empty**, name it `groceries`, and choose
 **Create**. Or:
 
 ```sh
-vendetta machine project add --new groceries
+vendetta sandbox project add --new groceries
 ```
 
-This makes an empty repository in `~/projects/groceries` and a container for its
-agents: a :term[container project]. The first container builds its image, which takes
+This makes an empty repository in `~/projects/groceries` and a sandbox for its
+agents: a :term[sandbox project]. The first sandbox builds its image, which takes
 a few minutes.
 
 ### Share it with Ani
@@ -63,7 +63,7 @@ The project shows up in her app with your name on it.
 
 ### Give the agent its job
 
-Agents in a container get the `vendetta` :term[skill] and no other. The skill for
+Agents in a sandbox get the `vendetta` :term[skill] and no other. The skill for
 writing :term[pages]{id=page} is yours to give them:
 
 ```sh
@@ -111,7 +111,7 @@ devices, and they are there.
 
 ## Ask every Friday
 
-A schedule can prompt the project on a time. In a container project each run starts
+A schedule can prompt the project on a time. In a sandbox project each run starts
 a new agent, and its chat appears for everyone the project is shared with:
 
 ```sh
@@ -130,24 +130,24 @@ An agent can ring your devices: "start a 20-minute oven timer" becomes
 `vendetta timer 20m`, which counts down in the chat and sounds with notifications
 muted.
 
-This works for agents outside containers, such as your Master. An agent in a
-container project can't ring anyone's phone, so ask the Master for the timer. Ani's
-agents all run in containers, so timers don't reach her phone.
+This works for agents outside sandboxes, such as your Master. An agent in a
+sandbox project can't ring anyone's phone, so ask the Master for the timer. Ani's
+agents all run in sandboxes, so timers don't reach her phone.
 
 ## What Ani can and can't do
 
 In the shared project she can prompt, answer the agent's questions, send voice notes
 and photos, interrupt it, resume an ended conversation, and start another agent.
 Stopping, deleting, and renaming its agents stay with you, and so do its teams and
-schedules. The agents there never ask for approval: the container is the boundary.
+schedules. The agents there never ask for approval: the sandbox is the boundary.
 
 In her own Vendetta she can make her own projects, up to the number you allow in
-`[people] machines` (5 by default). You see their names and can stop or remove
+`[people] sandboxes` (5 by default). You see their names and can stop or remove
 them; you never see her chats.
 
-When your computer is asleep or off, her app says **Offline · tap to retry** and a
+When your host is asleep or off, her app says **Offline · tap to retry** and a
 message she sends reads **Offline. Not sent.** Nothing is sent later by itself, so
-keep the computer on.
+keep the host on.
 
 ## Stop sharing, or remove her
 

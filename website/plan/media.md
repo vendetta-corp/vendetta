@@ -171,7 +171,7 @@ matching docs page.
 | Add a person, pair | iPhone |
 | Share a project: share, the other phone gets it, both prompt, messages signed | Two iPhones |
 | End a share | iPhone |
-| Container project | Web |
+| Sandbox project | Web |
 | Simple mode | iPhone |
 | Search | Web |
 

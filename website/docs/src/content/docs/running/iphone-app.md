@@ -3,7 +3,7 @@ title: The iPhone app
 description: Get the iPhone and iPad app from TestFlight or build it yourself, pair it, and set up push notifications and Live Activities.
 ---
 
-How to get the app onto an iPhone or iPad and connected to your computer, for whoever administers it. The app needs iOS 17 or newer and an address that reaches your app endpoint; set that up first in [Publish the apps privately](/running/publish/).
+How to get the app onto an iPhone or iPad and connected to your host, for whoever administers it. The app needs iOS 17 or newer and an address that reaches your app endpoint; set that up first in [Publish the apps privately](/running/publish/).
 
 ## Install from TestFlight
 
@@ -11,7 +11,7 @@ The TestFlight link is on [vendetta.sh/install](https://vendetta.sh/install). Op
 
 ## Pair it
 
-On the computer:
+On the host:
 
 ```sh
 vendetta app pair
@@ -23,7 +23,7 @@ It prints a pairing code, a link, and, with `qrencode` installed, a QR code. In 
 - The phone must reach the address in `[plugins.app] public_url`. On a tailnet, that means Tailscale is on and connected on the phone.
 - For someone else's phone, make their code with `vendetta people connect NAME`, or from People in your own app. See [People](/running/people/).
 
-Settings shows the server's host, the connection's state, and **This device**, its ID. **Unpair this device** removes the pairing from the phone. To cut a device off from the computer:
+Settings shows the server's host, the connection's state, and **This device**, its ID. **Unpair this device** removes the pairing from the phone. To cut a device off from the host:
 
 ```sh
 vendetta app devices
@@ -51,7 +51,7 @@ key = { command = ["/path/to/print-the-p8-key"] }
 | `key` | Where the `.p8` key comes from: `{ command = [...] }` printing it, or `{ env = "NAME" }`. It is read on demand. |
 | `preview` | Whether a push carries the start of the message, up to 150 characters |
 
-It also needs `curl` with HTTP/2 on the computer. Restart the worker after changing credentials.
+It also needs `curl` with HTTP/2 on the host. Restart the worker after changing credentials.
 
 :::caution
 An APNs key only pushes to apps signed by its own team. A build you sign yourself works with your key. The TestFlight build is signed by its publisher, so a key of yours cannot push to it. With the TestFlight build, use [ntfy](/using/notifications/#ntfy) for alerts on the phone, or build the app yourself.

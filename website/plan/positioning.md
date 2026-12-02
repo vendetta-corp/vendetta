@@ -33,7 +33,7 @@ Decided 2026-11-17: A.
 | C | Your agents keep working. You don't have to sit there. | Names the feeling. | Says nothing about what the product is. |
 
 Subhead for A: "Vendetta finds every Claude Code, Codex, and OpenCode session on your
-machine and gives each one a chat on your phone. Answer its question, approve a command,
+computer and gives each one a chat on your phone. Answer its question, approve a command,
 or start new work from wherever you are."
 
 ## Audiences
@@ -104,7 +104,7 @@ Use these, in this order. Each is checkable in the repo.
    start agents in it, each from your own phone, with every message signed. Stopping
    and deleting stay with the sharer, who can end the share at any time. This is what
    the friends and family use cases stand on, so it leads the People section.
-8. **People.** A second person gets their own Vendetta on your computer, in containers,
+8. **People.** A second person gets their own Vendetta on your computer, in sandboxes,
    with their own chats and Master. Neither sees the other's chats unless a project is
    shared.
 9. **Yours.** Self-hosted, AGPL, nothing on the network until you publish it.
@@ -127,7 +127,7 @@ Describe these in copy by what they are, never by name.
 - Short declarative sentences with a fact in each. A scene beats an adjective: "an agent
   asks whether to drop a table and waits" beats "never miss a blocker".
 - Product words stay fixed: agent, chat, question, approval, project, Master, manager,
-  team, schedule, page, person, machine (container), chooser, overview. One meaning each.
+  team, schedule, page, person, sandbox, chooser, overview. One meaning each.
   A glossary page defines them ([docs.md](docs.md)).
 - Honest limits are part of the voice. The README's "It isn't" list stays.
 
@@ -153,6 +153,6 @@ shown true or false, and would it be wrong on another product's site.
 | --- | --- |
 | "Install in N minutes" | Not measured. Don't say it. |
 | People use the host's Claude login through the proxy | Works. Public copy says "your Claude login or their own" (owner, 2026-11-18), with the docs' note that a consumer subscription is for one person. |
-| "Your agents keep running if Vendetta stops" | True by design (agents are separate processes). Verify once on a clean install for managed agents and container projects before it goes in a headline. |
+| "Your agents keep running if Vendetta stops" | True by design (agents are separate processes). Verify once on a clean install for managed agents and sandbox projects before it goes in a headline. |
 | iPhone app | Launches on a public TestFlight link. Copy says "iPhone app on TestFlight" and links it; the web client covers every other phone. |
 | "Hosted version later" | Owner's stated intent. Copy promises one email when it opens and nothing else. |

@@ -91,7 +91,7 @@ agents, what a non-coding lead needs in its brief.
 | Beat | Surface | Shows |
 | --- | --- | --- |
 | Dessi adds Tom and Rui in Settings → People and sends each a pairing code | iPhone | People, pairing |
-| She makes `trail-maps` a container project and shares it with both | iPhone | Container project, share |
+| She makes `trail-maps` a sandbox project and shares it with both | iPhone | Sandbox project, share |
 | Tom pairs in his browser and prompts the agent from his own account | Web, phone layout | A person's own Vendetta |
 | Each message shows who sent it; the agent answers Tom by name | Chat | Shared conversation, sender line |
 | Rui shares a photo of a trail sign from his camera roll; the agent adds the waypoint | iPhone share sheet | Share extension, photos |
@@ -114,7 +114,7 @@ agents, what a non-coding lead needs in its brief.
 | Beat | Surface | Shows |
 | --- | --- | --- |
 | Peter adds Ani as a person; she pairs her phone and sees Simple mode | iPhone | People, Simple mode |
-| He creates `groceries` as a container project and shares it | iPhone | New container project, share |
+| He creates `groceries` as a sandbox project and shares it | iPhone | New sandbox project, share |
 | Ani sends a voice note: "we're out of olive oil and I need lemons for Saturday" | iPhone | Voice note |
 | The agent updates the list and answers with a checklist page, pinned in the chat | iPhone | Pages, pinned page, page state |
 | At the shop Peter ticks items; Ani's phone shows them ticked | Two iPhones | A page's shared state |

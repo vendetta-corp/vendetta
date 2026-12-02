@@ -93,10 +93,10 @@ and `seq` with the content of its last, so a new message is still a `message`.
 
 Events (`type`):
 
-- `group` `{group:{id,name,shared_by?,machine?,project_id?}}`: a project, one group per
+- `group` `{group:{id,name,shared_by?,sandbox?,project_id?}}`: a project, one group per
   [project record](/building/protocol/#projects): `project_id` is its record's id, `chats` for Chats,
-  and `name` the record's, sent again when the record is renamed. `machine` `{name,state}` for a
-  container project; `shared_by`, the sharer's display name, for a project another
+  and `name` the record's, sent again when the record is renamed. `sandbox` `{name,state}` for a
+  sandbox project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's, and has
   no `project_id` (the sharer's ids are theirs). A group from a worker that keeps no records
   has none either and is keyed by its name.
@@ -107,7 +107,7 @@ Events (`type`):
   the last.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,deletes_ms?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -193,14 +193,14 @@ Events (`type`):
   `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
   declared badge, and Start (`agents` `start_declared {folder,id}`) while paused,
   idle-stopped, or failed.
-  `machine` `{name,state}`, only for an agent in a [project machine](/running/machines/),
+  `sandbox` `{name,state}`, only for an agent in a [sandbox](/running/sandboxes/),
   names it, with `state` `running`, `stopped` (its conversations are exited until
   resumed), `unreachable` (the state shown is the last one reported, and it takes
-  no input until the machine is back), `unavailable` (the container runtime
+  no input until the sandbox is back), `unavailable` (the container runtime
   cannot be used), or `updating` (made again on a new image: its conversations are
-  exited and it takes no input until it runs). Clients show a machine badge with its name on the chat's rows
+  exited and it takes no input until it runs). Clients show a sandbox badge with its name on the chat's rows
   and header, and the state when it is not `running`; a `topic` event follows
-  each change. History entries and overview agents carry the same `machine`.
+  each change. History entries and overview agents carry the same `sandbox`.
   `worker`: see [Workers](#workers). Clients show its name as a quiet label on the chat's
   row, and on a project's header the workers of its chats, only while `workers` lists more
   than one; a `topic` event follows each change.
@@ -382,7 +382,7 @@ another worker's, or, for one the worker the app is relayed through lists as its
 coordinator. A coordinator's app has the fleet's Master: its chat is `master`.
 
 On a coordinator's app, `agents projects` names every place by its worker: the worker
-it is relayed through by its name, never `host`, and its machines `WORKER/MACHINE`, as
+it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
 `workers` is `[{id, name, url?, state}]`: every worker of the server's
@@ -619,7 +619,7 @@ with its other attachments), played and [marked](#marks) like an agent's. A docu
 shows as a `document` message; its URL always answers as a download
 (`application/octet-stream`, `Content-Disposition: attachment`). The agent gets each as a
 private local file the prompt names with its quoted metadata, kept 24 hours, as inline
-documents; a project [machine](/running/machines/)'s agent cannot take one yet.
+documents; a [sandbox](/running/sandboxes/) agent cannot take one yet.
 
 A dialog a Claude Code session waits on in its terminal that Vendetta cannot answer
 (Claude's own prompts, such as its model switch after a flagged message or its
@@ -652,7 +652,7 @@ never the reason or command. `secret`:
 
 - `request`, the worker's ID; `access` `read` or `save`; `expires_ms`, when it expires
   undecided, 10 minutes after it was made.
-- `requester` `{name, provider?, project?, machine?, person?}`: the agent, `name` its
+- `requester` `{name, provider?, project?, sandbox?, person?}`: the agent, `name` its
   title.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
   password manager as the owner knows it ("Proton Pass").
@@ -699,7 +699,7 @@ for a constant rate (29.97 for 30000/1001), a variable rate's average, as
 AVFoundation's `nominalFrameRate`; absent when the track lists no samples (a
 fragmented file) or the rate falls outside 1–1000, where a frame step assumes 30. What becomes of each is decided once: a later attempt to
 deliver the reply shows the same, a copy removed since listed with `size: 0`. Other videos, and a
-[machine](/running/machines/) agent's, stay links, with a line beside the reply saying
+[sandbox](/running/sandboxes/) agent's, stay links, with a line beside the reply saying
 why. An `album` may mix images and videos; clients tell them apart by `mime`.
 Clients make poster frames themselves, and the gallery lists videos with images.
 
@@ -1028,20 +1028,20 @@ only when too many already wait (128 in all, 32 from one connection) is one refu
 `code: "busy"`, having run nothing: clients ask a read again after a pause, and leave a
 change for the person to retry.
 
-A request the worker refuses for a project machine (see [Machines](/running/machines/))
+A request the worker refuses for a sandbox (see [Sandboxes](/running/sandboxes/))
 carries `reason` beside `message`, on `send_failed` and on any `*_result` or
-`page_result` with `ok: false`: `machine_stopped` (start the machine, or resume
-the conversation, which starts it), `machine_unreachable`, `machine_unavailable`,
-`machine_updating` (being made again on a new image: try once it runs),
-or `machine_unsupported` (what machines do not do, such as the Master or terminal
-placement). Nothing reached the machine, so it is never `uncertain`. `message` is
+`page_result` with `ok: false`: `sandbox_stopped` (start the sandbox, or resume
+the conversation, which starts it), `sandbox_unreachable`, `sandbox_unavailable`,
+`sandbox_updating` (being made again on a new image: try once it runs),
+or `sandbox_unsupported` (what sandboxes do not do, such as the Master or terminal
+placement). Nothing reached the sandbox, so it is never `uncertain`. `message` is
 the sentence to show. A prompt sent in a chat that the worker refuses this way is
 `rejected`, with a `reason` saying why.
 
 Sharing adds these `reason`s: `share_none`, `sharer_only` (only the sharer stops, deletes,
-resumes a declared agent, or runs that command), `share_revoked`, `machine_busy`,
+resumes a declared agent, or runs that command), `share_revoked`, `sandbox_busy`,
 `peer_unreachable` (the sharer's Vendetta cannot be reached), `peer_unsupported`,
-`not_container`, `not_git` (offer "Make it a git repository", which sends the same
+`not_sandbox`, `not_git` (offer "Make it a git repository", which sends the same
 request with `make_git: true`), and `admin_only`.
 
 ### People
@@ -1081,44 +1081,44 @@ The admin's devices only (`admin_only` elsewhere):
 - `search {query, to, limit?}` → `{items}`: single password items by title.
 
 Refusals carry `reason`: `owner_only`, `sharing_not_here`, `sharing_chats`,
-`sharing_unknown`, `sharing_busy`, `not_container`. The rules are
+`sharing_unknown`, `sharing_busy`, `not_sandbox`. The rules are
 [People and sharing](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/sharing.md).
 
-A paired admin device can add and remove people and their containers: revoke a lost one
+A paired admin device can add and remove people and their sandboxes: revoke a lost one
 at once.
 
-### Container projects
+### Sandbox projects
 
 `projects {request, action, args?}` replies `projects_result` the same way; `args` takes
 `person` for another person's (admin only):
 
 - `list` → `{projects: [{name, state, repo, origin, image_current, memory, agents,
-  unfetched?, shares?, error?, box?}], boxes: [{name, tags?}]}`: `box` the box a project
-  runs on (none: this computer); `boxes` those a new one can run on (`[machines.boxes]`,
+  unfetched?, shares?, error?, host?}], hosts: [{name, tags?}]}`: `host` the SSH host a project
+  runs on (none: this host); `hosts` those a new one can run on (`[hosts.NAME]`,
   none for a person); `state` `running`, `stopped`, `unreachable`,
   `unavailable`, `absent`, or `updating` (being made again on a new image, its volumes
   kept: show "Updating" and no actions until it ends); `origin` `existing`, `new`, or `clone`.
-- `create {from, make_git?, box?}`: `from` `{existing: folder}` ("Run in a container"),
-  `{new: name}`, or `{clone: url, name?}`, on the box named by `box` (one of `boxes`) or
-  this computer → `{job}`. A name goes as typed; the worker
-  folds it into the machine's name (`fixtures/machine-names.json`), and clients preview
+- `create {from, make_git?, host?}`: `from` `{existing: folder}` ("Run in a sandbox"),
+  `{new: name}`, or `{clone: url, name?}`, on the host named by `host` (one of `hosts`) or
+  this host → `{job}`. A name goes as typed; the worker
+  folds it into the sandbox's name (`fixtures/sandbox-names.json`), and clients preview
   that under the field ("Makes ~/projects/test626"), with an error only when nothing is left.
-- `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their machine methods.
+- `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their sandbox methods.
 - `finish {name}` → `{job}`: a project `absent` with no create job running was never
   finished (its create failed, or a restart cut it off; the worker finishes the latter itself
-  as it starts). Offer Finish creating, which this asks, and Remove; its machine actions are
+  as it starts). Offer Finish creating, which this asks, and Remove; its sandbox actions are
   refused until then.
 
-A `machines {}` event says a project machine changed state (started, stopped, recreated,
-linked again): read the container projects shown again.
+A `sandboxes {}` event says a sandbox changed state (started, stopped, recreated,
+linked again): read the sandbox projects shown again.
 - `remove_plan {name, delete_folder?}` → `{plan, lines, warnings, folder, folder_optional,
-  delete_folder}`, then `remove {plan}` → `{job}`. The container, its volumes, and its clone
+  delete_folder}`, then `remove {plan}` → `{job}`. The sandbox, its volumes, and its clone
   always go, and its `folder` when Vendetta made it; for a folder the person brought
   (`folder_optional`) offer "Also delete FOLDER", off by default, which plans again with
   `delete_folder: true`. Show `warnings` (also among the lines) plainly before Remove: work
   that would be lost ("3 changes and 2 commits in FOLDER aren't pushed anywhere and will be
   lost"). The lines name each of the project's conversations, one that runs as stopping;
-  once the machine is gone they are deleted as a confirmed deletion, their chats with
+  once the sandbox is gone they are deleted as a confirmed deletion, their chats with
   `topic_deleted`.
 
 `jobs {jobs}` events carry every job's progress, `[{id, kind, person?, target, step?,
@@ -1127,7 +1127,7 @@ steps, labels, step_label, state, error?, started_ms, ended_ms?, title?, connect
 step by its `labels` entry (the words for that step in this kind of job) and the current
 one by `step_label` ("Starting" before the first), the failing one's
 `error`, and offer Retry, the same request again. A job with no `person` acts on the
-admin's own machine (adding a person is one); one with no `step` is starting. Events
+admin's own host (adding a person is one); one with no `step` is starting. Events
 are not replayed: a device asks `jobs {request, action: "list"}` when it connects, as it
 does `people` and `shares`, and `jobs_result`'s `value` is `{jobs}`.
 
@@ -1140,7 +1140,7 @@ does `people` and `shares`, and `jobs_result`'s `value` is `{jobs}`.
   the sharer) whether or not any agent ran in it yet: list it, and offer it in New agent
   while `state` is `linked`; an agent started with its `group` starts at the sharer's.
   `person` is the sharer's person name, which `canvas_color` takes to colour the project.
-- `share {project, person}`: a whole container project, in full (`not_container`
+- `share {project, person}`: a whole sandbox project, in full (`not_sandbox`
   otherwise; clients offer Share only on those). The share sheet is per project: pick a
   person, Share, and the current shares with Remove.
 - `unshare {id}`: the sharer's.
@@ -1152,7 +1152,7 @@ neither a kind nor a role.
 A `shares` event with the same lists follows every change. A share that ends removes
 its project's chats and group with `topic_deleted` events on the receiver's devices; their own
 history copies stay with them.
-A page a shared reply links is copied here as `PERSON--MACHINE--PAGE`, its state this
+A page a shared reply links is copied here as `PERSON--SANDBOX--PAGE`, its state this
 person's own; its images come inline, kept in this person's media store. A shared chat
 alerts this person's devices as their own chats do, with their own mutes.
 
@@ -1247,7 +1247,7 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
 
-The admin's Claude login, its expiry and each machine's and person's use of it, is the
+The admin's Claude login, its expiry and each sandbox's and person's use of it, is the
 `claude-proxy` plugin's `settings` page (`claude-login`).
 
 ### Queue
@@ -1344,7 +1344,7 @@ an ID names its content, so it is the cache key. Browsers draw the SVG as an ima
 blob URL, never inline; the iOS app draws the PNG. What the apps offer follows the
 capabilities: the harnesses a new agent can run are the `launchable` ones; a schedule's
 new conversation takes a `launchable` one, its reused conversation one with `transcripts`
-too, and an exact session any; project machines run those with `machines`; the usage
+too, and an exact session any; sandboxes run those with `sandboxes`; the usage
 strip shows those with `usage_limits`.
 
 ### Agents
@@ -1353,7 +1353,7 @@ strip shows those with `usage_limits`.
 `{projects:[{id, name, color, default_place, chats, agents, places:[{place, kind?, on?, os, tags,
 checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}]}`: every
 project record, Chats (`chats: true`) among them; `places` every place a new agent of it
-could start on, `default_place` first, each a computer (`kind` `host`, also when absent) or a
+could start on, `default_place` first, each a host (`kind` `host`, also when absent) or a
 project's `sandbox` (`on`, the worker it is on; none for this one), with its checkout there, else `clonable` when a
 start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
 `place_unknown`, `project_unknown`, `worker_unreachable`: another worker of the
@@ -1451,7 +1451,7 @@ private local file the prompt names with its quoted metadata; a voice note as it
 transcript, its first `features.voice_max_seconds` heard.
 With `manager: true` only one voice note is taken: its transcript is the `task`. Refused with other
 attachments for a manager, a terminal
-placement, and documents or videos for a [project machine](/running/machines/)'s agent, as `send` refuses
+placement, and documents or videos for a [sandbox](/running/sandboxes/) agent, as `send` refuses
 them; nothing starts then.
 
 `mute {topic, muted}` (`mute_agents`) mutes or unmutes the agent behind a chat
@@ -1611,9 +1611,9 @@ self-contained HTML pages to `~/.local/state/vendetta/pages/` and link them at
 the end of a reply. A final reply's links to `.html` files inside that folder
 (at most three, up to 2 MiB each, rechecked when sent) arrive as blobs with
 `mime: "text/html"` on the message; other transports keep the link. A
-[machine](/running/machines/) agent's pages come from its machine and are kept in that
-folder as `NAME--<page>.html`, `NAME` the machine's; a page it links that the
-machine cannot give shows as the link's text alone. A page's
+[sandbox](/running/sandboxes/) agent's pages come from its sandbox and are kept in that
+folder as `NAME--<page>.html`, `NAME` the sandbox's; a page it links that the
+sandbox cannot give shows as the link's text alone. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 

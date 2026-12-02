@@ -3,7 +3,7 @@ title: Requirements and platforms
 description: What Vendetta runs on, what each feature needs installed, and what each provider supports.
 ---
 
-What to have on the computer your agents run on before you install, for whoever administers it. The clients (a browser, an iPhone, Telegram, Discord) need nothing installed on that computer beyond what is listed here.
+What to have on the host your agents run on before you install, for whoever administers it. The clients (a browser, an iPhone, Telegram, Discord) need nothing installed on that host beyond what is listed here.
 
 ## The minimum
 
@@ -20,9 +20,9 @@ Then follow [Install](/start/install/).
 | For | You need |
 | --- | --- |
 | Panes, live previews, and agents Vendetta starts in tmux | tmux 3.3 or newer; 3.5 or newer for `extended-keys-format`. Tested with 3.5a and 3.8. On macOS, tmux from Homebrew. |
-| Kitty as the terminal host | Kitty with a remote-control socket (`listen_on` in `kitty.conf`). See [Terminals](/running/terminals/). |
+| Kitty as the terminal | Kitty with a remote-control socket (`listen_on` in `kitty.conf`). See [Terminals](/running/terminals/). |
 | The web client | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time. `wasm-opt` from binaryen makes it smaller. Without Bun or `wasm-bindgen`, `install.sh` skips the web client and says so. |
-| Reaching the apps away from the computer | A private address for the app port: a tailnet or your own reverse proxy. See [Publish the apps privately](/running/publish/). |
+| Reaching the apps away from the host | A private address for the app port: a tailnet or your own reverse proxy. See [Publish the apps privately](/running/publish/). |
 | A QR code when pairing | `qrencode`. Without it, pairing prints a link and a code. |
 | iPhone push and Live Activities | An app build signed by your own team, its APNs key in `[plugins.app.apns]`, and `curl` with HTTP/2. See [The iPhone app](/running/iphone-app/#push-notifications). |
 | Voice notes and dictation | A transcription provider in `[plugins.speech.transcription]`: a local command or a service. On Linux, `ffmpeg` converts recordings that are not 16-bit mono WAV; elsewhere those are refused. See [Voice](/using/voice/). |
@@ -33,9 +33,9 @@ Then follow [Install](/start/install/).
 | Desktop notifications | `[plugins.desktop-alerts]`. On Linux, `notify-send` and a notification daemon. On macOS, Notification Center. |
 | `vendetta://` links that open an agent | `xdg-mime`, on Linux. |
 | The scheduler from login | A systemd user manager on Linux; launchd on macOS. See [Run at login](/running/run-at-login/). |
-| Project machines | Docker or Podman. See [Project machines](/running/machines/). |
-| Machines on another computer | SSH to it with a known host key, and Docker or Podman there. See [On another computer](/running/machines/#on-another-computer). |
-| Several computers as one | Vendetta on each, and one always-on computer for the coordinator, reachable over TLS: a tailnet or your own proxy. See [Coordinator](/running/coordinator/). |
+| Sandboxes | Docker or Podman. See [Sandboxes](/running/sandboxes/). |
+| Sandboxes on an SSH host | SSH to it with a known SSH key for the host, and Docker or Podman there. See [On another host](/running/sandboxes/#on-another-host). |
+| Several hosts as one | Vendetta on each, and one always-on host for the coordinator, reachable over TLS: a tailnet or your own proxy. See [Coordinator](/running/coordinator/). |
 | People | Rootless Podman and `loginctl enable-linger`. See [People](/running/people/). |
 | Icons | A Nerd Font, optional. Every glyph has a text fallback. |
 
@@ -44,7 +44,7 @@ Then follow [Install](/start/install/).
 | | Linux | macOS 13+ |
 | --- | --- | --- |
 | Worker, scheduler, chooser, app endpoint | Yes | Yes |
-| tmux as host | Yes | Yes, with tmux from Homebrew |
+| tmux as the terminal | Yes | Yes, with tmux from Homebrew |
 | Worker and scheduler from login | Scheduler by `install.sh`; the worker with a unit you enable | Both by `install.sh`, through launchd |
 | Claude Code, Codex, Gemini CLI state | Yes | Yes |
 | omp and OpenCode state | Yes | No. Their integrations read `/proc`, so those agents report no state. |
@@ -67,9 +67,9 @@ Then follow [Install](/start/install/).
 Notes by platform and setup:
 
 - **macOS:** omp and OpenCode agents are found but report no state.
-- **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Gemini CLI are typed into a terminal, so they need a host.
+- **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Gemini CLI are typed into a terminal, so they need a terminal.
 - **Approvals from the apps:** Claude Code's permission dialog shows as a card with Allow once and Deny. Other providers' approvals, and a Claude subagent's, are answered at the terminal.
-- **:term[Project machines]{id=machine}** run Claude Code only, and have no Master.
+- **:term[Sandboxes]{id=sandbox}** run Claude Code only, and have no Master.
 - **OpenCode with `opencode attach`:** the plugin runs in the server, so that pane shows as a process only.
 
 ## Clients

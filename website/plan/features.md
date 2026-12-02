@@ -106,7 +106,7 @@ bar".
 | New agent from the phone | First message with photos, files, video, or a voice note; pick project, provider, model, effort; or make it ephemeral |
 | Queue | Up to 50 messages held for after the agent's turn; reorder, edit, remove |
 | Project file | `vendetta.toml` declares always-running agents, teams, and schedules; nothing runs until you trust it |
-| Containers | A project's agents in a Docker or Podman container on a private clone, with your logins served through a proxy and never copied in |
+| Sandboxes | A project's agents in a sandbox, a Docker or Podman container on a private clone, with your logins served through a proxy and never copied in |
 | Telegram and Discord | A topic or channel per conversation, progress edited into one message, questions as buttons, voice and photos in |
 | Desktop HUD | Cards over your windows for agents, to-dos, and alerts that never take the keyboard; any program can add a section by printing JSON |
 | The chooser | See below |
@@ -155,15 +155,15 @@ acted on.
 **Master.** Lists, reads, prompts, answers, starts, resumes, and renames agents, and
 manages schedules. It has no shell and never answers an approval.
 
-**People.** Their own Vendetta in containers · per-person switches for your Claude, git,
-services, and Master · limits on memory, CPUs, and machines · skills and MCP servers
+**People.** Their own Vendetta in sandboxes · per-person switches for your Claude, git,
+services, and Master · limits on memory, CPUs, and sandboxes · skills and MCP servers
 shared one by one · their own GitHub · managed from the app with each step shown.
 
 **Tasks.** From any plugin that serves them, such as an Obsidian vault: list, week
 calendar, snooze, priority, in the terminal, the apps, and the HUD.
 
 **Terminals.** tmux with an Agents tab per project and agent states in tab labels ·
-Kitty as a host · desktop-wide shortcuts on Hyprland and macOS · a Kitty HUD.
+Kitty as a terminal · desktop-wide shortcuts on Hyprland and macOS · a Kitty HUD.
 
 **Connections.** GitHub sign-in, with your repositories as a source for new projects ·
 Tailscale names for your endpoint and each person's.
@@ -184,7 +184,7 @@ that pauses agents and a message that resumes them · `vendetta config check`.
 | "View terminal" in the apps is a snapshot with Refresh, while the agents' skill says the owner can watch it live | Check which is true before any copy says "live terminal on your phone" |
 | The usage strip shows in the apps only, not in the terminal overview | Copy and clips show it in the apps |
 | The web client has push but no manifest and no offline shell | Don't call it installable |
-| Machines run Claude only, and have no Master | Say so on /friends and /families, since their agents run in machines |
+| Sandboxes run Claude only, and have no Master | Say so on /friends and /families, since their agents run in sandboxes |
 | macOS: omp and OpenCode report no state there | The provider table gets a platform note |
 | There is no diagnostic command for a broken install | Worth adding before launch; issue templates need it |
 | On macOS dictation always pastes and never submits to an agent | The dictation card says so |

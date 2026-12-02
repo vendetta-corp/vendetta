@@ -43,12 +43,12 @@ const PAGES: Record<string, string> = {
   "voice.md": "using/voice",
   "secrets.md": "using/secrets",
   "people.md": "running/people",
-  "machines.md": "running/machines",
+  "sandboxes.md": "running/sandboxes",
   "coordinator.md": "running/coordinator",
   "project-file.md": "running/project-file",
   "configuration.md": "running/configuration",
   "terminals.md": "running/terminals",
-  "hosts.md": "running/hosts",
+  "terminal-protocol.md": "running/terminal-protocol",
   "plugins.md": "running/plugins",
   "protocol.md": "building/protocol",
   "app-protocol.md": "building/app-protocol",
@@ -66,7 +66,7 @@ const EMBEDS: Record<string, string> = {
   "using/changes": "::clip{slug=change-diff}",
   "using/webhooks": "::clip{slug=webhook-run}",
   "running/people": "::still{slug=still-settings-people-focus}",
-  "running/machines": "::clip{slug=container-project}",
+  "running/sandboxes": "::clip{slug=sandbox-project}",
 };
 
 /** Every synced page carries this; a page without it was written by hand and is left alone. */
@@ -86,7 +86,7 @@ function anchor(heading: string): string {
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Names that must not be published: this computer's and its owner's, read here so none
+ * Names that must not be published: this host's and its owner's, read here so none
  * is written in this file, and any in SYNC_PRIVATE_NAMES (comma separated).
  */
 function privateNames(): { hosts: string[]; owners: string[] } {
@@ -112,7 +112,7 @@ const names = privateNames();
 function scrub(text: string): string {
   let out = text;
   // A tailnet name, unless it is already a placeholder (HOST.tailnet.ts.net).
-  out = out.replace(/\b([A-Za-z0-9-]+)\.([A-Za-z0-9-]+)\.ts\.net\b/g, (whole, _machine: string, tailnet: string) =>
+  out = out.replace(/\b([A-Za-z0-9-]+)\.([A-Za-z0-9-]+)\.ts\.net\b/g, (whole, _host: string, tailnet: string) =>
     /^(tailnet|example)$/i.test(tailnet) ? whole : EXAMPLE_HOST,
   );
   for (const owner of names.owners) {

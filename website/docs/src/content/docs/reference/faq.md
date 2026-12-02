@@ -9,9 +9,9 @@ Short answers for anyone deciding whether Vendetta fits, or working out why it b
 
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and Claude Code, omp, and OpenCode take prompts natively.
 
-tmux adds pane navigation, live terminal previews, and :term[managed agents]{id=managed-agent}. Codex and Gemini CLI need tmux or Kitty for remote prompts. See [Without a host](/using/chooser/#without-a-host).
+tmux adds pane navigation, live terminal previews, and :term[managed agents]{id=managed-agent}. Codex and Gemini CLI need tmux or Kitty for remote prompts. See [Without a terminal](/using/chooser/#without-a-terminal).
 
-## What leaves my machine?
+## What leaves my host?
 
 Nothing, until you turn something on.
 
@@ -23,7 +23,7 @@ Nothing, until you turn something on.
 | A password manager plugin | Reads from your vaults, for the commands you allow ([Secrets](/using/secrets/)) |
 | The forges plugin | Your projects' issues and pull requests, read from the hosts you list |
 
-The web client and the iPhone app connect to your own machine. The app port listens on loopback until you publish it, and every connection needs a paired device. [Security](/running/security/#outbound-connections) lists every connection and what turns it on.
+The web client and the iPhone app connect to your own host. The app port listens on loopback until you publish it, and every connection needs a paired device. [Security](/running/security/#outbound-connections) lists every connection and what turns it on.
 
 ## Which agents does it work with?
 
@@ -39,7 +39,7 @@ Other providers' dialogs, and a Claude :term[subagent]'s, you approve at the ter
 
 ## Do agents that Vendetta starts ask before running tools?
 
-On your computer, yes: an agent Vendetta starts asks before it runs a command. In a container project it doesn't ask, and the container is the boundary.
+On your host, yes: an agent Vendetta starts asks before it runs a command. In a sandbox project it doesn't ask, and the sandbox is the boundary.
 
 Agents you start by hand keep their own settings. To change what Vendetta's agents start with, see [Approvals](/running/security/#approvals).
 
@@ -53,13 +53,13 @@ Once, Project, Always, or Deny. The value goes to that command and is replaced w
 [Secrets](/using/secrets/) has the limits: a command that holds a value can still leak
 it if the agent wants it to.
 
-## Is it a sandbox?
+## Are agents sandboxed?
 
-No. Agents run as you, with your permissions, and so do plugins. A [project machine](/running/machines/) runs a project's agents in a Docker or Podman container on a private clone, and there the container is the boundary.
+Agents on your host run as you, unsandboxed, with your permissions, and so do plugins. A [sandbox project](/running/sandboxes/)'s agents run in its sandbox, a Docker or Podman container on a private clone, and the sandbox is the boundary.
 
-## Can it run agents on more than one computer?
+## Can it run agents on more than one host?
 
-Yes, two ways. A project's [machines](/running/machines/#on-another-computer) can run on another computer that has Docker or Podman, which your worker drives over SSH. Or run Vendetta on each computer and link them with a [coordinator](/running/coordinator/): every worker and the apps then list and control the agents of all of them, and a new agent picks the computer it runs on. [Projects](/using/projects/#where-agents-run) compares the two.
+Yes, two ways. A project's [sandbox](/running/sandboxes/#on-another-host) can run on an SSH host that has Docker or Podman, which your worker drives over SSH. Or run Vendetta on each host and link them with a [coordinator](/running/coordinator/): every worker and the apps then list and control the agents of all of them, and a new agent picks the host it runs on. [Projects](/using/projects/#where-agents-run) compares the two.
 
 ## Is there an iPhone app?
 
@@ -73,7 +73,7 @@ Yes, on macOS 13 or newer, installed the same way as on Linux. See [Install](/st
 
 Not unless you say so. A person's agents use your Claude login through the Claude proxy by default, and count against your plan's limits. A consumer Claude subscription is for one person, so read [Sharing](/running/people/#sharing) first.
 
-To have a person sign in with their own account, turn Claude off for them (`vendetta share NAME --claude --off`); each project then uses its own login (`vendetta machine login PROJECT`). Each person connects their own GitHub from Settings → Connections.
+To have a person sign in with their own account, turn Claude off for them (`vendetta share NAME --claude --off`); each project then uses its own login (`vendetta sandbox login PROJECT`). Each person connects their own GitHub from Settings → Connections.
 
 ## What happens if I message an agent while it's working?
 

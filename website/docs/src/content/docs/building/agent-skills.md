@@ -15,7 +15,7 @@ This page lists everything an agent can send you beyond a text reply, for anyone
 
 `install.sh` puts them in `~/.agents/skills` and links them from `~/.claude/skills` and `~/.codex/skills` when those exist. Claude Code reads the `vendetta` skill from its Mod's folder. The Mod and the omp extension add one line pointing at it to each root session's system prompt, never to a teammate's or a task agent's.
 
-An agent in a :term[container project] gets only the `vendetta` skill. The admin gives it another with `vendetta share TARGET --skill NAME`, on `everyone`, a person, or one project. See [Sharing](/running/people/#sharing).
+An agent in a :term[sandbox project] gets only the `vendetta` skill. The admin gives it another with `vendetta share TARGET --skill NAME`, on `everyone`, a person, or one project. See [Sharing](/running/people/#sharing).
 
 The sources are in `integrations/skills/`.
 
@@ -50,7 +50,7 @@ In Claude Code, omp, and Codex, a local file linked in the final reply is attach
 
 - Only the final reply counts. A path inside a code span or block stays text, and a web URL stays a link Vendetta never fetches.
 - Vendetta keeps a copy of what was sent, so the agent can rewrite the file while the message keeps showing what the owner first saw.
-- Other formats stay links, and so do videos, audio, and subtitle tracks from a project machine; its images attach. Telegram and Discord get a video's link.
+- Other formats stay links, and so do videos, audio, and subtitle tracks from a sandbox; its images attach. Telegram and Discord get a video's link.
 - In Claude Code and omp, images a tool returns to the agent, such as a screenshot it read, reach the chat too.
 
 ### Subtitle tracks
@@ -123,7 +123,7 @@ vendetta alert --cancel 1793400457188000
 | `--sound` | `ping` (the default), `chime`, `bell`, `alarm` |
 | `--cancel ID` | Cancels one that has not sounded |
 
-The text is one line of at most 300 characters. Each command prints its ID and when it fires. Pending alerts live in the worker's memory, and a worker restart drops them. An alert or timer from an agent in a project machine stays inside the machine and reaches nobody.
+The text is one line of at most 300 characters. Each command prints its ID and when it fires. Pending alerts live in the worker's memory, and a worker restart drops them. An alert or timer from an agent in a sandbox stays inside the sandbox and reaches nobody.
 
 A script an agent starts detached (`systemd-run`, `setsid`, `nohup`) is outside its process tree, so its alerts land in the root chat. Pass it the agent's key so they land in the agent's chat:
 

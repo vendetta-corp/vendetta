@@ -3,20 +3,20 @@ title: Security
 description: What Vendetta runs and where, every connection it makes and what turns each on, how pairing and approvals work, and what it keeps.
 ---
 
-What Vendetta does on your computer and what leaves it, for whoever decides whether to run it and how to expose it. The short version: everything runs as you on your own computer, nothing listens on the network or connects out until you turn it on, and approvals are yours alone.
+What Vendetta does on your host and what leaves it, for whoever decides whether to run it and how to expose it. The short version: everything outside a sandbox runs as you on your own host, nothing listens on the network or connects out until you turn it on, and approvals are yours alone.
 
 ## What runs where
 
 | What | Runs as | Where |
 | --- | --- | --- |
-| The worker and the scheduler | You | Your computer, one of each per user |
-| Plugins (messaging, hosts, HUD, speech, and the rest) | You, with your permissions and no sandbox | Your computer, started and stopped by the worker |
-| Your agents | You, with your privileges | Their own terminals. Vendetta is not a sandbox. |
+| The worker and the scheduler | You | Your host, one of each per user |
+| Plugins (messaging, terminals, HUD, speech, and the rest) | You, with your permissions, unsandboxed | Your host, started and stopped by the worker |
+| Your agents on your host | You, with your privileges, unsandboxed | Their own terminals |
 | Provider integrations (hooks, the omp extension, Claude's Mod) | Inside each agent | They report status and deliver input through the provider's own APIs |
-| Agents in a [project machine](/running/machines/) | A user inside a container | Docker or Podman, on a private clone |
-| A [person](/running/people/)'s Vendetta | Your account | Their own folder; their agents only in containers in your rootless Podman |
-| Machines on a [box](/running/machines/#on-another-computer) | A user inside a container | The box's Docker or Podman, driven from your worker over SSH |
-| A [coordinator](/running/coordinator/) | You, on the computer you pick | Its own config and state, beside or apart from a worker |
+| Agents in a [sandbox project](/running/sandboxes/) | A user inside its sandbox | Docker or Podman, on a private clone |
+| A [person](/running/people/)'s Vendetta | Your account | Their own folder; their agents only in sandboxes in your rootless Podman |
+| Sandboxes on an [SSH host](/running/sandboxes/#on-another-host) | A user inside the sandbox | The host's Docker or Podman, driven from your worker over SSH |
+| A [coordinator](/running/coordinator/) | You, on the host you pick | Its own config and state, beside or apart from a worker |
 
 Enable only plugins you trust: a plugin can ask the worker to act, and the worker makes every check, but the plugin's own process has your permissions.
 
@@ -40,17 +40,17 @@ With a new install's config, Vendetta itself connects to nothing. Each row below
 | ElevenLabs, ChatGPT, or the endpoint you name | Your voice recordings, for transcription | `[plugins.speech.transcription] provider` set to `elevenlabs`, `chatgpt`, or `codex-lb`. `command` stays local. |
 | ElevenLabs | The text of replies you listen to | `[plugins.speech.narration] provider = "elevenlabs"`. `command` stays local. |
 | The rewrite model's provider | Each reply you listen to, through that provider's CLI | `[plugins.app.narration.rewrite]` |
-| Anthropic's API | Model requests from Claude in your machines and people's, with your login added by the proxy | `[plugins.claude-proxy]` |
-| The git hosts you list | Clone, fetch, and push from machines, with your token added by the proxy | `[plugins.claude-proxy.git.hosts]` |
+| Anthropic's API | Model requests from Claude in your sandboxes and people's, with your login added by the proxy | `[plugins.claude-proxy]` |
+| The git hosts you list | Clone, fetch, and push from sandboxes, with your token added by the proxy | `[plugins.claude-proxy.git.hosts]` |
 | GitHub | Sign-in, your repository list, and git through your token | `[plugins.github]`, then Connect |
 | Your tailnet names | An HTTPS request every 30 seconds to check each name answers; the plugin also runs your local `tailscale` | `[plugins.tailscale]` |
-| A container registry | Pulls the machine image | Project machines, unless `[machines] registry = ""` |
+| A container registry | Pulls the sandbox image | Sandboxes, unless `[sandboxes] registry = ""` |
 
 Also true:
 
 - The web client and the iPhone app connect only to the address you publish.
-- Your providers talk to their own services as they always do, with their own logins. Two things differ: Claude's Mod names a new session started by a Vendetta prompt with a short title from Claude's small model, and Claude inside a machine sends no credential and reaches Anthropic only through the proxy.
-- A project machine's network reaches the internet.
+- Your providers talk to their own services as they always do, with their own logins. Two things differ: Claude's Mod names a new session started by a Vendetta prompt with a short title from Claude's small model, and Claude inside a sandbox sends no credential and reaches Anthropic only through the proxy.
+- A sandbox's network reaches the internet.
 - Telegram and Discord chats are not end-to-end encrypted.
 
 Tokens for all of these are named in the config as an environment variable, a command that prints the token, or a [reference to an item in your password manager](/using/secrets/#in-your-config), never written in it. A reference is read only after you confirm the config that names it. Commands run as an argument list with no shell. Vendetta does not log or persist a token; the GitHub token is the exception, kept in your state folder with mode 0600.
@@ -59,12 +59,12 @@ Tokens for all of these are named in the config as an environment variable, a co
 
 - Every connection to the app endpoint needs a paired device's token.
 - `vendetta app pair` makes one code. It works once, within 10 minutes; five wrong tries discard it, and ten failures in a minute make every new attempt wait.
-- The device's token is shown to it once. The computer stores only its SHA-256 digest.
+- The device's token is shown to it once. The host stores only its SHA-256 digest.
 - Up to 16 devices. `vendetta app devices` lists them and `vendetta app revoke ID` disconnects one within seconds.
 - Telegram and Discord accept input only from the owner ID in the config.
 
 :::caution
-A paired device of yours can do what you can in the apps, including adding and removing people and their containers. Revoke a lost device at once.
+A paired device of yours can do what you can in the apps, including adding and removing people and their sandboxes. Revoke a lost device at once.
 :::
 
 ## Approvals
@@ -75,31 +75,31 @@ An :term[approval] is a provider asking before it runs a command or edits a file
 - **Where.** A Claude Code permission dialog shows as a card in the iPhone and web apps, with the command or edit, why Claude asks, and **Allow once** and **Deny**. You can also answer it on the overview or at the agent's terminal. Other providers' dialogs, and a Claude subagent's, are answered at the terminal.
 - **While one is open**, the agent takes no remote input.
 
-### On your computer
+### On your host
 
-Agents Vendetta starts on your computer ask before they run commands. Agents you start by hand keep whatever settings you gave them.
+Agents Vendetta starts on your host ask before they run commands. Agents you start by hand keep whatever settings you gave them.
 
 What an agent is started with is `[harnesses.PROVIDER]` in the config, its :term[launch arguments]. These arguments turn approvals off for that provider's agents, so check your config for them and remove what you do not want:
 
 | Provider | Starts without approvals when its table has |
 | --- | --- |
 | Claude Code | `args = ["--dangerously-skip-permissions"]` |
-| Codex | `args = ["--dangerously-bypass-approvals-and-sandbox"]`, which also turns off its sandbox |
+| Codex | `args = ["--dangerously-bypass-approvals-and-sandbox"]`, which also turns off Codex's sandbox |
 | omp | `args = ["--approval-mode=yolo"]` |
 | OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }` |
 
 Each launch saves its arguments, and restoring that conversation reuses them. See [Managed agents](/using/agents/#launch-arguments).
 
-### In containers
+### In sandboxes
 
-Inside a :term[machine], agents run without approvals: Claude runs in bypass mode and nothing asks. The container is the boundary.
+Inside a :term[sandbox], agents run without approvals: Claude runs in bypass mode and nothing asks. The sandbox is the boundary.
 
-- Every agent in a machine runs as the same user and can act as any other agent there.
-- The container gets its clone, three volumes, and its proxy sockets. It gets no Docker socket, no runtime directory, no published ports, and none of your files.
+- Every agent in a sandbox runs as the same user and can act as any other agent there.
+- The sandbox gets its clone, three volumes, and its proxy sockets. It gets no Docker socket, no runtime directory, no published ports, and none of your files.
 - There is no sudo inside.
 - Your Claude login and git tokens stay on the host; the proxy adds them to requests and forwards only model requests and git's clone, fetch, and push.
-- The host treats everything a machine says as untrusted.
-- The clone belongs to the container. Do not `cd` into it on the host: a shell prompt that shows git status can run what the container put there.
+- The host treats everything a sandbox says as untrusted.
+- The clone belongs to the sandbox. Do not `cd` into it on the host: a shell prompt that shows git status can run what the sandbox put there.
 
 ## Secrets
 
@@ -140,13 +140,13 @@ Messages in the apps live in the app plugin's memory and on each paired device. 
 
 Desktop and ntfy alerts leave out conversation titles and reply text unless you opt in with `[notifications] include_title` and `include_reply`.
 
-## Several computers
+## Several hosts
 
-A box needs only SSH and Docker or Podman. Your worker uses your SSH agent and known hosts, refuses an unknown or changed host key, and never writes to `~/.ssh`. Nothing of your computer is mounted there, and your Claude and git logins reach its machines through their link, so no token is ever on the box.
+An SSH host needs only SSH and Docker or Podman. Your worker uses your SSH agent and known hosts, refuses an unknown or changed SSH key for the host, and never writes to `~/.ssh`. Nothing of your host is mounted there, and your Claude and git logins reach its sandboxes through their link, so no token is ever on the SSH host.
 
 A coordinator links workers you enroll with a single-use code; each holds its own key, and the coordinator keeps only a digest of each worker's token. While workers are linked:
 
-- prompts, replies, and what the apps show pass through the coordinator over TLS. They are not sealed from it, so run it on a computer you trust;
+- prompts, replies, and what the apps show pass through the coordinator over TLS. They are not sealed from it, so run it on a host you trust;
 - it keeps your projects, their trust, schedules with their prompts, teams, mutes, and paired devices;
 - a credential you sync is sealed end to end: only the workers it was given to can open it, and a worker that joins later gets it only once you approve it on one that holds it;
 - each worker installs only releases signed by a key it trusts.
@@ -154,7 +154,7 @@ A coordinator links workers you enroll with a single-use code; each holds its ow
 ## People
 
 - A person's Vendetta never sees your agents, and yours never sees theirs. You never see their chats unless they share one.
-- Your own agents run as you, so they can read people's folders. Their agents run in containers and see only their own clone and sockets.
+- Your own agents run as you, so they can read people's folders. Their agents run in sandboxes and see only their own clone and sockets.
 - What they take from you (Claude, git, services) goes through your proxies; your credentials never leave your account.
 - A skill or MCP server is shared only when you pick it, and a shared MCP server acts as you: whoever has it can do with it what you can.
 

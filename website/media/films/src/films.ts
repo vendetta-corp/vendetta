@@ -170,8 +170,8 @@ const founders: Shot[] = [
 
 const friends: Shot[] = [
   still("still-settings-people-focus", 4.4, "Dessi adds Tom and Rui as people", 0),
-  clip("container-project", 1.5, 4, "The project runs in a container", 0.2, 1.4),
-  clip("container-project", 7.1, 4, "The project runs in a container", 0.2, 1.4),
+  clip("sandbox-project", 1.5, 4, "The project runs in a container", 0.2, 1.4),
+  clip("sandbox-project", 7.1, 4, "The project runs in a container", 0.2, 1.4),
   ph("share-project", 2.2, 2.4, "She shares it with each of them", [0, 0.08, 1, 0.25]),
   ph("share-project", 4.6, 4.2, "She shares it with each of them", [0, 0.16, 1, 0.26]),
   phStill("beat-friends", 4, "Every message says who sent it", [0, 0.33, 1, 0.26]),

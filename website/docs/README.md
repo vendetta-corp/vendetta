@@ -59,8 +59,8 @@ to it. Don't deploy that build; build again without `MEDIA_BASE` first.
 `bun run sync` copies the pages listed in `../CONTRACT.md` from the repository's
 own `docs/`, and commits should include the result. It takes the title from the first
 heading, rewrites links and image paths, and replaces the owner's host names with
-example ones. It reads this computer's host and user name to do that, so run it on the
-computer the product docs were written on, or pass the names in `SYNC_PRIVATE_NAMES`.
+example ones. It reads this host's name and user name to do that, so run it on the
+host the product docs were written on, or pass the names in `SYNC_PRIVATE_NAMES`.
 A page that still holds one isn't written and the command fails.
 
 After changing `src/plugins/`, delete `.astro` and `node_modules/.astro` before building:
