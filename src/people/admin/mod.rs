@@ -13,6 +13,7 @@ use jobs::Kind;
 use serde_json::{Value, json};
 use std::{ffi::OsString, time::Duration};
 use vendetta_protocol::Event;
+use vendetta_protocol::rpc::people as wire;
 
 const ADD_STEPS: [&str; 8] = [
     "record", "units", "folder", "worker", "serve", "ready", "image", "master",
@@ -86,14 +87,15 @@ pub(crate) fn require_admin(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn text<'a>(args: &'a Value, field: &str) -> Result<&'a str> {
-    args[field]
-        .as_str()
-        .with_context(|| format!("{field} is required"))
+fn parse<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T> {
+    Ok(serde_json::from_value(args.clone())?)
 }
 
-fn person_name(args: &Value) -> Result<&str> {
-    let name = text(args, "name")?;
+fn answer(answer: impl serde::Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(answer)?)
+}
+
+fn person_name(name: &str) -> Result<&str> {
     ensure!(
         crate::people::members::valid_name(name),
         "A person's name is a lowercase Linux user name: a letter, then letters, digits, - or _"
@@ -101,8 +103,7 @@ fn person_name(args: &Value) -> Result<&str> {
     Ok(name)
 }
 
-fn machine_name(args: &Value) -> Result<&str> {
-    let name = text(args, "name")?;
+fn machine_name(name: &str) -> Result<&str> {
     ensure!(
         vendetta_protocol::valid_machine_name(name),
         "Not a machine name: {name}"
@@ -119,101 +120,138 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         std::env::var_os(crate::people::machines::INSIDE_ENV).is_none(),
         "machine_unsupported: {name} is the host's, never a machine's"
     );
-    if let Some(person) = args.get("person").filter(|value| !value.is_null()) {
-        let person = person.as_str().context("person names a person")?.to_owned();
-        return remote(control, name, &person, args).map(Some);
+    // Another person's, carried out by their worker.
+    macro_rules! elsewhere {
+        ($args:ident) => {
+            if let Some(person) = $args.person.take() {
+                return remote(control, name, &person, &$args).map(Some);
+            }
+        };
     }
     let result = match name {
         // Host agents too: a job says what it does and how far, nothing secret.
-        "jobs" => Ok(json!({ "jobs": jobs::list() })),
+        "jobs" => {
+            let wire::Jobs {} = parse(args)?;
+            answer(wire::JobList { jobs: jobs::list() })
+        }
         // The admin's host agents too, as `vendetta people` in a terminal.
         "people_add" => {
+            let args: wire::PeopleAdd = parse(args)?;
             require_admin(name)?;
             people_add(args)
         }
         "people_connect" => {
+            let args: wire::PeopleConnect = parse(args)?;
             require_admin(name)?;
-            crate::people::sharing::overview::connect(person_name(args)?)
+            answer(crate::people::sharing::overview::connect(person_name(
+                &args.name,
+            )?)?)
         }
         "people_update" => {
+            let args: wire::PeopleUpdate = parse(args)?;
             require_admin(name)?;
             people_update(args)
         }
         "people_master" => {
+            let args: wire::PeopleMaster = parse(args)?;
             require_admin(name)?;
-            let person = person_name(args)?;
-            let on = args["on"].as_bool().context("on is required")?;
-            let job = master_job(person, on)?;
-            Ok(json!({ "job": job }))
+            let job = master_job(person_name(&args.name)?, args.on)?;
+            answer(wire::JobStarted { job })
         }
         "people_remove_plan" => {
+            let args: wire::PeopleRemovePlan = parse(args)?;
             require_admin(name)?;
-            let name = person_name(args)?;
+            let name = person_name(&args.name)?;
             let plan = jobs::run_now(
                 &jobs::vendetta(&["people", "remove", name, "--plan"]),
                 QUICK,
             )?;
-            Ok(serde_json::from_str(&plan).context("The removal plan")?)
+            let plan: wire::RemovalPlan =
+                serde_json::from_str(&plan).context("The removal plan")?;
+            answer(plan)
         }
         "people_remove" => {
+            let args: wire::PeopleRemove = parse(args)?;
             require_admin(name)?;
-            people_remove(args)
+            people_remove(&args.plan)
         }
         "people_rename" => {
+            let args: wire::PeopleRename = parse(args)?;
             require_admin(name)?;
-            let person = person_name(args)?;
-            let display = text(args, "display_name")?;
-            crate::people::members::rename_here(person, display)?;
+            let person = person_name(&args.name)?;
+            crate::people::members::rename_here(person, &args.display_name)?;
             if let Some(peers) = crate::people::peers::peers() {
                 peers.reload();
             }
             publish(Event::Sharing);
-            Ok(json!({"name": person, "display_name": display}))
+            answer(wire::Renamed {
+                name: args.name,
+                display_name: args.display_name,
+            })
         }
         "container_projects" => {
-            let machines = control.call_local("list_machines", json!({}))?;
-            crate::people::machines::container::listing(&machines)
+            let mut args: wire::ContainerProjects = parse(args)?;
+            elsewhere!(args);
+            let machines: wire::MachineList =
+                serde_json::from_value(control.call_local("list_machines", json!({}))?)
+                    .context("The machines")?;
+            answer(crate::people::machines::container::listing(&machines)?)
         }
-        "container_project_create" => project_create(args),
+        "container_project_create" => {
+            let mut args: wire::ContainerProjectCreate = parse(args)?;
+            elsewhere!(args);
+            project_create(args)
+        }
         "container_project_finish" => {
-            let name = machine_name(args)?;
+            let mut args: wire::ContainerProjectFinish = parse(args)?;
+            elsewhere!(args);
+            let name = machine_name(&args.name)?;
             let (source, memory, on_box) =
                 crate::people::machines::container::recorded_source(name)?;
-            create_job(source, false, false, memory, on_box)
+            started(create_job(source, false, false, memory, on_box))
         }
         "container_project_remove_plan" => {
+            let mut args: wire::ContainerProjectRemovePlan = parse(args)?;
+            elsewhere!(args);
             require_owner(control, name)?;
-            let name = machine_name(args)?;
-            let delete_folder = args["delete_folder"].as_bool().unwrap_or(false);
+            let name = machine_name(&args.name)?;
             let removal = crate::people::machines::container::removal(
                 crate::agents::master_start::config_path().map(ToOwned::to_owned),
                 name,
-                delete_folder,
+                args.delete_folder,
             )?;
-            Ok(json!({"plan": removal.plan, "lines": removal.lines,
-                "warnings": removal.warnings, "folder": removal.folder,
-                "folder_optional": removal.folder_optional,
-                "delete_folder": removal.delete_folder}))
+            answer(wire::ProjectRemovalPlan {
+                plan: removal.plan,
+                lines: removal.lines,
+                warnings: removal.warnings,
+                folder: removal.folder.to_string_lossy().into_owned(),
+                folder_optional: removal.folder_optional,
+                delete_folder: removal.delete_folder,
+            })
         }
         "container_project_remove" => {
+            let mut args: wire::ContainerProjectRemove = parse(args)?;
+            elsewhere!(args);
             require_owner(control, name)?;
-            project_remove(control, args)
+            project_remove(control, &args.plan)
         }
         "machine_recreate" => {
-            let name = machine_name(args)?.to_owned();
+            let mut args: wire::MachineRecreate = parse(args)?;
+            elsewhere!(args);
+            let name = machine_name(&args.name)?.to_owned();
             unfinished(&name)?;
-            let stop = args["stop"].as_bool().unwrap_or(false);
             // Said before any job, in the apps' words: they confirm and send `stop`.
             ensure!(
-                stop || !crate::people::machines::container::running(
-                    crate::agents::master_start::config_path().map(ToOwned::to_owned),
-                    &name
-                )?,
+                args.stop
+                    || !crate::people::machines::container::running(
+                        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+                        &name
+                    )?,
                 "machine_busy: {name} is running. Recreating it stops it first, which ends its agents."
             );
             let mut argv = vec!["machine", "recreate", "--"];
             argv.push(&name);
-            if stop {
+            if args.stop {
                 argv.insert(2, "--stop");
             }
             let job = jobs::begin(Kind::MachineRecreate, None, &name, &["recreate"])?;
@@ -221,31 +259,61 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
                 publish(Event::Machines);
                 None
             })?;
-            Ok(json!({ "job": job }))
+            answer(wire::JobStarted { job })
         }
         "machines_update_all" => {
+            let wire::MachinesUpdateAll {} = parse(args)?;
             // What the worker starts itself on an install whose machines are
             // behind, now: an update starts it once healthy, from no terminal.
             control.require_not_agent(name)?;
-            Ok(json!({ "job": update_all()? }))
+            started(update_all())
         }
-        "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
-            let machine = machine_name(args)?;
-            unfinished(machine)?;
-            let verb = name.trim_start_matches("machine_");
-            let mut argv = vec!["machine", verb, "--", machine];
-            if verb == "update"
-                && let Some(reference) = args["ref"].as_str()
-            {
-                argv.push(reference);
-            }
-            let said = jobs::run_now(&jobs::vendetta(&argv), QUICK)?;
-            publish(Event::Machines);
-            Ok(json!({"name": machine, "said": said.trim()}))
+        "machine_start" => {
+            let mut args: wire::MachineStart = parse(args)?;
+            elsewhere!(args);
+            machine_action(name, &args.name, None)
+        }
+        "machine_stop" => {
+            let mut args: wire::MachineStop = parse(args)?;
+            elsewhere!(args);
+            machine_action(name, &args.name, None)
+        }
+        "machine_fetch" => {
+            let mut args: wire::MachineFetch = parse(args)?;
+            elsewhere!(args);
+            machine_action(name, &args.name, None)
+        }
+        "machine_update" => {
+            let mut args: wire::MachineUpdate = parse(args)?;
+            elsewhere!(args);
+            machine_action(name, &args.name, args.reference.as_deref())
         }
         _ => unreachable!(),
     };
     result.map(Some)
+}
+
+fn started(job: Result<jobs::Job>) -> Result<Value> {
+    answer(wire::JobStarted { job: job? })
+}
+
+/// `machine start`, `stop`, `fetch`, or `update` (to `reference`), at once.
+fn machine_action(method: &str, machine: &str, reference: Option<&str>) -> Result<Value> {
+    let machine = machine_name(machine)?;
+    unfinished(machine)?;
+    let verb = method.trim_start_matches("machine_");
+    let mut argv = vec!["machine", verb, "--", machine];
+    if verb == "update"
+        && let Some(reference) = reference
+    {
+        argv.push(reference);
+    }
+    let said = jobs::run_now(&jobs::vendetta(&argv), QUICK)?;
+    publish(Event::Machines);
+    answer(wire::MachineSaid {
+        name: machine.to_owned(),
+        said: said.trim().to_owned(),
+    })
 }
 
 /// Moves every machine onto this install's image as one job
@@ -275,9 +343,9 @@ pub(crate) fn update_all() -> Result<jobs::Job> {
     Ok(job)
 }
 
-fn people_add(args: &Value) -> Result<Value> {
-    let name = person_name(args)?.to_owned();
-    let display = args["display_name"].as_str();
+fn people_add(args: wire::PeopleAdd) -> Result<Value> {
+    let name = person_name(&args.name)?.to_owned();
+    let display = args.display_name.as_deref();
     if let Some(display) = display {
         ensure!(
             vendetta_protocol::sharing::valid_display_name(display),
@@ -289,14 +357,11 @@ fn people_add(args: &Value) -> Result<Value> {
             .get(&name)
             .is_some_and(|person| person.state == crate::people::members::registry::State::Ready);
     ensure!(!ready, "exists: {name} is already a person here");
-    let port = match args.get("port").filter(|value| !value.is_null()) {
-        Some(port) => Some(
-            port.as_u64()
-                .and_then(|port| u16::try_from(port).ok())
-                .filter(|port| *port >= 1024)
-                .context("port is a number from 1024")?
-                .to_string(),
-        ),
+    let port = match args.port {
+        Some(port) => {
+            ensure!(port >= 1024, "port is a number from 1024");
+            Some(port.to_string())
+        }
         None => None,
     };
     let mut argv = vec!["people", "add", "--no-pair"];
@@ -321,14 +386,17 @@ fn people_add(args: &Value) -> Result<Value> {
         let connect = first_link(&added)
             .then(|| crate::people::sharing::overview::connect(&added).ok())
             .flatten();
-        Some(json!({"name": added, "connect": connect}))
+        Some(jobs::JobResult::Added {
+            name: added,
+            connect,
+        })
     })?;
-    Ok(json!({ "job": job }))
+    answer(wire::JobStarted { job })
 }
 
-fn people_update(args: &Value) -> Result<Value> {
-    let name = match args.get("name").filter(|value| !value.is_null()) {
-        Some(_) => Some(person_name(args)?.to_owned()),
+fn people_update(args: wire::PeopleUpdate) -> Result<Value> {
+    let name = match &args.name {
+        Some(name) => Some(person_name(name)?.to_owned()),
         None => None,
     };
     let mut argv = vec!["people", "update"];
@@ -345,7 +413,7 @@ fn people_update(args: &Value) -> Result<Value> {
         publish(Event::People);
         None
     })?;
-    Ok(json!({ "job": job }))
+    answer(wire::JobStarted { job })
 }
 
 /// Turns a person's own Master on or off, as `people update NAME --master`
@@ -380,8 +448,7 @@ fn master_job(name: &str, on: bool) -> Result<jobs::Job> {
     Ok(job)
 }
 
-fn people_remove(args: &Value) -> Result<Value> {
-    let plan = text(args, "plan")?;
+fn people_remove(plan: &str) -> Result<Value> {
     let (name, _) = plan.split_once(':').context("Not a removal plan")?;
     ensure!(
         crate::people::members::valid_name(name),
@@ -404,37 +471,36 @@ fn people_remove(args: &Value) -> Result<Value> {
         }
         None
     })?;
-    Ok(json!({ "job": job }))
+    answer(wire::JobStarted { job })
 }
 
 /// The request a link or app sends, as the CLI's source.
-fn source(args: &Value) -> Result<Source> {
-    let from = &args["from"];
-    if let Some(folder) = from["existing"].as_str() {
+fn source(args: &wire::ContainerProjectCreate) -> Result<Source> {
+    let from = &args.from;
+    if let Some(folder) = &from.existing {
         return Ok(Source::Existing(folder.into()));
     }
-    if let Some(name) = from["new"].as_str() {
-        return Ok(Source::New(name.to_owned()));
+    if let Some(name) = &from.new {
+        return Ok(Source::New(name.clone()));
     }
-    if let Some(url) = from["clone"].as_str() {
+    if let Some(url) = &from.clone {
         return Ok(Source::Clone {
-            url: url.to_owned(),
-            name: from["name"]
-                .as_str()
-                .or(args["name"].as_str())
-                .map(str::to_owned),
+            url: url.clone(),
+            name: from.name.clone().or(args.name.clone()),
         });
     }
     bail!("from is {{existing: folder}}, {{new: name}}, or {{clone: url, name?}}")
 }
 
-fn project_create(args: &Value) -> Result<Value> {
-    let source = source(args)?;
-    let make_git = args["make_git"].as_bool().unwrap_or(false);
-    let remote = args["remote"].as_bool().unwrap_or(false);
-    let memory = args["memory"].as_str().map(str::to_owned);
-    let on_box = args["box"].as_str().map(str::to_owned);
-    create_job(source, make_git, remote, memory, on_box)
+fn project_create(args: wire::ContainerProjectCreate) -> Result<Value> {
+    let source = source(&args)?;
+    started(create_job(
+        source,
+        args.make_git,
+        args.remote,
+        args.memory,
+        args.on_box,
+    ))
 }
 
 /// A recorded project whose machine was never made: its machine actions
@@ -498,7 +564,9 @@ pub(crate) fn clone_container(
         url: url.into(),
         name: Some(name.into()),
     };
-    Ok(create_job_for(source, false, false, None, on_box, limit)?["job"].clone())
+    Ok(serde_json::to_value(create_job_for(
+        source, false, false, None, on_box, limit,
+    )?)?)
 }
 
 fn create_job(
@@ -507,7 +575,7 @@ fn create_job(
     remote: bool,
     memory: Option<String>,
     on_box: Option<String>,
-) -> Result<Value> {
+) -> Result<jobs::Job> {
     create_job_for(source, make_git, remote, memory, on_box, SLOW)
 }
 
@@ -518,7 +586,7 @@ fn create_job_for(
     memory: Option<String>,
     on_box: Option<String>,
     limit: Duration,
-) -> Result<Value> {
+) -> Result<jobs::Job> {
     // Checked now, so the app hears `not_git` or an unknown box before any job.
     let plan = crate::people::machines::container::resolve(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
@@ -568,13 +636,12 @@ fn create_job_for(
     jobs::run(&job.id, argv, limit, move |ok| {
         publish(Event::Machines);
         publish(Event::Agents);
-        ok.then(|| json!({"name": name}))
+        ok.then_some(jobs::JobResult::Made(wire::Made { name }))
     })?;
-    Ok(json!({ "job": job }))
+    Ok(job)
 }
 
-fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
-    let plan = text(args, "plan")?;
+fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
     let (name, delete_folder) = crate::people::machines::container::parse_plan(plan)?;
     // The conversations the owner confirmed: the plan lists them, so it
     // still being the same plan means they are the same ones.
@@ -641,7 +708,7 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
         }
         None
     })?;
-    Ok(json!({ "job": job }))
+    answer(wire::JobStarted { job })
 }
 
 /// A pairing code of this person's app, for the admin to hand over.
@@ -695,8 +762,14 @@ fn linked(
     Ok(link)
 }
 
-/// The admin's call carried out in `instance`'s Vendetta, by its worker.
-fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Result<Value> {
+/// The admin's call carried out in `instance`'s Vendetta, by its worker,
+/// whose answer is this one's.
+fn remote(
+    control: &mut Control,
+    name: &str,
+    instance: &str,
+    args: &impl serde::Serialize,
+) -> Result<Value> {
     ensure!(
         name.starts_with("container_project") || name.starts_with("machine_"),
         "{name} takes no person"
@@ -711,32 +784,32 @@ fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Re
     let peers =
         crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
     let link = linked(&peers, instance)?;
-    let mut forwarded = args.clone();
-    if let Some(map) = forwarded.as_object_mut() {
-        map.remove("person");
+    let result = link.call(&peers, name, serde_json::to_value(args)?, QUICK)?;
+    match name {
+        "container_projects" => {
+            return answer(serde_json::from_value::<wire::ContainerProjectList>(
+                result,
+            )?);
+        }
+        "container_project_remove_plan" => {
+            return answer(serde_json::from_value::<wire::ProjectRemovalPlan>(result)?);
+        }
+        "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
+            return answer(serde_json::from_value::<wire::MachineSaid>(result)?);
+        }
+        _ => {}
     }
-    let result = link.call(&peers, name, forwarded, QUICK)?;
     // A job there is followed here, so the admin's apps see its steps.
-    if let Some(job) = result.get("job") {
-        let job: RemoteJob = serde_json::from_value(job.clone()).context("Their job")?;
-        let kind = match name {
-            "container_project_create" => Kind::ProjectCreate,
-            "container_project_remove" => Kind::ProjectRemove,
-            _ => Kind::MachineRecreate,
-        };
-        let steps: Vec<&str> = job.steps.iter().map(String::as_str).collect();
-        let local = jobs::begin(kind, Some(instance), &job.target, &steps)?;
-        follow(local.id.clone(), job.id, instance.to_owned());
-        return Ok(json!({ "job": local }));
-    }
-    Ok(result)
-}
-
-#[derive(serde::Deserialize)]
-struct RemoteJob {
-    id: String,
-    target: String,
-    steps: Vec<String>,
+    let wire::JobStarted { job } = serde_json::from_value(result).context("Their job")?;
+    let kind = match name {
+        "container_project_create" => Kind::ProjectCreate,
+        "container_project_remove" => Kind::ProjectRemove,
+        _ => Kind::MachineRecreate,
+    };
+    let steps: Vec<&str> = job.steps.iter().map(String::as_str).collect();
+    let local = jobs::begin(kind, Some(instance), &job.target, &steps)?;
+    follow(local.id.clone(), job.id, instance.to_owned());
+    answer(wire::JobStarted { job: local })
 }
 
 /// Mirrors a job in another person's worker until it ends.
@@ -752,14 +825,11 @@ fn follow(local: String, theirs: String, instance: String) {
                     return jobs::fail(&local, "peer_unreachable: people are unavailable".into());
                 };
                 let listed = linked(&peers, &instance)
-                    .and_then(|link| link.call(&peers, "jobs", json!({}), Duration::from_secs(20)));
-                let found = listed.ok().and_then(|listed| {
-                    listed["jobs"]
-                        .as_array()?
-                        .iter()
-                        .find(|job| job["id"] == theirs.as_str())
-                        .cloned()
-                });
+                    .and_then(|link| link.call(&peers, "jobs", json!({}), Duration::from_secs(20)))
+                    .and_then(|listed| Ok(serde_json::from_value::<wire::JobList>(listed)?));
+                let found = listed
+                    .ok()
+                    .and_then(|listed| listed.jobs.into_iter().find(|job| job.id == theirs));
                 let Some(job) = found else {
                     misses += 1;
                     if misses >= 30 || std::time::Instant::now() > deadline {
@@ -771,18 +841,14 @@ fn follow(local: String, theirs: String, instance: String) {
                     continue;
                 };
                 misses = 0;
-                let state = job["state"].as_str().unwrap_or("running").to_owned();
+                let state = job.state;
                 jobs::update(&local, |mine| {
-                    mine.step = job["step"].as_str().map(str::to_owned);
-                    mine.error = job["error"].as_str().map(str::to_owned);
-                    mine.result = job.get("result").filter(|r| !r.is_null()).cloned();
-                    mine.state = match state.as_str() {
-                        "done" => jobs::State::Done,
-                        "failed" => jobs::State::Failed,
-                        _ => jobs::State::Running,
-                    };
+                    mine.step = job.step;
+                    mine.error = job.error;
+                    mine.result = job.result;
+                    mine.state = state;
                 });
-                if state != "running" {
+                if state != jobs::State::Running {
                     return;
                 }
             }
@@ -798,21 +864,20 @@ mod tests {
 
     #[test]
     fn sources_name_what_a_project_comes_from() {
+        let from = |from: Value| -> Result<Source> { source(&parse(&json!({ "from": from }))?) };
         assert_eq!(
-            source(&json!({"from": {"existing": "/home/a/p"}})).unwrap(),
+            from(json!({"existing": "/home/a/p"})).unwrap(),
             Source::Existing("/home/a/p".into())
         );
+        assert_eq!(from(json!({"new": "g"})).unwrap(), Source::New("g".into()));
         assert_eq!(
-            source(&json!({"from": {"new": "g"}})).unwrap(),
-            Source::New("g".into())
-        );
-        assert_eq!(
-            source(&json!({"from": {"clone": "file:///r/g", "name": "h"}})).unwrap(),
+            from(json!({"clone": "file:///r/g", "name": "h"})).unwrap(),
             Source::Clone {
                 url: "file:///r/g".into(),
                 name: Some("h".into())
             }
         );
-        assert!(source(&json!({"from": {"shell": "rm -rf"}})).is_err());
+        assert!(from(json!({"shell": "rm -rf"})).is_err());
+        assert!(from(json!({})).is_err());
     }
 }

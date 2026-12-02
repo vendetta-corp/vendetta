@@ -12,7 +12,10 @@ pub(super) const METHODS: &[Method] = &[
 
 fn machine_stats(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    crate::people::machines::stats::machine_stats(arguments["disk"] == true)
+    let args: vendetta_protocol::rpc::people::MachineStats = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(
+        crate::people::machines::stats::machine_stats(args.disk)?,
+    )?)
 }
 
 /// This worker's host, from its resources plugin; `{off: true}` without one,

@@ -5,8 +5,6 @@
 //! a failed job is never retried on its own.
 
 use anyhow::{Context, Result};
-use serde::Serialize;
-use serde_json::Value;
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -22,51 +20,7 @@ const KEPT: usize = 32;
 /// The most output a job keeps, for its error.
 const TAIL: usize = 4096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    PeopleAdd,
-    PeopleUpdate,
-    PeopleRemove,
-    ProjectCreate,
-    /// A project's origin cloned on this worker, for a launch there.
-    ProjectClone,
-    ProjectRemove,
-    MachineRecreate,
-    MachinesUpdate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Running,
-    Done,
-    Failed,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Job {
-    pub id: String,
-    pub kind: Kind,
-    /// The person whose Vendetta it acts in; none for this one's own.
-    pub person: Option<String>,
-    pub target: String,
-    pub step: Option<String>,
-    pub steps: Vec<String>,
-    pub state: State,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub started_ms: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended_ms: Option<i64>,
-    /// What it does in words, when its kind's are not enough: "Turn on
-    /// Claude for Ana".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// What a finished job made, such as an added instance's web address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<Value>,
-}
+pub use vendetta_protocol::rpc::people::{Job, JobKind as Kind, JobResult, JobState as State};
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 
@@ -222,7 +176,7 @@ pub fn run(
     id: &str,
     argv: Vec<OsString>,
     limit: Duration,
-    done: impl FnOnce(bool) -> Option<Value> + Send + 'static,
+    done: impl FnOnce(bool) -> Option<JobResult> + Send + 'static,
 ) -> Result<()> {
     let mut command = command(&argv)?;
     // The command ends with the worker: a job is the worker's, kept in its
@@ -384,7 +338,11 @@ mod tests {
             &job.id,
             vec!["sh".into(), "-c".into(), "echo '== h: config'".into()],
             Duration::from_secs(10),
-            |ok| ok.then(|| serde_json::json!({"made": true})),
+            |ok| {
+                ok.then(|| {
+                    JobResult::Made(vendetta_protocol::rpc::people::Made { name: "h".into() })
+                })
+            },
         )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -398,7 +356,12 @@ mod tests {
         };
         assert_eq!(ended.state, State::Done);
         assert_eq!(ended.step.as_deref(), Some("ready"));
-        assert_eq!(ended.result.unwrap()["made"], true);
+        assert_eq!(
+            ended.result,
+            Some(JobResult::Made(vendetta_protocol::rpc::people::Made {
+                name: "h".into()
+            }))
+        );
     }
 
     #[test]
