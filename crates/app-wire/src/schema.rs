@@ -1,6 +1,6 @@
 //! The app protocol as a JSON Schema document (docs/app-protocol.md, "Schema"):
-//! every wire type, and the frames a client sends, each with the type it is read
-//! as where one is. `vendetta api schema --app` prints it, and
+//! every wire type, the frames a client sends, each with the type it is read
+//! as, and the frames the server answers with. `vendetta api schema --app` prints it, and
 //! `docs/schema/app.schema.json` is it; `schema_file_is_current` keeps it so.
 
 use crate::*;
@@ -49,14 +49,13 @@ wire_types! {
 }
 
 /// A frame by its `type`, and the wire type it is read or written as.
-type Frame = (&'static str, Option<fn(&mut SchemaGenerator) -> Value>);
+type Frame = (&'static str, fn(&mut SchemaGenerator) -> Value);
 
-fn of<T: JsonSchema>() -> Option<fn(&mut SchemaGenerator) -> Value> {
-    Some(|generator| generator.subschema_for::<T>().to_value())
+fn of<T: JsonSchema>() -> fn(&mut SchemaGenerator) -> Value {
+    |generator| generator.subschema_for::<T>().to_value()
 }
 
-/// What a client sends: authentication first, then requests. Those without a
-/// wire type are described in docs/app-protocol.md alone.
+/// What a client sends: authentication first, then requests.
 pub const REQUESTS: &[&str] = &[
     "pair",
     "hello",
@@ -97,52 +96,104 @@ pub const REQUESTS: &[&str] = &[
     "web_push_unsubscribe",
 ];
 
+/// The type a request frame is read as.
+fn request(name: &str) -> Option<fn(&mut SchemaGenerator) -> Value> {
+    Some(match name {
+        "pair" => of::<Pair>(),
+        "hello" => of::<Hello>(),
+        "ping" | "tasks" | "web_push_unsubscribe" => of::<Bare>(),
+        "get_message" => of::<GetMessage>(),
+        "older" => of::<Older>(),
+        "send" => of::<SendRequest>(),
+        "upload_start" => of::<UploadStart>(),
+        "upload_chunk" => of::<UploadChunk>(),
+        "upload_cancel" => of::<UploadCancel>(),
+        "press" => of::<Press>(),
+        "read" => of::<ReadRequest>(),
+        "fetch" => of::<Fetch>(),
+        "media" => of::<MediaRequest>(),
+        "command" => of::<CommandMode>(),
+        "presence" => of::<Presence>(),
+        "push_token" => of::<PushToken>(),
+        "live" => of::<Live>(),
+        "web_push_subscribe" => of::<WebPushSubscribe>(),
+        "narrate" => of::<Narrate>(),
+        "transcribe" => of::<Transcribe>(),
+        "queue" => of::<QueueEdit>(),
+        "timer" => of::<TimerRequest>(),
+        "page" => of::<PageRequest>(),
+        "ui_open" => of::<UiOpen>(),
+        "ui_close" => of::<UiClose>(),
+        "ui_action" => of::<UiAction>(),
+        "notes" => of::<NotesRequest>(),
+        "agents" | "schedule" | "task" | "people" | "sharing" | "projects" | "shares" | "jobs" => {
+            of::<ActionRequest>()
+        }
+        _ => return None,
+    })
+}
+
 fn requests() -> Vec<Frame> {
     REQUESTS
         .iter()
         .map(|name| {
-            let typed = match *name {
-                "get_message" => of::<GetMessage>(),
-                "older" => of::<Older>(),
-                "upload_start" => of::<UploadStart>(),
-                "upload_chunk" => of::<UploadChunk>(),
-                "upload_cancel" => of::<UploadCancel>(),
-                _ => None,
-            };
+            let typed = request(name).unwrap_or_else(|| panic!("{name} has no wire type"));
             (*name, typed)
         })
         .collect()
 }
 
-/// Frames the server sends that a wire type carries whole.
+/// Frames the server sends in reply to a request, and the welcome or
+/// snapshot that opens a connection.
 fn replies() -> Vec<Frame> {
     vec![
+        ("paired", of::<Paired>()),
+        ("error", of::<ErrorFrame>()),
         ("snapshot", of::<Snapshot>()),
         ("welcome", of::<Welcome>()),
-        ("older_result", of::<OlderResult>()),
+        ("pong", of::<Bare>()),
         ("message_copy", of::<MessageCopy>()),
+        ("older_result", of::<OlderResult>()),
+        ("sent", of::<Sent>()),
+        ("send_failed", of::<SendFailed>()),
         ("upload_status", of::<UploadStatus>()),
+        ("blob", of::<Blob>()),
+        ("media_result", of::<MediaResult>()),
+        ("push_registered", of::<Bare>()),
+        ("live_registered", of::<LiveRegistered>()),
+        ("web_push_registered", of::<Bare>()),
+        ("web_push_unregistered", of::<Bare>()),
+        ("tasks", of::<TaskList>()),
+        ("narration_part", of::<NarrationPart>()),
+        ("narration_result", of::<NarrationResult>()),
+        ("transcribe_result", of::<TranscribeResult>()),
+        ("queue_result", of::<QueueResult>()),
+        ("timer_result", of::<TimerResult>()),
+        ("page_result", of::<PageResult>()),
+        ("ui_page", of::<UiPage>()),
+        ("ui_action_result", of::<UiActionResult>()),
+        ("agents_result", of::<ActionResult>()),
+        ("schedule_result", of::<ActionResult>()),
+        ("task_result", of::<ActionResult>()),
+        ("people_result", of::<ActionResult>()),
+        ("sharing_result", of::<ActionResult>()),
+        ("projects_result", of::<ActionResult>()),
+        ("shares_result", of::<ActionResult>()),
+        ("jobs_result", of::<ActionResult>()),
+        ("notes_result", of::<ActionResult>()),
     ]
 }
 
 fn frames(generator: &mut SchemaGenerator, frames: Vec<Frame>) -> Vec<Value> {
     frames
         .into_iter()
-        .map(|(name, typed)| {
+        .map(|(name, schema)| {
             let tag = json!({
                 "type": "object",
                 "properties": {"type": {"const": name}},
                 "required": ["type"],
             });
-            match typed {
-                Some(schema) => json!({"title": name, "allOf": [tag, schema(generator)]}),
-                None => json!({
-                    "title": name,
-                    "allOf": [tag],
-                    "description": "Fields: docs/app-protocol.md. Not typed yet.",
-                    "x-typed": false,
-                }),
-            }
+            json!({"title": name, "allOf": [tag, schema(generator)]})
         })
         .collect()
 }
@@ -158,7 +209,7 @@ pub fn document() -> Value {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://docs.vendetta.sh/schema/app.schema.json",
         "title": "Vendetta app protocol",
-        "description": "Frames of the app transport's WebSocket, /v1: JSON objects tagged by type, 2 KiB or more sent deflated as binary. A frame the client sends is one of oneOf; x-replies are the server's frames a wire type carries whole; $defs holds every wire type.",
+        "description": "Frames of the app transport's WebSocket, /v1: JSON objects tagged by type, 2 KiB or more sent deflated as binary. A frame the client sends is one of oneOf; x-replies are the frames the server answers with; $defs holds every wire type.",
         "oneOf": requests,
         "x-replies": replies,
         "$defs": defs,
@@ -184,12 +235,28 @@ mod tests {
             declared, TYPES,
             "wire_types! in schema.rs lists every wire type in order"
         );
+        let frames: Vec<&str> = include_str!("frames.rs")
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("pub struct ")
+                    .or_else(|| line.strip_prefix("pub enum "))
+            })
+            .filter_map(|rest| rest.split([' ', '(', '<', '{']).next())
+            .collect();
         let document = document();
-        for name in TYPES {
+        for name in TYPES.iter().chain(&frames) {
             assert!(
                 document["$defs"][name].is_object(),
                 "{name} is not in $defs"
             );
+        }
+    }
+
+    /// Every request is read as a wire type.
+    #[test]
+    fn every_request_is_typed() {
+        for name in REQUESTS {
+            assert!(request(name).is_some(), "{name} has no wire type");
         }
     }
 

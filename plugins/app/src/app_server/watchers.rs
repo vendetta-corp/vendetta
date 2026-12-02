@@ -41,10 +41,11 @@ pub(super) fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
         // Listens only while a plugin serves tasks.
         |shared| shared.tasks.load(Ordering::Relaxed),
         |shared| {
-            let frame = tasks(shared);
-            if frame["available"] != true {
+            let list = tasks(shared);
+            if !list.available {
                 return None;
             }
+            let frame = wire::tagged("tasks", &list);
             let mut stable = frame.clone();
             stable["as_of"] = Value::Null;
             Some((frame, stable.to_string()))

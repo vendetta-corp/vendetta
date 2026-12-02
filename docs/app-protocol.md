@@ -16,8 +16,8 @@ or without a web folder.
 
 `vendetta api schema --app --json` prints the frames as JSON Schema, published at
 <https://docs.vendetta.sh/schema/app.schema.json>: what a client sends as `oneOf`, each
-with the wire type it is read as where one is (`x-typed: false` where not), the server
-frames a wire type carries whole as `x-replies`, and every wire type in `$defs`.
+with the type it is read as, the frames the server answers with as `x-replies`, and every
+wire type in `$defs`.
 
 ## Authentication
 

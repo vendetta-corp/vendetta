@@ -101,24 +101,26 @@ pub(super) fn link_chats_of(
 pub(super) fn with_references(
     shared: &Shared,
     text: &str,
-    mentions: &Value,
+    mentions: &[wire::Mention],
     attachments: &[AttachmentKind],
 ) -> Result<String> {
-    let mentions = mentions.as_array().map(Vec::as_slice).unwrap_or_default();
     if mentions.is_empty() {
         return Ok(text.to_owned());
     }
     ensure!(mentions.len() <= 32, "Too many mentions");
     let chats = bindings(shared);
-    let tasks = if mentions.iter().any(|mention| mention["kind"] == "task") {
-        tasks(shared)
+    let tasks = if mentions
+        .iter()
+        .any(|mention| mention.kind.as_deref() == Some("task"))
+    {
+        tasks(shared).tasks.unwrap_or_default()
     } else {
-        Value::Null
+        Vec::new()
     };
     let mut lines: Vec<String> = Vec::new();
     for mention in mentions {
-        let id = mention["id"].as_str().context("Invalid mention")?;
-        let (name, reference) = match mention["kind"].as_str() {
+        let id = mention.id.as_deref().context("Invalid mention")?;
+        let (name, reference) = match mention.kind.as_deref() {
             Some("agent") => {
                 let hub = shared.hub.lock();
                 let meta = hub.topic(id).context("A mentioned chat no longer exists")?;
@@ -147,15 +149,14 @@ pub(super) fn with_references(
                 (topic.title, reference)
             }
             Some("task") => {
-                let task = tasks["tasks"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|task| task["id"] == id)
+                let task = tasks
+                    .iter()
+                    .find(|task| task.get("id").and_then(Value::as_str) == Some(id))
                     .context("A mentioned task is unavailable")?;
                 let mut reference = format!("personal hub task {id}");
-                let projects: Vec<&str> = task["project_ids"]
-                    .as_array()
+                let projects: Vec<&str> = task
+                    .get("project_ids")
+                    .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
@@ -164,7 +165,10 @@ pub(super) fn with_references(
                     reference.push_str(&format!(" in project {}", projects.join(", ")));
                 }
                 (
-                    task["title"].as_str().unwrap_or_default().to_owned(),
+                    task.get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
                     reference,
                 )
             }

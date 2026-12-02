@@ -1,6 +1,11 @@
 use super::*;
 use vendetta_kit::live::Summary;
 
+/// A `live` frame's report, read as the server reads it.
+fn read_report(value: &Value) -> Result<Report> {
+    Report::read(&serde_json::from_value(value.clone())?)
+}
+
 const NOW: i64 = 1_800_000_000_000;
 const TOKEN: &str = "abababababababababababababababababababababababababababababababab";
 const START: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
@@ -249,7 +254,7 @@ fn reports_replace_the_devices_list_but_keep_fresh_starts() {
             },
         ],
     };
-    let report = Report::read(&json!({
+    let report = read_report(&json!({
         "start": START.to_uppercase(),
         "activities": [{"key": "agent:b@1700000000000", "token": TOKEN}],
     }))
@@ -258,7 +263,7 @@ fn reports_replace_the_devices_list_but_keep_fresh_starts() {
         report.describe(),
         "start token present, 1 activities (1 with update tokens), status on"
     );
-    assert_eq!(report.registered()["type"], "live_registered");
+    assert!(report.registered().start);
     let merged = report.merge(held, NOW + 1_000);
     assert!(merged.status);
     assert_eq!(merged.start.as_deref(), Some(START));
@@ -279,13 +284,13 @@ fn reports_replace_the_devices_list_but_keep_fresh_starts() {
         json!({"activities": [{"key": "nokey"}]}),
         json!({"activities": [{"key": "a@1", "token": "short"}]}),
     ] {
-        assert!(Report::read(&bad).is_err(), "{bad}");
+        assert!(read_report(&bad).is_err(), "{bad}");
     }
 }
 
 #[test]
 fn reports_carry_the_status_switch_and_log_what_ios_says_without_tokens() {
-    let report = Report::read(&json!({
+    let report = read_report(&json!({
         "start": START,
         "activities": [],
         "status": false,
@@ -300,7 +305,7 @@ fn reports_carry_the_status_switch_and_log_what_ios_says_without_tokens() {
          frequent false, start_token_seen true, request failed: ActivityAuthorizationError 2"
     );
     assert!(!line.contains(START) && !line.contains("never logged"));
-    assert_eq!(report.registered()["status"], false);
+    assert!(!report.registered().status);
     assert!(!report.merge(LiveTokens::default(), NOW).status);
 }
 

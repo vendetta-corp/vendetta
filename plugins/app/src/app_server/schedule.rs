@@ -46,9 +46,14 @@ pub(super) fn tasks_served_by(client: &vendetta_protocol::Client) -> bool {
 
 /// The personal hub's active tasks for the Master's task view, with each
 /// task's hash so an edit conflicts instead of overwriting a newer version.
-pub(super) fn tasks(shared: &Shared) -> Value {
+pub(super) fn tasks(shared: &Shared) -> wire::TaskList {
+    let unavailable = |message: &str| wire::TaskList {
+        available: false,
+        message: Some(message.to_owned()),
+        ..Default::default()
+    };
     if !shared.tasks.load(Ordering::Relaxed) {
-        return json!({"type":"tasks","available":false,"message":"No plugin serves tasks"});
+        return unavailable("No plugin serves tasks");
     }
     let result = client(shared).and_then(|client| {
         client.call_timeout(
@@ -74,7 +79,7 @@ pub(super) fn tasks(shared: &Shared) -> Value {
                 "project_ids",
                 "updated_at",
             ];
-            let tasks: Vec<Value> = projection["tasks"]
+            let tasks = projection["tasks"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -82,19 +87,21 @@ pub(super) fn tasks(shared: &Shared) -> Value {
                     FIELDS
                         .iter()
                         .filter_map(|field| Some((field.to_string(), task.get(*field)?.clone())))
-                        .collect::<serde_json::Map<_, _>>()
-                        .into()
+                        .collect()
                 })
                 .collect();
-            json!({"type":"tasks","available":true,"tasks":tasks,
-                   "timezone":projection["timezone"],"as_of":projection["as_of"],
-                   "project_names":projection["project_names"],
-                   "pending":projection["pending"].as_array().map_or(0, Vec::len)})
+            wire::TaskList {
+                available: true,
+                message: None,
+                tasks: Some(tasks),
+                timezone: Some(projection["timezone"].clone()),
+                as_of: Some(projection["as_of"].clone()),
+                project_names: Some(projection["project_names"].clone()),
+                pending: Some(projection["pending"].as_array().map_or(0, Vec::len)),
+            }
         }
         // A partly unreadable vault is never shown as a shorter list.
-        Ok(_) => {
-            json!({"type":"tasks","available":false,"message":"Some personal tasks could not be read"})
-        }
+        Ok(_) => unavailable("Some personal tasks could not be read"),
         Err(error) => {
             if error
                 .downcast_ref::<vendetta_protocol::Uncertain>()
@@ -102,7 +109,7 @@ pub(super) fn tasks(shared: &Shared) -> Value {
             {
                 *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
             }
-            json!({"type":"tasks","available":false,"message":"Personal tasks are unavailable right now"})
+            unavailable("Personal tasks are unavailable right now")
         }
     }
 }

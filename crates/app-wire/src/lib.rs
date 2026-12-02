@@ -7,7 +7,10 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
+pub mod frames;
 pub mod schema;
+
+pub use frames::*;
 
 /// Milliseconds since the Unix epoch.
 pub type Millis = i64;

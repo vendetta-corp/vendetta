@@ -103,7 +103,7 @@ pub(super) fn session(
                     {
                         send(
                             socket,
-                            &json!({"type":"error","code":"invalid","message":"Invalid message"}),
+                            &refusal(wire::ErrorCode::Invalid, "Invalid message"),
                         )?;
                         continue;
                     }
@@ -129,7 +129,7 @@ pub(super) fn session(
             {
                 let _ = send(
                     socket,
-                    &json!({"type":"error","code":"unauthorized","message":"This device was revoked"}),
+                    &refusal(wire::ErrorCode::Unauthorized, "This device was revoked"),
                 );
                 return Ok(());
             }
