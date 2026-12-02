@@ -23,7 +23,7 @@ pub mod refusals {
     pub const PLACE_UNKNOWN: &str = "place_unknown";
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckoutState {
     #[default]
@@ -33,7 +33,7 @@ pub enum CheckoutState {
 }
 
 /// One checkout or worktree of the project's repository on one place.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Checkout {
     /// On another worker of the coordinator's (#39), its id, its `place`
     /// then `WORKER` or `WORKER/MACHINE` by that worker's name; empty for
@@ -63,14 +63,14 @@ impl Checkout {
 
 /// Where an agent runs: its place and the checkout its cwd is in, by which
 /// the surfaces group a project's agents.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CheckoutRef {
     pub place: String,
     pub path: String,
 }
 
 /// The project file as last read from the default branch.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileRef {
     /// The default branch, read as `origin/BRANCH` (the local branch for a
     /// `local:` project).
@@ -87,7 +87,7 @@ pub struct FileRef {
 }
 
 /// A project's record.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectRecord {
     /// `git:` and its origin's normalized URL, `local:PLACE:DIGEST` for a
     /// repository with no remote, or [`CHATS_ID`].
@@ -116,7 +116,7 @@ fn host() -> String {
 }
 
 /// A place a project's agent could start on, as `list_projects` offers it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PlaceChoice {
     pub place: String,
     /// `linux` or `macos`.
@@ -140,7 +140,7 @@ pub struct PlaceChoice {
 }
 
 /// One `list_projects` entry.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ListedProject {
     #[serde(flatten)]
     pub record: ProjectRecord,
@@ -163,20 +163,20 @@ impl ListedProject {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Projects {
     pub projects: Vec<ListedProject>,
 }
 
 /// Every project, the Chats project among them, with where each can start.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListProjects {}
 
 request!(ListProjects = "list_projects" => Projects);
 
 /// Changes a project's record; the owner only. Each field given is set.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSet {
     pub id: String,

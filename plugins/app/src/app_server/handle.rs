@@ -1382,3 +1382,33 @@ pub(super) fn spawn_narration(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod schema_tests {
+    /// The app protocol's schema lists every request `handle` answers, and
+    /// only those, with `pair` and `hello`, which open a connection.
+    #[test]
+    fn the_schema_lists_every_request() {
+        let source = include_str!("handle.rs");
+        let start = source.find("match kind {").unwrap();
+        let mut handled = vec!["pair".to_owned(), "hello".to_owned()];
+        for line in source[start..].lines().skip(1) {
+            if line.starts_with("        }") {
+                break;
+            }
+            if let Some(arm) = line.strip_prefix("            ") {
+                let head = arm.split("=>").next().unwrap_or_default();
+                if head.starts_with('"') {
+                    handled.extend(head.split('"').skip(1).step_by(2).map(str::to_owned));
+                }
+            }
+        }
+        handled.sort();
+        let mut listed: Vec<String> = vendetta_app_wire::schema::REQUESTS
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        listed.sort();
+        assert_eq!(handled, listed, "vendetta_app_wire::schema::REQUESTS");
+    }
+}

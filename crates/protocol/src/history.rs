@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// How a project machine's entries name their server: this, then the machine.
 pub const MACHINE_SERVER: &str = "vendetta-machine:";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Activity {
     Started,
@@ -58,7 +58,7 @@ impl Activity {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Entry {
     /// The machine boot the process ran in.
     pub boot: String,

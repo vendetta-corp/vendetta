@@ -46,7 +46,7 @@ where
 
 /// The arguments of every method that takes only an agent's or an entry's
 /// handle, as the worker reads them.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Id {
     pub id: String,
@@ -56,7 +56,7 @@ pub struct Id {
 macro_rules! requests {
     ($($(#[$doc:meta])* $name:ident = $method:literal {$($field:ident)?};)*) => {$(
         $(#[$doc])*
-        #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+        #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
         #[serde(deny_unknown_fields)]
         pub struct $name {
             $(pub $field: String,)?

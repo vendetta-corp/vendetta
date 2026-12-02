@@ -6,7 +6,7 @@ use super::request;
 use serde::{Deserialize, Serialize};
 
 /// What created an alert or a Live Activity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginKind {
     /// An agent: its chat holds the alert.
@@ -18,7 +18,7 @@ pub enum OriginKind {
 }
 
 /// Who an alert or a Live Activity belongs to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Origin {
     pub kind: OriginKind,
     /// The agent's title then, the plugin's name, or the process's unit or
@@ -30,13 +30,13 @@ pub struct Origin {
 }
 
 /// The conversation of the agent among the caller and its ancestors.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentKey {}
 
 request!(AgentKey = "agent_key" => AgentKeyReply);
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentKeyReply {
     pub conversation_key: String,
 }

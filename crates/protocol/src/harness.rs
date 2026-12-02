@@ -12,6 +12,16 @@ use std::{borrow::Borrow, fmt, str::FromStr, sync::Arc};
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProviderId(Arc<str>);
 
+impl schemars::JsonSchema for ProviderId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ProviderId".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": "^[a-z0-9-]{1,32}$"})
+    }
+}
+
 impl ProviderId {
     pub const MAX_LEN: usize = 32;
 
@@ -126,7 +136,7 @@ impl<'de> Deserialize<'de> for ProviderId {
 
 /// What a harness can do. Strings on the wire; a client keeps one it does
 /// not know as `Other` and ignores it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     /// Vendetta starts agents of it.
@@ -465,7 +475,7 @@ pub struct Refusals {
 
 /// A harness's look as clients get it: the logo by hash, which
 /// `harness_logo` serves.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct IconRef {
     pub glyph: String,
     pub fallback: String,
@@ -477,7 +487,7 @@ pub struct IconRef {
 }
 
 /// A logo's variants, each the hex SHA-256 of its SVG text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogoRef {
     pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -485,7 +495,7 @@ pub struct LogoRef {
 }
 
 /// A logo variant's form: the SVG itself, or a 96×96 PNG of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum LogoFormat {
     Svg,
@@ -493,7 +503,7 @@ pub enum LogoFormat {
 }
 
 /// A harness as clients know it: `harnesses {}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HarnessInfo {
     pub id: ProviderId,
     pub name: String,
@@ -520,7 +530,7 @@ impl HarnessInfo {
 
 /// The harnesses a client knows, in the worker's order. An id it does not
 /// know has no capability and shows as itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct Harnesses(Vec<HarnessInfo>);
 

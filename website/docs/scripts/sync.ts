@@ -7,7 +7,7 @@
 // its first sentence), links between product pages become links between slugs, links to
 // files that aren't published point at the repository, images are copied to
 // src/assets/product, the owner's host names become example ones, and the pages in EMBEDS
-// get one capture under the title. The script prints
+// get one capture under the title; docs/schema/ is copied to public/schema/. The script prints
 // what it wrote and which links it couldn't place; it never prints a host name.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -53,6 +53,9 @@ const PAGES: Record<string, string> = {
   "protocol.md": "building/protocol",
   "app-protocol.md": "building/app-protocol",
 };
+
+/** docs/schema/ files published under /schema/ (`vendetta api schema`). */
+const SCHEMAS = ["control.openrpc.json", "app.schema.json"];
 
 /**
  * One capture under a page's title, by media slug (CONTRACT.md), for pages that don't
@@ -334,7 +337,19 @@ function main() {
     if (!check) copyFileSync(from, to);
   }
 
-  console.log(`sync: ${Object.keys(PAGES).length} pages, ${images.size} images, ${changed} ${check ? "would change" : "written"}`);
+  // The protocols' schemas, served as they are at /schema/NAME.
+  const schemas = join(docs, "public/schema");
+  for (const name of SCHEMAS) {
+    const from = join(source, "schema", name);
+    const to = join(schemas, name);
+    if (existsSync(to) && readFileSync(to).equals(readFileSync(from))) continue;
+    changed += 1;
+    if (check) continue;
+    mkdirSync(schemas, { recursive: true });
+    copyFileSync(from, to);
+  }
+
+  console.log(`sync: ${Object.keys(PAGES).length} pages, ${images.size} images, ${SCHEMAS.length} schemas, ${changed} ${check ? "would change" : "written"}`);
   if (unplaced.length > 0) {
     console.log("sync: links left as they were:");
     for (const link of unplaced) console.log(`  ${PAGES[link.page] ?? link.page}: ${link.target} (${link.why})`);

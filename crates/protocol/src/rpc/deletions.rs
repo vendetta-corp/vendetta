@@ -16,7 +16,7 @@ requests! {
 }
 
 /// Moves a confirmed deletion on, if it is still in `expected`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeletionsTransition {
     pub id: String,
@@ -27,7 +27,7 @@ pub struct DeletionsTransition {
 request!(DeletionsTransition = "deletions_transition");
 
 /// Carries out a plan the owner confirmed for what they selected.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteSelection<P = Value> {
     pub plan: P,
@@ -39,7 +39,7 @@ impl<P: Serialize> Request for DeleteSelection<P> {
 }
 
 /// Carries out a conversation's deletion plan the owner confirmed.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteHistory<P = Value> {
     pub plan: P,
@@ -53,7 +53,7 @@ impl<P: Serialize> Request for DeleteHistory<P> {
 /// The worker's plan for what the owner selected: the terminals to close,
 /// the conversations to delete with the topics and chats bound to each, and
 /// the selection's scopes, as the worker checks them again before deleting.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlanSelection {
     #[serde(default)]
@@ -64,7 +64,7 @@ pub struct PlanSelection {
     pub scopes: Vec<crate::deletion::SelectionScope>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PlannedSelection {
     pub plan: crate::deletion::Deletion,
     /// Where each of the plan's topics and chats lives and its name, for

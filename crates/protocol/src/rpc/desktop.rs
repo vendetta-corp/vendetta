@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// most recently used one, whose window comes forward; an agent outside
 /// every host by bringing its terminal's window forward. Names the agent by
 /// this connection's `id`, or by its `process_key`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FocusAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,7 +24,7 @@ pub struct FocusAgent {
 request!(FocusAgent = "focus_agent" => Focused);
 
 /// Where [`FocusAgent`] opened the agent.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Focused {
     /// The viewport that shows it; none for an agent outside every host.
     #[serde(default)]
@@ -36,7 +36,7 @@ pub struct Focused {
 
 /// Bring forward the desktop window that holds process `pid`, through the
 /// plugin that serves [`FOCUS_WINDOW`].
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FocusWindow {
     pub pid: u32,
@@ -46,7 +46,7 @@ request!(FocusWindow = "focus_window");
 
 /// The viewports of every host inside the desktop window of process `pid`,
 /// and whether a full chooser shows in each.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowViewports {
     pub pid: u32,
@@ -54,14 +54,14 @@ pub struct WindowViewports {
 
 request!(WindowViewports = "window_viewports" => Viewports);
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Viewports {
     #[serde(default)]
     pub viewports: Vec<ShownViewport>,
 }
 
 /// A viewport in a window, outermost first.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ShownViewport {
     pub id: String,
     /// In cells.
@@ -77,7 +77,7 @@ pub struct ShownViewport {
 
 /// A full chooser shows on the caller's terminal (its standard input), for
 /// `client`, the viewport a popup started from; until this connection ends.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChooserShown {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,7 +88,7 @@ request!(ChooserShown = "chooser_shown");
 
 /// The Master key in `viewport`: the chooser in its active pane, if one
 /// shows there, is told to select the Master (`focus_master`).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChooserFocusMaster {
     pub viewport: String,
@@ -97,7 +97,7 @@ pub struct ChooserFocusMaster {
 request!(ChooserFocusMaster = "chooser_focus_master" => Forwarded);
 
 /// Whether a chooser took the Master key.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Forwarded {
     #[serde(default)]
     pub forwarded: bool,
@@ -114,14 +114,14 @@ pub const FOCUSED_WINDOW: &str = "focused_window";
 /// Where the Master agent's own pane is: never merely its project's selected
 /// terminal. `project` names the Master's project as the caller's config
 /// does; else the worker's. Refused while the Master is not running.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MasterLocation {}
 
 request!(MasterLocation = "master_location" => Location);
 
 /// Where the live agent in exactly `pane` is; a pane without one is refused.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLocation {
     pub pane: String,
@@ -131,7 +131,7 @@ request!(AgentLocation = "agent_location" => Location);
 
 /// The most recently focused live agent other than the one `viewport` shows,
 /// else the first other in the HUD's order; none when no other runs.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PreviousAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,7 +143,7 @@ request!(PreviousAgent = "previous_agent" => Location);
 /// A project's session for its header in the chooser: the existing one, or a
 /// new ordinary shell session in the directory `entry` recorded. It never
 /// resumes a conversation.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpenProject {
     pub entry: crate::history::Entry,
@@ -152,7 +152,7 @@ pub struct OpenProject {
 request!(OpenProject = "open_project" => Location);
 
 /// A pane or session a navigation shows, for the caller to show it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Location {
     #[serde(default)]
     pub location: Option<crate::pane::TerminalRef>,

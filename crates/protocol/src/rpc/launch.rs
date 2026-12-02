@@ -11,7 +11,9 @@ requests! {
 }
 
 /// Where a new agent starts: a tmux Agents window, or a new terminal window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Placement {
     #[default]
@@ -20,7 +22,7 @@ pub enum Placement {
 }
 
 /// A launch's model and effort; `None` leaves the provider's own default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Choice {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -36,7 +38,7 @@ impl Choice {
 }
 
 /// Starts an agent on this worker's host or one of its machines.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,7 +126,7 @@ request!(CreateAgent = "create_agent");
 /// take input, then its first message sent once, through `send_message`'s
 /// guards. Never retried by the worker: a caller asks again only after an
 /// outcome that sent nothing.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeliverFirst {
     /// The launch receipt's `process_key`, or the conversation key a
@@ -147,7 +149,7 @@ pub struct DeliverFirst {
 request!(DeliverFirst = "deliver_first" => Delivered);
 
 /// What became of one [`DeliverFirst`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FirstOutcome {
     /// The agent took the first message.
@@ -164,7 +166,7 @@ pub enum FirstOutcome {
     Refused,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Delivered {
     pub outcome: FirstOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]

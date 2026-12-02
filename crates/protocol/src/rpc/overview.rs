@@ -11,7 +11,7 @@ requests! {
     ProjectColors = "project_colors" {};
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CanvasColor {
     pub project: String,

@@ -4,14 +4,14 @@ use super::request;
 use serde::{Deserialize, Serialize};
 
 /// Every team: `{"teams": [{manager, members, choices}]}`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Teams {}
 
 request!(Teams = "teams");
 
 /// A manager's team as `vendetta agent team` shows it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Team {
     /// The manager's conversation; the calling agent when omitted.
@@ -22,7 +22,7 @@ pub struct Team {
 request!(Team = "team");
 
 /// What a manager's agents run with.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetTeamChoice {
     /// The manager's conversation; the calling agent when omitted.
@@ -42,7 +42,7 @@ pub struct SetTeamChoice {
 request!(SetTeamChoice = "set_team_choice");
 
 /// Puts members under a manager.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssignAgents {
     /// The manager's conversation; the calling agent when omitted.
@@ -55,7 +55,7 @@ request!(AssignAgents = "assign_agents" => TeamChange);
 
 /// Takes agents out of one manager's team, or, for the owner naming no
 /// manager, out of every team, dismissing managers among them in none.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseAgents {
     pub agents: Vec<String>,
@@ -67,7 +67,7 @@ pub struct ReleaseAgents {
 request!(ReleaseAgents = "release_agents" => TeamChange);
 
 /// The owner sets an agent's managers to exactly these, oldest kept first.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetManagers {
     pub agent: String,
@@ -77,7 +77,7 @@ pub struct SetManagers {
 request!(SetManagers = "set_managers" => ManagersSet);
 
 /// What `set_managers` changed, and who was told.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ManagersSet {
     #[serde(deserialize_with = "super::lenient")]
@@ -96,7 +96,7 @@ pub struct ManagersSet {
 }
 
 /// What `assign_agents` and `release_agents` changed, and who was told.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct TeamChange {
     /// `assign_agents`: the members that joined.
@@ -116,7 +116,7 @@ pub struct TeamChange {
 }
 
 /// Mutes or unmutes agents.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MuteAgents {
     pub agents: Vec<String>,
@@ -126,7 +126,7 @@ pub struct MuteAgents {
 request!(MuteAgents = "mute_agents" => Muted);
 
 /// The conversations muted or unmuted.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Muted {
     #[serde(deserialize_with = "super::lenient")]
@@ -136,7 +136,7 @@ pub struct Muted {
 }
 
 /// The owner, or one of its managers, deletes an agent.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteAgent {
     /// The agent's conversation_key or process_key.
@@ -146,7 +146,7 @@ pub struct DeleteAgent {
 request!(DeleteAgent = "delete_agent");
 
 /// Keeps conversations from auto-delete, or stops keeping them.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeepAgents {
     pub agents: Vec<String>,
@@ -156,7 +156,7 @@ pub struct KeepAgents {
 request!(KeepAgents = "keep_agents" => Kept);
 
 /// The conversations kept or no longer kept.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Kept {
     #[serde(deserialize_with = "super::lenient")]
@@ -166,7 +166,7 @@ pub struct Kept {
 }
 
 /// Makes conversations ephemeral, so they go once idle, or no longer.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EphemeralAgents {
     pub agents: Vec<String>,
@@ -176,7 +176,7 @@ pub struct EphemeralAgents {
 request!(EphemeralAgents = "ephemeral_agents" => Ephemeral);
 
 /// The conversations made ephemeral or no longer.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Ephemeral {
     #[serde(deserialize_with = "super::lenient")]

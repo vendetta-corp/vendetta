@@ -20,7 +20,7 @@ requests! {
 }
 
 /// A schedule as `create_schedule` and `update_schedule` take it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleConfig {
     pub id: String,
@@ -67,20 +67,20 @@ fn is_empty_path(path: &std::path::Path) -> bool {
     path.as_os_str().is_empty()
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct CreateSchedule(pub ScheduleConfig);
 
 request!(CreateSchedule = "create_schedule");
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct UpdateSchedule(pub ScheduleConfig);
 
 request!(UpdateSchedule = "update_schedule");
 
 /// Enables a schedule; one whose last run is uncertain only once acknowledged.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnableSchedule {
     pub id: String,
@@ -91,7 +91,7 @@ pub struct EnableSchedule {
 request!(EnableSchedule = "enable_schedule");
 
 /// The runs of one schedule, or of all.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleHistory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,7 +102,7 @@ request!(ScheduleHistory = "schedule_history");
 
 /// A plugin's run of one enabled schedule, such as a webhook's, what its
 /// trigger sent passed on as untrusted data when the plugin says so.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerSchedule {
     pub id: String,

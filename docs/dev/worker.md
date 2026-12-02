@@ -17,6 +17,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
 - `crates/protocol`: wire types, blocking client, and data shared by the core, plugins, and the chooser (providers, questions, keys, process identity, state directory, the pane tree, pane agents, history entries, deletion plans, project file listings).
 - `crates/schedule`: schedules as the scheduler keeps them, and their timing (cron, one-time instants, next runs, cron in words), for the scheduler and the chooser.
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
+- `crates/protocol/src/schema.rs`: the control socket's OpenRPC document (`vendetta api schema`): each method a wire type in `rpc` or `secrets` carries, the rest by name in `UNTYPED`, the coordinator link's left out (`LINK_ONLY`). A new method is typed there or added to `UNTYPED`, and named in `docs/protocol.md`. `crates/app-wire/src/schema.rs` is the app protocol's. Both are written to `docs/schema/` (`UPDATE_SCHEMA=1 cargo test -p vendetta-protocol -p vendetta-app-wire schema`), which the docs site copies.
 - `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
 - `crates/credentials`: command/env token sources, and `{ secret }` ones read through the worker's `secret_config` (`worker.rs`).
 - `crates/secrets`: secrets (docs/dev/plans/secrets.md): policy, grants, approval requests, the audit, the `secret_*` methods and who may call each (`methods.rs`), the Secrets page, and `vendetta secret`. It reaches the worker only through what the worker gives `Secrets::new`: its `Providers` (the plugins serving `secrets-SCHEME`, the admin's over a person's link, and what the sharing store gives an agent), the config's path, and the closures `start` and `page::start` take. `src/secrets/` is the worker's side: the one `Secrets` it runs (`worker()`), those providers (`providers.rs` routes to `secrets-SCHEME`), and decision notices. Callers come from the kernel's peer: a plugin by its live manifest (`approves_secrets`, the shipped binary's alone), never as the owner; the owner by the terminal gate alone (`Control::terminal_owner_check`). Values pass only in a call's answer, never a file, event, log, or error.
@@ -78,6 +79,12 @@ shown; and `python3 tests/project_file.py`. A test run with no terminal, as by a
 one from `owned_worker` (a pty it holds), so its own calls are the owner's; one that acts as the
 owner from a chooser or shell in a window attaches a client to its session first
 (`owned_worker.attach`).
+
+Method changes, and edits to `docs/protocol.md` or `docs/app-protocol.md`, run the schema checks
+(`tests/map.toml`): `src/control/methods/schema_tests.rs` fails while a method the worker serves
+(its tables, the server's arms, the people and machine routes) is missing from the schema, or one
+listed is no longer served; the crates' `schema` tests while one is missing from its page or
+`docs/schema/` is stale.
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `vendetta-app` and `vendetta-telegram` binaries and the example in

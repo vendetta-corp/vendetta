@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
+pub mod schema;
+
 /// Milliseconds since the Unix epoch.
 pub type Millis = i64;
 /// An event sequence number.
@@ -15,7 +17,7 @@ pub type Seq = u64;
 pub type Rev = u64;
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Sender {
     Agent,
@@ -23,7 +25,7 @@ pub enum Sender {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Text,
@@ -41,7 +43,7 @@ pub enum Kind {
 
 /// How a message's text is shown.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TextFormat {
     Plain,
@@ -59,7 +61,7 @@ pub enum TextFormat {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Accepted,
@@ -68,7 +70,7 @@ pub enum Outcome {
 
 /// What became of an owner prompt the agent accepted.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Receipt {
     /// Not yet in the agent's input.
@@ -83,7 +85,7 @@ pub enum Receipt {
 
 /// What an agent is doing, from the router's leading status symbol.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TopicState {
     Approval,
@@ -113,7 +115,7 @@ impl TopicState {
 /// question's Other / custom or note, which also makes the composer reply to
 /// its card: the reply is that answer.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ButtonRole {
     Destructive,
@@ -122,7 +124,7 @@ pub enum ButtonRole {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Button {
     pub text: String,
     pub data: String,
@@ -132,7 +134,7 @@ pub struct Button {
 
 /// An attachment; `fetch` returns its bytes.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BlobRef {
     pub id: String,
     pub mime: String,
@@ -161,7 +163,7 @@ pub struct BlobRef {
 
 /// A video's timed text track, kept as normalized WebVTT.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Subtitle {
     /// The kept copy, `m-` and 32 hex digits.
     pub id: String,
@@ -179,7 +181,7 @@ pub struct Subtitle {
 
 /// What a track's text is, which says what a change to it means.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtitleRole {
     /// The voice-over's words: a changed line is voiced again.
@@ -192,7 +194,7 @@ pub enum SubtitleRole {
 
 /// What a cue mark suggests doing to its cue.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CueEdit {
     /// Its text becomes `suggest`.
@@ -210,7 +212,7 @@ pub enum CueEdit {
 /// change to it (`cue_edit`, `suggest`) or a note alone. Coordinates are 0..1 of the image as displayed, from
 /// its top left.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Mark {
     /// Its shown order, 1 to N across the message.
     pub number: u32,
@@ -245,7 +247,7 @@ pub struct Mark {
 /// The owner's note on a plugin page's node (docs/app-protocol.md, "Page
 /// marks"): a line or range of its `lines`, from 0, or the node itself.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PageMark {
     pub number: u32,
     pub plugin: String,
@@ -260,7 +262,7 @@ pub struct PageMark {
 
 /// A page mark as a message shows it: what it is on, in the plugin's words.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PageMarkShown {
     pub number: u32,
     pub plugin: String,
@@ -273,7 +275,7 @@ pub struct PageMarkShown {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MarkRect {
     pub x: f64,
     pub y: f64,
@@ -283,14 +285,14 @@ pub struct MarkRect {
 
 /// A freehand highlight: `width` is a fraction of the image's width.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MarkStroke {
     pub width: f64,
     pub points: Vec<[f64; 2]>,
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct QuestionOption {
     pub number: u32,
     pub label: String,
@@ -304,7 +306,7 @@ pub struct QuestionOption {
 
 /// One page of a native question menu.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Question {
     /// The page's place among several questions; absent on the review page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,7 +337,7 @@ pub struct Question {
 
 /// How an approval or question can be answered from here, and why not.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Answerable {
     pub by: AnswerBy,
@@ -365,7 +367,7 @@ impl Answerable {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnswerBy {
     /// In the agent's live session: its buttons, or a reply to the card.
@@ -378,7 +380,7 @@ pub enum AnswerBy {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UnanswerableReason {
     /// The agent exited.
@@ -397,7 +399,7 @@ pub enum UnanswerableReason {
 
 /// What the owner answered to an agent's question, once the agent took it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Answered {
     /// Cancelled instead of answered.
@@ -407,7 +409,7 @@ pub struct Answered {
 
 /// One question of an answer, as asked, with what was picked or typed.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnsweredItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,7 +425,7 @@ pub struct AnsweredItem {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanStatus {
     Pending,
@@ -435,7 +437,7 @@ pub enum PlanStatus {
 
 /// How the owner's answer to a permission dialog ended.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalDecision {
     /// Allowed once: the agent makes the call again, which then runs.
@@ -448,7 +450,7 @@ pub enum ApprovalDecision {
 /// A provider's permission dialog, on the message holding its Allow and
 /// Deny buttons: the call it asks about, and how it ended.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
     /// The tool, as the provider names it: `Bash`, `Edit`.
@@ -481,7 +483,7 @@ pub struct Approval {
 
 /// What a secret request asks for: to read items, or to save a new one.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretAccess {
     Read,
@@ -490,7 +492,7 @@ pub enum SecretAccess {
 
 /// How long the owner's yes lasts.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretScope {
     /// The requesting conversation, across resumes, until deleted (7 days at most).
@@ -505,7 +507,7 @@ pub enum SecretScope {
 
 /// The agent that asks.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRequester {
     /// The agent's title.
@@ -524,7 +526,7 @@ pub struct SecretRequester {
 
 /// An item a read asks for, as its password manager describes it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretItem {
     /// `SCHEME://VAULT/ITEM/FIELD`.
@@ -540,7 +542,7 @@ pub struct SecretItem {
 
 /// A vault a save may go to.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretVault {
     pub id: String,
@@ -549,7 +551,7 @@ pub struct SecretVault {
 
 /// What a save writes, and where.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretSave {
     pub provider: String,
@@ -565,7 +567,7 @@ pub struct SecretSave {
 
 /// One way to allow, as a button.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretChoice {
     pub scope: SecretScope,
@@ -575,7 +577,7 @@ pub struct SecretChoice {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretState {
     Allowed,
@@ -589,7 +591,7 @@ pub enum SecretState {
 
 /// How a secret request ended.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretDecision {
     pub state: SecretState,
@@ -604,7 +606,7 @@ pub struct SecretDecision {
 /// An agent's request for a password manager's secret, on the message
 /// holding its buttons. Never a value.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretCard {
     /// The worker's request ID.
@@ -637,7 +639,7 @@ pub struct SecretCard {
 
 /// An agent's plan as the strip and the card show it: its Progress.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Progress {
     /// New when a plan is created or replaced.
@@ -649,7 +651,7 @@ pub struct Progress {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressSummary {
     pub done: u32,
@@ -671,7 +673,7 @@ pub struct ProgressSummary {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressPhase {
     pub name: String,
@@ -679,7 +681,7 @@ pub struct ProgressPhase {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressItem {
     /// Stable within its plan while the item continues.
@@ -695,7 +697,7 @@ pub struct ProgressItem {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressChangeKind {
     Added,
@@ -709,7 +711,7 @@ pub enum ProgressChangeKind {
 
 /// One change, as a short update shows it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressChange {
     pub kind: ProgressChangeKind,
@@ -718,7 +720,7 @@ pub struct ProgressChange {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressUpdate {
     /// The plan it changed.
@@ -733,7 +735,7 @@ pub struct ProgressUpdate {
 /// A chat's Progress: one per chat with a plan in the snapshot's `progress`,
 /// and the `agent_progress` event.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentProgress {
     pub topic: String,
@@ -744,7 +746,7 @@ pub struct AgentProgress {
 
 /// On an owner message that replied to an item of the agent's Progress.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressItemRef {
     pub plan: String,
@@ -755,7 +757,7 @@ pub struct ProgressItemRef {
 
 /// The Progress item a `send` replies to: the plan's `id` and the item's.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressItemTarget {
     pub plan: String,
@@ -763,7 +765,7 @@ pub struct ProgressItemTarget {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Message {
     pub id: String,
     /// Absent for the root chat.
@@ -894,7 +896,7 @@ pub struct Message {
 
 /// A note between the people of a shared chat.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Note {
     pub by: NotePerson,
     pub mentions: Vec<NotePerson>,
@@ -903,7 +905,7 @@ pub struct Note {
 /// A person of a shared chat: their name on this computer, what a note's
 /// `mentions` name, and their display name.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct NotePerson {
     pub name: String,
     pub display_name: String,
@@ -914,7 +916,7 @@ pub struct NotePerson {
 
 /// A spoken note on a marked send, or its spoken text.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Spoken {
     /// The mark it is the note of; absent for the message's own text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -937,7 +939,7 @@ fn is_zero(value: &Rev) -> bool {
 /// `base` and makes it `rev`; any other copy asks for the message with
 /// `get_message`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProgressDelta {
     /// Absent for the root chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -964,7 +966,7 @@ pub struct ProgressDelta {
 /// A client's request for a message's current copy, when a `progress` event
 /// does not apply to the copy it holds.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GetMessage {
     /// Absent for the root chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -975,7 +977,7 @@ pub struct GetMessage {
 /// The reply to `get_message`, to that connection alone and without `seq`:
 /// the message as it is now, absent when the server no longer holds it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MessageCopy {
     /// Absent for the root chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -988,7 +990,7 @@ pub struct MessageCopy {
 /// Who sent an owner-side message in the owner's place, or what sounded a
 /// root-chat alert or timer (`plugin` or `process`).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Origin {
     pub kind: OriginKind,
@@ -1008,7 +1010,7 @@ pub struct Origin {
 /// What of a person's sent a prompt: their app or terminal, dictation, a
 /// schedule, or one of their agents, named.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OriginVia {
     pub kind: OriginViaKind,
@@ -1018,7 +1020,7 @@ pub struct OriginVia {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginViaKind {
     App,
@@ -1029,7 +1031,7 @@ pub enum OriginViaKind {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginKind {
     /// Another agent, through `vendetta agent send`.
@@ -1053,7 +1055,7 @@ pub enum OriginKind {
 
 /// A link to another agent's chat, or to one final reply in it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ref {
     /// The link as the text has it.
@@ -1068,7 +1070,7 @@ pub struct Ref {
 
 /// A countdown an agent set: the alert it ends with sounds at `ends_ms`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Timer {
     /// The alert's ID, which `timer` requests name.
@@ -1078,7 +1080,7 @@ pub struct Timer {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TimerState {
     Running,
@@ -1088,7 +1090,9 @@ pub enum TimerState {
 
 /// The sounds an agent's alert can make.
 #[typeshare]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertSound {
     #[default]
@@ -1099,7 +1103,7 @@ pub enum AlertSound {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Group {
     pub id: String,
     pub name: String,
@@ -1118,7 +1122,7 @@ pub struct Group {
 
 /// Whether another person's worker answers.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PeerState {
     Linked,
@@ -1128,7 +1132,7 @@ pub enum PeerState {
 
 /// A project another person shares with this one, in full.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharedFrom {
     /// The sharer's display name.
     pub by: String,
@@ -1137,7 +1141,7 @@ pub struct SharedFrom {
 
 /// Someone this person shares the project with.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ShareTo {
     pub id: String,
     /// Their display name.
@@ -1146,7 +1150,7 @@ pub struct ShareTo {
 
 /// A share this person gave (`shares` `list`).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Share {
     pub id: String,
     /// The container project shared.
@@ -1159,7 +1163,7 @@ pub struct Share {
 
 /// A share another person gave this one.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ReceivedShare {
     pub id: String,
     pub project: String,
@@ -1175,7 +1179,7 @@ pub struct ReceivedShare {
 
 /// `shares` `list` and the `shares` event.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Shares {
     pub given: Vec<Share>,
     pub received: Vec<ReceivedShare>,
@@ -1183,7 +1187,7 @@ pub struct Shares {
 
 /// A person on this computer: one the admin added, or the admin.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Person {
     /// Their name on this computer; what shares name.
     pub name: String,
@@ -1197,7 +1201,7 @@ pub struct Person {
 /// A slow step's job: a person or a container project being added,
 /// updated, or removed.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Job {
     pub id: String,
     pub kind: JobKind,
@@ -1308,7 +1312,7 @@ impl Job {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
     PeopleAdd,
@@ -1321,7 +1325,7 @@ pub enum JobKind {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
     Running,
@@ -1334,7 +1338,7 @@ pub enum JobState {
 /// devices `everyone`, `projects`, `available`, and `jobs` are set; on a
 /// person's, `admin` (what the admin gives them, read-only) instead.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PeopleOverview {
     pub me: OverviewMe,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1356,7 +1360,7 @@ pub struct PeopleOverview {
 
 /// This device's person and their projects.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewMe {
     pub name: String,
     pub display_name: String,
@@ -1369,7 +1373,7 @@ pub struct OverviewMe {
 
 /// One of this person's projects.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MyProject {
     pub name: String,
     pub container: bool,
@@ -1385,7 +1389,7 @@ pub struct MyProject {
 
 /// Someone a project is shared with, and the share's id.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharedWith {
     pub person: String,
     pub display_name: String,
@@ -1394,7 +1398,7 @@ pub struct SharedWith {
 
 /// The Everyone row: what every person and container project gets.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EveryoneSharing {
     pub sharing: Vec<SharingItem>,
     pub line: String,
@@ -1403,14 +1407,14 @@ pub struct EveryoneSharing {
 /// This worker's own agents' list: skills and tools picked for them, and
 /// their Claude's source while there is a choice.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HostSharing {
     pub sharing: Vec<SharingItem>,
 }
 
 /// Which rows a Sharing list shows at all.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingAvailable {
     pub claude: bool,
     pub git: bool,
@@ -1421,7 +1425,7 @@ pub struct SharingAvailable {
 
 /// On a person's devices: what the admin gives them, never a switch.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AdminSharing {
     pub name: String,
     pub display_name: String,
@@ -1431,7 +1435,7 @@ pub struct AdminSharing {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PersonStatus {
     /// Their Vendetta is linked.
@@ -1446,7 +1450,7 @@ pub enum PersonStatus {
 /// A person on People. On a person's own devices only `name`,
 /// `display_name`, `status`, and `projects` are set; on the admin's, all.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewPerson {
     pub name: String,
     pub display_name: String,
@@ -1486,7 +1490,7 @@ pub struct OverviewPerson {
 
 /// The add job of a person being set up.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PersonSetup {
     pub job: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1498,7 +1502,7 @@ pub struct PersonSetup {
 
 /// A project of a person's, or one of this person's shared with them.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PersonProject {
     pub name: String,
     /// Their name, or `me` for one of this person's shared with them.
@@ -1513,7 +1517,7 @@ pub struct PersonProject {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AddressState {
     Live,
@@ -1524,7 +1528,7 @@ pub enum AddressState {
 
 /// A person's one address.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Address {
     pub state: AddressState,
     pub url: String,
@@ -1532,7 +1536,7 @@ pub struct Address {
 
 /// What makes a person's address live, as a list (never numbered).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AddressFix {
     pub title: String,
     pub steps: Vec<FixStep>,
@@ -1542,7 +1546,7 @@ pub struct AddressFix {
 
 /// One thing to do: open `url`, or copy `copy`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FixStep {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1554,7 +1558,7 @@ pub struct FixStep {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SharingKind {
     Claude,
@@ -1571,7 +1575,7 @@ pub enum SharingKind {
 
 /// Where a shared item comes from, widest first.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SharingSource {
     Everyone,
@@ -1580,7 +1584,7 @@ pub enum SharingSource {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SharingState {
     Ok,
@@ -1594,7 +1598,7 @@ pub enum SharingState {
 
 /// One resolved entry of a Sharing list.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingItem {
     /// As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`.
     pub what: String,
@@ -1621,7 +1625,7 @@ pub struct SharingItem {
 
 /// Where a Claude login comes from: this worker's own, or the coordinator's.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginSource {
     Own,
@@ -1630,7 +1634,7 @@ pub enum LoginSource {
 
 /// A Claude item's source: `sharing` `login` changes it on the list's own target.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingLogin {
     /// The source it uses now.
     pub uses: LoginSource,
@@ -1645,7 +1649,7 @@ pub struct SharingLogin {
 
 /// `people` `connect`: how a person connects a device.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Connect {
     pub url: String,
     pub code: String,
@@ -1661,7 +1665,7 @@ pub struct Connect {
 
 /// `sharing` `set`'s answer.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingSetResult {
     pub entry: SharingEntry,
     pub on: bool,
@@ -1669,7 +1673,7 @@ pub struct SharingSetResult {
 
 /// `sharing` `login`'s answer.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingLoginResult {
     pub entry: SharingEntry,
     /// `own`, `coordinator`, or `default`.
@@ -1678,14 +1682,14 @@ pub struct SharingLoginResult {
 
 /// One store entry: `to` gets `what`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingEntry {
     pub to: String,
     pub what: String,
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SourcesPlugin {
     Running,
@@ -1693,7 +1697,7 @@ pub enum SourcesPlugin {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceState {
     Ok,
@@ -1708,14 +1712,14 @@ pub enum SourceState {
 
 /// `sharing` `sources`: what a picker lists.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingSources {
     pub plugin: SourcesPlugin,
     pub items: Vec<SourceItem>,
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceItem {
     pub what: String,
     pub title: String,
@@ -1732,13 +1736,13 @@ pub struct SourceItem {
 
 /// `sharing` `search`: single password items by title, never a value.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingSearch {
     pub items: Vec<SearchItem>,
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SearchItem {
     pub what: String,
     pub title: String,
@@ -1751,7 +1755,7 @@ pub struct SearchItem {
 /// `sparkles`, `server`, `person`, `box`; any other is drawn as `box`), or a
 /// small PNG or SVG data URL.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProviderIcon {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
@@ -1760,7 +1764,7 @@ pub struct ProviderIcon {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProviderState {
     /// `not_connected`, `connecting`, `connected`, `error`, `shared`, `off`,
     /// `unavailable`, or one a newer client knows.
@@ -1778,7 +1782,7 @@ pub struct ProviderState {
 /// How to connect: `device_code` (show `code`, open `url`), `open_url`, or
 /// `secret` (a field labelled `label`, sent with `submit`).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProviderFlow {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1797,7 +1801,7 @@ pub struct ProviderFlow {
 
 /// One item of a `new_project` source, from its `ui_action` reply.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProviderItem {
     pub id: String,
     pub title: String,
@@ -1812,7 +1816,7 @@ pub struct ProviderItem {
 
 /// A container project (`projects` `list`).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ContainerProject {
     pub name: String,
     pub state: ContainerState,
@@ -1838,7 +1842,7 @@ pub struct ContainerProject {
 
 /// A box a new container project can run on (`projects` `list`'s `boxes`).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ContainerBox {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1846,7 +1850,7 @@ pub struct ContainerBox {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ContainerState {
     Running,
@@ -1861,7 +1865,7 @@ pub enum ContainerState {
 
 /// How a container project began.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ContainerOrigin {
     Existing,
@@ -1871,7 +1875,7 @@ pub enum ContainerOrigin {
 
 /// Whether a project machine can be reached (docs/machines.md).
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MachineState {
     Running,
@@ -1890,7 +1894,7 @@ pub enum MachineState {
 /// stop, failed after a crash loop until the owner starts it; one whose file
 /// lets it stop while idle is idle-stopped until something prompts it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Declared {
     /// The project folder.
     pub folder: String,
@@ -1906,7 +1910,7 @@ pub struct Declared {
 
 /// A project's `vendetta.toml`, as `project_files` lists it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectFile {
     pub folder: String,
     pub project: String,
@@ -1940,7 +1944,7 @@ pub struct ProjectFile {
 
 /// An agent or schedule a trusted project file added, waiting for approval.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PendingItem {
     /// `agent` or `schedule`.
     pub kind: String,
@@ -1955,7 +1959,7 @@ pub struct PendingItem {
 /// A schedule a project file declares: when it runs and what it starts,
 /// never its prompt.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileSchedule {
     /// Its id in the file.
     pub id: String,
@@ -1979,7 +1983,7 @@ pub struct FileSchedule {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectFileState {
     /// Waiting for the owner to trust its folder: nothing in it runs.
@@ -1994,7 +1998,7 @@ pub enum ProjectFileState {
 
 /// One agent a project file declares.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DeclaredAgent {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2018,7 +2022,7 @@ pub struct DeclaredAgent {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DeclaredState {
     Running,
@@ -2042,7 +2046,7 @@ pub enum DeclaredState {
 
 /// The worker of the coordinator an agent runs on, when it is another's.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TopicWorker {
     pub id: String,
     pub name: String,
@@ -2050,7 +2054,7 @@ pub struct TopicWorker {
 
 /// The project machine an agent runs in; absent for the computer's own.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentMachine {
     pub name: String,
     pub state: MachineState,
@@ -2060,7 +2064,7 @@ pub struct AgentMachine {
 /// anything reached it: `send_failed` and `*_result` carry it as `reason`
 /// beside a `message` for people.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum Refusal {
     #[serde(rename = "machine_stopped")]
     Stopped,
@@ -2196,7 +2200,7 @@ pub const FORCE_STOP_AFTER_MS: i64 = 10_000;
 
 /// An agent chat.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Topic {
     pub id: String,
     /// The agent's name, without status symbols, icons, or the project.
@@ -2306,7 +2310,7 @@ pub struct Topic {
 
 /// Background work that keeps a chat's ended turn running.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TopicBackground {
     /// The jobs left running, servers not counted.
     pub jobs: u32,
@@ -2316,7 +2320,7 @@ pub struct TopicBackground {
 
 /// A page pinned to a chat, as its file now is.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pin {
     /// The page's file name without `.html`; it stays the same as the agent
@@ -2331,7 +2335,7 @@ pub struct Pin {
 /// A page or app the owner put on their phone's or browser's Home Screen, as
 /// its file now is. Every device of the owner sees the same list.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HomePin {
     /// The page's file name without `.html`, as [`Pin::page`].
@@ -2366,14 +2370,14 @@ pub const MAX_GLANCE_CHARS: usize = 120;
 /// The `home` event: every Home Screen pin, in the order they were pinned,
 /// replacing the last list.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Home {
     pub pins: Vec<HomePin>,
 }
 
 /// One tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ToolCall {
     pub name: String,
@@ -2387,7 +2391,7 @@ pub struct ToolCall {
 
 /// A subagent working for a chat's agent, as its harness lists it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Subagent {
     /// Its harness's id, stable while it runs.
@@ -2414,7 +2418,7 @@ pub struct Subagent {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SubagentStatus {
     Pending,
@@ -2425,7 +2429,7 @@ pub enum SubagentStatus {
 
 /// A chat's picture: exactly one of an emoji or an image.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Avatar {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2436,7 +2440,7 @@ pub struct Avatar {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct QueueItem {
     pub id: String,
     pub text: String,
@@ -2444,7 +2448,7 @@ pub struct QueueItem {
 
 /// An agent chat's messages waiting for the end of the agent's turn.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Queue {
     pub topic: String,
     pub items: Vec<QueueItem>,
@@ -2457,7 +2461,7 @@ pub struct Queue {
 
 /// What the server offers this device.
 #[typeshare]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Features {
     pub personal_hub: bool,
     /// Replies can be read aloud.
@@ -2486,7 +2490,7 @@ pub struct Features {
 /// An agent harness as the apps show it. An id no
 /// harness has shows as itself with the generic agent icon.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Harness {
     pub id: String,
     /// The one label every surface shows.
@@ -2509,7 +2513,7 @@ pub struct Harness {
 /// a client caches by ID. The SVG for browsers, a 96×96 PNG of it for the
 /// rest; the dark variants for dark backgrounds, when the brand has them.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HarnessLogo {
     pub svg: String,
     pub png: String,
@@ -2521,14 +2525,14 @@ pub struct HarnessLogo {
 
 /// The `harnesses` event: the whole list, replacing the last.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Harnesses {
     pub harnesses: Vec<Harness>,
 }
 
 /// The full state, sent when a device cannot resume from its cursor.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Snapshot {
     pub epoch: String,
     pub seq: Seq,
@@ -2562,7 +2566,7 @@ pub struct Snapshot {
 
 /// A worker of the coordinator, and where its app endpoint answers.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkerAddress {
     pub id: String,
     pub name: String,
@@ -2576,7 +2580,7 @@ pub struct WorkerAddress {
 
 /// Whether the coordinator hears a worker, as its registry says.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerState {
     Linked,
@@ -2596,7 +2600,7 @@ pub const MAX_OLDER: usize = 100;
 /// A client's request for a chat's messages before one it holds, as when
 /// the owner scrolls up past them or a snapshot left a gap.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Older {
     pub request: String,
     /// Absent for the root chat.
@@ -2614,7 +2618,7 @@ pub struct Older {
 /// `limit` messages before `before`, oldest first, and whether the server
 /// holds older ones still.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OlderResult {
     pub request: String,
     /// Absent for the root chat.
@@ -2627,7 +2631,7 @@ pub struct OlderResult {
 
 /// A resumed connection; missed events follow.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Welcome {
     pub epoch: String,
     pub seq: Seq,
@@ -2642,7 +2646,7 @@ pub struct Welcome {
 
 /// A conversation from Vendetta's activity history.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HistoryEntry {
     /// A handle valid until the server lists history again.
     pub id: String,
@@ -2678,7 +2682,7 @@ pub struct HistoryEntry {
 /// `agents projects`' reply: every project, Chats among it, with the places
 /// a new agent of each can start on.
 #[typeshare]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectChoices {
     pub projects: Vec<ProjectChoice>,
 }
@@ -2688,7 +2692,7 @@ pub struct ProjectChoices {
 /// `places` as `place`, and `project_set` its `name`, `color`, and
 /// `default_place`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectChoice {
     pub id: String,
     /// Unique among the projects.
@@ -2711,7 +2715,7 @@ pub struct ProjectChoice {
 /// machine's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectPlace {
     pub place: String,
     /// `linux` or `macos`; empty when the place did not say.
@@ -2731,7 +2735,7 @@ pub struct ProjectPlace {
 
 /// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectRefusal {
     /// No project has that id.
@@ -2747,7 +2751,7 @@ pub enum ProjectRefusal {
 
 /// One checkout or worktree of a project's repository on one place.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectCheckout {
     pub place: String,
     /// Its root, as the place sees it.
@@ -2761,7 +2765,7 @@ pub struct ProjectCheckout {
 /// The build of its harness a chat's agent runs, and the one a restart moves
 /// it to, each where its file names a version.
 #[typeshare]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StaleBuild {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<String>,
@@ -2772,7 +2776,7 @@ pub struct StaleBuild {
 /// The checkout a chat's agent works in: its project's chats are grouped
 /// by it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TopicCheckout {
     /// `host` or a project machine's name.
     pub place: String,
@@ -2791,7 +2795,7 @@ pub struct TopicCheckout {
 
 /// A model and effort; `None` leaves the provider's own default.
 #[typeshare]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LaunchChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -2804,7 +2808,7 @@ pub struct LaunchChoice {
 /// unless it names its own. Its efforts, and whether a running agent of it
 /// takes another model and effort (`changes_model_live`), are its [`Harness`]'s.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LaunchProvider {
     pub provider: String,
     pub models: Vec<LaunchModel>,
@@ -2814,7 +2818,7 @@ pub struct LaunchProvider {
 /// A model a provider's picker offers: `id`, what a launch or a change takes,
 /// and `name`, how the provider shows it ("Opus 5.5"; Codex its id).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LaunchModel {
     pub id: String,
     pub name: String,
@@ -2824,7 +2828,7 @@ pub struct LaunchModel {
 /// moved to, the part not changed absent. `queued` when it waits for the
 /// running turn to end; `saved` when its restores run with them too.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentChoiceChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -2838,14 +2842,14 @@ pub struct AgentChoiceChange {
 /// creates run with, by provider, unless its create names its own; a part
 /// left out is that provider's `team` in `options`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TeamChoices {
     pub choices: std::collections::HashMap<String, LaunchChoice>,
 }
 
 /// What an owner's attachment is.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UploadKind {
     Photo,
@@ -2858,7 +2862,7 @@ pub enum UploadKind {
 /// A photo, voice note, document, or video a request carries, as `agents
 /// create` takes them; `send`'s are these with `marks`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Upload {
     pub kind: UploadKind,
     pub mime: String,
@@ -2878,7 +2882,7 @@ pub struct Upload {
 
 /// Starts or resumes the upload of an owner's video or document.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UploadStart {
     /// The client's ID for it, unique on the device.
     pub upload: String,
@@ -2892,7 +2896,7 @@ pub struct UploadStart {
 
 /// One piece of an upload, at the bytes the server holds so far.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UploadChunk {
     pub upload: String,
     pub offset: u32,
@@ -2902,14 +2906,14 @@ pub struct UploadChunk {
 
 /// Removes an upload.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UploadCancel {
     pub upload: String,
 }
 
 /// Where an upload stands, the reply to `upload_start` and `upload_chunk`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UploadStatus {
     pub upload: String,
     /// The bytes the server holds: the next chunk's offset.
@@ -2928,21 +2932,21 @@ pub struct UploadStatus {
 /// `agents create`'s reply, sent at once: the new agent's chat, which shows
 /// its start (`Topic::start`) until the agent is ready.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CreatedAgent {
     pub topic: String,
 }
 
 /// `agents retry`'s reply: the chat whose start runs again.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RetriedStart {
     pub topic: String,
 }
 
 /// Where a new agent's start is.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StartPhase {
     /// The worker is starting its process.
@@ -2958,7 +2962,7 @@ pub enum StartPhase {
 
 /// A new agent's start, on its chat until the agent is ready.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Start {
     pub phase: StartPhase,
     /// The sentence to show: what waits on the owner, or why it failed.
@@ -2977,7 +2981,7 @@ pub struct Start {
 /// `agents options`: the provider preselected for a new agent, and each
 /// launchable provider's choices.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LaunchOptions {
     pub default_provider: String,
     /// How long an ephemeral conversation stays idle before it goes.
@@ -2986,7 +2990,7 @@ pub struct LaunchOptions {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewAgent {
     /// An ended conversation's history handle, which `resume` takes.
     pub id: String,
@@ -3032,7 +3036,7 @@ pub struct OverviewAgent {
 
 /// One message of an overview peek, as one plain paragraph.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewMessage {
     /// The owner's prompt, not the agent's text.
     pub owner: bool,
@@ -3043,7 +3047,7 @@ pub struct OverviewMessage {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewTask {
     pub id: String,
     pub title: String,
@@ -3059,14 +3063,14 @@ pub struct OverviewTask {
 /// Every project colour the server keeps, each live project's among them,
 /// so lists colour projects with no live agent: what `project_colors` answers.
 #[typeshare]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectColors {
     pub colors: Vec<ProjectColor>,
 }
 
 /// A project's own colour, as `canvas_color` set it or the server gave it.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectColor {
     pub project: String,
     /// Another person's shared project: their name, which `canvas_color` takes.
@@ -3078,7 +3082,7 @@ pub struct ProjectColor {
 
 /// How far an agent is through its current turn's todo list.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TodoProgress {
     pub done: u32,
     pub total: u32,

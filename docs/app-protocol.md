@@ -14,6 +14,11 @@ WebSocket share an origin. Only regular files inside that folder are served.
 `/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
 or without a web folder.
 
+`vendetta api schema --app --json` prints the frames as JSON Schema, published at
+<https://docs.vendetta.sh/schema/app.schema.json>: what a client sends as `oneOf`, each
+with the wire type it is read as where one is (`x-typed: false` where not), the server
+frames a wire type carries whole as `x-replies`, and every wire type in `$defs`.
+
 ## Authentication
 
 The first client frame must arrive within 10 seconds and is one of:

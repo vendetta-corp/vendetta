@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const ACTIVITY_ENTRIES: usize = 512;
 
 /// The entries after `after`, oldest first. Supervised plugins only.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivityRead {
     #[serde(default)]
@@ -17,7 +17,7 @@ pub struct ActivityRead {
 super::request!(ActivityRead = "activity" => Activity);
 
 /// What [`ActivityRead`] answers.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Activity {
     #[serde(default)]
     pub events: Vec<ActivityEntry>,
@@ -30,7 +30,9 @@ pub struct Activity {
     pub seq: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivityKind {
     #[default]
@@ -44,7 +46,7 @@ pub enum ActivityKind {
 }
 
 /// One thing an agent did, whether or not it alerted anyone.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ActivityEntry {
     pub seq: u64,
     /// When the agent's state changed, in Unix milliseconds.
@@ -64,7 +66,7 @@ pub struct ActivityEntry {
 }
 
 /// Where the worker sent it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ActivityRoute {
     /// The owner was alerted.
     pub owner: bool,
