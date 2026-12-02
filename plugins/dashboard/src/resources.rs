@@ -43,6 +43,20 @@ fn spans(host: &Value) -> Vec<Value> {
     vec![name_span, figures]
 }
 
+/// The summary as the card words it, whole percents only, so a figure that
+/// moves by less than the card shows does not rebuild the Overview.
+pub fn shown(summary: Value) -> Value {
+    let mut summary = summary;
+    for host in summary["hosts"].as_array_mut().into_iter().flatten() {
+        for field in ["cpu", "memory", "disk"] {
+            if let Some(value) = host[field].as_f64() {
+                host[field] = json!((value * 100.0).round() / 100.0);
+            }
+        }
+    }
+    summary
+}
+
 /// Adds the card and the warnings to a built Overview page.
 pub fn add(page: &mut Value, summary: &Value) {
     let Some(hosts) = summary["hosts"].as_array().filter(|h| !h.is_empty()) else {
@@ -117,6 +131,10 @@ mod tests {
             nodes["notice:resources:arch:disk"]["text"],
             "27.2 GiB free on /"
         );
+
+        let a = shown(json!({"hosts": [{"cpu": 0.3412}]}));
+        assert_eq!(a, shown(json!({"hosts": [{"cpu": 0.3449}]})));
+        assert_eq!(a["hosts"][0]["cpu"], 0.34);
 
         let mut untouched = page.clone();
         add(&mut untouched, &json!({}));

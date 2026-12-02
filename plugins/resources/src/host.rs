@@ -23,6 +23,8 @@ pub struct Agent {
 /// The busiest agents and process groups the page lists.
 pub const AGENTS: usize = 8;
 pub const PROCESSES: usize = 5;
+/// The most processes of one agent's scope read for its memory.
+const SCOPE_PROCESSES: usize = 512;
 
 /// Running sums for the 10 s history point being made.
 #[derive(Default)]
@@ -270,9 +272,9 @@ impl Host {
             else {
                 continue;
             };
-            let memory = sample::read(folder.join("memory.current"))
-                .and_then(|t| sample::cgroup_number(&t))
-                .unwrap_or(0);
+            // Resident memory of its processes, as the process table counts it:
+            // `memory.current` leaves out what each charged before the move.
+            let memory = self.resident(&folder);
             let cpu = self
                 .agents_before
                 .get(scope)
@@ -291,6 +293,18 @@ impl Host {
         }
         self.agents_before = seen;
         busiest(rows, AGENTS)
+    }
+
+    /// The resident bytes of a cgroup's processes, at most [`SCOPE_PROCESSES`] of them.
+    fn resident(&self, folder: &Path) -> u64 {
+        let procs = sample::read(folder.join("cgroup.procs")).unwrap_or_default();
+        procs
+            .lines()
+            .take(SCOPE_PROCESSES)
+            .filter_map(|pid| sample::read(self.proc.join(pid.trim()).join("statm")))
+            .filter_map(|statm| sample::statm_resident(&statm))
+            .map(|pages| pages * self.page_size)
+            .sum()
     }
 
     /// The busiest process groups by name, from every `/proc/PID/stat`.

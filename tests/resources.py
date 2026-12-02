@@ -50,7 +50,7 @@ def systemd():
 def main():
     for program in ('vendetta', 'vendetta-resources', 'vendetta-dashboard'):
         assert (build.BIN / program).is_file(), f'Build the test binaries first: {build.BIN / program}'
-    with tempfile.TemporaryDirectory(prefix='vt-res-') as temporary, contextlib.ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix='vt-r-') as temporary, contextlib.ExitStack() as stack:
         temp = Path(temporary)
         base = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
 
@@ -65,6 +65,8 @@ def main():
         env = environment('a')
         hooks = temp / 'a/state/vendetta'
         (hooks / 'history').mkdir(parents=True)
+        hooks.chmod(0o700)
+        (hooks / 'history').chmod(0o700)
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
         fake = bin_dir / 'omp'
@@ -136,7 +138,7 @@ def main():
             stack.callback(lambda: (temp / f'exit-{pid}').write_text(''))
             rows = waiting.wait(
                 lambda: [r for r in nodes(a).get(f'agents:{HOST}', {}).get('rows', [])
-                         if r['cells'][1]['text'] == 'work'],
+                         if r['cells'][3] != '0 KiB'],
                 lambda: f'The scoped agent is not listed: {nodes(a).get(f"agents:{HOST}")}\n{tail()}', 60)
             assert rows[0]['cells'][2].endswith('%') and rows[0]['cells'][3].endswith('B'), rows
             print('PASS a fixture agent in its scope shows in the Agents table with its CPU and memory')
@@ -144,9 +146,9 @@ def main():
             print('SKIP agents by scope: no systemd user manager')
 
         # The fleet: an owned coordinator; A, B with the plugin, C without.
-        coordinator_env = environment('coordinator')
+        coordinator_env = environment('co')
         port = waiting.free_port()
-        (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(
+        (temp / 'co/config/vendetta/coordinator.toml').write_text(
             f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
         log = open(temp / 'coordinator.log', 'ab')
         process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env, stdout=log, stderr=log)
