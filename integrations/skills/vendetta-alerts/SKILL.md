@@ -50,6 +50,8 @@ so they land in your chat and the owner can tap through to you:
 systemd-run --user --unit=build-watch \
   --setenv=VENDETTA_AGENT="$(vendetta agent key)" ./watch-build.sh
 VENDETTA_AGENT="$(vendetta agent key)" setsid -f ./watch-build.sh
+# macOS has neither:
+VENDETTA_AGENT="$(vendetta agent key)" nohup ./watch-build.sh >/dev/null 2>&1 &
 ```
 
 The key keeps working after you exit: the alert still lands in your chat. A
