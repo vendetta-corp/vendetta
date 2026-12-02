@@ -9,7 +9,7 @@ export const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 879
 /** Opens the app on fresh fixtures; `delays` holds the mock's replies to those requests, as "<type>.<action>" or "launch". */
 export async function open(page: Page, route = "#/", prefs: Record<string, string> = {}, delays: Record<string, number> = {}) {
   await fetch(`${MOCK}/reset`);
-  // E2E_THROTTLE=6 slows the page's CPU that many times, as a busy machine does: how load flakes show up.
+  // E2E_THROTTLE=6 slows the page's CPU that many times, as a busy host does: how load flakes show up.
   if (process.env.E2E_THROTTLE) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.E2E_THROTTLE) });
   for (const [request, ms] of Object.entries(delays)) await fetch(`${MOCK}/delay?request=${request}&ms=${ms}`);
   await page.goto("/");
@@ -25,7 +25,7 @@ export async function open(page: Page, route = "#/", prefs: Record<string, strin
 }
 
 /** The app's link is up. A fresh load fetches every module from the dev server and connects:
- * on a busy machine, with the suite's shards each loading from its own, that takes a while. */
+ * on a busy host, with the suite's shards each loading from its own, that takes a while. */
 export async function online(page: Page) {
   await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 30_000 });
 }
@@ -44,7 +44,7 @@ export async function holdToRecord(page: Page, ms = 1200) {
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  // Starting the recorder (microphone, MediaRecorder) is slow on a loaded machine.
+  // Starting the recorder (microphone, MediaRecorder) is slow on a loaded host.
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(ms);
   await page.mouse.up();
@@ -83,7 +83,7 @@ export async function watchAlerts(page: Page) {
 /** Reloads the full state from the open chat's menu, as a snapshot. */
 export async function refresh(page: Page) {
   // Its "Up to date" shows for a moment once the snapshot is in: watched for from before
-  // the click, so a busy machine's slow refresh and late look still see it.
+  // the click, so a busy host's slow refresh and late look still see it.
   await page.evaluate(() => {
     const w = window as unknown as { pills: string[] };
     w.pills = [];

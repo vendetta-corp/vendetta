@@ -4,13 +4,13 @@ import { type HistoryEntry, arrange } from "./support";
 import { type ChatState, apply, emptyState, changedProjectJobs, tree, withProjects } from "./chatState";
 import type * as Wire from "./wire";
 
-const container = (name: string, state: Wire.ContainerState = "running"): Wire.ContainerProject => ({ name, state, repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 0 });
+const sandbox = (name: string, state: Wire.SandboxProjectState = "running"): Wire.SandboxProject => ({ name, state, repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 0 });
 const job = (id: string, state: Wire.JobState, target = "soup", kind: Wire.JobKind = "project_create"): Wire.Job => ({ id, kind, target, steps: ["config", "ready"], state, started_ms: 1 }) as Wire.Job;
 
 describe("home's projects without agents", () => {
-  it("lists every container project with how its machine is, after Chats and the projects with agents", () => {
+  it("lists every sandbox project with how its sandbox is, after Chats and the projects with agents", () => {
     const state = { ...emptyState(), jobs: [job("j1", "running", "soup"), job("j2", "failed", "stew")] };
-    const home = withProjects(tree(state), state, [container("garden", "stopped"), container("soup", "absent"), container("stew", "absent"), container("shop")]);
+    const home = withProjects(tree(state), state, [sandbox("garden", "stopped"), sandbox("soup", "absent"), sandbox("stew", "absent"), sandbox("shop")]);
     expect(home.sections.map((s) => [s.title, s.status, s.topics.length])).toEqual([
       ["Chats", undefined, 0],
       ["garden", "stopped", 0],
@@ -18,16 +18,16 @@ describe("home's projects without agents", () => {
       ["stew", "failed", 0],
       ["shop", "running", 0],
     ]);
-    expect(home.sections[1].group?.machine).toEqual({ name: "garden", state: "stopped" });
+    expect(home.sections[1].group?.sandbox).toEqual({ name: "garden", state: "stopped" });
     // A create job that is done is ready, though the list a moment behind still says absent.
     const done = { ...emptyState(), jobs: [job("j3", "done", "soup")] };
-    expect(withProjects(tree(done), done, [container("soup", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "running"]);
+    expect(withProjects(tree(done), done, [sandbox("soup", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "running"]);
     // With no create running, as after a restart cut one off, it was never finished: never building for good.
     const none = emptyState();
-    expect(withProjects(tree(none), none, [container("half", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "failed"]);
+    expect(withProjects(tree(none), none, [sandbox("half", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "failed"]);
     // One being made again on a new image reads updating, though the list meanwhile says absent or unavailable.
-    const recreating = { ...emptyState(), jobs: [job("j4", "running", "garden", "machine_recreate")] };
-    expect(withProjects(tree(recreating), recreating, [container("garden", "absent"), container("shop", "updating")]).sections.map((s) => s.status)).toEqual([undefined, "updating", "updating"]);
+    const recreating = { ...emptyState(), jobs: [job("j4", "running", "garden", "sandbox_recreate")] };
+    expect(withProjects(tree(recreating), recreating, [sandbox("garden", "absent"), sandbox("shop", "updating")]).sections.map((s) => s.status)).toEqual([undefined, "updating", "updating"]);
   });
 
   it("lists a project shared with this person that has no chats yet, and a search filters them", () => {
@@ -37,7 +37,7 @@ describe("home's projects without agents", () => {
     // Once the share ends, its group left behind is not listed.
     const ended = { ...state, shares: { given: [], received: [] } };
     expect(withProjects(tree(ended), ended, []).sections.map((s) => s.title)).toEqual(["Chats"]);
-    expect(withProjects(tree(state), state, [container("garden")], "gar").sections.map((s) => s.title)).toEqual(["garden"]);
+    expect(withProjects(tree(state), state, [sandbox("garden")], "gar").sections.map((s) => s.title)).toEqual(["garden"]);
   });
 
   it("rereads the projects as a project job starts and ends, once each, for whose they are", () => {
@@ -111,10 +111,10 @@ describe("home's one order", () => {
   });
   const pins = { projects: ["pinned"], chats: [] };
   const history: HistoryEntry[] = [{ id: "h1", title: "notes", provider: "claude", project: "notes", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", kept: false, ephemeral: false }];
-  const containers = [container("garden")];
-  const home = homeTree(state, containers, pins, history);
+  const sandboxes = [sandbox("garden")];
+  const home = homeTree(state, sandboxes, pins, history);
   const order = ["Chats", "pinned", "vendetta", "shop", "garden", "calendar", "notes"];
-  const shown = (query = "", exited = false) => inHomeOrder(arrange(withProjects(tree(state, query, exited), state, containers, query), pins), home, query);
+  const shown = (query = "", exited = false) => inHomeOrder(arrange(withProjects(tree(state, query, exited), state, sandboxes, query), pins), home, query);
 
   it("is the projects layout's: Chats, pinned, by activity counting exited chats, those with none, then history's", () => {
     expect(home.sections.map((s) => s.title)).toEqual(order);

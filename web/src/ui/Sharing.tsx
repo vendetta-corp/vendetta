@@ -1,13 +1,13 @@
-// Container projects and shares: the machine panel, new container projects
+// Sandbox projects and shares: the sandbox panel, new sandbox projects
 // with their jobs, and the marks shared chats carry (docs/app-protocol.md).
 import { ArrowLeftRight, ArrowUpCircle, Check, Container, Download, FolderGit2, GitBranch, LogOut, Play, RefreshCw, RotateCw, Share2, Square, Trash2, X } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import type { AgentMachine } from "../kit/models";
+import type { AgentSandbox } from "../kit/models";
 import { shortPath } from "../kit/launch";
 import {
-  type ContainerBox,
-  type ContainerProject,
+  type SandboxHost,
+  type SandboxProject,
   type Job,
   type Person,
   type RemovalPlan,
@@ -20,10 +20,10 @@ import {
   jobSteps,
   sharedWith,
   folderName,
-  machineName,
+  sandboxName,
   plainJobFailure,
-  machineError,
-  shownContainerState,
+  sandboxError,
+  shownSandboxState,
 } from "../kit/sharing";
 import * as kit from "../kit/rust";
 import { type ProviderItem } from "../kit/providers";
@@ -80,7 +80,7 @@ export function SharedInputLine({ shared }: { shared: SharedFrom }) {
 
 /** No people yet: one array, so a selector that finds none returns the same one. */
 const NOBODY: readonly Person[] = [];
-const NO_BOXES: readonly ContainerBox[] = [];
+const NO_HOSTS: readonly SandboxHost[] = [];
 
 const STEP_GLYPH = {
   done: <Check size={13} aria-hidden />,
@@ -169,13 +169,13 @@ export function QrCode({ text, size = 176 }: { text: string; size?: number }) {
   );
 }
 
-// MARK: Machine panel
+// MARK: Sandbox panel
 
-/** A container project's machine: its state and what can be done to it. Another person's opens from People, never their chats. */
-export function MachinePanel({ project, instance, owner, onClose }: { project: string; instance?: string; owner?: string; onClose: () => void }) {
-  const list = useApp((s) => s.containers[instance ?? ""]);
-  const boxes = useApp((s) => s.containerBoxes[instance ?? ""]) ?? NO_BOXES;
-  const error = useApp((s) => s.containersError);
+/** A sandbox project's sandbox: its state and what can be done to it. Another person's opens from People, never their chats. */
+export function SandboxPanel({ project, instance, owner, onClose }: { project: string; instance?: string; owner?: string; onClose: () => void }) {
+  const list = useApp((s) => s.sandboxes[instance ?? ""]);
+  const hosts = useApp((s) => s.sandboxHosts[instance ?? ""]) ?? NO_HOSTS;
+  const error = useApp((s) => s.sandboxesError);
   const busy = useApp((s) => s.sharingBusy);
   const p = list?.find((x) => x.name === project);
   const [id, setId] = useState<string>();
@@ -185,34 +185,34 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   // Simple mode: its state, agents, Start or Stop, Remove, and Update once its image is old.
   const simple = useApp((s) => s.simple);
   /** The project being removed, as it was: once it goes from the list, its removal still shows. */
-  const [removing, setRemoving] = useState<ContainerProject>();
+  const [removing, setRemoving] = useState<SandboxProject>();
   const own = useJob(id);
   const jobs = useApp((s) => s.state.jobs);
-  // A recreate or every machine's update started elsewhere (another device, the worker after an install) shows here too.
-  const job = own ?? jobs?.find((j) => j.state === "running" && ((j.kind === "machine_recreate" && j.target === project && (j.person ?? "") === (instance ?? "")) || (j.kind === "machines_update" && !instance)));
+  // A recreate or every sandbox's update started elsewhere (another device, the worker after an install) shows here too.
+  const job = own ?? jobs?.find((j) => j.state === "running" && ((j.kind === "sandbox_recreate" && j.target === project && (j.person ?? "") === (instance ?? "")) || (j.kind === "sandboxes_update" && !instance)));
   useEffect(() => {
-    void store.refreshContainers(instance);
+    void store.refreshSandboxes(instance);
   }, [instance]);
-  /** What an action or job asked of the machine, shown plainly until the list agrees, as the worker's list lags. */
+  /** What an action or job asked of the sandbox, shown plainly until the list agrees, as the worker's list lags. */
   const [expecting, setExpecting] = useState<{ state: "running" | "stopped"; label: string; until: number }>();
-  const expect = (state: "running" | "stopped") => setExpecting({ state, label: kit.machineChangeLabel(state === "running" ? "starting" : "stopping"), until: Date.now() + 45_000 });
+  const expect = (state: "running" | "stopped") => setExpecting({ state, label: kit.sandboxChangeLabel(state === "running" ? "starting" : "stopping"), until: Date.now() + 45_000 });
   useEffect(() => {
     if (!job || job.state === "running") return;
-    void store.refreshContainers(instance);
-    // A recreated machine starts again; a job that failed leaves it as the list says.
-    if (job.state === "done" && job.kind === "machine_recreate") expect("running");
+    void store.refreshSandboxes(instance);
+    // A recreated sandbox starts again; a job that failed leaves it as the list says.
+    if (job.state === "done" && job.kind === "sandbox_recreate") expect("running");
   }, [job?.state]);
   useEffect(() => {
     if (!expecting) return;
     if (p?.state === expecting.state || Date.now() > expecting.until) return setExpecting(undefined);
-    const timer = setTimeout(() => void store.refreshContainers(instance), 1500);
+    const timer = setTimeout(() => void store.refreshSandboxes(instance), 1500);
     return () => clearTimeout(timer);
   }, [expecting, p?.state, list]);
   const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { person: instance } : {}), ...extra });
   const act = async (action: string, done?: string) => {
     // Recreate was confirmed, its stopping included.
     const extra = action === "recreate" ? { stop: true } : {};
-    const outcome = await store.sharing("projects", action, args(extra), `machine:${action}:${project}`, done, action === "recreate" || action === "update" ? 60 : 45);
+    const outcome = await store.sharing("projects", action, args(extra), `sandbox:${action}:${project}`, done, action === "recreate" || action === "update" ? 60 : 45);
     const started = jobId(outcome);
     if (started) setId(started);
     if (outcome.kind === "done" && (action === "start" || action === "stop")) expect(action === "start" ? "running" : "stopped");
@@ -221,40 +221,40 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
       const text = (outcome.value as { said?: unknown } | undefined)?.said;
       setSaid(typeof text === "string" && text.trim() ? text.trim() : "Fetched");
     }
-    void store.refreshContainers(instance);
+    void store.refreshSandboxes(instance);
   };
   // As asked while the list catches up: Stop right after Start, Start right after Stop.
   const running = expecting ? expecting.state === "running" : p?.state === "running";
-  // A recorded project with no machine is being made while its create runs; else it was never finished.
+  // A recorded project with no sandbox is being made while its create runs; else it was never finished.
   const creating = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "project_create" && j.state === "running" && j.target === project && (j.person ?? "") === (instance ?? "")));
   // Being made again on a new image: it reads updating, never absent or unavailable meanwhile, and offers nothing until it runs.
-  const state = p && shownContainerState(p, jobs, instance);
+  const state = p && shownSandboxState(p, jobs, instance);
   const updating = state === "updating";
   const absent = state === "absent";
   useEffect(() => {
     if (!updating) return;
-    const timer = setInterval(() => void store.refreshContainers(instance), 3000);
+    const timer = setInterval(() => void store.refreshSandboxes(instance), 3000);
     return () => clearInterval(timer);
   }, [updating, instance]);
   return (
-    <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
-      {!list && !error && <SkeletonRows count={2} label="Loading the container" />}
+    <Dialog title={<span className="sandbox-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="sandbox-panel">
+      {!list && !error && <SkeletonRows count={2} label="Loading the sandbox" />}
       {error && !list && <p className="tone-alarm-text small">{error}</p>}
-      {list && !p && !removing && <p className="muted">{project} isn’t a container project.</p>}
+      {list && !p && !removing && <p className="muted">{project} isn’t a sandbox project.</p>}
       {p && state && (
         <>
           <dl className="facts">
             <div>
-              <dt>Container</dt>
+              <dt>Sandbox</dt>
               <dd className={cx(expecting || updating ? "muted" : running ? "tone-live-text" : state === "stopped" ? "muted" : "tone-alarm-text")} aria-live="polite">
-                {expecting ? expecting.label : kit.machineStateLabel(state)}
+                {expecting ? expecting.label : kit.sandboxStateLabel(state)}
               </dd>
             </div>
-            {/* Where it runs: a box by name; this computer said only where boxes are set up. */}
-            {(p.box || boxes.length > 0) && (
+            {/* Where it runs: a host by name; this host said only where hosts are set up. */}
+            {(p.host || hosts.length > 0) && (
               <div>
                 <dt>Runs on</dt>
-                <dd>{p.box || "This computer"}</dd>
+                <dd>{p.host || "This host"}</dd>
               </div>
             )}
             {!simple && (
@@ -281,37 +281,37 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             )}
           </dl>
           {updating && (
-            <section className="machine-panel__updating" aria-label="Updating">
+            <section className="sandbox-panel__updating" aria-label="Updating">
               {job ? (
                 <JobProgress job={job} />
               ) : (
                 <p className="small muted" role="status">
-                  <Spinner size={13} label="Updating" /> Its container is being made again.
+                  <Spinner size={13} label="Updating" /> Its sandbox is being made again.
                 </p>
               )}
               <p className="small muted">It moves to the new image; its volumes and clone stay. Its conversations resume once it runs.</p>
             </section>
           )}
-          {!p.image_current && !absent && !updating && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the container to use it." : "Vendetta was updated: recreate the container to run its new image."}</p>}
+          {!p.image_current && !absent && !updating && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the sandbox to use it." : "Vendetta was updated: recreate the sandbox to run its new image."}</p>}
           {p.unfetched?.length && !simple ? (
             <p className="small muted">
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
             </p>
           ) : null}
           {/* A runtime's own error helps; a link's ("event channel closed") is how it reads while it stops. */}
-          {machineError({ ...p, state }, !!expecting) && <p className="small tone-alarm-text">{machineError({ ...p, state }, !!expecting)}</p>}
-          {job && !updating && <JobProgress job={job} onRetry={job.kind === "machines_update" ? undefined : () => void act(job.kind === "machine_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
-          {absent && !job && (creating ? <p className="small muted">Its container is being made.</p> : <p className="small tone-alarm-text">Its container was never finished. Finish creating it, or remove it.</p>)}
+          {sandboxError({ ...p, state }, !!expecting) && <p className="small tone-alarm-text">{sandboxError({ ...p, state }, !!expecting)}</p>}
+          {job && !updating && <JobProgress job={job} onRetry={job.kind === "sandboxes_update" ? undefined : () => void act(job.kind === "sandbox_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
+          {absent && !job && (creating ? <p className="small muted">Its sandbox is being made.</p> : <p className="small tone-alarm-text">Its sandbox was never finished. Finish creating it, or remove it.</p>)}
           {said && (
-            <p className="small muted machine-panel__said" role="status">
+            <p className="small muted sandbox-panel__said" role="status">
               <Check size={13} aria-hidden /> {said}
             </p>
           )}
           {!updating && (
-          <div className="machine-panel__actions">
+          <div className="sandbox-panel__actions">
             {absent ? (
               !creating && (
-                <Button size="sm" variant="primary" icon={<Play size={14} />} busy={busy.has(`machine:finish:${project}`)} onClick={() => void act("finish")}>
+                <Button size="sm" variant="primary" icon={<Play size={14} />} busy={busy.has(`sandbox:finish:${project}`)} onClick={() => void act("finish")}>
                   Finish creating
                 </Button>
               )
@@ -319,29 +319,29 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               // As iOS: Start only when stopped, Stop when running or out of reach, neither while a start or stop settles or when unavailable.
               !expecting &&
               (state === "stopped" ? (
-                <Button size="sm" icon={<Play size={14} />} busy={busy.has(`machine:start:${project}`)} onClick={() => void act("start", `${project} is starting`)}>
+                <Button size="sm" icon={<Play size={14} />} busy={busy.has(`sandbox:start:${project}`)} onClick={() => void act("start", `${project} is starting`)}>
                   Start
                 </Button>
               ) : state === "running" || state === "unreachable" ? (
-                <Button size="sm" icon={<Square size={14} />} busy={busy.has(`machine:stop:${project}`)} onClick={() => void act("stop", `${project} is stopping`)}>
+                <Button size="sm" icon={<Square size={14} />} busy={busy.has(`sandbox:stop:${project}`)} onClick={() => void act("stop", `${project} is stopping`)}>
                   Stop
                 </Button>
               ) : null)
             )}
             {!absent && !simple && (state === "running" || state === "stopped") && (
-              <Button size="sm" icon={<Download size={14} />} busy={busy.has(`machine:fetch:${project}`)} onClick={() => void act("fetch")}>
+              <Button size="sm" icon={<Download size={14} />} busy={busy.has(`sandbox:fetch:${project}`)} onClick={() => void act("fetch")}>
                 Fetch branches
               </Button>
             )}
             {!absent && !simple && (
-              <Button size="sm" icon={<ArrowUpCircle size={14} />} busy={busy.has(`machine:update:${project}`)} onClick={() => void act("update", `${project}: update vendetta inside done`)}>
+              <Button size="sm" icon={<ArrowUpCircle size={14} />} busy={busy.has(`sandbox:update:${project}`)} onClick={() => void act("update", `${project}: update vendetta inside done`)}>
                 Update Vendetta inside
               </Button>
             )}
             {/* Simple mode recreates only to update an old image, and says so. */}
             {!absent && (!simple || !p.image_current) && (
-              <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
-                {simple ? "Update the container" : "Recreate"}
+              <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`sandbox:recreate:${project}`)} onClick={() => setRecreating(true)}>
+                {simple ? "Update the sandbox" : "Recreate"}
               </Button>
             )}
             <span className="screen__spacer" />
@@ -355,7 +355,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
       {recreating && p && (
         <ConfirmDialog
           confirmation={{
-            // Simple calls it what it is for: updating the machine.
+            // Simple calls it what it is for: updating the sandbox.
             title: simple ? `Update ${project}?` : `Recreate ${project}?`,
             message: simple
               ? `${running ? "It stops first, so its agents end. " : ""}It starts again with the new version, keeping its conversations and files.`
@@ -368,7 +368,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
         />
       )}
       {removing && (
-        <RemoveContainerDialog
+        <RemoveSandboxDialog
           project={removing}
           instance={instance}
           onClose={() => setRemoving(undefined)}
@@ -384,7 +384,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   );
 }
 
-function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { project: ContainerProject; instance?: string; onClose: () => void; onRemoved: () => void }) {
+function RemoveSandboxDialog({ project, instance, onClose, onRemoved }: { project: SandboxProject; instance?: string; onClose: () => void; onRemoved: () => void }) {
   /** For a folder the person brought: whether it goes too; one Vendetta made always does. */
   const [deleteFolder, setDeleteFolder] = useState(false);
   const [plan, setPlan] = useState<RemovalPlan>();
@@ -398,7 +398,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   }, [deleteFolder]);
   useEffect(() => {
     if (job?.state !== "done") return;
-    void store.refreshContainers(instance);
+    void store.refreshSandboxes(instance);
     void store.refreshShares();
     // Done is the end of it: say so and leave what is gone.
     store.showToast(`Removed ${project.name}`);
@@ -415,7 +415,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   };
   return (
     <Dialog
-      title={`Remove ${project.name}’s container?`}
+      title={`Remove ${project.name}’s sandbox?`}
       onClose={job?.state === "done" ? onRemoved : onClose}
       footer={
         job ? (
@@ -471,30 +471,30 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   );
 }
 
-// MARK: New container project
+// MARK: New sandbox project
 
-export type ContainerFrom = "existing" | "new" | "clone";
+export type SandboxFrom = "existing" | "new" | "clone";
 
 /**
- * Makes a container project: an existing project run in a container, or a new
+ * Makes a sandbox project: an existing project run in a sandbox, or a new
  * or cloned repository; the admin also picks whose. Its job shows each step,
  * and a folder that is not a git repository is asked about, never made one unasked.
  */
-export function ContainerDialog({ existing, folder, onClose }: { existing?: string; folder?: string; onClose: () => void }) {
+export function SandboxDialog({ existing, folder, onClose }: { existing?: string; folder?: string; onClose: () => void }) {
   const admin = useApp((s) => s.state.admin);
   const people = useApp((s) => s.state.people ?? NOBODY);
   const overviewPeople = useApp((s) => s.overview?.people);
-  const [from, setFrom] = useState<ContainerFrom>(existing ? "existing" : "new");
+  const [from, setFrom] = useState<SandboxFrom>(existing ? "existing" : "new");
   // Simple mode: a name, or a Git URL instead; no folder of one's own, and only one's own project.
   const simple = useApp((s) => s.simple) && !existing;
   const [instance, setInstance] = useState("");
-  // Where it runs: this computer (none) or one of the configured boxes; a person has none.
-  const boxes = useApp((s) => (instance ? undefined : s.containerBoxes[""])) ?? NO_BOXES;
-  const [box, setBox] = useState("");
+  // Where it runs: this host (none) or one of the configured hosts; a person has none.
+  const hosts = useApp((s) => (instance ? undefined : s.sandboxHosts[""])) ?? NO_HOSTS;
+  const [host, setHost] = useState("");
   useEffect(() => {
-    if (!instance && !store.containerBoxes[""]) void store.refreshContainers();
+    if (!instance && !store.sandboxHosts[""]) void store.refreshSandboxes();
   }, [instance]);
-  const onBox = instance || !boxes.some((b) => b.name === box) ? "" : box;
+  const onHost = instance || !hosts.some((b) => b.name === host) ? "" : host;
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   // A `new_project` source being picked from (`plugin/id`), and the item picked: made as a clone of its URL.
@@ -507,7 +507,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   useEffect(() => {
     if (source && !sourceOf) setSource(undefined);
   }, [source, sourceOf]);
-  const choose = (next: ContainerFrom, provider?: string) => {
+  const choose = (next: SandboxFrom, provider?: string) => {
     setFrom(next);
     if (provider !== source || !provider) {
       setSource(provider);
@@ -524,7 +524,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const job = useJob(id);
   const busy = useApp((s) => s.sharingBusy.has("create"));
   // Changing what to make clears an earlier refusal.
-  useEffect(() => setRefused(undefined), [from, path, name, url, instance, source, box]);
+  useEffect(() => setRefused(undefined), [from, path, name, url, instance, source, host]);
   useEffect(() => {
     if (admin && !overviewPeople) void store.refreshOverview();
   }, [admin]);
@@ -533,14 +533,14 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const cloneAs = name.trim() || cloneName(url);
   const typed = from === "new" ? name.trim() : from === "clone" ? cloneAs : folderName(path);
   // What the worker makes of it: it folds the name the same way and is the one rule.
-  const folded = machineName(typed);
+  const folded = sandboxName(typed);
   const target = from === "existing" ? path.trim() : (folded ?? typed);
   const ready = from === "existing" ? !!path.trim() : from === "new" ? !!folded : !!url.trim() && !!folded;
   const request = (makeGit = false) => ({
     ...(instance ? { person: instance } : {}),
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
     ...(makeGit ? { make_git: true } : {}),
-    ...(onBox ? { box: onBox } : {}),
+    ...(onHost ? { host: onHost } : {}),
   });
   const create = async (makeGit = false) => {
     setAskGit(undefined);
@@ -554,13 +554,13 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   };
   useEffect(() => {
     if (job?.state !== "done") return;
-    void store.refreshContainers(instance || undefined);
+    void store.refreshSandboxes(instance || undefined);
     if (instance) void store.refreshOverview();
-    store.showToast(`${job.target} runs in its container`);
+    store.showToast(`${job.target} runs in its sandbox`);
   }, [job?.state]);
   return (
     <Dialog
-      title={existing ? `Run ${existing} in a container` : "New project"}
+      title={existing ? `Run ${existing} in a sandbox` : "New project"}
       onClose={onClose}
       footer={
         job ? (
@@ -578,7 +578,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
           <>
             <Button onClick={onClose}>Cancel</Button>
             <Button variant="primary" busy={busy} disabled={!ready} onClick={() => void create()}>
-              {existing ? "Run in a container" : "Create"}
+              {existing ? "Run in a sandbox" : "Create"}
             </Button>
           </>
         )
@@ -599,7 +599,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
         </div>
       ) : (
         <>
-          {/* One's own project runs in one's own machine; the admin picks whose for a new one. */}
+          {/* One's own project runs in one's own sandbox; the admin picks whose for a new one. */}
           {admin && !existing && !simple && others.length > 0 && (
             <label className="field">
               <span className="field__label">Whose</span>
@@ -617,7 +617,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
             <Segmented
               label="Start from"
               value={source ? `source:${source}` : from}
-              onChange={(v) => (v.startsWith("source:") ? choose("clone", v.slice("source:".length)) : choose(v as ContainerFrom))}
+              onChange={(v) => (v.startsWith("source:") ? choose("clone", v.slice("source:".length)) : choose(v as SandboxFrom))}
               options={[
                 { value: "new", label: "Empty" },
                 { value: "clone", label: "Clone URL" },
@@ -633,7 +633,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
               <span className={cx("field__help", typed && !folded && "is-error")}>
                 {typed && !folded
                   ? "Its folder name has no letters or digits a project name can use."
-                  : `A git repository. Its host conversations stay on the computer; new agents start in the machine${folded && folded !== typed ? `, ${folded}` : ""}.`}
+                  : `A git repository. Its conversations so far stay on this host; new agents start in the sandbox${folded && folded !== typed ? `, ${folded}` : ""}.`}
               </span>
             </label>
           )}
@@ -688,22 +688,22 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
                 ))}
             </div>
           )}
-          {boxes.length > 0 && (
+          {hosts.length > 0 && (
             <label className="field">
               <span className="field__label">Runs on</span>
-              <select className="setting__select" value={onBox} onChange={(e) => setBox(e.target.value)} aria-label="Runs on">
-                <option value="">This computer</option>
-                {boxes.map((b) => (
+              <select className="setting__select" value={onHost} onChange={(e) => setHost(e.target.value)} aria-label="Runs on">
+                <option value="">This host</option>
+                {hosts.map((b) => (
                   <option key={b.name} value={b.name}>
                     {b.name}
                   </option>
                 ))}
               </select>
-              <span className="field__help">{onBox ? `Its container runs on ${onBox}, over SSH.` : "Its container runs on this computer."}</span>
+              <span className="field__help">{onHost ? `Its sandbox runs on the host ${onHost}, over SSH.` : "Its sandbox runs on this host."}</span>
             </label>
           )}
           {refused && (
-            <p className="field__help is-error container-refused" role="alert">
+            <p className="field__help is-error sandbox-refused" role="alert">
               {refused}
             </p>
           )}
@@ -777,37 +777,37 @@ export function LeaveButton({ id, by, project, compact }: { id: string; by: stri
 // MARK: Project actions
 
 /**
- * One's own project's container and share actions, as buttons or as menu
- * items: Share and Container for a container project, Run in a container
+ * One's own project's sandbox and share actions, as buttons or as menu
+ * items: Share and Sandbox for a sandbox project, Run in a sandbox
  * otherwise; `dialogs` are the sheets they open.
  */
-export function useProjectSharing({ project, folder, machine }: { project: string; folder?: string; machine?: AgentMachine }): { items: MenuItem[]; dialogs: ReactNode } {
+export function useProjectSharing({ project, folder, sandbox }: { project: string; folder?: string; sandbox?: AgentSandbox }): { items: MenuItem[]; dialogs: ReactNode } {
   const [panel, setPanel] = useState(false);
   const [sheet, setSheet] = useState(false);
-  const [container, setContainer] = useState(false);
-  // One's own container project has its Container sheet, made or not.
-  const recorded = useApp((s) => s.containers[""]?.find((p) => p.name === project)?.state);
+  const [moving, setMoving] = useState(false);
+  // One's own sandbox project has its Sandbox sheet, made or not.
+  const recorded = useApp((s) => s.sandboxes[""]?.find((p) => p.name === project)?.state);
   const items: MenuItem[] =
-    machine || recorded
+    sandbox || recorded
       ? [
-          { label: "Container…", icon: <Container size={15} />, onSelect: () => setPanel(true) },
-          ...(machine || recorded !== "absent" ? [{ label: "Share", icon: <Share2 size={15} />, onSelect: () => setSheet(true) }] : []),
+          { label: "Sandbox…", icon: <Container size={15} />, onSelect: () => setPanel(true) },
+          ...(sandbox || recorded !== "absent" ? [{ label: "Share", icon: <Share2 size={15} />, onSelect: () => setSheet(true) }] : []),
         ]
-      : [{ label: "Run in a container", icon: <Container size={15} />, onSelect: () => setContainer(true) }];
+      : [{ label: "Run in a sandbox", icon: <Container size={15} />, onSelect: () => setMoving(true) }];
   const dialogs = (
     <>
-      {panel && <MachinePanel project={project} onClose={() => setPanel(false)} />}
+      {panel && <SandboxPanel project={project} onClose={() => setPanel(false)} />}
       {sheet && <ShareProject project={project} onClose={() => setSheet(false)} />}
-      {container && <ContainerDialog existing={project} folder={folder} onClose={() => setContainer(false)} />}
+      {moving && <SandboxDialog existing={project} folder={folder} onClose={() => setMoving(false)} />}
     </>
   );
   return { items, dialogs };
 }
 
-/** The project screen's container and share buttons: Share and Machine for one's own container project, Run in a container otherwise; a shared one's sharer and Leave. */
-export function ProjectSharing({ project, folder, group, machine, sharedBy }: { project: string; folder?: string; group?: string; machine?: AgentMachine; sharedBy?: string }) {
+/** The project screen's sandbox and share buttons: Share and Sandbox for one's own sandbox project, Run in a sandbox otherwise; a shared one's sharer and Leave. */
+export function ProjectSharing({ project, folder, group, sandbox, sharedBy }: { project: string; folder?: string; group?: string; sandbox?: AgentSandbox; sharedBy?: string }) {
   const received = useReceived(group);
-  const own = useProjectSharing({ project, folder, machine });
+  const own = useProjectSharing({ project, folder, sandbox });
   if (sharedBy) {
     return (
       <>

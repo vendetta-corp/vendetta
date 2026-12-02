@@ -375,7 +375,7 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
         secret: {
           ...base,
           access: "read",
-          requester: { name: "Migrate", provider: "codex", project: "infra", machine: "infra-box" },
+          requester: { name: "Migrate", provider: "codex", project: "infra", sandbox: "infra" },
           items: [
             { reference: "pass://Agents/Postgres admin/password", provider: "Proton Pass", vault: "Agents", title: "Postgres admin", kind: "login", field: "password" },
             { reference: "pass://Agents/Postgres replica/password", provider: "Proton Pass", vault: "Agents", title: "Postgres replica", kind: "login", field: "password" },

@@ -31,19 +31,19 @@ const DEFAULT_LOGIN = "coordinator";
 /** Claude from any source: `claude`, `claude@own`, `claude@coordinator`. */
 const isClaude = (what: string) => what === "claude" || what.startsWith("claude@");
 const claudeSource = (what: string | undefined) => (what?.startsWith("claude@") ? what.slice(7) : undefined);
-/** The host's agents and my own container projects always have my Claude: only its source is listed. */
+/** The host's agents and my own sandbox projects always have my Claude: only its source is listed. */
 const alwaysClaude = (to: string) => to === "host" || (to.startsWith("project:") && !to.slice(8).includes("/"));
 const claudeDetail = (login: J) => (login.uses === "own" ? "Your login, from this worker" : "Your login, from the coordinator");
 const ADD_STEPS = ["record", "units", "folder", "worker", "serve", "ready", "image", "master"];
-const UPDATE_STEPS = ["image", "units", "folder", "restart", "machines"];
-const REMOVE_STEPS = ["removing", "serve", "machines", "worker", "targets", "folder", "forget"];
+const UPDATE_STEPS = ["image", "units", "folder", "restart", "sandboxes"];
+const REMOVE_STEPS = ["removing", "serve", "sandboxes", "worker", "targets", "folder", "forget"];
 
 export function createPeople(d: PeopleDeps) {
   let entries: { to: string; what: string }[] = [];
   let overview: J;
   /** Item titles and details by `what`, from everything the fixture names. */
   const catalog = new Map<string, { title: string; detail: string }>();
-  /** Items a target's machine has its own of: `to` → what → detail. */
+  /** Items a target's sandbox has its own of: `to` → what → detail. */
   const own = new Map<string, Map<string, string>>();
   /** Claude items waiting for these projects' restart, by `to`. */
   let restarts = new Map<string, string[]>();
@@ -137,7 +137,7 @@ export function createPeople(d: PeopleDeps) {
     overview.everyone.sharing = resolve("everyone");
     overview.everyone.line = line(overview.everyone.sharing);
     overview.host = { sharing: resolve("host") };
-    for (const p of overview.me.projects as J[]) if (p.container) overview.projects[p.name] = resolve(`project:${p.name}`);
+    for (const p of overview.me.projects as J[]) if (p.sandbox) overview.projects[p.name] = resolve(`project:${p.name}`);
     for (const p of overview.people as J[]) {
       p.sharing = resolve(`person:${p.name}`);
       const theirs = (p.projects as J[]).filter((q) => q.owner === p.name);
@@ -167,7 +167,7 @@ export function createPeople(d: PeopleDeps) {
   const person = (name: string) => (overview.people as J[]).find((p) => p.name === name);
   const projectOf = (to: string): { owner?: J; name: string } | undefined => {
     const name = to.slice(8);
-    if (!name.includes("/")) return (overview.me.projects as J[]).some((p) => p.name === name && p.container) ? { name } : undefined;
+    if (!name.includes("/")) return (overview.me.projects as J[]).some((p) => p.name === name && p.sandbox) ? { name } : undefined;
     const owner = person(name.slice(0, name.indexOf("/")));
     const project = name.slice(name.indexOf("/") + 1);
     return owner?.projects.some((q: J) => q.owner === owner.name && q.name === project) ? { owner, name: project } : undefined;
@@ -185,7 +185,7 @@ export function createPeople(d: PeopleDeps) {
       if (!person(to.slice(7))) return no("sharing_unknown", `sharing_unknown: no person ${to.slice(7)}`);
     } else if (to.startsWith("project:")) {
       const project = projectOf(to);
-      if (!project) return no(to.slice(8).includes("/") ? "sharing_unknown" : "not_container", `${to.slice(8).includes("/") ? "sharing_unknown" : "not_container"}: ${to.slice(8)} is no container project`);
+      if (!project) return no(to.slice(8).includes("/") ? "sharing_unknown" : "not_sandbox", `${to.slice(8).includes("/") ? "sharing_unknown" : "not_sandbox"}: ${to.slice(8)} is no sandbox project`);
       if (kind === "voice" || (!project.owner && kind === "git")) return no("sharing_not_here", `sharing_not_here: ${BASIC_TITLE[kind]} can't be set on a project`);
     } else if (to === "host") {
       if (!["claude", "skill", "mcp", "tool"].includes(kind)) return no("sharing_not_here", "sharing_not_here: your own agents take skills, MCP tools, and Claude's source only");
@@ -342,7 +342,7 @@ export function createPeople(d: PeopleDeps) {
       }
       case "remove_plan": {
         if (!p) return no("unknown", `unknown: no person ${name}`);
-        return ok({ plan: JSON.stringify({ name, projects: p.projects.length }), lines: [`${p.display_name}'s folder goes: their chats, paired devices, and their projects' clones`, `Their workers: vendetta-person-schedule@${name}.service`, ...p.projects.filter((q: J) => q.owner === name).map((q: J) => `Machine ${q.name}: container vendetta.${name}.${q.name}`)] });
+        return ok({ plan: JSON.stringify({ name, projects: p.projects.length }), lines: [`${p.display_name}'s folder goes: their chats, paired devices, and their projects' clones`, `Their workers: vendetta-person-schedule@${name}.service`, ...p.projects.filter((q: J) => q.owner === name).map((q: J) => `Sandbox ${q.name}: sandbox vendetta.${name}.${q.name}`)] });
       }
       case "remove": {
         let plan: J;
@@ -382,7 +382,7 @@ export function createPeople(d: PeopleDeps) {
       const project = (overview.me.projects as J[]).find((p) => p.name === args.project);
       const p = person(String(args.person ?? ""));
       if (!project || !p) return undefined;
-      if (!project.container) return { ok: false, reason: "not_container", message: "not_container: only a container project can be shared" };
+      if (!project.sandbox) return { ok: false, reason: "not_sandbox", message: "not_sandbox: only a sandbox project can be shared" };
       if (project.shared_with.some((s: J) => s.person === p.name)) return { ok: false, reason: "exists", message: `exists: ${project.name} is already shared with ${p.display_name}` };
       const id = `s-${project.name}-${p.name}`;
       project.shared_with.push({ person: p.name, display_name: p.display_name, share: id });

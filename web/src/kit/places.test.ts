@@ -6,7 +6,7 @@ import { checkoutGroups, createArgs, offersPlaces, placeChip, placeDetail, place
 import { parseProjects } from "./support";
 import type * as Wire from "./wire";
 
-/** `agents projects` as a worker with records answers it: Chats, a project on this computer and a machine, and one with no remote. */
+/** `agents projects` as a worker with records answers it: Chats, a project on this host and a sandbox, and one with no remote. */
 const records = {
   projects: [
     { id: "chats", name: "Chats", color: 0, default_place: "host", chats: true, agents: 2, places: [{ place: "host", os: "linux", tags: [], checkout: "/home/me/chats", clonable: false }], checkouts: [] },
@@ -53,7 +53,7 @@ describe("project records", () => {
     expect(placeOf(shop)?.place).toBe("gpu");
     expect(placeOf(shop, "mac")?.place).toBe("mac");
     expect(placeOf(shop, "nowhere")?.place).toBe("gpu");
-    expect(placeTitle("host")).toBe("This computer");
+    expect(placeTitle("host")).toBe("This host");
     expect(placeDetail(shop.places![0])).toBe("Linux · gpu, big");
     expect(placeDetail(notes.places![0])).toBe("");
     expect(shop.places!.map(placeStatus)).toEqual(["Clones it there first", "In ~/work/shop", "forge.test does not answer from mac"]);
@@ -67,12 +67,12 @@ describe("project records", () => {
     expect([placeName(fresh, "shop"), placeChip(fresh, "shop"), placeDetail(fresh), placeStatus(fresh)]).toEqual([
       "New sandbox for shop",
       "In a new sandbox",
-      "On this computer · Linux",
+      "On this host · Linux",
       "Made first, with its own clone",
     ]);
     expect([placeName(made, "shop"), placeChip(made, "shop"), placeDetail(made)]).toEqual(["shop", "In sandbox shop", "Sandbox on mac · Linux"]);
-    expect(placeNote(fresh, "shop", false)).toBe("Makes a sandbox for shop on this computer first");
-    expect(placeGroups([fresh, unlinked, made]).computers).toEqual([unlinked]);
+    expect(placeNote(fresh, "shop", false)).toBe("Makes a sandbox for shop on this host first");
+    expect(placeGroups([fresh, unlinked, made]).hosts).toEqual([unlinked]);
     expect(shop.places!.map(placeStarts)).toEqual([true, true, false]);
     // Only one's own record with more than one place asks where.
     expect([chats, shop, notes].map(offersPlaces)).toEqual([false, true, true]);
@@ -81,11 +81,11 @@ describe("project records", () => {
     expect(parseProjects({ sessions: [{ name: "x", cwd: "/x" }] })).toEqual([]);
   });
 
-  it("names a worker's place by the worker, its machine as on it", () => {
-    expect(["host", "desk", "vm/box"].map(placeTitle)).toEqual(["This computer", "desk", "box on vm"]);
+  it("names a worker's place by the worker, its sandbox as on it", () => {
+    expect(["host", "desk", "vm/shop"].map(placeTitle)).toEqual(["This host", "desk", "shop on vm"]);
   });
 
-  it("offers Chats each place of the fleet that does not refuse, and starts it there by its id; this computer names nothing", () => {
+  it("offers Chats each place of the fleet that does not refuse, and starts it there by its id; this host names nothing", () => {
     const fleet = structuredClone(records) as { projects: { places: Wire.ProjectPlace[] }[] };
     fleet.projects[0].places.push(
       { place: "vm", os: "linux", tags: [], clonable: false },
@@ -101,7 +101,7 @@ describe("project records", () => {
     expect(createArgs(chats, "vm")).toEqual({ project_id: "chats", place: "vm" });
     expect(createArgs(chats, "mac")).toEqual({});
     expect(createArgs(chats)).toEqual({});
-    // With only this computer's, it shows no place.
+    // With only this host's, it shows no place.
     expect(shownPlace(parseProjects(records)[0])).toBeUndefined();
   });
 

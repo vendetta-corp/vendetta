@@ -614,49 +614,49 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   expect(await launched()).toEqual([]);
 });
 
-test("a machine agent carries its machine's badge in its project's header, chat, and history, on its row while down, dimmed with its state while the machine takes no input", async ({ page }) => {
+test("a sandbox agent carries its sandbox's badge in its project's header, chat, and history, on its row while down, dimmed with its state while the sandbox takes no input", async ({ page }) => {
   await open(page, "#/");
   const badge = (scope: ReturnType<Page["locator"]>, name: string) => scope.getByRole("img", { name, exact: true });
   // Local agents have none.
-  await expect(row(page, "Checkout copy").locator(".machine-mark")).toHaveCount(0);
-  // Its project's header marks the machine; the row under it leaves the badge out while the machine runs, and shows it, dimmed, while it is down.
-  await expect(projectGroup(page, "groceries").locator(".project").getByRole("img", { name: "Machine groceries", exact: true })).toBeVisible();
-  await expect(row(page, "Pantry sync").locator(".machine-mark")).toHaveCount(0);
-  await fetch(`${MOCK}/machine?name=groceries&state=unreachable`);
-  await expect(badge(row(page, "Pantry sync"), "Machine groceries, unreachable")).toHaveClass(/is-down/);
-  await fetch(`${MOCK}/machine?name=groceries&state=running`);
-  await expect(row(page, "Pantry sync").locator(".machine-mark")).toHaveCount(0);
-  // A stopped machine's conversation is exited, its badge dimmed with the state.
+  await expect(row(page, "Checkout copy").locator(".sandbox-mark")).toHaveCount(0);
+  // Its project's header marks the sandbox; the row under it leaves the badge out while the sandbox runs, and shows it, dimmed, while it is down.
+  await expect(projectGroup(page, "groceries").locator(".project").getByRole("img", { name: "Sandbox groceries", exact: true })).toBeVisible();
+  await expect(row(page, "Pantry sync").locator(".sandbox-mark")).toHaveCount(0);
+  await fetch(`${MOCK}/sandbox?name=groceries&state=unreachable`);
+  await expect(badge(row(page, "Pantry sync"), "Sandbox groceries, unreachable")).toHaveClass(/is-down/);
+  await fetch(`${MOCK}/sandbox?name=groceries&state=running`);
+  await expect(row(page, "Pantry sync").locator(".sandbox-mark")).toHaveCount(0);
+  // A stopped sandbox's conversation is exited, its badge dimmed with the state.
   await page.getByRole("radio", { name: "History" }).click();
   const watering = page.locator(".sidebar .row--history", { hasText: "Watering plan" });
-  await expect(badge(watering, "Machine garden, stopped")).toBeVisible();
-  await expect(badge(watering, "Machine garden, stopped")).toHaveClass(/is-down/);
-  await expect(badge(watering, "Machine garden, stopped")).toContainText("stopped");
+  await expect(badge(watering, "Sandbox garden, stopped")).toBeVisible();
+  await expect(badge(watering, "Sandbox garden, stopped")).toHaveClass(/is-down/);
+  await expect(badge(watering, "Sandbox garden, stopped")).toContainText("stopped");
   // Out of reach: its last state stays, dimmed.
-  await fetch(`${MOCK}/machine?name=groceries&state=unreachable`);
+  await fetch(`${MOCK}/sandbox?name=groceries&state=unreachable`);
   const history = page.locator(".sidebar .row--history", { hasText: "Pantry sync" });
-  await expect(badge(history, "Machine groceries, unreachable")).toBeVisible();
+  await expect(badge(history, "Sandbox groceries, unreachable")).toBeVisible();
   await page.goto("/#/topic/t9");
   const chat = page.getByRole("main", { name: "Pantry sync" });
-  await expect(badge(chat.locator(".chat__head"), "Machine groceries, unreachable")).toBeVisible();
-  await fetch(`${MOCK}/machine?name=groceries&state=running`);
-  await expect(badge(chat.locator(".chat__head"), "Machine groceries")).toBeVisible();
+  await expect(badge(chat.locator(".chat__head"), "Sandbox groceries, unreachable")).toBeVisible();
+  await fetch(`${MOCK}/sandbox?name=groceries&state=running`);
+  await expect(badge(chat.locator(".chat__head"), "Sandbox groceries")).toBeVisible();
   // Its project's own page names the project already: the row leaves the badge out.
   await page.goto("/#/project/groceries");
   const listed = page.getByRole("main", { name: "groceries" }).locator(".row", { hasText: "Pantry sync" });
   await expect(listed).toBeVisible();
-  await expect(listed.locator(".machine-mark")).toHaveCount(0);
+  await expect(listed.locator(".sandbox-mark")).toHaveCount(0);
 });
 
-test("a machine refusal shows the worker's sentence where it was asked, never as something to retry", async ({ page }) => {
+test("a sandbox refusal shows the worker's sentence where it was asked, never as something to retry", async ({ page }) => {
   await open(page, "#/topic/t9");
-  await fetch(`${MOCK}/machine?name=groceries&state=stopped`);
+  await fetch(`${MOCK}/sandbox?name=groceries&state=stopped`);
   const chat = page.getByRole("main", { name: "Pantry sync" });
-  await expect(chat.getByRole("img", { name: "Machine groceries, stopped" })).toBeVisible();
+  await expect(chat.getByRole("img", { name: "Sandbox groceries, stopped" })).toBeVisible();
   await page.getByLabel("Message", { exact: true }).fill("Restock the list");
   await page.keyboard.press("Enter");
   const mine = chat.locator(".message--owner", { hasText: "Restock the list" });
-  await expect(mine).toContainText("The machine groceries is stopped. Resume the conversation to start it.");
+  await expect(mine).toContainText("The sandbox groceries is stopped. Resume the conversation to start it.");
   await expect(mine.getByText("Retry")).toHaveCount(0);
   await expect(mine.getByRole("button", { name: "Send again" })).toHaveCount(0);
   await mine.locator(".bubble").click({ button: "right", position: { x: 6, y: 6 } });
@@ -664,8 +664,8 @@ test("a machine refusal shows the worker's sentence where it was asked, never as
   await page.getByRole("menuitem", { name: "Discard" }).click();
   await expect(mine).toHaveCount(0);
   // A menu action refused the same way says why, with nothing about it maybe having happened.
-  const sentence = "The machine groceries is out of reach; nothing was sent.";
-  await fetch(`${MOCK}/fail?request=agents.keep&reason=machine_unreachable&message=${encodeURIComponent(sentence)}`);
+  const sentence = "The sandbox groceries is out of reach; nothing was sent.";
+  await fetch(`${MOCK}/fail?request=agents.keep&reason=sandbox_unreachable&message=${encodeURIComponent(sentence)}`);
   await chat.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
   await expect(page.locator(".toast")).toHaveText(sentence);

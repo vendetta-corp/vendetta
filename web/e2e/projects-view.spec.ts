@@ -24,7 +24,7 @@ test("counts each project's agents by state beside its name in the tree, and sta
 });
 
 test("lists projects with their agents by state, remembered, and opens one to its agents and back", async ({ page }) => {
-  // Two full reloads and a dozen steps: a busy machine needs more than the default budget.
+  // Two full reloads and a dozen steps: a busy host needs more than the default budget.
   test.slow();
   await open(page);
   const layout = page.getByRole("radiogroup", { name: "Layout" });

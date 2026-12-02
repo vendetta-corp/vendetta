@@ -1,10 +1,10 @@
-// The mock's sharing world (docs/app-protocol.md "People", "Container projects",
+// The mock's sharing world (docs/app-protocol.md "People", "Sandbox projects",
 // "Shares"): this device's person is the admin, Georgi; Ana
-// shares her container project recipes and Boris his project trip, his Vendetta
+// shares her sandbox project recipes and Boris his project trip, his Vendetta
 // out of reach; Georgi shares groceries with Ana and garden with Boris. A share
-// is a whole container project, with one level of access: the receiver prompts,
+// is a whole sandbox project, with one level of access: the receiver prompts,
 // answers, interrupts, resumes, and starts agents; the sharer alone stops,
-// deletes, renames, and manages the machine. Off by default so the other fixtures stay as they
+// deletes, renames, and manages the sandbox. Off by default so the other fixtures stay as they
 // are; MOCK_SHARING=1 or `/sharing?on` turns it on (and resets).
 //   /sharing?on | ?off            the world, reset
 //   /sharing/peer?name=ana&state=unreachable|linked
@@ -19,10 +19,10 @@
 //   /sharing/note?topic=ts1&text=…
 //                                 Ana writes a note to Georgi in a chat she shares
 //   /sharing/updating?name=garden&state=updating|running
-//                                 Georgi's machine is being updated (as the worker after
+//                                 Georgi's sandbox is being updated (as the worker after
 //                                 an install) or runs again: its list and chats follow
-// Garden runs on the box lab; `projects list` names the boxes lab and studio, and
-// `create` takes `box`. A recreate reads updating until its job ends.
+// Garden runs on the host lab; `projects list` names the hosts lab and studio, and
+// `create` takes `host`. A recreate reads updating until its job ends.
 // Notes between people ("Notes between people"): a shared chat's people are its sharer
 // and whoever else it is shared with; `notes add` writes a note, which arrives as a message.
 import { createPeople } from "./people";
@@ -41,8 +41,8 @@ export interface SharingDeps {
   messages: J[];
   features: J;
   sockets: Set<any>;
-  /** The machine of a chat of this person's, by chat. */
-  machines: Record<string, J>;
+  /** The sandbox of a chat of this person's, by chat. */
+  sandboxes: Record<string, J>;
 }
 
 const ME = { name: "georgi", display_name: "Georgi", admin: true, me: true };
@@ -61,12 +61,12 @@ const RECEIVED_PEOPLE: Record<string, J[]> = {
 };
 
 const PROJECT_STEPS = ["config", "image", "clone", "create", "restart_enabled", "claude", "ready"];
-const PROJECT_REMOVE_STEPS = ["shares", "container", "folder", "forget"];
+const PROJECT_REMOVE_STEPS = ["shares", "sandbox", "folder", "forget"];
 const STEP_MS = 600;
-/** The boxes a new project of Georgi's can run on (`[machines.boxes]`); a person has none. */
-const BOXES = [{ name: "lab", tags: ["gpu"] }, { name: "studio" }];
-/** The worker's folding of a typed project name (vendetta_protocol::machine_name). */
-function machineName(typed: string): string | undefined {
+/** The hosts a new project of Georgi's can run on (`[hosts]`); a person has none. */
+const HOSTS = [{ name: "lab", tags: ["gpu"] }, { name: "studio" }];
+/** The worker's folding of a typed project name (vendetta_protocol::sandbox_name). */
+function sandboxName(typed: string): string | undefined {
   let folded = "";
   for (const ch of typed) {
     const c = ch >= "A" && ch <= "Z" ? ch.toLowerCase() : ch;
@@ -128,8 +128,8 @@ export function createSharing(d: SharingDeps) {
     projects = {
       georgi: [
         { name: "groceries", state: "running", repo: "/home/georgi/projects/groceries", origin: "existing", image_current: true, memory: "4g", agents: 1, shares: [{ id: "s-groceries", name: "Ana" }] },
-        { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"], shares: [{ id: "s-garden", name: "Boris" }], box: "lab" },
-        // A create a restart cut off, or that failed: recorded, with no machine and no job.
+        { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"], shares: [{ id: "s-garden", name: "Boris" }], host: "lab" },
+        // A create a restart cut off, or that failed: recorded, with no sandbox and no job.
         { name: "half-made", state: "absent", repo: "/home/georgi/projects/half-made", origin: "new", image_current: false, memory: "4g", agents: 0 },
       ],
       ana: [{ name: "recipes", state: "running", repo: "/home/ana/projects/recipes", origin: "clone", image_current: true, memory: "4g", agents: 2 }],
@@ -167,13 +167,13 @@ export function createSharing(d: SharingDeps) {
     world();
     d.features.admin = true;
     d.groups.push(
-      { id: "g-peer-ana-recipes", name: "recipes", shared_by: "Ana", machine: { name: "recipes", state: "running" } },
-      { id: "g-peer-boris-trip", name: "trip", shared_by: "Boris", machine: { name: "trip", state: "running" } },
+      { id: "g-peer-ana-recipes", name: "recipes", shared_by: "Ana", sandbox: { name: "recipes", state: "running" } },
+      { id: "g-peer-boris-trip", name: "trip", shared_by: "Boris", sandbox: { name: "trip", state: "running" } },
       { id: "g-peer-ana-qa-hello", name: "qa-hello", shared_by: "Ana" },
     );
-    const shared = (id: string, title: string, group: string, state: string, share: string, person: string, machine: string, ago: number) => {
+    const shared = (id: string, title: string, group: string, state: string, share: string, person: string, sandbox: string, ago: number) => {
       sharedTopics[id] = { share, person };
-      d.topics[id] = { id, title, state, group, master: false, read: "0", created_ms: now - ago * minute, peerMachine: { name: machine, state: "running" } };
+      d.topics[id] = { id, title, state, group, master: false, read: "0", created_ms: now - ago * minute, peerSandbox: { name: sandbox, state: "running" } };
     };
     shared("ts1", "Meal plan", "g-peer-ana-recipes", "idle", "r-ana-recipes", "ana", "recipes", 120);
     shared("ts2", "Shopping list", "g-peer-ana-recipes", "running", "r-ana-recipes", "ana", "recipes", 30);
@@ -226,7 +226,7 @@ export function createSharing(d: SharingDeps) {
     return message;
   }
 
-  /** What a chat's topic event carries for sharing: `shared` for a received chat, `shares` for a given one, and a received chat's machine. */
+  /** What a chat's topic event carries for sharing: `shared` for a received chat, `shares` for a given one, and a received chat's sandbox. */
   function topicFields(t: J): J {
     if (!on) return {};
     const received_ = sharedTopics[t.id];
@@ -235,13 +235,13 @@ export function createSharing(d: SharingDeps) {
       if (!share) return {};
       return {
         shared: { by: share.by, state: stateOf(share.person) },
-        machine: { ...t.peerMachine },
+        sandbox: { ...t.peerSandbox },
       };
     }
-    const machine = d.machines[t.id]?.name;
+    const sandbox = d.sandboxes[t.id]?.name;
     const project = d.groups.find((g) => g.id === t.group)?.name;
     const to = given
-      .filter((s) => s.project === project && machine)
+      .filter((s) => s.project === project && sandbox)
       .map(({ id, name }) => ({ id, name }));
     return to.length ? { shares: to } : {};
   }
@@ -274,8 +274,8 @@ export function createSharing(d: SharingDeps) {
     given: given.map((s) => ({ ...s })),
     received: received.map((s) => ({ ...s, state: stateOf(s.person) })),
   });
-  /** This person's own chats in a container project's machine. */
-  const projectChats = (name: string) => Object.keys(d.machines).filter((id) => d.machines[id].name === name && d.topics[id] && !sharedTopics[id]);
+  /** This person's own chats in a sandbox project. */
+  const projectChats = (name: string) => Object.keys(d.sandboxes).filter((id) => d.sandboxes[id].name === name && d.topics[id] && !sharedTopics[id]);
   const announceShares = () => d.emit({ type: "shares", ...sharesValue() });
   const announcePeople = () => d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
   const announceJobs = () => d.emit({ type: "jobs", jobs: jobs.map(labelled) });
@@ -285,18 +285,18 @@ export function createSharing(d: SharingDeps) {
   const refreshTopics = (person: string) => {
     for (const [id, s] of Object.entries(sharedTopics)) if (s.person === person && d.topics[id]) d.emit({ type: "topic", topic: d.topics[id] });
   };
-  /** A project's machine changes state: its list entry and each of its chats' topic events follow. */
-  const setMachine = (project: J, state: string) => {
+  /** A project's sandbox changes state: its list entry and each of its chats' topic events follow. */
+  const setSandbox = (project: J, state: string) => {
     project.state = state;
     if (state !== "unavailable") delete project.error;
-    for (const id of Object.keys(d.machines)) {
-      if (d.machines[id].name !== project.name || !d.topics[id]) continue;
-      d.machines[id] = { name: project.name, state };
+    for (const id of Object.keys(d.sandboxes)) {
+      if (d.sandboxes[id].name !== project.name || !d.topics[id]) continue;
+      d.sandboxes[id] = { name: project.name, state };
       d.emit({ type: "topic", topic: d.topics[id] });
     }
   };
   const refreshGiven = () => {
-    for (const t of Object.values(d.topics)) if (!sharedTopics[t.id] && d.machines[t.id]) d.emit({ type: "topic", topic: t });
+    for (const t of Object.values(d.topics)) if (!sharedTopics[t.id] && d.sandboxes[t.id]) d.emit({ type: "topic", topic: t });
   };
 
   /** A received share ends: its chats and its group go, as topic_deleted. */
@@ -321,7 +321,7 @@ export function createSharing(d: SharingDeps) {
 
   /**
    * Starts a job whose steps each take STEP_MS; `/sharing/job-fail` fails the next at a step.
-   * As the worker's: no `person` on the admin's own machine, no `step` before the first.
+   * As the worker's: no `person` on the admin's own sandbox, no `step` before the first.
    */
   function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: (job: J) => void, title?: string): J {
     const job: J = { id: `job-${nextJob++}`, kind, ...(title ? { title } : {}), ...(instance && instance !== ME.name ? { person: instance } : {}), target, steps, state: "running", started_ms: Date.now() };
@@ -361,7 +361,7 @@ export function createSharing(d: SharingDeps) {
     const ok = (value: J = {}) => reply({ ok: true, value });
     const fail = (reason: string, message: string) => reply({ ok: false, uncertain: false, reason, message });
     if (!on) {
-      // A worker without sharing: nobody else on this computer.
+      // A worker without sharing: nobody else on this host.
       if (frame.type === "people" && frame.action === "list") return ok({ people: [{ ...ME, admin: false, state: "linked" }] }), true;
       if (frame.type === "people" && frame.action === "overview") return ok({ me: { name: ME.name, display_name: ME.display_name, admin: false, line: "", projects: [] }, people: [], projects: {}, available: {} }), true;
       if (frame.type === "shares" && frame.action === "list") return ok({ given: [], received: [] }), true;
@@ -389,26 +389,26 @@ export function createSharing(d: SharingDeps) {
         if (args.person && personOf(owner)?.state !== "linked") return fail("peer_unreachable", `${personOf(owner)?.display_name}'s Vendetta is not reachable.`), true;
         const list = (projects[owner] ??= []);
         const project = list.find((p) => p.name === args.name);
-        const machineAction = (state?: string) => {
-          if (!project) return fail("unknown", "No such container project."), true;
+        const sandboxAction = (state?: string) => {
+          if (!project) return fail("unknown", "No such sandbox project."), true;
           if (state) {
-            // As the worker's list: it catches up after a moment. A stopping machine's
+            // As the worker's list: it catches up after a moment. A stopping sandbox's
             // link ends first, so it reads unreachable with the link's own words.
             const before = project.state;
             if (state === "stopped" && before === "running") {
               project.state = "unreachable";
-              project.error = "The machine's event channel closed";
+              project.error = "The sandbox's event channel closed";
             }
             d.later(() => {
               project.state = state;
               delete project.error;
             }, 2500);
           }
-          return ok({ machine: { ...project }, said: state === "running" ? `Started ${project.name}` : state === "stopped" ? `Stopped ${project.name}` : `${project.name}: done` }), true;
+          return ok({ sandbox: { ...project }, said: state === "running" ? `Started ${project.name}` : state === "stopped" ? `Stopped ${project.name}` : `${project.name}: done` }), true;
         };
         switch (frame.action) {
           case "list":
-            return ok({ projects: structuredClone(list), boxes: owner === ME.name ? structuredClone(BOXES) : [] }), true;
+            return ok({ projects: structuredClone(list), hosts: owner === ME.name ? structuredClone(HOSTS) : [] }), true;
           case "create": {
             const from: J = args.from ?? {};
             let name: string;
@@ -429,15 +429,15 @@ export function createSharing(d: SharingDeps) {
             } else return fail("invalid", "Say what to make it from: existing, new, or clone."), true;
             // As the worker does: the typed name folds; only nothing left is refused.
             const typed = name;
-            name = machineName(typed) ?? "";
+            name = sandboxName(typed) ?? "";
             if (!name) return fail("invalid", `“${typed.trim()}” has no letters or digits a project name can use`), true;
             // Retry reruns a create whose job failed: each step checks before it acts.
             const earlier = list.find((p) => p.name === name);
-            if (earlier && earlier.state !== "absent") return fail("exists", typed.trim() === name ? `${name} is already a container project` : `“${typed.trim()}” becomes ${name}, which is already a container project`), true;
-            // As the worker: only a configured box, and only for one's own project.
-            const box = args.box === undefined ? undefined : String(args.box);
-            if (box !== undefined && (owner !== ME.name || !BOXES.some((b) => b.name === box))) return fail("invalid", `There is no box ${box} in [machines.boxes]`), true;
-            const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0, ...(box ? { box } : {}) };
+            if (earlier && earlier.state !== "absent") return fail("exists", typed.trim() === name ? `${name} is already a sandbox project` : `“${typed.trim()}” becomes ${name}, which is already a sandbox project`), true;
+            // As the worker: only a configured host, and only for one's own project.
+            const host = args.host === undefined ? undefined : String(args.host);
+            if (host !== undefined && (owner !== ME.name || !HOSTS.some((b) => b.name === host))) return fail("invalid", `There is no host ${host} in [hosts]`), true;
+            const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0, ...(host ? { host } : {}) };
             if (!earlier) list.push(entry);
             const steps = PROJECT_STEPS.filter((s) => s !== "clone" || origin === "clone");
             const job = startJob("project_create", owner, name, steps, () => {
@@ -449,22 +449,22 @@ export function createSharing(d: SharingDeps) {
             return ok({ job: job.id }), true;
           }
           case "start":
-            return machineAction("running");
+            return sandboxAction("running");
           case "stop":
-            return machineAction("stopped");
+            return sandboxAction("stopped");
           case "fetch": {
-            if (!project) return fail("unknown", "No such container project."), true;
+            if (!project) return fail("unknown", "No such sandbox project."), true;
             const count = project.unfetched?.length ?? 0;
             project.unfetched = [];
-            return ok({ name: project.name, said: `Fetched ${count} branches into refs/remotes/machine/` }), true;
+            return ok({ name: project.name, said: `Fetched ${count} branches into refs/remotes/sandbox/` }), true;
           }
           case "update":
             if (project) project.image_current = true;
-            return machineAction();
+            return sandboxAction();
           case "finish": {
-            // As the worker: a recorded project with no machine, finished from its record.
-            if (!project) return fail("unknown", "No such container project."), true;
-            if (project.state !== "absent") return fail("exists", `${project.name} is already a container project`), true;
+            // As the worker: a recorded project with no sandbox, finished from its record.
+            if (!project) return fail("unknown", "No such sandbox project."), true;
+            if (project.state !== "absent") return fail("exists", `${project.name} is already a sandbox project`), true;
             const steps = PROJECT_STEPS.filter((s) => s !== "clone" || project.origin === "clone");
             const job = startJob("project_create", owner, project.name, steps, () => {
               project.state = "running";
@@ -473,20 +473,20 @@ export function createSharing(d: SharingDeps) {
             return ok({ job: job.id }), true;
           }
           case "recreate": {
-            if (!project) return fail("unknown", "No such container project."), true;
-            // As the worker: a running machine is recreated only when the person said to stop it.
-            if (project.state === "running" && args.stop !== true) return fail("machine_busy", `${project.name} is running. Recreating it stops it first, which ends its agents.`), true;
-            // As the worker: it reads updating while its container is made again, its chats too.
-            setMachine(project, "updating");
-            const job = startJob("machine_recreate", owner, project.name, ["image", "create", "ready"], () => {
-              setMachine(project, "running");
+            if (!project) return fail("unknown", "No such sandbox project."), true;
+            // As the worker: a running sandbox is recreated only when the person said to stop it.
+            if (project.state === "running" && args.stop !== true) return fail("sandbox_busy", `${project.name} is running. Recreating it stops it first, which ends its agents.`), true;
+            // As the worker: it reads updating while its sandbox is made again, its chats too.
+            setSandbox(project, "updating");
+            const job = startJob("sandbox_recreate", owner, project.name, ["image", "create", "ready"], () => {
+              setSandbox(project, "running");
               project.image_current = true;
             });
             return ok({ job: job.id }), true;
           }
           case "remove_plan": {
-            if (!project) return fail("unknown", "No such container project."), true;
-            const lines = [`The container ${project.name}`];
+            if (!project) return fail("unknown", "No such sandbox project."), true;
+            const lines = [`The sandbox ${project.name}`];
             // As the worker's: each of its conversations, deleted with its chats; one that runs stops first.
             for (const id of projectChats(project.name)) {
               const t = d.topics[id];
@@ -502,7 +502,7 @@ export function createSharing(d: SharingDeps) {
             lines.push(deleteFolder ? (folderOptional ? `Your folder ${project.repo}, as you asked` : `Its folder ${project.repo}, which Vendetta made`) : `Your folder ${project.repo} stays`);
             const warnings: string[] = [];
             if (deleteFolder && project.name === "garden") warnings.push(`2 changes and 1 commit in ${project.repo} aren't pushed anywhere and will be lost`);
-            if (project.unfetched?.length) warnings.push(`In the machine, ${project.unfetched.length} ${project.unfetched.length === 1 ? "branch" : "branches"} not fetched (${project.unfetched.join(", ")}) ${project.unfetched.length === 1 ? "isn't" : "aren't"} pushed anywhere and will be lost`);
+            if (project.unfetched?.length) warnings.push(`In the sandbox, ${project.unfetched.length} ${project.unfetched.length === 1 ? "branch" : "branches"} not fetched (${project.unfetched.join(", ")}) ${project.unfetched.length === 1 ? "isn't" : "aren't"} pushed anywhere and will be lost`);
             lines.push(...warnings);
             return ok({ plan: JSON.stringify({ owner, name: project.name, deleteFolder }), lines, warnings, folder: project.repo, folder_optional: folderOptional, delete_folder: deleteFolder }), true;
           }
@@ -522,7 +522,7 @@ export function createSharing(d: SharingDeps) {
               if (owner === ME.name)
                 for (const id of projectChats(target.name)) {
                   delete d.topics[id];
-                  delete d.machines[id];
+                  delete d.sandboxes[id];
                   d.emit({ type: "topic_deleted", topic: id });
                 }
               announceShares();
@@ -544,9 +544,9 @@ export function createSharing(d: SharingDeps) {
             const person = people.find((p) => p.name === args.person);
             if (!person) return fail("unknown", "No such person."), true;
             if (person.me) return fail("invalid", "You cannot share with yourself."), true;
-            // A whole container project, with one level of access.
+            // A whole sandbox project, with one level of access.
             const project = (projects[ME.name] ?? []).find((p) => p.name === args.project);
-            if (!project) return fail("not_container", "Only container projects can be shared."), true;
+            if (!project) return fail("not_sandbox", "Only sandbox projects can be shared."), true;
             const same = given.find((s) => s.person === person.name && s.project === project.name);
             if (same) return ok({ share: { ...same } }), true;
             const share = { id: `s-${nextShare++}`, project: project.name, person: person.name, name: person.display_name, created_ms: Date.now() };
@@ -595,7 +595,7 @@ export function createSharing(d: SharingDeps) {
     return false;
   }
 
-  /** A container project's listed shares follow the given ones. */
+  /** A sandbox project's listed shares follow the given ones. */
   function syncProjectShares() {
     for (const p of projects[ME.name] ?? []) {
       const to = given.filter((s) => s.project === p.name).map(({ id, name }) => ({ id, name }));
@@ -657,9 +657,9 @@ export function createSharing(d: SharingDeps) {
         const project = (projects[ME.name] ?? []).find((p) => p.name === q("name"));
         if (!project) return new Response("no such project", { status: 404 });
         const state = q("state") || "updating";
-        setMachine(project, state);
+        setSandbox(project, state);
         if (state === "running") project.image_current = true;
-        d.emit({ type: "machines" });
+        d.emit({ type: "sandboxes" });
         return new Response(state);
       }
     }
@@ -671,7 +671,7 @@ export function createSharing(d: SharingDeps) {
     const share = received.find((s) => s.group === group);
     if (!share) return;
     sharedTopics[topic] = { share: share.id, person: share.person };
-    d.topics[topic].peerMachine = { name: share.project, state: "running" };
+    d.topics[topic].peerSandbox = { name: share.project, state: "running" };
   }
 
   /** Exited conversations of received projects that no longer have a chat: history alone lists them. */
@@ -679,7 +679,7 @@ export function createSharing(d: SharingDeps) {
     if (!on) return [];
     const share = received.find((s) => s.id === "r-boris-trip");
     if (!share) return [];
-    return [{ id: "history-peer-trip", provider: "claude", project: "trip", title: "Book the hostel", state: "exited", updated_ms: now - 2 * 86_400_000, conversation_key: "k-peer-trip", shared: { by: share.by, state: stateOf(share.person) }, machine: { name: "trip", state: "running" } }];
+    return [{ id: "history-peer-trip", provider: "claude", project: "trip", title: "Book the hostel", state: "exited", updated_ms: now - 2 * 86_400_000, conversation_key: "k-peer-trip", shared: { by: share.by, state: stateOf(share.person) }, sandbox: { name: "trip", state: "running" } }];
   }
 
   /** Back to the sharing world a fresh mock starts with. */
@@ -702,8 +702,8 @@ function stepTitle(step: string, kind: string): string {
     image: "Build the image",
     clone: "Clone the repository",
     claude: "Connect Claude",
-    create: "Create the machine",
-    recreate: "Recreate the machine",
+    create: "Create the sandbox",
+    recreate: "Recreate the sandbox",
     restart: person ? "Restart their Vendetta" : "Start it after a reboot",
     ready: kind === "people_add" ? "Mark them ready" : "Ready",
     record: "Record them",
@@ -713,10 +713,10 @@ function stepTitle(step: string, kind: string): string {
     worker: removing ? "Stop their Vendetta" : "Start their Vendetta",
     serve: removing ? "Take back their address" : "Give them their address",
     master: "Make their Master",
-    machines: removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image",
+    sandboxes: removing ? "Remove their containers and volumes" : "Move their stopped sandboxes to the new image",
     targets: "Remove their Claude and git access",
     shares: "End the shares",
-    container: "Remove the container",
+    sandbox: "Remove the sandbox",
     volumes: "Delete the volumes",
     forget: kind === "project_remove" ? "Forget the project" : "Forget them",
   };

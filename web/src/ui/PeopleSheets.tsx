@@ -6,7 +6,7 @@ import { type Connect, type Overview, type Person, shownAddress } from "../kit/p
 import { type RemovalPlan, validDisplayName, validPersonName } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, SkeletonRows, cx } from "./common";
-import { ContainerDialog, JobProgress, QrCode, jobId, useJob } from "./Sharing";
+import { SandboxDialog, JobProgress, QrCode, jobId, useJob } from "./Sharing";
 import { PersonMark, go } from "./People";
 import { finePointer } from "./viewport";
 
@@ -208,8 +208,8 @@ export function AddPersonFlow({ onClose }: { onClose: () => void }) {
 
 /**
  * Shares one of my projects with someone. From a project, pick the person;
- * from a person, pick the project. A project on this computer, not in a
- * container, moves into one first.
+ * from a person, pick the project. A project on this host, not in a
+ * sandbox, moves into one first.
  */
 export function ShareProjectDialog({ overview, project, person, onClose }: { overview: Overview; project?: string; person?: string; onClose: () => void }) {
   const busy = useApp((s) => s.sharingBusy);
@@ -219,21 +219,21 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
     const outcome = await store.changeShare("share", { project: proj, person: to }, `Shared ${proj} with ${name(to)}`);
     if (outcome.kind === "done") onClose();
   };
-  if (moving) return <ContainerDialog existing={moving.name} folder={moving.folder} onClose={onClose} />;
+  if (moving) return <SandboxDialog existing={moving.name} folder={moving.folder} onClose={onClose} />;
   const people = overview.people.filter((p) => p.status !== "setting_up" && p.status !== "removing");
   if (project) {
     const mine = overview.me.projects.find((p) => p.name === project);
-    if (mine && !mine.container) {
+    if (mine && !mine.sandbox) {
       return (
         <Dialog title={`Share ${project}`} onClose={onClose} className="share-pick">
-          <p className="q-caption">Only a project in a container can be shared. Moving {project} into one keeps its folder and its chats.</p>
+          <p className="q-caption">Only a project in a sandbox can be shared. Moving {project} into one keeps its folder and its chats.</p>
           <div className="q-group">
             <button type="button" className="q-grow" onClick={() => setMoving({ name: project, folder: mine.folder })}>
               <span className="q-grow__icon">
                 <Container size={16} aria-hidden />
               </span>
               <span className="q-grow__main">
-                <span className="q-grow__title">Move into a container</span>
+                <span className="q-grow__title">Move into a sandbox</span>
               </span>
               <ChevronRight size={15} className="q-grow__chev" aria-hidden />
             </button>
@@ -263,7 +263,7 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
       >
         <p className="q-caption">They can open {project}, start agents in it, and answer them. Their work in it uses {project}’s own Sharing list.</p>
         <div className="q-group">
-          {choices.length === 0 && <p className="q-group__empty">{people.length ? "Everyone here has it already." : "Nobody else is on this computer yet."}</p>}
+          {choices.length === 0 && <p className="q-group__empty">{people.length ? "Everyone here has it already." : "Nobody else is on this host yet."}</p>}
           {choices.map((p) => (
             <button key={p.name} type="button" className="q-grow" disabled={busy.has(`share:share:${project}`)} onClick={() => void share(project, p.name)}>
               <PersonMark person={p} />
@@ -279,13 +279,13 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
     );
   }
   const to = person!;
-  const containers = overview.me.projects.filter((p) => p.container && !p.shared_with.some((s) => s.person === to));
-  const host = overview.me.projects.filter((p) => !p.container);
+  const sandboxes = overview.me.projects.filter((p) => p.sandbox && !p.shared_with.some((s) => s.person === to));
+  const host = overview.me.projects.filter((p) => !p.sandbox);
   return (
     <Dialog title={`Share a project with ${name(to)}`} onClose={onClose} className="share-pick">
       <p className="q-caption">{name(to)} can open it, start agents in it, and answer them. Their work in it uses the project’s own Sharing list.</p>
       <div className="q-group">
-        {containers.map((p) => (
+        {sandboxes.map((p) => (
           <button key={p.name} type="button" className="q-grow" disabled={busy.has(`share:share:${p.name}`)} onClick={() => void share(p.name, to)}>
             <span className="q-grow__icon">
               <FolderGit2 size={16} aria-hidden />
@@ -304,12 +304,12 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
             </span>
             <span className="q-grow__main">
               <span className="q-grow__title">{p.name}</span>
-              <span className="q-grow__sub">On this computer · Move into a container first</span>
+              <span className="q-grow__sub">On this host · Move into a sandbox first</span>
             </span>
             <ChevronRight size={15} className="q-grow__chev" aria-hidden />
           </button>
         ))}
-        {containers.length === 0 && host.length === 0 && <p className="q-group__empty">Every project of yours is shared with {name(to)}.</p>}
+        {sandboxes.length === 0 && host.length === 0 && <p className="q-group__empty">Every project of yours is shared with {name(to)}.</p>}
       </div>
     </Dialog>
   );

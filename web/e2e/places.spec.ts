@@ -22,19 +22,19 @@ test("a new agent starts on its project's default place, or another picked from 
   await project(page, "acme-art.shop");
   await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
   const screen = newChat(page);
-  // Its default, gpu-box, has no checkout yet: it clones there first.
-  await expect(screen.getByRole("button", { name: "Place: gpu-box" })).toBeVisible();
+  // Its default, gpu-rig, has no checkout yet: it clones there first.
+  await expect(screen.getByRole("button", { name: "Place: gpu-rig" })).toBeVisible();
   await expect(screen.locator(".place-line__note")).toHaveText("Clones acme-art.shop there first");
   await page.screenshot({ path: `test-results/places-new-chat-${test.info().project.name}.png` });
-  await screen.getByRole("button", { name: "Place: gpu-box" }).click();
+  await screen.getByRole("button", { name: "Place: gpu-rig" }).click();
   const sheet = page.getByRole("dialog", { name: "Start acme-art.shop on" });
   const places = sheet.getByRole("option");
   await expect(places).toHaveCount(3);
-  await expect(places.nth(0)).toContainText("gpu-box");
+  await expect(places.nth(0)).toContainText("gpu-rig");
   await expect(places.nth(0)).toContainText("Default");
   await expect(places.nth(0)).toContainText("Linux · gpu, big");
   await expect(places.nth(0)).toHaveAttribute("aria-selected", "true");
-  await expect(places.nth(1)).toContainText("This computer");
+  await expect(places.nth(1)).toContainText("This host");
   await expect(places.nth(1)).toContainText("In ~/projects/acme-art.shop");
   // mac-mini cannot reach its remote: it says why and cannot be picked.
   await expect(places.nth(2)).toContainText("forge.example does not answer from mac-mini");
@@ -43,7 +43,7 @@ test("a new agent starts on its project's default place, or another picked from 
   await page.screenshot({ path: `test-results/places-picker-${test.info().project.name}.png` });
   await places.nth(1).click();
   await expect(sheet).toHaveCount(0);
-  await expect(screen.getByRole("button", { name: "Place: This computer" })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Place: This host" })).toBeVisible();
   await expect(screen.locator(".place-line__note")).toHaveText("In ~/projects/acme-art.shop");
   await screen.getByRole("textbox", { name: "First message" }).fill("Check the cart");
   await screen.getByRole("button", { name: "Start in acme-art.shop" }).click();
@@ -60,7 +60,7 @@ test("a project whose default place refuses says why and waits for another", asy
   await expect(screen.getByRole("button", { name: "Start in kernel-notes" })).toBeDisabled();
   await page.screenshot({ path: `test-results/places-refused-${test.info().project.name}.png` });
   await screen.getByRole("button", { name: "Place: mac-mini" }).click();
-  await page.getByRole("dialog", { name: "Start kernel-notes on" }).getByRole("option", { name: /This computer/ }).click();
+  await page.getByRole("dialog", { name: "Start kernel-notes on" }).getByRole("option", { name: /This host/ }).click();
   await screen.getByRole("button", { name: "Start in kernel-notes" }).click();
   await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("kernel-notes"), place: "host" })]);
 });
@@ -74,7 +74,7 @@ test("a project's settings set its record's name, colour, and default place", as
   await expect(dialog.getByRole("textbox", { name: "Project name" })).toHaveValue("peak-coach");
   await expect(dialog.getByRole("radio")).toHaveCount(12);
   await expect(dialog.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1);
-  await expect(dialog.getByRole("option", { name: /This computer/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("option", { name: /This host/ })).toHaveAttribute("aria-selected", "true");
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await settled(dialog);
   await page.screenshot({ path: `test-results/places-settings-${test.info().project.name}.png` });
@@ -82,16 +82,16 @@ test("a project's settings set its record's name, colour, and default place", as
   // Another colour than the one it has.
   const other = (await dialog.locator('[role="radio"][aria-checked="true"]').getAttribute("aria-label")) === "Teal" ? "Rose" : "Teal";
   await dialog.getByRole("radio", { name: other }).click();
-  await dialog.getByRole("option", { name: /gpu-box/ }).click();
+  await dialog.getByRole("option", { name: /gpu-rig/ }).click();
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
-  expect(sets).toEqual([{ id: recordId("peak-coach"), name: "coach", color: other === "Teal" ? 4 : 10, default_place: "gpu-box" }]);
+  expect(sets).toEqual([{ id: recordId("peak-coach"), name: "coach", color: other === "Teal" ? 4 : 10, default_place: "gpu-rig" }]);
   // The group follows its record, and the page its name.
   await expect(page).toHaveURL(/#\/project\/coach$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("coach");
   await page.getByRole("button", { name: "Project actions" }).click();
   await page.getByRole("menuitem", { name: "Settings…" }).click();
-  await expect(page.getByRole("dialog", { name: "Project settings" }).getByRole("option", { name: /gpu-box/ })).toContainText("Default");
+  await expect(page.getByRole("dialog", { name: "Project settings" }).getByRole("option", { name: /gpu-rig/ })).toContainText("Default");
 });
 
 const SHOTS = process.env.E2E_SHOTS_DIR ?? "test-results";
@@ -176,8 +176,8 @@ test("a new manager for chosen chats offers its project's places, its refusing d
   await dialog.getByRole("button", { name: "Place: mac-mini" }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `test-results/places-manager-${test.info().project.name}.png` });
   await dialog.getByRole("button", { name: "Place: mac-mini" }).click();
-  await page.getByRole("dialog", { name: "Start peak-coach on" }).getByRole("option", { name: /This computer/ }).click();
-  await expect(dialog.getByRole("button", { name: "Place: This computer" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Start peak-coach on" }).getByRole("option", { name: /This host/ }).click();
+  await expect(dialog.getByRole("button", { name: "Place: This host" })).toBeVisible();
   await dialog.getByRole("button", { name: "Start manager" }).click();
   await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("peak-coach"), place: "host", manager: true })]);
 });
@@ -193,20 +193,20 @@ test("a project's name stays in its header on a phone, its actions in one menu",
   await expect(head.getByRole("button", { name: "Pin project" })).toBeVisible();
   await head.getByRole("button", { name: "Project actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Settings…" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Run in a container" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Run in a sandbox" })).toBeVisible();
   await page.screenshot({ path: `test-results/places-header-${test.info().project.name}.png` });
 });
 
-test("computers first, then the project's sandbox: one with no checkout clones there first, one not linked says why quietly", async ({ page }) => {
+test("hosts first, then the project's sandbox: one with no checkout clones there first, one not linked says why quietly", async ({ page }) => {
   await project(page, "acme-art.shop");
   await fetch(`${MOCK}/fleet-places`);
   await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
   const screen = newChat(page);
-  await screen.getByRole("button", { name: "Place: gpu-box" }).click();
+  await screen.getByRole("button", { name: "Place: gpu-rig" }).click();
   const sheet = page.getByRole("dialog", { name: "Start acme-art.shop on" });
   const places = sheet.getByRole("option");
   await expect(places).toHaveCount(6);
-  await expect(sheet.locator(".place-list__group")).toHaveText(["Computers", "Sandboxes"]);
+  await expect(sheet.locator(".place-list__group")).toHaveText(["Hosts", "Sandboxes"]);
   await expect(places.nth(3)).toContainText("mac");
   await expect(places.nth(3)).toContainText("macOS");
   await expect(places.nth(3)).toContainText("Clones it there first");
@@ -218,15 +218,15 @@ test("computers first, then the project's sandbox: one with no checkout clones t
   const quiet = await places.nth(4).locator(".place-row__status").evaluate((el) => getComputedStyle(el).color);
   const muted = await places.nth(3).locator(".place-row__status").evaluate((el) => getComputedStyle(el).color);
   expect(quiet).toBe(muted);
-  // The sandbox comes last, as a new one, never as a computer named like the project.
+  // The sandbox comes last, as a new one, never as a host named like the project.
   await expect(places.nth(5)).toContainText("New sandbox for acme-art.shop");
-  await expect(places.nth(5)).toContainText("On this computer · Linux");
+  await expect(places.nth(5)).toContainText("On this host · Linux");
   await expect(places.nth(5)).toContainText("Made first, with its own clone");
   await settled(sheet);
   await page.screenshot({ path: `test-results/places-fleet-${test.info().project.name}.png` });
   await places.nth(5).click();
   await expect(screen.getByRole("button", { name: "Place: acme-art-shop" })).toContainText("In a new sandbox");
-  await expect(screen.locator(".place-line__note")).toHaveText("Makes a sandbox for acme-art.shop on this computer first");
+  await expect(screen.locator(".place-line__note")).toHaveText("Makes a sandbox for acme-art.shop on this host first");
   await screen.getByRole("button", { name: "Place: acme-art-shop" }).click();
   await sheet.getByRole("option").nth(3).click();
   await expect(screen.getByRole("button", { name: "Place: mac" })).toBeVisible();
@@ -243,13 +243,13 @@ test("Chats offers each place of the fleet that does not refuse, and starts ther
   await expect(page.getByRole("heading", { level: 1, name: "Chats" })).toBeVisible();
   await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
   const screen = newChat(page);
-  await expect(screen.getByRole("button", { name: "Place: This computer" })).toBeVisible();
-  await screen.getByRole("button", { name: "Place: This computer" }).click();
+  await expect(screen.getByRole("button", { name: "Place: This host" })).toBeVisible();
+  await screen.getByRole("button", { name: "Place: This host" }).click();
   const sheet = page.getByRole("dialog", { name: "Start Chats on" });
   const places = sheet.getByRole("option");
   // mac-mini refuses: Chats does not offer it.
   await expect(places).toHaveCount(2);
-  await expect(places.nth(0)).toContainText("This computer");
+  await expect(places.nth(0)).toContainText("This host");
   await expect(places.nth(1)).toContainText("vm");
   await expect(places.nth(1)).toContainText("Its own Chats");
   await expect(places.nth(1)).toBeEnabled();
@@ -263,13 +263,13 @@ test("Chats offers each place of the fleet that does not refuse, and starts ther
   await expect.poll(launched).toEqual([expect.objectContaining({ project_id: "chats", place: "vm", prompt: "Hello vm" })]);
 });
 
-test("Chats on this computer names no place", async ({ page }) => {
+test("Chats on this host names no place", async ({ page }) => {
   await open(page, "#/");
   await fetch(`${MOCK}/chats-places`);
   await page.evaluate(() => (location.hash = "#/project/Chats"));
   await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
   const screen = newChat(page);
-  await expect(screen.getByRole("button", { name: "Place: This computer" })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Place: This host" })).toBeVisible();
   await screen.getByRole("textbox", { name: "First message" }).fill("Hello here");
   await screen.getByRole("button", { name: "Start in Chats" }).click();
   await expect.poll(async () => (await launched()).length).toBe(1);

@@ -975,7 +975,7 @@ describe("a received share that ends", () => {
 });
 
 describe("jobs after a reconnect", () => {
-  // As the worker gives a people_add just started on the admin's own machine.
+  // As the worker gives a people_add just started on the admin's own sandbox.
   const adding = { id: "j1", kind: "people_add", person: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 };
 
   it("a jobs list brings back a job whose events were missed, with no person or step", async () => {
@@ -1043,11 +1043,11 @@ describe("a request refused as busy", () => {
   });
 });
 
-describe("a machine changing state", () => {
-  it("reads again every container project list shown, one's own and another person's", () => {
+describe("a sandbox changing state", () => {
+  it("reads again every sandbox project list shown, one's own and another person's", () => {
     const { store, sent, receive } = connected();
-    Object.assign(store, { containers: { "": [], ana: [] } });
-    receive({ type: "machines", seq: 1 });
+    Object.assign(store, { sandboxes: { "": [], ana: [] } });
+    receive({ type: "sandboxes", seq: 1 });
     const lists = sent.filter((f) => f.type === "projects" && f.action === "list").map((f) => (f.args as { person?: string } | undefined)?.person ?? "");
     expect(lists.sort()).toEqual(["", "ana"]);
   });

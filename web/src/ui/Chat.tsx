@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Boo
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart, unreachableWorker } from "../kit/models";
+import { type ChatRow, type Message, type Pin, latestLine, sandboxDown, parseToolLine, rowMessages, sameRun, simpleSandbox, simpleState, simpleWorking, startable, stateLabel, turnStart, unreachableWorker } from "../kit/models";
 import { workerUnreachableNote } from "../kit/rust";
 import { isResolvedMenu } from "../kit/question";
 import type * as Wire from "../kit/wire";
@@ -11,7 +11,7 @@ import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Button, ChatMark, Chip, LimitedWords, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerMark, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, LimitedWords, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, SandboxMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerMark, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -155,7 +155,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const updateLabel = useUpdateLabel(info);
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
-  // Another person's chat: only what the role allows; one's own in a container project can be shared.
+  // Another person's chat: only what the role allows; one's own in a sandbox project can be shared.
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
@@ -165,7 +165,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);
   const provider = useApp((s) => (topic ? s.history?.find((e) => e.topic === topic)?.provider : undefined));
-  const stoppedEntry = useApp((s) => (topic && shared && info?.machine?.state === "stopped" ? s.history?.find((e) => e.topic === topic && e.exited) : undefined));
+  const stoppedEntry = useApp((s) => (topic && shared && info?.sandbox?.state === "stopped" ? s.history?.find((e) => e.topic === topic && e.exited) : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
   const hasQueue = useApp((s) => !!topic && (!!s.state.queues[topic] || !!s.state.droppedQueues[topic]));
   const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
@@ -624,12 +624,12 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       }}
     >
       <header className="chat__head">
-        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={!!away || machineDown(simple ? simpleMachine(info?.machine) : info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
+        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={!!away || sandboxDown(simple ? simpleSandbox(info?.sandbox) : info?.sandbox) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>
             {!tagBelow && <TeamTags topic={topic} opens className="chat__tag" />}
-            <MachineMark machine={simple ? simpleMachine(info?.machine) : info?.machine} />
+            <SandboxMark sandbox={simple ? simpleSandbox(info?.sandbox) : info?.sandbox} />
             {away && <WorkerMark names={[away.name]} unreachable />}
             <SharedMark shared={shared} />
             <DeclaredMark declared={info?.declared} />

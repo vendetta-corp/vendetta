@@ -421,7 +421,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
   const starting = useApp((s) => s.resuming);
   const history = useApp((s) => s.history);
   const simple = useApp((s) => s.simple);
-  const containers = useApp((s) => s.containers[""]);
+  const sandboxes = useApp((s) => s.sandboxes[""]);
   const visits = useApp((s) => s.visits);
   const route = useApp((s) => s.route);
   const hintsShown = useHintsShown();
@@ -438,7 +438,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
   const all = useMemo(() => {
     void starting;
     const view = store.view;
-    const tree = chat.withProjects(chat.tree(view, "", true), view, containers ?? []);
+    const tree = chat.withProjects(chat.tree(view, "", true), view, sandboxes ?? []);
     const seen = new Set<string>();
     const out: Choice[] = [];
     for (const topic of [...(tree.master ? [tree.master] : []), ...tree.sections.flatMap((s) => s.rows.map((r) => r.topic))]) {
@@ -456,7 +456,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
       out.push({ kind: "project", key: `project:${section.id}`, title: section.title, agents: ids.size, activity, exited: false });
     }
     return out;
-  }, [state, starting, containers]);
+  }, [state, starting, sandboxes]);
   const providers = useMemo(() => new Map((history ?? []).map((e) => [e.topic, e.provider] as const)), [history]);
   const shown = useMemo(() => {
     const shownTopic = route.kind === "topic" ? route.topic : undefined;

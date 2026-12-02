@@ -2,13 +2,13 @@
 import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
-import { type AgentState, type Topic, machineDown, needsAttention, rowWorkerName, simpleMachine, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
+import { type AgentState, type Topic, sandboxDown, needsAttention, rowWorkerName, simpleSandbox, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
 import { rowWhere } from "../kit/places";
 import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, SandboxMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions, useUpdateLabel } from "./chatActions";
@@ -146,7 +146,7 @@ export const TopicRow = memo(function TopicRow({
   managedBy?: string;
   /** Beneath a manager in another project: its own project leads the second line. */
   elsewhere?: boolean;
-  /** Drawn under its project's header or on its page, which names the project and marks its machine already. */
+  /** Drawn under its project's header or on its page, which names the project and marks its sandbox already. */
   inProject?: boolean;
   /** The managers it is listed beneath, outermost first, one per line: the last is this row's. */
   above?: string;
@@ -165,7 +165,7 @@ export const TopicRow = memo(function TopicRow({
 }) {
   // Simple never tells a ready agent from one that is not running.
   const simpleMode = useApp((s) => s.simple);
-  const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), machine: simpleMachine(given.machine) } : given), [simpleMode, given]);
+  const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), sandbox: simpleSandbox(given.sandbox) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   // As iOS: a project on one worker names it on its header alone.
   const workerName = useApp((s) => rowWorkerName(s.state.topics, topic));
@@ -201,9 +201,9 @@ export const TopicRow = memo(function TopicRow({
         </span>
       )}
       {isManager(topic) && !topic.avatar && !simple ? (
-        <ManagerMark topic={topic.id} state={topic.state} dim={away || machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+        <ManagerMark topic={topic.id} state={topic.state} dim={away || sandboxDown(topic.sandbox) || (!!topic.shared && topic.shared.state !== "linked")} />
       ) : (
-        <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={away || machineDown(topic.machine) || (!!topic.shared && topic.shared.state !== "linked")} />
+        <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={away || sandboxDown(topic.sandbox) || (!!topic.shared && topic.shared.state !== "linked")} />
       )}
       <span className="row__body">
         <span className="row__top">
@@ -211,9 +211,9 @@ export const TopicRow = memo(function TopicRow({
           <span className="row__title">{highlight(title, query)}</span>
           {/* The title keeps its room first: these give way, to icons and then out of sight, before it does. */}
           <span className="row__marks">
-            {/* Under its project, whose header marks the machine, its container shows only while down, unnamed. */}
-            {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
-            {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__machine" />}
+            {/* Under its project, whose header marks the sandbox, its sandbox shows only while down, unnamed. */}
+            {!(inProject && !sandboxDown(topic.sandbox)) && <SandboxMark sandbox={topic.sandbox} named={!inProject} className="row__sandbox" />}
+            {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__sandbox" />}
             <SharedMark shared={topic.shared} className="row__shared" />
             <SharesMark shares={topic.shares} className="row__shared" />
             {topic.muted && <MutedMark className="row__muted" />}

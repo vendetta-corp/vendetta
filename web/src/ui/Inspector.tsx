@@ -3,13 +3,13 @@
 import { AudioLines, Eye, ListOrdered, OctagonX, RefreshCw, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
-import { machineDown, stateLabel, unreachableWorker } from "../kit/models";
+import { sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
 import { StartStatus } from "./Start";
 import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
 import { QueueDialog } from "./Bars";
-import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, LimitedWords, MachineMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
+import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, LimitedWords, SandboxMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
 import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
@@ -128,11 +128,11 @@ export function Inspector({ topic }: { topic?: string }) {
   return (
     <aside className="inspector" aria-label={`About ${name}`}>
       <div className="inspector__card">
-        <ChatMark master={info.master} state={info.state} avatar={info.avatar} dim={machineDown(info.machine)} />
+        <ChatMark master={info.master} state={info.state} avatar={info.avatar} dim={sandboxDown(info.sandbox)} />
         <div className="inspector__who">
           <h2>
             {name}
-            <MachineMark machine={info.machine} />
+            <SandboxMark sandbox={info.sandbox} />
             {info.muted && <MutedMark />}
             {info.kept && <KeptMark />}
             {info.ephemeral && <EphemeralMark />}

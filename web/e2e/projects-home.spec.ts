@@ -1,5 +1,5 @@
 import { test } from "./helpers";
-// A container project with no agents is on home the moment it is ready, on a phone and a desktop.
+// A sandbox project with no agents is on home the moment it is ready, on a phone and a desktop.
 import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -20,7 +20,7 @@ for (const size of [
   test.describe(size.name, () => {
     test.use({ viewport: size.viewport, hasTouch: size.touch, isMobile: size.touch });
 
-    test(`a new container project shows on home with no agents, building then running, and opens to New agent (${size.name})`, async ({ page }) => {
+    test(`a new sandbox project shows on home with no agents, building then running, and opens to New agent (${size.name})`, async ({ page }) => {
       await open(page);
       const press = (l: ReturnType<Page["locator"]>) => (size.touch ? l.tap() : l.click());
       await press(page.getByRole("button", { name: "More" }).first());
@@ -30,11 +30,11 @@ for (const size of [
       await press(sheet.getByRole("button", { name: "Create" }));
       const home = page.locator(".sidebar");
       const project = home.getByRole("region", { name: "groceries" });
-      // While its machine is made it is listed already, as building.
-      await expect(project.getByLabel("Machine building")).toBeVisible();
+      // While its sandbox is made it is listed already, as building.
+      await expect(project.getByLabel("Sandbox building")).toBeVisible();
       await expect(sheet.getByRole("button", { name: "Done" })).toBeVisible({ timeout: 10_000 });
       // The job's end rereads the projects: running, no agents, without a reload.
-      await expect(project.getByLabel("Machine running")).toBeVisible();
+      await expect(project.getByLabel("Sandbox running")).toBeVisible();
       await expect(project.locator(".row")).toHaveCount(0);
       await press(sheet.getByRole("button", { name: "Done" }));
       // Its header opens the project, which offers New agent.

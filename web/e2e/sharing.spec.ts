@@ -1,5 +1,5 @@
 import { test } from "./helpers";
-// Container projects, shares, and what is shared against the mock's sharing world
+// Sandbox projects, shares, and what is shared against the mock's sharing world
 // (mock/sharing.ts): this device's person is the admin, Georgi; Ana shares
 // "recipes", Boris is unreachable; groceries is shared out to Ana. Only whole
 // projects are shared, in full. The Sharing lists, pickers, and project screens
@@ -18,7 +18,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
+  // A fresh load fetches every module from the dev server and connects: give it time on a busy host.
   await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
 }
 
@@ -68,12 +68,12 @@ test.describe("a project shared with this person", () => {
   });
 });
 
-test.describe("a container project never finished", () => {
-  test("reads not finished, and Finish creating makes its machine", async ({ page }) => {
+test.describe("a sandbox project never finished", () => {
+  test("reads not finished, and Finish creating makes its sandbox", async ({ page }) => {
     await open(page, "#/project/half-made");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await expect(dialog(page).getByText("Not finished")).toBeVisible();
-    await expect(dialog(page).getByText("Its container was never finished")).toBeVisible();
+    await expect(dialog(page).getByText("Its sandbox was never finished")).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Start" })).toHaveCount(0);
     await expect(dialog(page).getByRole("button", { name: "Recreate" })).toHaveCount(0);
     await dialog(page).getByRole("button", { name: "Finish creating" }).click();
@@ -83,7 +83,7 @@ test.describe("a container project never finished", () => {
 
   test("a refused removal says why in its dialog", async ({ page }) => {
     await open(page, "#/project/half-made", ["/fail?request=projects.remove&message=half-made%20is%20busy%20right%20now"]);
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove half-made/ });
     await expect(remove.locator(".confirm__items li").first()).toBeVisible();
@@ -91,18 +91,18 @@ test.describe("a container project never finished", () => {
     await expect(remove.getByRole("alert")).toHaveText("half-made is busy right now");
   });
 
-  test("Run in a container starts from the project's folder, as people type it", async ({ page }) => {
+  test("Run in a sandbox starts from the project's folder, as people type it", async ({ page }) => {
     await open(page, "#/project/shop");
-    await page.getByRole("button", { name: "Run in a container" }).click();
+    await page.getByRole("button", { name: "Run in a sandbox" }).click();
     await expect(dialog(page).getByLabel("Folder")).toHaveValue(/\/shop$/);
     await expect(dialog(page).getByLabel("Folder")).not.toHaveValue("shop");
   });
 });
 
-test.describe("container projects", () => {
-  test("the machine panel offers what its state allows, as on iOS: Stop and Update Vendetta inside while running, Start and Fetch branches once stopped", async ({ page }) => {
+test.describe("sandbox projects", () => {
+  test("the sandbox panel offers what its state allows, as on iOS: Stop and Update Vendetta inside while running, Start and Fetch branches once stopped", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await expect(dialog(page).getByText("Running")).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Stop" })).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Start" })).toHaveCount(0);
@@ -110,15 +110,15 @@ test.describe("container projects", () => {
     await expect(dialog(page).getByRole("button", { name: "Update Vendetta inside" })).toBeVisible();
     await dialog(page).getByRole("button", { name: "Close" }).click();
     await open(page, "#/project/garden");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await expect(dialog(page).getByRole("button", { name: "Start" })).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Stop" })).toHaveCount(0);
     await expect(dialog(page).getByRole("button", { name: "Fetch branches" })).toBeVisible();
   });
 
-  test("a container project's machine panel stops and starts it", async ({ page }) => {
+  test("a sandbox project's panel stops and starts it", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await expect(dialog(page).getByText("Running")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Stop" }).click();
     await expect(dialog(page).getByText("Stopped", { exact: true })).toBeVisible();
@@ -126,9 +126,9 @@ test.describe("container projects", () => {
     await expect(dialog(page).getByText("Running")).toBeVisible();
   });
 
-  test("recreating a running machine asks first, then stops and recreates it", async ({ page }) => {
+  test("recreating a running sandbox asks first, then stops and recreates it", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await dialog(page).getByRole("button", { name: "Recreate" }).click();
     const confirm = page.getByRole("dialog", { name: "Recreate groceries?" });
     await expect(confirm.getByText("It stops first, so its agents end.")).toBeVisible();
@@ -137,16 +137,16 @@ test.describe("container projects", () => {
     await expect(page.getByText(/pass --stop|stop it first/)).toHaveCount(0);
   });
 
-  test("a machine being updated reads Updating and offers nothing until it runs again", async ({ page }) => {
+  test("a sandbox being updated reads Updating and offers nothing until it runs again", async ({ page }) => {
     await open(page, "#/project/garden", ["/sharing/updating?name=garden&state=updating"]);
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     const state = dialog(page).locator(".facts dd").first();
     await expect(state).toHaveText("Updating");
-    await expect(dialog(page).getByText("Its container is being made again.")).toBeVisible();
+    await expect(dialog(page).getByText("Its sandbox is being made again.")).toBeVisible();
     await expect(dialog(page).getByText("It moves to the new image; its volumes and clone stay. Its conversations resume once it runs.")).toBeVisible();
     for (const name of ["Start", "Stop", "Recreate", "Fetch branches", "Update Vendetta inside", "Finish creating", "Remove"]) await expect(dialog(page).getByRole("button", { name, exact: true })).toHaveCount(0);
     await expect(dialog(page).getByText("Not finished")).toHaveCount(0);
-    await expect(dialog(page).getByText(/recreate the container to run its new image/)).toHaveCount(0);
+    await expect(dialog(page).getByText(/recreate the sandbox to run its new image/)).toHaveCount(0);
     expect((await fetch(`${MOCK}/sharing/updating?name=garden&state=running`)).ok).toBe(true);
     await expect(state).toHaveText("Running", { timeout: 10_000 });
     await expect(dialog(page).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
@@ -155,30 +155,30 @@ test.describe("container projects", () => {
 
   test("recreating reads Updating while its job runs, never Not finished", async ({ page }) => {
     await open(page, "#/project/garden");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await dialog(page).getByRole("button", { name: "Recreate" }).click();
     await page.getByRole("dialog", { name: "Recreate garden?" }).getByRole("button", { name: "Recreate" }).click();
-    const state = page.locator(".machine-panel .facts dd").first();
+    const state = page.locator(".sandbox-panel .facts dd").first();
     await expect(state).toHaveText("Updating");
-    await expect(page.locator(".machine-panel").getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
-    await expect(page.locator(".machine-panel .job.is-done")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".sandbox-panel").getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+    await expect(page.locator(".sandbox-panel .job.is-done")).toBeVisible({ timeout: 15_000 });
     await expect(state).toHaveText("Running", { timeout: 10_000 });
-    await expect(page.locator(".machine-panel").getByText("Not finished")).toHaveCount(0);
+    await expect(page.locator(".sandbox-panel").getByText("Not finished")).toHaveCount(0);
   });
 
-  test("the sheet says which box a machine runs on, and this computer for one here once boxes are set up", async ({ page }) => {
+  test("the sheet says which host a sandbox runs on, and this host for one here once hosts are set up", async ({ page }) => {
     await open(page, "#/project/garden");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     const runsOn = dialog(page).locator(".facts div", { hasText: "Runs on" });
     await expect(runsOn.locator("dd")).toHaveText("lab");
     await dialog(page).getByRole("button", { name: "Close" }).click();
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await expect(dialog(page).getByText("Running")).toBeVisible();
-    await expect(dialog(page).locator(".facts div", { hasText: "Runs on" }).locator("dd")).toHaveText("This computer");
+    await expect(dialog(page).locator(".facts div", { hasText: "Runs on" }).locator("dd")).toHaveText("This host");
   });
 
-  test("a new project runs on this computer unless a box is picked, and a person's has no boxes", async ({ page }) => {
+  test("a new project runs on this host unless another host is picked, and a person's has none", async ({ page }) => {
     const creates: Record<string, unknown>[] = [];
     page.on("websocket", (ws) => ws.on("framesent", (f) => {
       const frame = JSON.parse(String(f.payload));
@@ -188,28 +188,28 @@ test.describe("container projects", () => {
     await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "New project" }).click();
     const runsOn = dialog(page).getByLabel("Runs on");
-    await expect(runsOn.locator("option")).toHaveText(["This computer", "lab", "studio"]);
+    await expect(runsOn.locator("option")).toHaveText(["This host", "lab", "studio"]);
     await expect(runsOn).toHaveValue("");
-    // Another person's project runs on this computer: no boxes to pick.
+    // Another person's project runs on this host: no hosts to pick.
     await dialog(page).getByLabel("Whose project").selectOption("ana");
     await expect(dialog(page).getByLabel("Runs on")).toHaveCount(0);
     await dialog(page).getByLabel("Whose project").selectOption("");
     await runsOn.selectOption("lab");
-    await expect(dialog(page).getByText("Its container runs on lab, over SSH.")).toBeVisible();
+    await expect(dialog(page).getByText("Its sandbox runs on the host lab, over SSH.")).toBeVisible();
     await dialog(page).getByLabel("Project name").fill("bench");
     await dialog(page).getByRole("button", { name: "Create" }).click();
     await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
-    expect(creates).toEqual([{ from: { new: "bench" }, box: "lab" }]);
+    expect(creates).toEqual([{ from: { new: "bench" }, host: "lab" }]);
     await dialog(page).getByRole("button", { name: "Done" }).click();
-    // Its sheet says so, once its machine runs.
+    // Its sheet says so, once its sandbox runs.
     await page.evaluate(() => (location.hash = "#/project/bench"));
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await expect(dialog(page).locator(".facts div", { hasText: "Runs on" }).locator("dd")).toHaveText("lab");
   });
 
   test("removing a project Vendetta made takes its folder, and says first what would be lost", async ({ page }) => {
     await open(page, "#/project/garden");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await expect(dialog(page).getByText("watering-v2")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove garden/ });
@@ -223,7 +223,7 @@ test.describe("container projects", () => {
 
   test("removing a project in a folder the person brought keeps it unless they say so", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove groceries/ });
     await expect(remove.getByText("Your folder /home/georgi/projects/groceries stays")).toBeVisible();
@@ -235,33 +235,33 @@ test.describe("container projects", () => {
     await expect(remove.getByText("Your folder /home/georgi/projects/groceries, as you asked")).toBeVisible();
   });
 
-  test("removing a machine lists its conversations, the running one as stopping, and deletes them with their chats", async ({ page }) => {
+  test("removing a sandbox lists its conversations, the running one as stopping, and deletes them with their chats", async ({ page }) => {
     await open(page, "#/project/groceries");
     await expect(row(page, "Pantry sync")).toBeVisible();
-    await page.getByRole("button", { name: "Container…" }).click();
+    await page.getByRole("button", { name: "Sandbox…" }).click();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove groceries/ });
     await expect(remove.locator(".confirm__items li", { hasText: "Its conversation Pantry sync, which runs: it stops" })).toBeVisible();
     await remove.getByRole("button", { name: "Remove", exact: true }).click();
     // Once done, nothing of it stays open.
     await expect(page.locator("dialog[open]")).toHaveCount(0, { timeout: 15_000 });
-    // Nothing dead is left listed: its chat went with the machine.
+    // Nothing dead is left listed: its chat went with the sandbox.
     await expect(row(page, "Pantry sync")).toHaveCount(0);
   });
 
-  test("a host project offers Run in a container; a folder that is not git asks first", async ({ page }) => {
+  test("a host project offers Run in a sandbox; a folder that is not git asks first", async ({ page }) => {
     await open(page, "#/project/vendetta");
     await expect(page.getByRole("button", { name: "Share" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Run in a container" }).click();
+    await page.getByRole("button", { name: "Run in a sandbox" }).click();
     await dialog(page).getByLabel("Folder").fill("/home/georgi/projects/plain-notes");
-    await dialog(page).getByRole("button", { name: "Run in a container" }).click();
+    await dialog(page).getByRole("button", { name: "Run in a sandbox" }).click();
     await expect(dialog(page).getByText("is not a git repository")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Make it a git repository" }).click();
     await expect(dialog(page).locator(".job")).toBeVisible();
     await expect(dialog(page).locator(".job.is-done")).toBeVisible({ timeout: 15_000 });
   });
 
-  test("a new container project's failing step shows its output, and Retry runs it again", async ({ page }) => {
+  test("a new sandbox project's failing step shows its output, and Retry runs it again", async ({ page }) => {
     await open(page, "#/", ["/sharing/job-fail?step=image"]);
     await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "New project" }).click();
@@ -282,7 +282,7 @@ test.describe("container projects", () => {
     await dialog(page).getByLabel("Project name").fill("Groceries");
     await expect(dialog(page).getByText("Makes ~/projects/groceries")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Create" }).click();
-    await expect(dialog(page).getByRole("alert")).toHaveText("“Groceries” becomes groceries, which is already a container project");
+    await expect(dialog(page).getByRole("alert")).toHaveText("“Groceries” becomes groceries, which is already a sandbox project");
     await expect(dialog(page).locator(".job")).toHaveCount(0);
     // Changing the name clears it.
     await dialog(page).getByLabel("Project name").fill("Groceries 2");
@@ -565,11 +565,11 @@ test.describe("project sharing", () => {
     await expect(screen.getByRole("button", { name: "Leave pinebox" })).toHaveCount(0);
   });
 
-  test("sharing a project from a person: a host project moves into a container first", async ({ page }) => {
+  test("sharing a project from a person: a host project moves into a sandbox first", async ({ page }) => {
     await open(page, "#/people/boris");
     await page.getByRole("button", { name: "Share a project with Boris" }).click();
     await expect(dialog(page).getByRole("button", { name: /xdealer/ })).toContainText("Only you");
     await dialog(page).getByRole("button", { name: /dotfiles/ }).click();
-    await expect(dialog(page).getByRole("heading", { name: "Run dotfiles in a container" })).toBeVisible();
+    await expect(dialog(page).getByRole("heading", { name: "Run dotfiles in a sandbox" })).toBeVisible();
   });
 });

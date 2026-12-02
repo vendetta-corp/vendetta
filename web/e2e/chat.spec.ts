@@ -58,7 +58,7 @@ test("resends a dropped prompt from the message menu, only while the chat takes 
   await page.getByLabel("Message", { exact: true }).fill("Shorter please");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
-  // The mock reads it 1.3 s after it arrives; the page's own work on a busy machine comes on top.
+  // The mock reads it 1.3 s after it arrives; the page's own work on a busy host comes on top.
   await expect(mine.locator(".receipt")).toHaveText("Read", { timeout: 15_000 });
   // The prompt runs a turn: its answer moves the chat, and its end sets the chat idle,
   // which would undo the question asked below. Both come before anything else.
@@ -209,7 +209,7 @@ test("an alert outside its chat shows a banner tinted by its sound that opens th
   await open(page, "#/topic/t4");
   const banner = page.locator(".alert-banner");
   await fireAlert("t7", "Start set 4", "alarm");
-  // The page applies what it was just sent before this alert: on a busy machine that takes a while.
+  // The page applies what it was just sent before this alert: on a busy host that takes a while.
   await expect(banner).toHaveAccessibleName("Alert from Training coach: Start set 4", { timeout: 15_000 });
   await expect(banner).toHaveClass(/alert-banner--alarm/);
   await expect(banner.locator(".alert-banner__chat")).toHaveText("Training coach");
@@ -248,7 +248,7 @@ test("the alert banner goes after 8 seconds, or at once when swiped up", async (
     }).observe(document.body, { childList: true, subtree: true });
   });
   await fireAlert("t7", "Back to work", "chime");
-  // The page applies what it was just sent before this alert: on a busy machine that takes a while.
+  // The page applies what it was just sent before this alert: on a busy host that takes a while.
   await expect(banner).toBeVisible({ timeout: 15_000 });
   const shown = () => page.evaluate(() => (window as unknown as { banner: { shown?: number; gone?: number } }).banner);
   await expect.poll(async () => (await shown()).gone, { timeout: 15_000 }).toBeDefined();
@@ -322,7 +322,7 @@ test("a message's menu stays open and with its message while the agent replies",
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
   // The turn it starts ends first, so what moves the chat comes once the menu is open, however slow the page.
-  // The mock answers 2.2 to 3.1 s after the prompt; the page's own work on a busy machine comes on top.
+  // The mock answers 2.2 to 3.1 s after the prompt; the page's own work on a busy host comes on top.
   await expect(page.locator(".message--agent", { hasText: "second point" })).toBeVisible({ timeout: 15_000 });
   await mine.click({ button: "right" });
   const menu = page.locator(".menu-layer");

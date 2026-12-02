@@ -174,11 +174,11 @@ describe("Chats", () => {
     root_read: "0",
     queues: [],
   });
-  const container = (name: string): Wire.ContainerProject => ({ name, state: "running", repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 1 });
+  const sandbox = (name: string): Wire.SandboxProject => ({ name, state: "running", repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 1 });
   const titles = (tree: chat.Tree) => tree.sections.map((s) => s.title);
 
   it("is listed right below the Master with only the Master in it, the Master never a row of it", () => {
-    const home = chat.withProjects(chat.tree(state), state, [container("pinebox")]);
+    const home = chat.withProjects(chat.tree(state), state, [sandbox("pinebox")]);
     expect(home.master?.id).toBe("tm");
     expect(titles(home)).toEqual(["Chats", "shop", "pinebox"]);
     expect(home.sections[0].id).toBe("g-chats");
@@ -189,7 +189,7 @@ describe("Chats", () => {
   });
 
   it("stays above a pinned project, pinned or not, and with chats of its own", () => {
-    const home = chat.withProjects(chat.tree(state), state, [container("pinebox")]);
+    const home = chat.withProjects(chat.tree(state), state, [sandbox("pinebox")]);
     expect(titles(arrange(home, { projects: ["pinebox", "shop"], chats: [] }))).toEqual(["Chats", "pinebox", "shop"]);
     expect(titles(arrange(home, { projects: ["shop", "Chats"], chats: [] }))).toEqual(["Chats", "shop", "pinebox"]);
     const [chatting] = chat.apply(state, { type: "topic", seq: 2, topic: topic("weather", "idle", "g-chats", { created_ms: 2 }) });

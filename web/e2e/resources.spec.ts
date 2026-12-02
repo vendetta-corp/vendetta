@@ -74,7 +74,7 @@ test.describe("on a computer", () => {
     const agents = body.getByRole("region", { name: "Agents" });
     await expect(agents.getByRole("columnheader")).toHaveText(["Agent", "Project", "CPU", "Memory"]);
     await expect(agents.getByRole("row")).toHaveCount(5);
-    // A stopped machine's row is dimmed.
+    // A stopped sandbox's row is dimmed.
     await expect(body.locator("tr.is-muted")).toContainText("website");
     // Opened stays open after leaving and coming back.
     await page.keyboard.press("o");
@@ -142,7 +142,7 @@ test.describe("on a phone", () => {
     await arch.getByRole("button", { name: "arch" }).click();
     const agents = arch.getByRole("region", { name: "Agents" });
     await expect(agents.getByRole("columnheader")).toHaveText(["Agent", "CPU", "Memory"]);
-    const machines = arch.locator("table").last();
-    await expect(machines.getByRole("columnheader")).toHaveText(["Machine", "State", "CPU", "Memory"]);
+    const sandboxes = arch.locator("table").last();
+    await expect(sandboxes.getByRole("columnheader")).toHaveText(["Sandbox", "State", "CPU", "Memory"]);
   });
 });

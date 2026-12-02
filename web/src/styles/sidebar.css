@@ -371,12 +371,12 @@
   display: none;
 }
 /* Names in the marks cut short before the title does. */
-.row__marks > :is(.machine-mark, .worker-mark, .shared-mark) {
+.row__marks > :is(.sandbox-mark, .worker-mark, .shared-mark) {
   flex: 0 1 auto;
   min-width: 14px;
   overflow: hidden;
 }
-.row__marks :is(.machine-mark__name, .worker-mark__name, .shared-mark__by) {
+.row__marks :is(.sandbox-mark__name, .worker-mark__name, .shared-mark__by) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -394,7 +394,7 @@
   .row__marks {
     flex: none;
   }
-  .row__marks :is(.machine-mark__name, .worker-mark__name, .shared-mark__by) {
+  .row__marks :is(.sandbox-mark__name, .worker-mark__name, .shared-mark__by) {
     display: none;
   }
 }
@@ -464,8 +464,8 @@
 .inspector__who h2 .ephemeral-mark {
   margin-left: 6px;
 }
-/* A project machine's agent: the machine's name as data; a machine that takes no input is dimmed, with its state. */
-.machine-mark {
+/* A project sandbox's agent: the sandbox's name as data; a sandbox that takes no input is dimmed, with its state. */
+.sandbox-mark {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -474,10 +474,10 @@
   font: 400 var(--text-2xs) / 1 var(--font-mono);
   white-space: nowrap;
 }
-.machine-mark svg {
+.sandbox-mark svg {
   flex: none;
 }
-.machine-mark__name {
+.sandbox-mark__name {
   max-width: 16ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -499,14 +499,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.machine-mark.is-down,
+.sandbox-mark.is-down,
 .worker-mark.is-down {
   opacity: 0.6;
 }
-.machine-mark__state::before {
+.sandbox-mark__state::before {
   content: "· ";
 }
-.inspector__who h2 .machine-mark {
+.inspector__who h2 .sandbox-mark {
   margin-left: 6px;
 }
 .reload-mark--words {

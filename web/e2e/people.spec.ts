@@ -188,7 +188,7 @@ test("a failing add says where it stopped, with Retry and the details behind a t
   await expect(sheet(page).getByRole("heading", { name: "Fay is ready" })).toBeVisible({ timeout: 30_000 });
 });
 
-test("Everyone: one Sharing list for every person and container project", async ({ page }) => {
+test("Everyone: one Sharing list for every person and sandbox project", async ({ page }) => {
   await open(page, "#/people/everyone");
   const everyone = page.getByRole("article", { name: "Everyone" });
   await expect(everyone.getByText("4 people now, and anyone you add later")).toBeVisible();
@@ -264,7 +264,7 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
   await expect(pinebox.getByRole("switch", { name: "Claude" })).toBeDisabled();
   await expect(pinebox.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
 
-  // My container project: Claude first, the menu where a switch would be.
+  // My sandbox project: Claude first, the menu where a switch would be.
   await page.goto("/#/project/vendetta/sharing");
   const mine = page.getByRole("article", { name: "vendetta sharing" });
   await expect(mine.getByRole("region", { name: "Sharing" }).locator(".q-grow__title").first()).toHaveText("Claude");
@@ -273,7 +273,7 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
 
   // Your agents here, after the people: the host's source.
   const host = page.getByRole("region", { name: "Your agents here" });
-  await expect(host.getByText("Agents this worker starts on its own computer.")).toBeVisible();
+  await expect(host.getByText("Agents this worker starts on its own host.")).toBeVisible();
   // Its detail wraps in the narrow column, never cut short.
   const detail = host.locator(".q-grow__sub").first();
   expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis")).toBe(true);

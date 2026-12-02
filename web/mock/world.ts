@@ -19,9 +19,9 @@ export const groups = [
   { id: "g-mux", name: "vendetta" },
   { id: "g-shop", name: "acme-art.shop" },
   { id: "g-coach", name: "peak-coach" },
-  // Container projects: their groups carry the machine, as the server's do.
-  { id: "g-groceries", name: "groceries", machine: { name: "groceries", state: "running" } },
-  { id: "g-garden", name: "garden", machine: { name: "garden", state: "stopped" } },
+  // Sandbox projects: their groups carry the sandbox, as the server's do.
+  { id: "g-groceries", name: "groceries", sandbox: { name: "groceries", state: "running" } },
+  { id: "g-garden", name: "garden", sandbox: { name: "garden", state: "stopped" } },
   { id: "g-docs", name: "docs-site" },
   { id: "g-billing", name: "billing" },
 ];
@@ -65,7 +65,7 @@ export const topics: Record<string, J> = {
   t7: { id: "t7", title: "Training coach", state: "idle", group: "g-coach", master: false, read: "0", created_ms: now - 60 * minute },
   // Ended, after starting Release notes.
   t8: { id: "t8", title: "Health check", state: "exited", group: "g-mux", master: false, read: "0", created_ms: now - 6 * 60 * minute },
-  // In project machines: one running, whose screen the worker reads through it, and one stopped, its conversation exited.
+  // In project sandboxes: one running, whose screen the worker reads through it, and one stopped, its conversation exited.
   // Its agent runs an older Claude than a launch starts now: Restart moves it.
   t9: { id: "t9", title: "Pantry sync", state: "idle", group: "g-groceries", master: false, read: "0", created_ms: now - 70 * minute, stale_build: { running: "2.1.330", installed: "2.1.334" } },
   t10: { id: "t10", title: "Watering plan", state: "exited", group: "g-garden", master: false, read: "0", created_ms: now - 8 * 60 * minute },
@@ -124,17 +124,17 @@ export function shownState(t: J): string {
   return t.state === "idle" && beneath(t.id).some((m) => WORKS.has(m.state)) ? "team_working" : t.state;
 }
 
-/** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
-export const machines: Record<string, J> = { t9: { name: "groceries", state: "running" }, t10: { name: "garden", state: "stopped" } };
-export const machineOf = (topic?: string): J => (topic && machines[topic] ? { machine: { ...machines[topic] } } : {});
-/** The worker's sentence for a request about a machine that takes no input, with its reason. */
-export function machineRefusal(topic?: string): { reason: string; message: string } | undefined {
-  const machine = topic ? machines[topic] : undefined;
-  if (!machine || machine.state === "running") return undefined;
-  if (machine.state === "stopped") return { reason: "machine_stopped", message: `The machine ${machine.name} is stopped. Resume the conversation to start it.` };
-  if (machine.state === "unreachable") return { reason: "machine_unreachable", message: `The machine ${machine.name} is out of reach; nothing was sent.` };
-  if (machine.state === "updating") return { reason: "machine_updating", message: `${machine.name} is being updated onto Vendetta's new image; nothing was sent. Try again once it runs.` };
-  return { reason: "machine_unavailable", message: "The container runtime cannot be used; nothing was sent." };
+/** The project sandbox each sandbox agent's chat runs in, as `sandbox {name, state}`; `/sandbox?name=&state=` changes one. */
+export const sandboxes: Record<string, J> = { t9: { name: "groceries", state: "running" }, t10: { name: "garden", state: "stopped" } };
+export const sandboxOf = (topic?: string): J => (topic && sandboxes[topic] ? { sandbox: { ...sandboxes[topic] } } : {});
+/** The worker's sentence for a request about a sandbox that takes no input, with its reason. */
+export function sandboxRefusal(topic?: string): { reason: string; message: string } | undefined {
+  const sandbox = topic ? sandboxes[topic] : undefined;
+  if (!sandbox || sandbox.state === "running") return undefined;
+  if (sandbox.state === "stopped") return { reason: "sandbox_stopped", message: `The sandbox ${sandbox.name} is stopped. Resume the conversation to start it.` };
+  if (sandbox.state === "unreachable") return { reason: "sandbox_unreachable", message: `The sandbox ${sandbox.name} is out of reach; nothing was sent.` };
+  if (sandbox.state === "updating") return { reason: "sandbox_updating", message: `${sandbox.name} is being updated onto Vendetta's new image; nothing was sent. Try again once it runs.` };
+  return { reason: "sandbox_unavailable", message: "The container runtime cannot be used; nothing was sent." };
 }
 
 /** Conversations resumed into new chats, by chat. */
@@ -637,7 +637,7 @@ const plugin = (id: string, dark: boolean) =>
 export const HARNESSES = [
   { id: "codex", name: "Codex", logo: plugin("codex", true), capabilities: ["launch", "transcripts", "usage_limits"], efforts: ["minimal", "low", "medium", "high", "xhigh"], launchable: true, running: true },
   { id: "omp", name: "OMP", logo: plugin("omp", true), capabilities: ["launch", "transcripts", "native_images", "native_interaction", "delivers_now", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
-  { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "sandboxes"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
   { id: "opencode", name: "OpenCode", logo: plugin("opencode", true), capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
   { id: "gemini", name: "Gemini", logo: logo("gemini", "plugins/harness-gemini/src/logo.svg"), capabilities: [], efforts: [], launchable: false, running: true },
 ];
@@ -770,7 +770,7 @@ export function setEmpty(on: boolean) {
 }
 
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
-export const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, machines });
+export const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, sandboxes });
 
 /** The fixture chats' providers; others take turns. */
 export const providers: Record<string, string> = { master: "claude", t1: "claude", t2: "codex", t3: "omp", t4: "claude", t5: "opencode", t6: "omp", t9: "claude", t10: "claude" };
@@ -841,8 +841,8 @@ export const INITIAL_FEATURES = { personal_hub: true, narration: true, narration
 export const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
-/** People, shares, container projects, and jobs (mock/sharing.ts). */
-export const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, machines });
+/** People, shares, sandbox projects, and jobs (mock/sharing.ts). */
+export const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, sandboxes });
 /** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
 export const connections = createProviders();
 sharing.install();

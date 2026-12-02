@@ -121,7 +121,7 @@ test("a 50,000-line file and 2,500 files open, expand, and scroll without long t
   test.info().annotations.push({ type: "perf", description: JSON.stringify(report) });
   if (INLINE) return;
   // Scrolling as a person does: no task over 200 ms. Jumping 11,000 px a frame across the
-  // whole file is far harsher, and a busy machine slows it: a looser bound, which the
+  // whole file is far harsher, and a busy host slows it: a looser bound, which the
   // old renderer (tasks over a second) fails.
   expect((report.scroll as { tasks: { longest: number } }).tasks.longest, "the longest task while scrolling").toBeLessThan(LONG_TASK_MAX);
   expect((report.jumps as { tasks: { longest: number } }).tasks.longest, "the longest task while jumping through the file").toBeLessThan(JUMP_TASK_MAX);

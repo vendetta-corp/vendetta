@@ -1,15 +1,15 @@
-// People, shares, jobs, container projects, and what is shared.
+// People, shares, jobs, sandbox projects, and what is shared.
 
 import * as chat from "../../kit/chatState";
 import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
-import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type RemovalPlan, parseContainerBoxes, parseContainerProjects, parseJobs, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
+import { type Shares, type EndedShare, endedShares, endedText, type SandboxProject, type Job, type RemovalPlan, parseSandboxHosts, parseSandboxProjects, parseJobs, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
 import type { NotePerson } from "../../kit/wire";
 import { type Connect, type LoginSource, type SourceEntry, type Target, parseConnect, parseOverview, parseSources } from "../../kit/people";
 import type { AppStore, RequestOutcome } from "../store";
 
 export class SharingSlice {
-  // MARK: People, shares, and container projects
+  // MARK: People, shares, and sandbox projects
 
   /**
    * One sharing or people request. A refusal says why and changed nothing; an
@@ -84,27 +84,27 @@ export class SharingSlice {
     if (before) announceEnded(this, endedShares(before.received, this.state.shares?.received ?? [], this.leaving));
   }
 
-  async refreshContainers(this: AppStore, instance?: string): Promise<void> {
+  async refreshSandboxes(this: AppStore, instance?: string): Promise<void> {
     const outcome = await this.call("projects", "list", instance ? { person: instance } : undefined, 30);
     if (outcome.kind === "done") {
-      this.containers = { ...this.containers, [instance ?? ""]: parseContainerProjects(outcome.value) };
-      this.containerBoxes = { ...this.containerBoxes, [instance ?? ""]: parseContainerBoxes(outcome.value) };
-      this.containersError = undefined;
+      this.sandboxes = { ...this.sandboxes, [instance ?? ""]: parseSandboxProjects(outcome.value) };
+      this.sandboxHosts = { ...this.sandboxHosts, [instance ?? ""]: parseSandboxHosts(outcome.value) };
+      this.sandboxesError = undefined;
     } else {
-      this.containersError = outcome.message;
+      this.sandboxesError = outcome.message;
     }
     this.changed();
   }
 
-  /** This person's own container project of that name, as last listed. */
-  container(this: AppStore, project: string, instance?: string): ContainerProject | undefined {
-    return this.containers[instance ?? ""]?.find((p) => p.name === project);
+  /** This person's own sandbox project of that name, as last listed. */
+  sandbox(this: AppStore, project: string, instance?: string): SandboxProject | undefined {
+    return this.sandboxes[instance ?? ""]?.find((p) => p.name === project);
   }
 
-  /** Where an agent in `project` starts, for saying so: its machine, the project (an app-only person), or the computer's Agents window. */
+  /** Where an agent in `project` starts, for saying so: its sandbox, the project (an app-only person), or the host's Agents window. */
   launchPlace(this: AppStore, project: string): LaunchPlace {
-    const container = !!this.container(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.machine);
-    return launchPlace(this.state.admin, container);
+    const sandbox = !!this.sandbox(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.sandbox);
+    return launchPlace(this.state.admin, sandbox);
   }
 
   /** A removal's plan, shown before anything goes. */

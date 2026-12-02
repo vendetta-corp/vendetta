@@ -1,6 +1,6 @@
 // Web Push: the Settings toggle, the subscription the server is told of on
 // each connection, and the service worker showing pushes and opening chats.
-// The browser's push service is a stand-in: no push leaves the machine.
+// The browser's push service is a stand-in: no push leaves the sandbox.
 import { type BrowserContext, type Page, type Worker, expect } from "@playwright/test";
 import { online, test } from "./helpers";
 
@@ -41,7 +41,7 @@ async function open(page: Page, context: BrowserContext, route: string) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
+  // A fresh load fetches every module from the dev server and connects: give it time on a busy host.
   await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
 }
 

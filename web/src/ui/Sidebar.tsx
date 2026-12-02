@@ -17,10 +17,10 @@ import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
 import { routePath, store, useApp, useVersion } from "../model/store";
 import { ConnectionBanner } from "./Bars";
-import { Button, type Confirmation, ConfirmDialog, Empty, Menu, MachineMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor, WorkerMark } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Empty, Menu, SandboxMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor, WorkerMark } from "./common";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
-import { ContainerDialog, useSharedStart } from "./Sharing";
+import { SandboxDialog, useSharedStart } from "./Sharing";
 import { groupTitle } from "../kit/sharing";
 import { AddToManagerDialog } from "./AddToManagerDialog";
 import { useFlip } from "./flip";
@@ -181,13 +181,13 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
       <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents" aria-current={current ? "page" : undefined}>
         <ProjectBar project={section.title} />
         <span className="project__name">{section.title}</span>
-        {fleet && <WorkerMark names={workerNames(section.topics)} className="project__machine" />}
+        {fleet && <WorkerMark names={workerNames(section.topics)} className="project__sandbox" />}
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
         {summary?.fileNeed && !simple && <FileNeedTag need={summary.fileNeed} />}
-        {/* Simple marks a container project always, naming its machine's state only when it is not running. */}
-        {section.status && (simple && section.status === "running" ? <MachineMark machine={{ name: section.title, state: "running" }} named={false} className="project__machine" /> : <ProjectStatusTag status={section.status} />)}
-        {/* A container project with agents keeps its machine's mark, as one without them does. */}
-        {!section.status && section.group?.machine && <MachineMark machine={section.group.machine} named={false} className="project__machine" />}
+        {/* Simple marks a sandbox project always, naming its sandbox's state only when it is not running. */}
+        {section.status && (simple && section.status === "running" ? <SandboxMark sandbox={{ name: section.title, state: "running" }} named={false} className="project__sandbox" /> : <ProjectStatusTag status={section.status} />)}
+        {/* A sandbox project with agents keeps its sandbox's mark, as one without them does. */}
+        {!section.status && section.group?.sandbox && <SandboxMark sandbox={section.group.sandbox} named={false} className="project__sandbox" />}
         {!simple && <StateCounts summary={summary} className="project__counts" fit />}
       </a>
       {!simple && <ProjectLinks project={section.title} />}
@@ -205,19 +205,19 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
 const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building", failed: "not finished", running: "running", stopped: "stopped", unreachable: "unreachable", unavailable: "unavailable", updating: "updating" };
 
 const PROJECT_STATUS_TITLE: Record<chat.ProjectStatus, string> = {
-  building: "Its machine is being made; agents can start in it once it is ready",
-  failed: "Its machine was never finished; its Container sheet finishes creating it, or removes it",
-  running: "Its machine runs; no agents in it yet",
-  stopped: "Its machine is stopped; starting an agent starts it",
-  unreachable: "Its machine cannot be reached",
+  building: "Its sandbox is being made; agents can start in it once it is ready",
+  failed: "Its sandbox was never finished; its Sandbox sheet finishes creating it, or removes it",
+  running: "Its sandbox runs; no agents in it yet",
+  stopped: "Its sandbox is stopped; starting an agent starts it",
+  unreachable: "Its sandbox cannot be reached",
   unavailable: "The container runtime is not available",
-  updating: "Its machine is being updated to Vendetta's new version; agents can start in it once it runs",
+  updating: "Its sandbox is being updated to Vendetta's new version; agents can start in it once it runs",
 };
 
-/** How a container project with no agents yet is, beside its name. */
+/** How a sandbox project with no agents yet is, beside its name. */
 function ProjectStatusTag({ status }: { status: chat.ProjectStatus }) {
   return (
-    <span className={cx("team-tag", "project-status", status === "failed" && "is-alarm")} title={PROJECT_STATUS_TITLE[status]} aria-label={`Machine ${PROJECT_STATUS[status]}`}>
+    <span className={cx("team-tag", "project-status", status === "failed" && "is-alarm")} title={PROJECT_STATUS_TITLE[status]} aria-label={`Sandbox ${PROJECT_STATUS[status]}`}>
       <Container size={11} aria-hidden />
       {PROJECT_STATUS[status]}
     </span>
@@ -236,7 +236,7 @@ function FileNeedTag({ need }: { need: FileNeed }) {
 function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: ProjectSummary; pinned: boolean; onEnter: (project: string) => void; onNewAgent: (project: string) => void }) {
   const { menu, layer } = useProjectMenu(summary.name, pinned, onNewAgent, summary.section?.group);
   const group = summary.section?.group;
-  const machine = group?.machine ?? summary.section?.topics.find((t) => t.machine)?.machine;
+  const sandbox = group?.sandbox ?? summary.section?.topics.find((t) => t.sandbox)?.sandbox;
   const fleet = useApp((s) => onWorkers(s.state.topics));
   const workers = fleet ? workerNames(summary.section?.topics ?? []) : [];
   return (
@@ -247,8 +247,8 @@ function ProjectRow({ summary, pinned, onEnter, onNewAgent }: { summary: Project
           <span className="row__top">
             {summary.unread > 0 && <UnreadDot />}
             <span className="row__title">{summary.name}</span>
-            {summary.section?.status ? <ProjectStatusTag status={summary.section.status} /> : machine && <MachineMark machine={machine} named={false} className="row__machine" />}
-            <WorkerMark names={workers} className="row__machine" />
+            {summary.section?.status ? <ProjectStatusTag status={summary.section.status} /> : sandbox && <SandboxMark sandbox={sandbox} named={false} className="row__sandbox" />}
+            <WorkerMark names={workers} className="row__sandbox" />
             {summary.fileNeed && <FileNeedTag need={summary.fileNeed} />}
             {pinned && <Pin size={12} className="row__pin" aria-label="Pinned" />}
           </span>
@@ -274,10 +274,10 @@ function useSummaries() {
     // Exited conversations come from history: the counts wait for it.
     if (online && !store.history && !store.historyLoading) store.refreshHistory();
   }, [online]);
-  const containers = useApp((s) => s.containers[""]);
+  const sandboxes = useApp((s) => s.sandboxes[""]);
   const files = useApp((s) => s.projectFiles);
   // Both layouts list these projects, in this order.
-  const all = useMemo(() => homeTree(state, containers ?? [], pins, history ?? [], files), [state, pins, containers, history, files]);
+  const all = useMemo(() => homeTree(state, sandboxes ?? [], pins, history ?? [], files), [state, pins, sandboxes, history, files]);
   const summaries = useMemo(() => projectSummaries(state, all, history ?? [], files), [state, all, history, files]);
   return { all, summaries };
 }
@@ -292,10 +292,10 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
   const state = s.view;
   const route = s.route;
   const selected = route.kind === "topic" ? route.topic : undefined;
-  const containers = s.containers[""];
+  const sandboxes = s.sandboxes[""];
   const tree = useMemo(
-    () => arrange(chat.withProjects(chat.tree(state, query, true), state, containers ?? [], query), s.pins),
-    [state, query, containers, s.pins],
+    () => arrange(chat.withProjects(chat.tree(state, query, true), state, sandboxes ?? [], query), s.pins),
+    [state, query, sandboxes, s.pins],
   );
   /** Projects whose every chat shows. */
   const [more, setMore] = useState<ReadonlySet<string>>(new Set());
@@ -354,8 +354,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const titles = !searching || findsTitles(scope);
   // Hiding exited agents hides their rows, never their project: it stays, its header alone.
   const tree = useMemo(
-    () => inHomeOrder(arrange(chat.withProjects(chat.tree(state, titles ? query : "", s.showExited || searching), state, s.containers[""] ?? [], titles ? query : ""), s.pins), home, titles ? query : ""),
-    [state, titles, query, s.pins, s.showExited, searching, s.containers, home],
+    () => inHomeOrder(arrange(chat.withProjects(chat.tree(state, titles ? query : "", s.showExited || searching), state, s.sandboxes[""] ?? [], titles ? query : ""), s.pins), home, titles ? query : ""),
+    [state, titles, query, s.pins, s.showExited, searching, s.sandboxes, home],
   );
   const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
   // Titles filter as the owner types; messages wait for a pause, and a newer query cancels them.
@@ -463,7 +463,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                       depth={depth}
                       managedBy={managedBy}
                       elsewhere={elsewhere}
-                      // Its project's header marks the machine: a member from another project keeps its own.
+                      // Its project's header marks the sandbox: a member from another project keeps its own.
                       inProject={!elsewhere}
                       onPick={pick}
                       {...teamProps(shownRows.get(section.id)?.teams.get(topic.id), !filtering)}
@@ -600,8 +600,8 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
           <ProjectBar project={summary.name} />
           <span className="project__name">{summary.name}</span>
           {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
-          {/* Its rows leave the machine to this header, as the tree's project header does. */}
-          {summary.section?.group?.machine && <MachineMark machine={summary.section.group.machine} named={false} className="project__machine" />}
+          {/* Its rows leave the sandbox to this header, as the tree's project header does. */}
+          {summary.section?.group?.sandbox && <SandboxMark sandbox={summary.section.group.sandbox} named={false} className="project__sandbox" />}
           <StateCounts summary={summary} className="project__counts" fit />
         </a>
         <ProjectLinks project={summary.name} />
@@ -857,7 +857,7 @@ export function Sidebar() {
     list.current?.scrollTo({ top: 0 });
   };
   const [newAgent, setNewAgent] = useState<{ project?: string; members?: string[]; manager?: boolean } | null>(null);
-  const [newContainer, setNewContainer] = useState(false);
+  const [newSandbox, setNewSandbox] = useState(false);
   const [addingTo, setAddingTo] = useState<string[] | null>(null);
   const [pins, setPins] = useState(false);
   const selection = useApp((s) => s.selection);
@@ -1060,7 +1060,7 @@ export function Sidebar() {
                     { label: "Show exited agents", icon: <Eye size={15} />, checked: showExited, onSelect: () => store.setShowExited(!showExited) },
                     { label: "Edit pins", icon: <Pin size={15} />, onSelect: () => setPins(true) },
                   ]),
-              { label: "New project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
+              { label: "New project", icon: <Plus size={15} />, onSelect: () => setNewSandbox(true) },
               separator,
               ...(phone && !simple && people ? [{ label: "Sharing", icon: <UsersRound size={15} />, onSelect: () => store.show({ kind: "people" }) }] : []),
               { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
@@ -1191,7 +1191,7 @@ export function Sidebar() {
         )}
         {/* Advanced ends its lists with a new project, as the menu and New agent offer it. */}
         {!simple && tab === "chats" && !query.trim() && !entered && !selecting && (
-          <button type="button" className="see-all list-end" onClick={() => setNewContainer(true)}>
+          <button type="button" className="see-all list-end" onClick={() => setNewSandbox(true)}>
             <Plus size={15} aria-hidden /> New project
           </button>
         )}
@@ -1205,7 +1205,7 @@ export function Sidebar() {
         ) : (
           <NewChat project={newAgent.project} onClose={() => setNewAgent(null)} />
         ))}
-      {newContainer && <ContainerDialog onClose={() => setNewContainer(false)} />}
+      {newSandbox && <SandboxDialog onClose={() => setNewSandbox(false)} />}
       {addingTo && <AddToManagerDialog members={addingTo} onClose={() => setAddingTo(null)} />}
       {pins && <PinsDialog onClose={() => setPins(false)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}

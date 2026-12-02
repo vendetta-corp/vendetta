@@ -169,7 +169,7 @@ describe("the shared kit's cases", () => {
       expect(label).toEqual(origin.label !== null ? { lead: origin.lead, name: origin.label } : { lead: origin.lead });
     }
   });
-  it("words jobs, machines, shares, and token counts", () => {
+  it("words jobs, sandboxes, shares, and token counts", () => {
     const people = fixture("people");
     for (const { job, title, progress } of people.jobs as { job: Job; title: string; progress: { title: string; status: string }[] }[]) {
       expect(jobTitle(job), JSON.stringify(job)).toBe(title);

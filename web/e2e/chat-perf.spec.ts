@@ -4,7 +4,7 @@
 import { type Page, expect } from "@playwright/test";
 import { MOCK, open, test } from "./helpers";
 
-/** Nineteen keys in twenty reach the screen within this, on a busy machine too. */
+/** Nineteen keys in twenty reach the screen within this, on a busy host too. */
 const KEY_P95 = 100;
 
 test.describe.configure({ timeout: 240_000 });

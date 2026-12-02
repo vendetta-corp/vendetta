@@ -2,14 +2,14 @@
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { CHATS } from "../kit/constants";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, Dialog, Empty, ProviderIcon, Segmented, TeamTags, Spinner, cx, providerName } from "./common";
 import { finePointer } from "./viewport";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
-import { ContainerDialog } from "./Sharing";
+import { SandboxDialog } from "./Sharing";
 import { highlight } from "./TopicRow";
 import { PlaceLine, PlacePicker } from "./Places";
 import { offersPlaces, shownPlace, startsThere } from "../kit/places";
@@ -41,13 +41,13 @@ function liveIn(state: chat.ChatState): Map<string, number> {
  */
 export function NewAgentDialog({ project, members: chosen, manager = false, onClose }: { project?: string; members?: string[]; manager?: boolean; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
-  const containers = useApp((s) => s.containers[""]);
+  const sandboxes = useApp((s) => s.sandboxes[""]);
   const received = useApp((s) => s.state.shares?.received);
   const jobs = useApp((s) => s.state.jobs);
   const admin = useApp((s) => s.state.admin);
   const projects = useMemo(
-    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], manager ? [] : (received ?? []), jobs) : undefined),
-    [listed, containers, received, manager, jobs],
+    () => (listed || sandboxes?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], sandboxes ?? [], manager ? [] : (received ?? []), jobs) : undefined),
+    [listed, sandboxes, received, manager, jobs],
   );
   /** A project made here, then offered with the others. */
   const [making, setMaking] = useState(false);
@@ -89,7 +89,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const projectField = useRef<HTMLInputElement>(null);
   useEffect(() => {
     store.refreshProjects();
-    void store.refreshContainers();
+    void store.refreshSandboxes();
     // After the dialog opens, which focuses its first control. On a touch screen the
     // keyboard would cover the choices, so the field waits for a tap, as on iOS.
     if (finePointer()) projectField.current?.focus();
@@ -136,17 +136,17 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
       : picking && chosenProject
         ? `Project · ${chosenProject.name}, or pick another`
         : "Project · pick one to start";
-  // Where it starts, for saying so; a container project's machine runs only the harnesses with `machines`.
-  // A project another person shares is always a container project, at their machine.
-  const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
+  // Where it starts, for saying so; a sandbox project runs only the harnesses with `sandboxes`.
+  // A project another person shares is always a sandbox project, at their sandbox.
+  const sandboxOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "sandbox";
   const target: LaunchProject | undefined = chosenProject ?? (project !== undefined ? { name: project, cwd: "" } : undefined);
-  const inMachine = !!target && machineOnly(target);
-  const placeKind = inMachine ? "machine" : target ? store.launchPlace(target.name) : launchPlace(admin, false);
-  /** A provider a project's agents can run: in a machine, one with `machines`, the default included. */
-  const runs = (p: LaunchProject) => !machineOnly(p) || !provider || machineProviders(harnesses).includes(provider);
-  /** What a launch in a machine names: the chosen harness when machines run it, else one they do. */
-  const inMachineProvider = () => machineProvider(harnesses, provider, options?.default_provider);
-  const choices = providerChoices(options, inMachine ? (inMachineProvider() ?? "") : provider);
+  const inSandbox = !!target && sandboxOnly(target);
+  const placeKind = inSandbox ? "sandbox" : target ? store.launchPlace(target.name) : launchPlace(admin, false);
+  /** A provider a project's agents can run: in a sandbox, one with `sandboxes`, the default included. */
+  const runs = (p: LaunchProject) => !sandboxOnly(p) || !provider || sandboxProviders(harnesses).includes(provider);
+  /** What a launch in a sandbox names: the chosen harness when sandboxes run it, else one they do. */
+  const inSandboxProvider = () => sandboxProvider(harnesses, provider, options?.default_provider);
+  const choices = providerChoices(options, inSandbox ? (inSandboxProvider() ?? "") : provider);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const changeProvider = (value: string) => {
@@ -161,12 +161,12 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const start = async (p: LaunchProject) => {
     if (problem) return;
     setStarting(launchKey(p));
-    // A machine's agent is one machines run: the server's default may be another its image lacks.
-    // Simple mode leaves the provider and its model and effort to the server, but in a machine.
+    // A sandbox's agent is one sandboxes run: the server's default may be another its image lacks.
+    // Simple mode leaves the provider and its model and effort to the server, but in a sandbox.
     const where = launchWhere(p, p === chosenProject ? placePick : undefined);
     const launch = simple
-      ? { ...where, provider: machineOnly(p) ? inMachineProvider() : undefined, prompt: firstMessage }
-      : { ...where, provider: machineOnly(p) ? inMachineProvider() : provider || undefined, ...choiceArgs(choice) };
+      ? { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : undefined, prompt: firstMessage }
+      : { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : provider || undefined, ...choiceArgs(choice) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -235,9 +235,9 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         </span>
         <Segmented
           label="Provider"
-          value={inMachine ? (inMachineProvider() ?? "") : provider}
+          value={inSandbox ? (inSandboxProvider() ?? "") : provider}
           onChange={changeProvider}
-          options={(inMachine ? machineProviders(harnesses) : ["", ...launchableProviders(options, harnesses)]).map((p) => ({
+          options={(inSandbox ? sandboxProviders(harnesses) : ["", ...launchableProviders(options, harnesses)]).map((p) => ({
             value: p,
             label: p ? (
               <>
@@ -382,7 +382,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               key={launchKey(p)}
               className={cx("project-option", i === highlighted && "is-active", isPlace && "is-chosen")}
               disabled={starting !== null || !runs(p)}
-              title={runs(p) ? undefined : `Its machine runs ${machineOnlyWords(harnesses)}`}
+              title={runs(p) ? undefined : `Its sandbox runs ${sandboxOnlyWords(harnesses)}`}
               onMouseMove={() => i !== highlighted && setActive(i)}
               onClick={() => pick(p)}
             >
@@ -392,7 +392,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                 {p.chats ? <span className="muted small">{CHATS_NOTE}</span> : p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
-              {!runs(p) && <span className="project-option__live muted small">{machineOnlyWords(harnesses)}</span>}
+              {!runs(p) && <span className="project-option__live muted small">{sandboxOnlyWords(harnesses)}</span>}
               {!managing && !simple && starting === launchKey(p) ? (
                 <Spinner label={`Starting an agent in ${p.name}`} />
               ) : !managing && !simple && p.name === project && !offersPlaces(p) ? (
@@ -432,11 +432,11 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         <PlacePicker project={chosenProject} chosen={startsOn.place} onPick={(picked) => setPlacePick(picked === chosenProject.defaultPlace ? undefined : picked)} onClose={() => setPickingPlace(false)} />
       )}
       {making && (
-        <ContainerDialog
+        <SandboxDialog
           onClose={() => {
             setMaking(false);
             store.refreshProjects();
-            void store.refreshContainers();
+            void store.refreshSandboxes();
           }}
         />
       )}
