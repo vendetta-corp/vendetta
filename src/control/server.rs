@@ -1932,18 +1932,8 @@ fn starting(
     }
 }
 
-/// Who calls a `secret_*` method: a supervised plugin by its live manifest,
-/// else the nearest agent, else the owner's terminal (never a plugin let
-/// through as the owner), or why none.
-/// A plugin's answer to a call: its error, cut to 400 characters, or its result.
-fn reply_result(params: &Value) -> std::result::Result<Value, String> {
-    match params["error"].as_str() {
-        Some(error) => Err(error.chars().take(400).collect()),
-        None => Ok(params["result"].clone()),
-    }
-}
-
-/// A typed `ui_reply`'s or `host_reply`'s answer, as [`reply_result`] reads one.
+/// A typed `ui_reply`'s or `host_reply`'s answer: its error, cut to 400
+/// characters, or its result.
 fn replied(result: Option<Value>, error: Option<String>) -> std::result::Result<Value, String> {
     match error {
         Some(error) => Err(error.chars().take(400).collect()),
@@ -2020,6 +2010,9 @@ fn systemd_unit(pid: u32) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Who calls a `secret_*` method: a supervised plugin by its live manifest,
+/// else the nearest agent, else the owner's terminal (never a plugin let
+/// through as the owner), or why none.
 fn secrets_caller(
     control: &mut Control,
     peer: &Peer,

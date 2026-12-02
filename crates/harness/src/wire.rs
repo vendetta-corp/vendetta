@@ -4,7 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
-use vendetta_protocol::{FinalReference, MessageImage, ProgressContent, ProviderId};
+pub use vendetta_protocol::relayed::{
+    Command, ContextUse, Credits, HistoryEntry, Info, Limit, Message, Model, OfferedModel, Session,
+    ToolCall,
+};
+use vendetta_protocol::{ProgressContent, ProviderId};
 
 /// Who answers on a harness socket.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,22 +73,6 @@ pub struct Messages {
     pub local_root: Option<PathBuf>,
 }
 
-/// One completed reply read from a transcript.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Message {
-    pub id: String,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub images: Vec<MessageImage>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub image_refs: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub final_reference: Option<FinalReference>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_run: Option<String>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProgressRead {
@@ -116,18 +104,6 @@ pub struct Progress {
     pub path: Option<PathBuf>,
 }
 
-/// A tool call as shown: `⏺ Bash(cargo test)` is `Bash` and `cargo test`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ToolCall {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    /// Its result arrived.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub done: bool,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryRead {
@@ -144,27 +120,6 @@ pub struct HistoryContent {
     pub responses: bool,
     /// Readable thinking and reasoning summaries.
     pub reasoning: bool,
-}
-
-/// One user prompt or assistant reply from a transcript. Who sent a prompt
-/// is the worker's to say, from its text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HistoryEntry {
-    pub owner: bool,
-    pub text: String,
-    pub ts_ms: i64,
-    /// Stable for the same record, so repeated reads identify it.
-    pub key: u64,
-    /// The agent's text between steps, not a final reply.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub response: bool,
-    /// The agent's readable thinking, a response of its own.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub thinking: bool,
-    /// A final reply's reference anchor, over all its text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub anchor: Option<String>,
 }
 
 /// A conversation's newest few messages, as of its transcript's size and time.
@@ -204,82 +159,6 @@ pub struct Usage {
     pub path: Option<PathBuf>,
 }
 
-/// One conversation's model, context, usage, and plan limits. Each part is
-/// absent when the harness does not record it. Only numbers and model names;
-/// message text never.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Info {
-    pub provider: String,
-    pub supported: bool,
-    /// When the newest record read was written.
-    pub as_of_ms: Option<i64>,
-    pub model: Option<Model>,
-    pub context: Option<ContextUse>,
-    pub session: Option<Session>,
-    pub limits: Vec<Limit>,
-    pub plan: Option<String>,
-    pub credits: Option<Credits>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Model {
-    pub id: String,
-    pub name: String,
-    /// Who serves the model, when the harness serves several.
-    pub provider: Option<String>,
-    /// That vendor as people write it, which apps show for the model.
-    pub provider_name: Option<String>,
-    pub effort: Option<String>,
-    pub detail: Option<String>,
-}
-
-/// Tokens the conversation occupies now, and the model's window when known.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContextUse {
-    pub used: u64,
-    pub window: Option<u64>,
-}
-
-/// Tokens of every response the transcript records, summed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Session {
-    /// Input read uncached.
-    pub input: u64,
-    /// Output, reasoning included.
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-    /// The part of `output` spent reasoning, when recorded.
-    pub reasoning: Option<u64>,
-    pub cost_usd: Option<f64>,
-    pub responses: u64,
-}
-
-/// One rate-limit window of the account's plan.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Limit {
-    pub name: String,
-    /// The model or feature it applies to, when not to all use.
-    pub scope: Option<String>,
-    pub used_percent: f64,
-    pub window_minutes: Option<u64>,
-    pub resets_at_ms: Option<i64>,
-    /// When the harness last learned it.
-    pub as_of_ms: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Credits {
-    pub balance: Option<String>,
-    pub unlimited: bool,
-}
-
 /// A conversation whose title the worker asks for, by its transcript.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -307,26 +186,6 @@ pub struct Watched {
     pub pid: u32,
     pub start: String,
     pub path: PathBuf,
-}
-
-/// A model the harness's own picker offers: what `--model` takes, and its
-/// name as the harness shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OfferedModel {
-    pub id: String,
-    pub name: String,
-}
-
-impl OfferedModel {
-    /// A model shown by its id.
-    pub fn named_by_id(id: impl Into<String>) -> Self {
-        let id = id.into();
-        Self {
-            name: id.clone(),
-            id,
-        }
-    }
 }
 
 /// A model and an effort, each already checked against the declaration.
@@ -482,20 +341,6 @@ pub struct CommandList {
     /// The list came from the running agent.
     pub from_agent: bool,
     pub commands: Vec<Command>,
-}
-
-/// One slash command as a client offers it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Command {
-    /// Exactly what follows the `/`.
-    pub name: String,
-    pub description: String,
-    /// The argument hint, when the harness has one.
-    #[serde(default)]
-    pub hint: Option<String>,
-    /// `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or `prompt`.
-    pub source: String,
 }
 
 /// One slash command as the running agent reports it, over its private bridge.

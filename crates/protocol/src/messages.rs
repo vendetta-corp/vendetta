@@ -160,7 +160,8 @@ pub fn trim_progress(text: &mut String) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// Why an agent took no input: a code clients name the case by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InputBlockReason {
     Unavailable,

@@ -3487,28 +3487,27 @@ fn history_id(
 /// `focus_machine_agent`: the receipt's `server_key`, `target`, and `pane`
 /// are the machine's own, never a place here.
 fn restored(
-    receipt: &serde_json::Value,
+    receipt: &vendetta_protocol::rpc::launch::Resumed,
     open_machine: impl FnOnce(&str) -> Result<TerminalRef>,
 ) -> Result<TerminalRef> {
-    if receipt["machine"].is_object() {
-        if let Some(key) = receipt["process_key"].as_str() {
+    if receipt.machine.is_some() {
+        if let Some(key) = &receipt.process_key {
             return open_machine(key);
         }
         // Not listed yet: the host attach pane the receipt names, as the machine last selected it.
         anyhow::ensure!(
-            receipt["target"]
-                .as_str()
-                .is_some_and(|target| !target.is_empty()),
+            !receipt.target.is_empty(),
             "It resumed in its machine, which has no attach pane open here yet"
         );
     }
-    let field = |key: &str| {
-        receipt[key]
-            .as_str()
-            .map(str::to_owned)
-            .with_context(|| format!("Restore receipt has no {key}"))
+    let field = |key: &str, value: &str| {
+        anyhow::ensure!(!value.is_empty(), "Restore receipt has no {key}");
+        Ok(value.to_owned())
     };
-    Ok(TerminalRef::new(field("server_key")?, field("target")?))
+    Ok(TerminalRef::new(
+        field("server_key", &receipt.server_key)?,
+        field("target", &receipt.target)?,
+    ))
 }
 
 /// Releases `agents` from their teams through the worker, which tells each
