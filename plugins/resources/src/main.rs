@@ -27,8 +27,14 @@ use snapshot::{MachineUsage, Snapshot};
 
 /// The fast sample and the page's publication.
 const SAMPLE: Duration = Duration::from_secs(2);
-/// Disks, agents, processes, a history point; machines and the fleet.
-const SLOW: Duration = Duration::from_secs(10);
+/// Disks, agents, processes, a history point; machines and the fleet. An
+/// owned test worker shortens it with `VENDETTA_TEST_RESOURCES_SLOW_MS`.
+fn slow_pass() -> Duration {
+    std::env::var("VENDETTA_TEST_RESOURCES_SLOW_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(Duration::from_secs(10), Duration::from_millis)
+}
 /// A machine's disk, which the runtime is slow to size.
 const MACHINE_DISK: Duration = Duration::from_secs(600);
 const CALL_TIME: Duration = Duration::from_secs(8);
@@ -129,7 +135,7 @@ fn agents(client: &Client) -> Result<Vec<host::Agent>> {
         .collect())
 }
 
-/// Reads agents, machines, and the fleet every [`SLOW`], on its own
+/// Reads agents, machines, and the fleet every [`slow_pass`], on its own
 /// connection, so a slow answer never holds up the page or a service call.
 fn remote_loop(client: Client, remote: Arc<Mutex<Remote>>) {
     let heartbeat = Heartbeat::new("resources: worker reads", Duration::from_secs(120));
@@ -172,7 +178,7 @@ fn remote_loop(client: Client, remote: Arc<Mutex<Remote>>) {
         if client.closed() {
             return;
         }
-        std::thread::sleep(SLOW.saturating_sub(started.elapsed()));
+        std::thread::sleep(slow_pass().saturating_sub(started.elapsed()));
     }
 }
 
@@ -323,7 +329,7 @@ fn run() -> Result<()> {
         if sampled.elapsed() >= SAMPLE {
             sampled = Instant::now();
             host.sample();
-            if slow.elapsed() >= SLOW {
+            if slow.elapsed() >= slow_pass() {
                 slow = Instant::now();
                 let agents = remote.lock().unwrap().agents.clone();
                 host.slow(agents.as_deref());

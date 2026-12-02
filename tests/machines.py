@@ -567,6 +567,13 @@ listen = "{relay_socket}"
             assert machines[0]['os'] == 'linux' and machines[0]['tags'] == [], machines
             assert owner.call('list_machines')['host']['os'] == 'linux'
             print('PASS the worker links the running machine (list_machines), its os and the host\'s')
+            # The Resources page's figures: the runtime's CPU and memory, and the layer's size.
+            stats = owner.call('machine_stats', {'disk': True})['machines']
+            assert [m['name'] for m in stats] == [name] and stats[0]['state'] == 'running', stats
+            assert 0 <= stats[0]['cpu'] <= 1 and 0 < stats[0]['memory'] <= stats[0]['memory_limit'], stats
+            assert stats[0]['disk'] >= 0, stats
+            assert 'disk' not in owner.call('machine_stats', {})['machines'][0]
+            print('PASS machine_stats reads the running machine\'s CPU, memory and its limit, and its disk when asked')
             # The worker writes changed instructions where the running machine reads them.
             config.write_text(config.read_text().replace('Pull before you start.', 'Push when done.'))
             wait(lambda: run(managed, check=False).stdout == 'Push when done.\n', 'the changed instructions',
@@ -1204,6 +1211,8 @@ print(",".join(reached))
             run([*cli, 'stop', name], env=env)
             wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped', 'stopped')
             assert not machine_agents(owner)
+            stopped = owner.call('machine_stats', {})['machines'][0]
+            assert stopped['state'] == 'stopped' and 'cpu' not in stopped, stopped
             entry = wait(lambda: next((e for e in owner.call('list_history')['entries']
                                        if e.get('machine') and e['conversation_key'] == agent['conversation_key']),
                                       None), 'the stopped conversation in history')

@@ -1256,6 +1256,12 @@ paths = ["plugins/scopes/**", "crates/protocol/src/wire.rs", "src/control/server
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/resources.py"
+paths = ["plugins/resources/**", "plugins/dashboard/src/resources.rs", "src/control/methods/resources.rs", "src/worker/fleet.rs", "src/coordinator/route.rs", "tests/resources.py"]
+before = ["itest"]
+note = "Agents by scope need systemd's user manager; skipped without."
+
+[[test]]
 run = "python3 tests/desktop_alerts.py"
 paths = ["plugins/desktop-alerts/**", "src/worker/alerts.rs", "src/worker/notifications.rs", "tests/desktop_alerts.py"]
 before = ["itest"]

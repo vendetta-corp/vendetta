@@ -70,4 +70,7 @@ Read with people.md, which points here. File notes for container machines (`src/
   a machine whose link still answers stays running, and while another machine on that box
   is being recreated the rest keep their last state; only then does a machine read
   `unavailable`.
+- `src/people/machines/stats.rs`: `machine_stats` for the Resources page: one provisioner
+  `stats` call per runtime and box, side by side; a machine's CPU as a share of its
+  `cpus`, else of this computer's cores.
 - `crates/link`: either end opens channels and pipes (`Side`); payloads stay opaque to it.
