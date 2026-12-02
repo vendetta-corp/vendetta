@@ -2,7 +2,7 @@
 title: "Coordinator"
 description: "A coordinator links your workers: one per computer, each running its own agents."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/coordinator.md"
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-02
 lead: false
 ---
 
