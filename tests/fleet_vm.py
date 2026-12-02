@@ -302,6 +302,9 @@ class Model:
         tools = [tool.get('name', '') for tool in request.get('tools') or []]
         with self.lock:
             self.requests.append({'last': last, 'tools': tools})
+        if not tools:
+            # Claude's own side requests, such as a session's title, which quote the prompt.
+            return 'Fleet test'
         if 'TOOL-RESULT:' in last:
             return 'TOOL-SAW ' + last.split('TOOL-RESULT:', 1)[1].strip()
         if 'USE-TOOL' in last:
