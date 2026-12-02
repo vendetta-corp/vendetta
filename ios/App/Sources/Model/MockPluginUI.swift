@@ -38,6 +38,7 @@ extension MockSocket {
         if MockSecrets.on { list.append(MockSecrets.shared.contribution) }
         if MockTools.on { list += MockTools.shared.contributions }
         if MockApps.on { list += MockApps.contributions }
+        if MockResources.on { list.append(MockResources.contribution()) }
         return list + diffContributions + forgesContributions
     }
 
@@ -52,6 +53,7 @@ extension MockSocket {
     /// The `ui` frame.
     func uiFrame() -> JSON {
         claimUi()
+        MockResources.startTicking()
         let list = contributions()
         Self.uiContributions = list
         return ["type": "ui", "version": 1, "contributions": .array(list)]
@@ -60,8 +62,11 @@ extension MockSocket {
     /// A plugin's page as it stands; nil when it has none of that name.
     func mockPage(_ plugin: String, _ page: String) -> MockPage? {
         if plugin == "dashboard", page == "overview" {
-            return MockPage(title: "Overview", root: "top", nodes: Self.dashboardPage(overview()))
+            var nodes = Self.dashboardPage(overview())
+            if MockResources.on { MockResources.overview(&nodes) }
+            return MockPage(title: "Overview", root: "top", nodes: nodes)
         }
+        if MockResources.on, plugin == "resources", page == "resources" { return MockResources.page() }
         if MockProviders.on, let found = MockProviders.shared.page(plugin, page) {
             return found
         }

@@ -256,6 +256,8 @@ pub(crate) struct State {
     stale: HashMap<String, i64>,
     /// Limited chats' reset times, by topic.
     limits: HashMap<String, i64>,
+    /// Background work keeping chats' ended turns running, by topic.
+    backgrounds: HashMap<String, vendetta_protocol::agent::BackgroundWork>,
     /// When the owner's Stop reached each chat's agent, while it runs on.
     stopping: HashMap<String, i64>,
     /// Each chat's agent on an older build of its harness.
@@ -348,6 +350,8 @@ pub(crate) struct BoundChat {
     pub stale_ms: Option<i64>,
     /// While it is at its usage limit: when that resets, where known.
     pub limit_resets_ms: Option<i64>,
+    /// While it reads running only for background work its ended turn left.
+    pub background: Option<vendetta_protocol::agent::BackgroundWork>,
     pub stopping_ms: Option<i64>,
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
     /// The worker marks its agent the Master.
@@ -446,6 +450,7 @@ impl Hub {
                 reloading: HashSet::new(),
                 stale: HashMap::new(),
                 limits: HashMap::new(),
+                backgrounds: HashMap::new(),
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
                 deletes: HashMap::new(),

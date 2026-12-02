@@ -17,6 +17,10 @@ export interface UiContribution {
   label: string;
   icon?: { symbol?: string };
   badge?: number;
+  /** `nav`: a short figure drawn where the count goes, in its tone; the badge is then left out. */
+  status?: UiStatus;
+  /** `nav`: the letter the web's keyboard binds it to when no other binding has it. */
+  key?: string;
   home?: boolean;
   modes?: string[];
   order?: number;
@@ -24,6 +28,12 @@ export interface UiContribution {
   /** `people`: its page drawn in each person's card rather than a row opening it. */
   inline?: boolean;
   on: UiOn;
+}
+
+/** A `nav` entry's `status`: at most 12 characters, in a tone. */
+export interface UiStatus {
+  text: string;
+  tone?: string;
 }
 
 /** One keyed node; layouts name their children's keys. */
@@ -92,10 +102,13 @@ export const UI_KINDS: ReadonlySet<string> = new Set([
   "thread",
   "provider",
   "toggle_row",
+  "meter",
+  "sparkline",
+  "table",
 ]);
 
 /** The app pages a `navigate` names. */
-export const UI_ROUTES: ReadonlySet<string> = new Set(["chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home", "page_view"]);
+export const UI_ROUTES: ReadonlySet<string> = new Set(["chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home", "page_view", "plugin_page"]);
 
 /** Whether a plugin page opens the pages-folder page `name` in the viewer, from a node or one of its actions: an app's instance. */
 export function opensPageView(page: UiPage, name: string): boolean {
@@ -193,6 +206,8 @@ export function parseContributions(value: unknown): UiContribution[] {
       on,
       ...(c.icon && typeof c.icon === "object" ? { icon: { symbol: typeof obj(c.icon).symbol === "string" ? (obj(c.icon).symbol as string) : undefined } } : {}),
       ...(typeof c.badge === "number" && c.badge > 0 ? { badge: c.badge } : {}),
+      ...statusOf(c.status),
+      ...(typeof c.key === "string" && /^[a-z]$/.test(c.key) ? { key: c.key } : {}),
       ...(c.home === true ? { home: true } : {}),
       ...(c.inline === true ? { inline: true } : {}),
       ...(Array.isArray(c.modes) ? { modes: strings(c.modes) } : {}),
@@ -201,6 +216,13 @@ export function parseContributions(value: unknown): UiContribution[] {
     });
   }
   return list;
+}
+
+/** A contribution's `status`, when it reads: text of 1 to 12 characters, a tone if it names one. */
+function statusOf(value: unknown): { status?: UiStatus } {
+  const s = obj(value);
+  if (typeof s.text !== "string" || !s.text || [...s.text].length > 12) return {};
+  return { status: { text: s.text, ...(typeof s.tone === "string" && s.tone ? { tone: s.tone } : {}) } };
 }
 
 /** A slot's contributions shown in this mode, by `order`, then id. */

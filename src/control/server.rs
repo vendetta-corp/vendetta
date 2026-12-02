@@ -1195,6 +1195,48 @@ fn serve_connection(
                     Ok(json!({}))
                 })(),
                 "services" => Ok(vendetta_plugins::services::list()),
+                vendetta_protocol::secrets::SECRET_CALLER => (|| -> Result<Value> {
+                    let agent = (!reporter && secrets_plugin(&peer).is_none())
+                        .then(|| control.calling_agent())
+                        .flatten()
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "owner_only: secret_caller is for agents of this worker"
+                            )
+                        })?;
+                    let process_key = agent["process_key"].as_str().unwrap_or_default();
+                    vendetta_secrets::methods::serve_caller(
+                        crate::secrets::worker(),
+                        &params,
+                        process_key,
+                    )
+                })(),
+                vendetta_protocol::secrets::SECRET_FILL => (|| -> Result<Value> {
+                    let secrets = crate::secrets::worker();
+                    let unit = systemd_unit(peer.pid);
+                    let filler = !reporter
+                        && secrets_plugin(&peer).is_none()
+                        && control.not_agent_check().is_ok()
+                        && unit.as_deref().is_some_and(|unit| secrets.filler(unit));
+                    if !filler {
+                        anyhow::bail!(
+                            "owner_only: secret_fill is for the systemd units [secrets] fillers names, run by no agent"
+                        );
+                    }
+                    let args = vendetta_secrets::methods::fill_args(params)?;
+                    let agent = secrets
+                        .caller_process(&args.caller)
+                        .and_then(|key| live_agent(&mut control, &key))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "secrets_denied: the caller token names no running agent of this worker"
+                            )
+                        })?;
+                    let peer = writer.lock().unwrap().try_clone()?;
+                    while_connected(&peer, stop, |stop| {
+                        vendetta_secrets::methods::serve_fill(secrets, &agent, args, stop)
+                    })
+                })(),
                 method if vendetta_secrets::methods::serves(method) => {
                     let who = secrets_caller(&mut control, &peer, reporter);
                     let peer = writer.lock().unwrap().try_clone()?;
@@ -1377,7 +1419,11 @@ fn serve_connection(
                 })(),
                 "proxy_targets" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "proxy_targets")?;
-                    crate::claude_proxy::targets_value()
+                    crate::claude_proxy::targets_value(if as_proxy.is_some() {
+                        crate::claude_proxy::Login::Coordinator
+                    } else {
+                        crate::claude_proxy::Login::Own
+                    })
                 })(),
                 "proxy_report" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "proxy_report")?;
@@ -1387,7 +1433,7 @@ fn serve_connection(
                     ) {
                         return Ok(json!({}));
                     }
-                    crate::claude_proxy::report(params)?;
+                    crate::claude_proxy::report(params, as_proxy.is_some())?;
                     proxy_reported = as_proxy.is_none();
                     Ok(json!({}))
                 })(),
@@ -1650,9 +1696,8 @@ fn serve_connection(
     // A dictation outlives no plugin that reported it, nor do its keys, nor
     // does its hold on alerts, nor the proxy's status.
     let mut hub = hub.lock().unwrap();
-    // Never the reports of a proxy the coordinator runs for this worker now.
-    let claude_here = !crate::worker::proxies::elsewhere(crate::worker::proxies::CLAUDE_PLUGIN);
-    if proxy_reported && claude_here {
+    // This worker's own Claude proxy ended: its report goes; the coordinator's stays.
+    if proxy_reported {
         crate::claude_proxy::forget();
     }
     if git_reported && !crate::worker::proxies::elsewhere(crate::worker::proxies::GIT_PLUGIN) {
@@ -1763,6 +1808,50 @@ fn secrets_plugin(peer: &Peer) -> Option<vendetta_secrets::Who> {
         })
 }
 
+/// A listed agent as secrets' caller.
+fn agent_ref(agent: &Value) -> vendetta_protocol::secrets::AgentRef {
+    let text = |name: &str| {
+        agent[name]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    vendetta_protocol::secrets::AgentRef {
+        conversation_key: text("conversation_key")
+            .or_else(|| text("process_key"))
+            .unwrap_or_default(),
+        title: text("title"),
+        provider: text("provider"),
+        project: text("project"),
+        machine: None,
+        person: None,
+    }
+}
+
+/// The running agent of this worker's with `process_key`, which a caller
+/// token names: its process's pid and start time are in the key, so a
+/// token ends with its process.
+fn live_agent(
+    control: &mut Control,
+    process_key: &str,
+) -> Option<vendetta_protocol::secrets::AgentRef> {
+    let listing = control.call("list_agents", json!({})).ok()?;
+    listing["agents"]
+        .as_array()?
+        .iter()
+        .find(|agent| agent["process_key"].as_str() == Some(process_key))
+        .map(agent_ref)
+}
+
+/// The systemd unit a process runs in, from its cgroup (`brave-mcp.service`).
+fn systemd_unit(pid: u32) -> Option<String> {
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    path.rsplit('/')
+        .find(|part| part.ends_with(".service"))
+        .map(str::to_owned)
+}
+
 fn secrets_caller(
     control: &mut Control,
     peer: &Peer,
@@ -1775,24 +1864,7 @@ fn secrets_caller(
         return Ok(plugin);
     }
     if let Some(agent) = control.calling_agent() {
-        let text = |name: &str| {
-            agent[name]
-                .as_str()
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-        };
-        return Ok(vendetta_secrets::Who::Agent(
-            vendetta_protocol::secrets::AgentRef {
-                conversation_key: text("conversation_key")
-                    .or_else(|| text("process_key"))
-                    .unwrap_or_default(),
-                title: text("title"),
-                provider: text("provider"),
-                project: text("project"),
-                machine: None,
-                person: None,
-            },
-        ));
+        return Ok(vendetta_secrets::Who::Agent(agent_ref(&agent)));
     }
     control
         .terminal_owner_check()

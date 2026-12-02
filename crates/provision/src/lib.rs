@@ -190,6 +190,52 @@ pub enum Request {
     /// The runtime's Engine API socket on this computer, through which the
     /// core runs the link's command itself (docs/plugins.md).
     Endpoint,
+    /// `{NAME: Stats}`: CPU and memory of each of `running`, and the
+    /// writable layer's size of each of `sized`; a name it cannot read is
+    /// left out.
+    Stats {
+        running: Vec<String>,
+        #[serde(default)]
+        sized: Vec<String>,
+    },
+}
+
+/// A container's figures: `cpu` in cores busy (1.5 is one and a half),
+/// `memory` and its `memory_limit` in bytes (the runtime's, which is the
+/// computer's without one), `disk` its writable layer in bytes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<u64>,
+}
+
+/// A size as Docker and Podman print one: `1.2GiB`, `12.3MB`, `512kB`, `0B`.
+pub fn size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let number: f64 = number.parse().ok()?;
+    let scale: f64 = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1.0,
+        "kb" => 1e3,
+        "mb" => 1e6,
+        "gb" => 1e9,
+        "tb" => 1e12,
+        "kib" => 1024.0,
+        "mib" => 1024.0 * 1024.0,
+        "gib" => 1024.0 * 1024.0 * 1024.0,
+        "tib" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((number * scale).round() as u64)
 }
 
 impl Request {
@@ -219,6 +265,7 @@ impl Request {
             Self::LoadCommand => "load_command",
             Self::ExecCommand { .. } => "exec_command",
             Self::Endpoint => "endpoint",
+            Self::Stats { .. } => "stats",
         }
     }
 }
@@ -536,6 +583,18 @@ pub fn strings(parts: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_read_in_either_runtimes_units() {
+        assert_eq!(size("0B"), Some(0));
+        assert_eq!(size("512kB"), Some(512_000));
+        assert_eq!(size("12.3MB"), Some(12_300_000));
+        assert_eq!(size("1.5GiB"), Some(1_610_612_736));
+        assert_eq!(size(" 4GiB "), Some(4_294_967_296));
+        assert_eq!(size("2TB"), Some(2_000_000_000_000));
+        assert_eq!(size("--"), None);
+        assert_eq!(size("12 parsecs"), None);
+    }
 
     #[test]
     fn calls_carry_their_method_beside_the_program_and_deadline() {

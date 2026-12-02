@@ -57,7 +57,7 @@ def main():
             test = services['secrets-test']
             assert test['plugin'] == 'fake-secrets', test
             assert {method['name']: method['callers'] for method in test['methods']} == {
-                name: [] for name in ('status', 'search', 'describe', 'reveal', 'save')}, test
+                name: [] for name in ('status', 'search', 'describe', 'reveal', 'urls', 'save')}, test
             refused = control.call('service_call', {'service': 'secrets-test', 'method': 'status'}, error=True)
             assert 'service_refused' in refused, refused
             print('PASS the worker lists secrets-test for itself alone, once `hold` is gone')

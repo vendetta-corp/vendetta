@@ -6717,6 +6717,8 @@ public struct KitTopic {
     public var reloadPending: Bool
     public var staleMs: Int64?
     public var limitResetsMs: Int64?
+    public var backgroundJobs: UInt32?
+    public var backgroundSinceMs: Int64?
     public var stoppingMs: Int64?
     /**
      * `wire::StaleBuild` as JSON, while its agent runs an older build.
@@ -6747,7 +6749,7 @@ public struct KitTopic {
     public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
-         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, stoppingMs: Int64?, 
+         */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
@@ -6779,6 +6781,8 @@ public struct KitTopic {
         self.reloadPending = reloadPending
         self.staleMs = staleMs
         self.limitResetsMs = limitResetsMs
+        self.backgroundJobs = backgroundJobs
+        self.backgroundSinceMs = backgroundSinceMs
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletesMs = deletesMs
@@ -6858,6 +6862,12 @@ extension KitTopic: Equatable, Hashable {
         if lhs.limitResetsMs != rhs.limitResetsMs {
             return false
         }
+        if lhs.backgroundJobs != rhs.backgroundJobs {
+            return false
+        }
+        if lhs.backgroundSinceMs != rhs.backgroundSinceMs {
+            return false
+        }
         if lhs.stoppingMs != rhs.stoppingMs {
             return false
         }
@@ -6917,6 +6927,8 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(reloadPending)
         hasher.combine(staleMs)
         hasher.combine(limitResetsMs)
+        hasher.combine(backgroundJobs)
+        hasher.combine(backgroundSinceMs)
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(deletesMs)
@@ -6960,6 +6972,8 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 reloadPending: FfiConverterBool.read(from: &buf), 
                 staleMs: FfiConverterOptionInt64.read(from: &buf), 
                 limitResetsMs: FfiConverterOptionInt64.read(from: &buf), 
+                backgroundJobs: FfiConverterOptionUInt32.read(from: &buf), 
+                backgroundSinceMs: FfiConverterOptionInt64.read(from: &buf), 
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
@@ -6995,6 +7009,8 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterBool.write(value.reloadPending, into: &buf)
         FfiConverterOptionInt64.write(value.staleMs, into: &buf)
         FfiConverterOptionInt64.write(value.limitResetsMs, into: &buf)
+        FfiConverterOptionUInt32.write(value.backgroundJobs, into: &buf)
+        FfiConverterOptionInt64.write(value.backgroundSinceMs, into: &buf)
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
@@ -11230,6 +11246,20 @@ public func wordsAgo(ms: Int64, nowMs: Int64) -> String  {
 })
 }
 /**
+ * Background work keeping an agent's ended turn running, as its chat says
+ * it in place of a turn's timer: "Background · 2 jobs · 12m", the time since
+ * the turn ended ("just now" under a minute); "Background" when unknown.
+ */
+public func wordsBackground(jobs: UInt32, sinceMs: Int64?, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_words_background(
+        FfiConverterUInt32.lower(jobs),
+        FfiConverterOptionInt64.lower(sinceMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+/**
  * How long until a time: "2h 14m", "3d 4h", "12m", or "now" within a minute.
  */
 public func wordsCountdown(atMs: Int64, nowMs: Int64) -> String  {
@@ -11804,6 +11834,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_ago() != 16882) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_words_background() != 14937) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_countdown() != 46240) {

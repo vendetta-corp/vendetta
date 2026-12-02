@@ -214,7 +214,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 31] = [
+const SHIPPED: [(&str, Manifest); 32] = [
     (
         APP,
         Manifest {
@@ -303,6 +303,8 @@ const SHIPPED: [(&str, Manifest); 31] = [
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     ("proton-pass", NONE),
     ("dashboard", NONE),
+    // Resources: this computer's figures, read where the worker runs.
+    ("resources", HOST_ONLY),
     (
         "forges",
         Manifest {

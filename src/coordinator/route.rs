@@ -26,6 +26,7 @@ pub const LISTINGS: &[&str] = &[
     "list_history",
     "list_machines",
     "overview",
+    "resources_snapshot",
     "list_projects",
     "alerts",
     "live",

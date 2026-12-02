@@ -1339,6 +1339,9 @@ pub struct PeopleOverview {
     pub me: OverviewMe,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub everyone: Option<EveryoneSharing>,
+    /// The agents this worker starts on its own computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostSharing>,
     pub people: Vec<OverviewPerson>,
     /// Each of the admin's container projects' resolved list.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
@@ -1395,6 +1398,14 @@ pub struct SharedWith {
 pub struct EveryoneSharing {
     pub sharing: Vec<SharingItem>,
     pub line: String,
+}
+
+/// This worker's own agents' list: skills and tools picked for them, and
+/// their Claude's source while there is a choice.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostSharing {
+    pub sharing: Vec<SharingItem>,
 }
 
 /// Which rows a Sharing list shows at all.
@@ -1599,6 +1610,37 @@ pub struct SharingItem {
     /// Running machines that take it when next restarted.
     #[serde(default)]
     pub restart: Vec<String>,
+    /// Your own agents' or project's Claude, which they always have: no
+    /// switch, only its source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
+    /// Claude's: where its login comes from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<SharingLogin>,
+}
+
+/// Where a Claude login comes from: this worker's own, or the coordinator's.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginSource {
+    Own,
+    Coordinator,
+}
+
+/// A Claude item's source: `sharing` `login` changes it on the list's own target.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingLogin {
+    /// The source it uses now.
+    pub uses: LoginSource,
+    /// The source named on this list's own target; none: the worker's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<LoginSource>,
+    /// The worker's default (`[claude] login`) now.
+    pub default: LoginSource,
+    /// Whether to offer the choice: joined to a coordinator, or a source named.
+    pub choose: bool,
 }
 
 /// `people` `connect`: how a person connects a device.
@@ -1623,6 +1665,15 @@ pub struct Connect {
 pub struct SharingSetResult {
     pub entry: SharingEntry,
     pub on: bool,
+}
+
+/// `sharing` `login`'s answer.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingLoginResult {
+    pub entry: SharingEntry,
+    /// `own`, `coordinator`, or `default`.
+    pub login: String,
 }
 
 /// One store entry: `to` gets `what`.
@@ -2197,6 +2248,11 @@ pub struct Topic {
     /// harness knows; live state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<Millis>,
+    /// While `running` only for background work its ended turn left (sub-agents,
+    /// shells, tasks; not servers): clients show it as background work since the
+    /// turn ended, never as a running turn; live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<TopicBackground>,
     /// When the owner's Stop reached its agent, while it has not exited: clients
     /// show it stopping, and Force stop (`agents force_stop`) once
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -2246,6 +2302,16 @@ pub struct Topic {
     /// bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fleet_key: Option<String>,
+}
+
+/// Background work that keeps a chat's ended turn running.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicBackground {
+    /// The jobs left running, servers not counted.
+    pub jobs: u32,
+    /// When the turn ended.
+    pub since_ms: Millis,
 }
 
 /// A page pinned to a chat, as its file now is.

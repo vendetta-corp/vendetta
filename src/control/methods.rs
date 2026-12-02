@@ -2496,6 +2496,9 @@ impl Control {
         {
             described["stale_build"] = json!(stale);
         }
+        if let Some(work) = agent.background {
+            described["background"] = json!(work);
+        }
         if let Some(at) = crate::agents::stopping::since(&process_key) {
             described["stopping_ms"] = json!(at);
         }
@@ -4239,6 +4242,7 @@ mod launch;
 mod links;
 mod overview;
 mod projects;
+mod resources;
 mod restart;
 mod schedules;
 mod teams;
@@ -4259,6 +4263,7 @@ const METHODS: &[&[Method]] = &[
     overview::METHODS,
     projects::METHODS,
     restart::METHODS,
+    resources::METHODS,
     schedules::METHODS,
     teams::METHODS,
 ];

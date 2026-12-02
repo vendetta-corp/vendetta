@@ -1320,3 +1320,372 @@ fn the_mcp_gateway_pages_draw_in_a_terminal() {
         "{searched}"
     );
 }
+
+/// A Resources page fixture (docs/dev/plugin-ui-resources.md), as the
+/// plugin's page builder makes it.
+fn resources(name: &str) -> Page {
+    let path = format!(
+        "{}/../../tests/fixtures/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut page: Page = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    page.rev = 1;
+    page
+}
+
+fn lines_of(shown: &str) -> Vec<&str> {
+    shown.lines().collect()
+}
+
+/// The line holding `words`, and the column (in characters) where they start.
+fn find(shown: &str, words: &str) -> (usize, usize) {
+    shown
+        .lines()
+        .enumerate()
+        .find_map(|(y, line)| {
+            let at = line.find(words)?;
+            Some((y, line[..at].chars().count()))
+        })
+        .unwrap_or_else(|| panic!("{words:?} not drawn\n{shown}"))
+}
+
+/// The column (in characters) where `words` end on the line holding `after`.
+fn end_on(shown: &str, after: &str, words: &str) -> usize {
+    let line = shown
+        .lines()
+        .find(|line| line.contains(after))
+        .unwrap_or_else(|| panic!("{after:?} not drawn\n{shown}"));
+    let at = line[line.find(after).unwrap()..].find(words).unwrap() + line.find(after).unwrap();
+    line[..at].chars().count() + words.chars().count()
+}
+
+fn open(view: &mut View, key: &str) {
+    view.focus = Some(key.into());
+    assert!(view.toggle_section(), "{key} does not fold");
+}
+
+#[test]
+fn collapsed_hosts_show_their_title_lines_and_meters_lined_up() {
+    let view = View::new(resources("resources-page"), Filter::default());
+    let shown = screen(&view, 160, 50);
+    for expected in [
+        "Resources",
+        "4 hosts · 1 needs attention",
+        "arch 27.2 GiB free on /",
+        "arch Memory 92% used",
+        "▸ ● arch       16 cores · up 3 d 4 h · load 18.20",
+        "▸   edge       4 cores · up 12 d 2 h · load 0.31",
+        "▸   mac        Not supported on macOS yet",
+        "  ● studio     Unreachable since 14:02",
+        "CPU   91%",
+        "RAM   92%",
+        "Disk  97%",
+        "CPU    8%",
+    ] {
+        assert!(shown.contains(expected), "{expected}\n{shown}");
+    }
+    // Nothing inside a host shows until it opens.
+    for hidden in ["Processes", "Swap", "Cores", "groceries"] {
+        assert!(!shown.contains(hidden), "{hidden}\n{shown}");
+    }
+    // The meters keep their columns from host to host, at the line's end.
+    let (arch, arch_cpu) = find(&shown, "CPU   91%");
+    let (edge, edge_cpu) = find(&shown, "CPU    8%");
+    assert_eq!(arch_cpu, edge_cpu, "{shown}");
+    assert_eq!(
+        edge,
+        arch + 1,
+        "one-line hosts sit one under another\n{shown}"
+    );
+    assert_eq!(find(&shown, "Disk  97%").1, find(&shown, "Disk  25%").1);
+    // The last meter ends a column before the scroll bar's.
+    let (arch_line, _) = find(&shown, "arch       16 cores");
+    assert_eq!(
+        lines_of(&shown)[arch_line].trim_end().chars().count(),
+        159,
+        "{shown}"
+    );
+    // Only the hosts with something inside take the focus.
+    let focusable: Vec<String> = view.focusable().into_iter().map(|(key, _)| key).collect();
+    assert!(focusable.contains(&"host:arch".to_owned()), "{focusable:?}");
+    assert!(
+        !focusable.contains(&"host:studio".to_owned()),
+        "{focusable:?}"
+    );
+}
+
+#[test]
+fn narrow_hosts_put_the_subtitle_and_meters_under_the_title() {
+    let view = View::new(resources("resources-page"), Filter::default());
+    let shown = screen(&view, 80, 30);
+    let lines = lines_of(&shown);
+    let (title, _) = find(&shown, "▸ ● arch");
+    assert!(!lines[title].contains("16 cores"), "{shown}");
+    assert!(
+        lines[title + 1].contains("16 cores · up 3 d 4 h"),
+        "{shown}"
+    );
+    assert!(lines[title + 2].contains("CPU   91%"), "{shown}");
+    assert!(lines[title + 2].contains("Disk  97%"), "{shown}");
+    let (_, arch_ram) = find(&shown, "RAM   92%");
+    let (_, edge_ram) = find(&shown, "RAM   40%");
+    assert_eq!(arch_ram, edge_ram, "{shown}");
+}
+
+#[test]
+fn an_opened_host_shows_its_meters_history_cores_and_tables() {
+    let mut view = View::new(resources("resources-page"), Filter::default());
+    open(&mut view, "host:arch");
+    let shown = screen(&view, 160, 80);
+    for expected in [
+        "▾ ● arch",
+        "Memory",
+        "56.1 / 61.0 GiB",
+        "of 928 GiB · containers",
+        "/srv",
+        "1.3 TiB free",
+        "Download  15 min",
+        "1.2 MB/s",
+        "Cores",
+        "15 of 16 busy",
+        "Agents",
+        "Project",
+        "Fix the login flow",
+        "Processes",
+        "isim-runtime",
+        "Machines",
+        "groceries",
+        "Disk",
+        "▸   edge",
+    ] {
+        assert!(shown.contains(expected), "{expected}\n{shown}");
+    }
+    // Four meters to a row at this width: CPU, Memory, Swap, and / side by side.
+    let (cpu_row, _) = find(&shown, "load 18.20 17.31 9.87");
+    assert_eq!(find(&shown, "of 928 GiB").0, cpu_row, "{shown}");
+    // A table's figures end in one column.
+    assert_eq!(
+        end_on(&shown, "Fix the login flow", "13%"),
+        end_on(&shown, "Resources plugin", "6%"),
+        "{shown}"
+    );
+    assert_eq!(
+        end_on(&shown, "rustc", "5.0 GiB"),
+        end_on(&shown, "88.0 MiB", "88.0 MiB"),
+        "{shown}"
+    );
+    // The children sit in from the title line.
+    assert!(
+        find(&shown, "Agents").1 > find(&shown, "▾ ● arch").1,
+        "{shown}"
+    );
+}
+
+#[test]
+fn narrow_tables_hide_their_wide_only_columns() {
+    let mut view = View::new(resources("resources-page"), Filter::default());
+    open(&mut view, "host:arch");
+    let shown = screen(&view, 80, 120);
+    assert!(shown.contains("Fix the login flow"), "{shown}");
+    assert!(!shown.contains("Project"), "{shown}");
+    assert!(!shown.contains("Fix the login flow   vendetta"), "{shown}");
+    // The machines' Disk column goes; its stopped machine is still listed.
+    assert!(shown.contains("website"), "{shown}");
+    assert!(!shown.contains("3.0 GiB"), "{shown}");
+    // Two meters to a row at this width.
+    assert_eq!(
+        find(&shown, "load 18.20 17.31").0,
+        find(&shown, "56.1 / 61.0 GiB").0 + 2,
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_empty_table_says_so_and_a_title_only_host_opens_to_nothing() {
+    let mut view = View::new(resources("resources-page"), Filter::default());
+    open(&mut view, "host:edge");
+    let shown = screen(&view, 160, 80);
+    assert!(shown.contains("No agent in a scope"), "{shown}");
+    view.focus = Some("host:studio".into());
+    assert!(
+        !view.toggle_section(),
+        "a host with nothing inside does not open"
+    );
+    let measuring = View::new(resources("resources-page-measuring"), Filter::default());
+    let shown = screen(&measuring, 120, 20);
+    assert!(shown.contains("arch       Measuring…"), "{shown}");
+    assert!(!shown.contains('▸') && !shown.contains('▾'), "{shown}");
+}
+
+#[test]
+fn figures_draw_in_eighths_with_gaps_for_missing_points() {
+    let bar = figures::lines(
+        &json!({"kind": "meter", "title": "CPU", "value": 0.5, "text": "50%"}),
+        8,
+        false,
+    );
+    assert_eq!(bar[0].to_string(), "CPU  50%");
+    assert_eq!(bar[1].to_string(), "████    ");
+    let partial = figures::lines(
+        &json!({"kind": "meter", "title": "CPU", "value": 0.0625, "text": ""}),
+        8,
+        false,
+    );
+    assert_eq!(partial[1].to_string(), "▌       ");
+    let line = figures::lines(
+        &json!({"kind": "sparkline", "title": "Net", "points": [24, null, 12], "max": 24}),
+        3,
+        false,
+    );
+    assert_eq!(line.len(), 4);
+    assert_eq!(line[1].to_string(), "█  ");
+    assert_eq!(line[3].to_string(), "█ █");
+    let bars = figures::lines(
+        &json!({"kind": "sparkline", "style": "bars", "title": "Cores", "points": [100, 0, 50], "max": 100}),
+        40,
+        false,
+    );
+    assert_eq!(bars[1].to_string(), "█    ");
+    assert_eq!(bars[2].to_string(), "█   █");
+}
+
+#[test]
+fn a_plugin_page_route_reads_as_the_plugin_and_its_page() {
+    assert_eq!(
+        on(&json!({"navigate": {"plugin_page": {"plugin": "resources", "page": "resources"}}})),
+        Some(On::Navigate(Route::PluginPage {
+            plugin: "resources".into(),
+            page: "resources".into()
+        }))
+    );
+    assert_eq!(
+        on(&json!({"navigate": {"plugin_page": {"plugin": "resources"}}})),
+        None
+    );
+}
+
+/// Writes the Resources page at 160×50 and 80×30, folded and opened, as
+/// text and as ANSI, to `VENDETTA_TUI_SHOTS`.
+#[test]
+#[ignore = "writes captures for a person to look at"]
+fn resources_shots() {
+    let Ok(folder) = std::env::var("VENDETTA_TUI_SHOTS") else {
+        return;
+    };
+    std::fs::create_dir_all(&folder).unwrap();
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let (teams, colors, answered) = (team::Roster::default(), HashMap::new(), HashSet::new());
+    let shoot = |name: &str, view: &View, width: u16, height: u16| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                view.draw(
+                    frame,
+                    frame.area(),
+                    &look(&icons, &teams, &colors, &answered),
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let (mut plain, mut ansi) = (String::new(), String::new());
+        for y in 0..height {
+            for x in 0..width {
+                let cell = &buffer[(x, y)];
+                plain.push_str(cell.symbol());
+                let rgb = |color: Color| match color {
+                    Color::Rgb(r, g, b) => Some(format!("{r};{g};{b}")),
+                    _ => None,
+                };
+                ansi.push_str("\x1b[0");
+                if let Some(fg) = rgb(cell.fg) {
+                    ansi.push_str(&format!(";38;2;{fg}"));
+                }
+                if let Some(bg) = rgb(cell.bg) {
+                    ansi.push_str(&format!(";48;2;{bg}"));
+                }
+                if cell.modifier.contains(Modifier::BOLD) {
+                    ansi.push_str(";1");
+                }
+                ansi.push('m');
+                ansi.push_str(cell.symbol());
+            }
+            plain.push('\n');
+            ansi.push_str("\x1b[0m\n");
+        }
+        std::fs::write(format!("{folder}/{name}.txt"), plain).unwrap();
+        std::fs::write(format!("{folder}/{name}.ansi"), ansi).unwrap();
+    };
+    for (width, height) in [(160, 50), (80, 30)] {
+        let mut view = View::new(resources("resources-page"), Filter::default());
+        view.settle();
+        shoot(&format!("resources-{width}x{height}"), &view, width, height);
+        view.settle();
+        shoot(&format!("resources-{width}x{height}"), &view, width, height);
+        open(&mut view, "host:arch");
+        shoot(
+            &format!("resources-arch-{width}x{height}"),
+            &view,
+            width,
+            height,
+        );
+        shoot(&format!("resources-arch-{width}x150"), &view, width, 150);
+        let mut edge = View::new(resources("resources-page"), Filter::default());
+        open(&mut edge, "host:edge");
+        open(&mut edge, "host:mac");
+        shoot(&format!("resources-edge-mac-{width}x80"), &edge, width, 80);
+        let measuring = View::new(resources("resources-page-measuring"), Filter::default());
+        shoot(
+            &format!("resources-measuring-{width}x{height}"),
+            &measuring,
+            width,
+            height,
+        );
+    }
+}
+
+#[test]
+fn figures_that_update_leave_everything_beside_them_in_place() {
+    let mut view = View::new(resources("resources-page"), Filter::default());
+    open(&mut view, "host:arch");
+    let before = screen(&view, 160, 80);
+    // The next sample: other figures, wider and narrower, and a point more.
+    let mut page = resources("resources-page");
+    for (key, node) in page.nodes.iter_mut() {
+        match node["kind"].as_str() {
+            Some("meter") if key.starts_with("g:") => node["text"] = json!("100%"),
+            Some("meter") => node["text"] = json!("1 GiB"),
+            Some("sparkline") => {
+                node["text"] = json!("9%");
+                node["points"].as_array_mut().unwrap().push(json!(50));
+            }
+            _ => {}
+        }
+    }
+    view.set_page(page);
+    let after = screen(&view, 160, 80);
+    for words in [
+        "▾ ● arch",
+        "Swap",
+        "Download  15 min",
+        "Agents",
+        "Fix the login flow",
+        "▸   edge",
+    ] {
+        assert_eq!(
+            find(&before, words),
+            find(&after, words),
+            "{words}\n{after}"
+        );
+    }
+    // The trailing meters keep their columns: titles and bars stay put.
+    assert_eq!(
+        find(&before, "RAM   92%").1,
+        find(&after, "RAM  100%").1,
+        "{after}"
+    );
+    assert_eq!(
+        find(&before, "Disk  97%").1,
+        find(&after, "Disk 100%").1,
+        "{after}"
+    );
+}

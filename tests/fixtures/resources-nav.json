@@ -1,0 +1,17 @@
+{
+  "icon": {
+    "symbol": "chart"
+  },
+  "id": "resources",
+  "key": "f",
+  "label": "Resources",
+  "on": {
+    "page": "resources"
+  },
+  "order": 40,
+  "slot": "nav",
+  "status": {
+    "text": "88%",
+    "tone": "ask"
+  }
+}

@@ -145,6 +145,10 @@ export interface Topic {
   staleMs?: number;
   /** While limited: when its provider's usage limit resets, where that is known: live state, never saved. */
   limitResetsMs?: number;
+  /** While running only for background work its ended turn left: how many jobs (servers aside). Live state, never saved. */
+  backgroundJobs?: number;
+  /** While running only for background work: when its turn ended, by the worker. Live state, never saved. */
+  backgroundSinceMs?: number;
   /** When the owner's Stop reached its agent, while that process runs on: Stopping, then Force stop. Live state, never saved. */
   stoppingMs?: number;
   /** Its agent runs an older build of its harness than a launch starts now, with each version where known: Restart moves it. Live state, never saved. */

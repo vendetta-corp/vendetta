@@ -7,8 +7,9 @@
 # once, show what Everyone gives, and say why one can't be shared; Claude on a person with a running
 # project says it applies at its restart; an outdated person offers Update; Passwords finds single
 # items; adding a person ends on their Connect card; sharing a project offers moving a host
-# project into a container first. Two batches of six isim processes, each capped at 6 GB. With
-# SHOTS set, the cases' screenshots are copied there.
+# project into a container first; People shows your own agents' Claude source, and Coordinator
+# picked for Ana sticks when her screen opens again. Two batches of six or seven isim processes,
+# each capped at 6 GB. With SHOTS set, the cases' screenshots are copied there.
 #
 # Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] ios/scripts/isim-people.sh [--build]
 # Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
@@ -34,6 +35,31 @@ run everyone "wait 8; openurl vendetta://everyone; wait 20; dump views $out/ever
 run mine "wait 8; openurl vendetta://project/vendetta/sharing; wait 20; dump views $out/mine.txt; shot $out/mine.png; quit"
 cases_done
 
+# Ana's Claude comes from this worker; Coordinator picked from its menu stays after leaving her.
+login_steps() {
+  to "wait 8; openurl vendetta://people"
+  until_has share-claude-login
+  look login-list; to "shot $out/login-list.png"
+  to "openurl vendetta://people/ana"
+  until_has person-connect
+  to "$up"
+  until_has share-claude-login
+  look login-before; to "shot $out/login-before.png"
+  to "tapid share-claude-login"
+  until_has "menu-Coordinator"
+  look login-menu; to "shot $out/login-menu.png"
+  to "tapid menu-Coordinator"
+  until_says "Your login, from the coordinator"
+  look login-picked; to "shot $out/login-picked.png"
+  to "openurl vendetta://people/cleo"
+  until_has person-update
+  to "openurl vendetta://people/ana"
+  until_has person-connect
+  to "$up"
+  until_has share-claude-login
+  look login-again; to "shot $out/login-again.png"
+}
+drive login login_steps
 run theirs "wait 8; openurl vendetta://project/ana/pinebox/sharing; wait 20; dump views $out/theirs.txt; shot $out/theirs.png; quit"
 run skills "wait 8; openurl vendetta://people/ana; wait 20; $up; tapid share-skills; wait 12; dump views $out/skills.txt; shot $out/skills.png; tapid pick-skill:refero-design; wait 12; shot $out/skills-ticked.png; taptext Done; wait 6; dump views $out/skills-after.txt; shot $out/skills-after.png; quit"
 run passwords "wait 8; openurl vendetta://people/ana; wait 20; $up; tapid share-passwords; wait 12; dump views $out/passwords.txt; shot $out/passwords.png; tap 200 141; wait 3; type npm; wait 12; dump views $out/passwords-search.txt; shot $out/passwords-search.png; quit"
@@ -75,7 +101,8 @@ check says everyone "writing-plans"
 check says mine "Shared with"
 check has mine project-unshare-ana
 check says mine "gateway"
-check not has mine share-claude
+check has mine share-claude-login
+check says mine "Default · Coordinator"
 
 check says theirs "From Ana"
 check says theirs "humanizer"
@@ -103,6 +130,15 @@ check says share-done "Yours · Boris can open it"
 check says claude "Applies when pinebox restarts"
 check has cleo person-update
 check says cleo "Offline"
+
+check says login-list "Your agents here"
+check says login-list "Agents this worker starts on its own computer"
+check says login-before "Your login, from this worker"
+check grep -qF "id=menu-Default (Coordinator)" "$out/login-menu.txt"
+check has login-menu "menu-This worker"
+check says login-picked "Your login, from the coordinator"
+check says login-again "Your login, from the coordinator"
+check not says login-again "Your login, from this worker"
 
 if [ -n "${SHOTS:-}" ]; then
   mkdir -p "$SHOTS"

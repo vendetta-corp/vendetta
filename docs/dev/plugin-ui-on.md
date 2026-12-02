@@ -6,7 +6,7 @@ A contribution's or node's `on` ([Plugin UI](plugin-ui.md)) is one of:
 - `{navigate: ROUTE}` opens an app page, ROUTE one of `{chat: {topic}}`,
   `{terminal: {topic}}`, `{new_agent: {project?, draft?}}`, `{forward: {draft}}`,
   `{schedules: {}}`, `{schedule: {id}}`, `{tasks: {}}`, `{task: {id}}`,
-  `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`, `{page_view: {page,
+  `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`, `{plugin_page: {plugin, page}}` (another plugin's page, as its `nav` entry opens it), `{page_view: {page,
   preview?}}`. An unknown route skips the node. On a node naming a conversation as
   `chat_key`, `{chat: {}}` (its own `on` or its actions') opens that conversation's chat:
   messaging fills in its topic, and leaves the click out while the chat is not this

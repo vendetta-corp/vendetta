@@ -1,0 +1,24 @@
+[package]
+name = "vendetta-resources"
+version = "0.1.0"
+edition = "2024"
+description = "The Vendetta apps' Resources page: CPU, memory, disks, agents, and machines of every worker host"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-resources"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-app-wire = { path = "../../crates/app-wire" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

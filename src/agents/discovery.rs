@@ -93,6 +93,7 @@ pub(super) struct Signal {
     pub(super) updated_ms: i64,
     pub(super) limit_resets_ms: Option<i64>,
     pub(super) auth_failed: Option<vendetta_protocol::AuthFailed>,
+    pub(super) background: Option<vendetta_protocol::agent::BackgroundWork>,
 }
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
@@ -511,6 +512,12 @@ impl Monitor {
                 signal.updated_ms = hook.updated_ms;
                 signal.limit_resets_ms = hook.limit_resets_ms;
                 signal.auth_failed = hook.auth_failed;
+                signal.background = hook.background_since_ms.map(|since_ms| {
+                    vendetta_protocol::agent::BackgroundWork {
+                        jobs: hook.background_jobs() as u32,
+                        since_ms,
+                    }
+                });
                 source = &harness.declaration.status_source;
             }
             let signal = limit_shown(signal, chrono::Utc::now().timestamp_millis());
@@ -560,6 +567,7 @@ impl Monitor {
                     bridge_stale_ms,
                     limit_resets_ms: signal.limit_resets_ms,
                     auth_failed: signal.auth_failed,
+                    background: signal.background,
                 },
                 ancestry,
                 terminal,

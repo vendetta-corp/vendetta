@@ -360,6 +360,7 @@ fn orphaned_from(
                 title: String::new(),
                 project: String::new(),
                 tab: String::new(),
+                background: Vec::new(),
             };
             (entry.conversation() == conversation && entry.process_exited()).then_some(entry)
         })
@@ -543,6 +544,7 @@ mod tests {
             title: "Owned".into(),
             project: "test".into(),
             tab: "0: test".into(),
+            background: Vec::new(),
         }
     }
 

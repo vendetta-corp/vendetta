@@ -1467,3 +1467,47 @@ fn an_ask_s_fields_are_typed_and_sent_with_the_choice() {
         json!({"fields": {"name": "lee", "url": "https://lee.example/i.json", "review": "true"}})
     );
 }
+
+#[test]
+fn a_nav_status_shows_in_its_tab_and_a_plugin_page_route_opens_that_tab() {
+    let (mut screen, sender, _log) = screen();
+    let path = format!(
+        "{}/../../tests/fixtures/resources-nav.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut resources: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    resources["plugin"] = json!("resources");
+    resources["badge"] = json!(3);
+    sender
+        .send(Read {
+            contributions: Some(json!({"version": 1, "contributions": [
+                {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
+                    "home": true, "on": {"page": "overview"}},
+                resources,
+            ]})),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    let shown = draw(&screen, 140, 30);
+    // The status takes the badge's place, its tone's dot before it.
+    assert!(shown.contains("Resources ● 88%"), "{shown}");
+    assert!(!shown.contains("Resources 3"), "{shown}");
+    // The Overview's Hosts row opens the plugin's page as its tab does.
+    let route = crate::plugin_page::on(
+        &json!({"navigate": {"plugin_page": {"plugin": "resources", "page": "resources"}}}),
+    )
+    .unwrap();
+    screen.follow("dashboard", route, "strip:resources", None);
+    assert_eq!(
+        *screen.wanted.lock().unwrap(),
+        Some(Shown {
+            plugin: "resources".into(),
+            page: "resources".into()
+        })
+    );
+    // Esc comes back to the Overview.
+    assert!(screen.go_back());
+    assert_eq!(screen.shown.as_ref().unwrap().page, "overview");
+}

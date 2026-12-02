@@ -229,6 +229,7 @@ impl App {
                     reload_pending: chat.reload_pending,
                     stale_ms: chat.stale_ms,
                     limit_resets_ms: chat.limit_resets_ms,
+                    background: chat.background,
                     stopping_ms: chat.stopping_ms,
                     stale_build: chat.stale_build.clone(),
                     master: chat.master,

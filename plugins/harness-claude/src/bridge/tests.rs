@@ -165,29 +165,39 @@ fn background_work_keeps_a_finished_turn_running() {
         host.control("/state", body.as_bytes()).unwrap();
     };
     // A shell it started in the background, a dev server included, keeps the
-    // ended turn running.
+    // ended turn running: the record says the turn ended, with its work, and
+    // the worker shows it running from then.
     snapshot(&mut host, r#"[{"id":"b1","kind":"shell"}]"#);
-    assert_eq!(read(&host).state, State::Running);
+    let ended = read(&host);
+    assert_eq!(ended.state, State::Idle);
+    let shown = ended.clone().background_shown();
+    assert_eq!(shown.state, State::Running);
+    assert_eq!(shown.background_since_ms, Some(ended.updated_ms));
     // A sub-agent too, and the record names both; the session still takes
-    // prompts as its idle main loop does.
+    // prompts as its idle main loop does. The turn's end keeps its time.
     snapshot(
         &mut host,
         r#"[{"id":"b1","kind":"shell"},{"id":"a1","kind":"subagent"}]"#,
     );
     let record = read(&host);
-    assert_eq!(record.state, State::Running);
-    assert_eq!(record.detail, "claude-native-running");
+    assert_eq!(record.updated_ms, ended.updated_ms);
     assert_eq!(record.background.len(), 2);
+    let shown = record.background_shown();
+    assert_eq!(shown.state, State::Running);
+    assert_eq!(shown.detail, "claude-native-running");
     assert!(host.ready());
     // Their end, the turn it woke ended too: idle.
     snapshot(&mut host, "[]");
-    assert_eq!(read(&host).state, State::Idle);
+    assert_eq!(read(&host).background_shown().state, State::Idle);
     // A kind this build does not know counts as a task.
     snapshot(&mut host, r#"[{"id":"w1","kind":"later_kind"}]"#);
-    assert_eq!(read(&host).state, State::Running);
+    assert_eq!(read(&host).background_shown().state, State::Running);
     // The helper alone judges a server: the Mod saying so counts for nothing.
     snapshot(&mut host, r#"[{"id":"b1","kind":"shell","serving":true}]"#);
-    assert_eq!(read(&host).state, State::Running);
+    assert_eq!(read(&host).background_shown().state, State::Running);
+    // A stale record's last known state is the shown one.
+    let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    assert_eq!(record.known.map(|known| known.state), Some(State::Running));
 }
 #[cfg(target_os = "linux")]
 #[test]
@@ -264,6 +274,12 @@ fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
         let _ = child.wait();
     }
     assert!(ready.exists(), "the fixture server never listened");
+    // As the worker shows each record.
+    let (fresh, served, working) = (
+        fresh.background_shown(),
+        served.background_shown(),
+        working.background_shown(),
+    );
     assert_eq!(fresh.state, State::Running, "{fresh:?}");
     assert_eq!(served.state, State::Idle, "{served:?}");
     assert!(served.background[0].serving, "{served:?}");

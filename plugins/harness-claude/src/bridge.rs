@@ -1018,15 +1018,16 @@ impl Host {
                     .is_some_and(|judge| judge.serving());
         }
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
-        // The main loop's own state, unless background work it left running,
-        // a server aside, keeps its ended turn working.
-        let state = vendetta_harness::status::shown_state(state, question, "", &background);
+        // The main loop's own state, written as it is with the background work: the
+        // worker shows an ended turn with work left running as running
+        // (`HookRecord::background_shown`), from when the turn ended.
+        let shown = vendetta_harness::status::shown_state(state, question, "", &background);
         // A turn that ended on the usage limit, settled with nothing else open,
         // waits for its reset.
         let hit = self
             .snapshot
             .as_ref()
-            .filter(|_| self.fresh() && !question && matches!(state, State::Idle | State::Input))
+            .filter(|_| self.fresh() && !question && matches!(shown, State::Idle | State::Input))
             .and_then(|s| s.limit.as_ref().map(|hit| (hit, s.usage.as_ref())));
         let (state, limit_resets_ms) = match hit {
             Some((hit, usage)) => (
@@ -1100,11 +1101,17 @@ impl Host {
             background,
             limit_resets_ms,
             auth_failed,
+            background_since_ms: None,
         };
+        // As shown: a stale record's last state never lets an idle stop through
+        // while background work runs.
         let known = if state == State::Unknown {
             known
         } else {
-            Some(Known { state, question })
+            Some(Known {
+                state: vendetta_harness::status::shown_state(state, question, "", &hook.background),
+                question,
+            })
         };
         let record = NativeRecord { hook, known };
         match (self.hook_inode, fs::symlink_metadata(&self.hook)) {

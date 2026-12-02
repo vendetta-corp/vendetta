@@ -270,6 +270,7 @@ impl Router {
                     reload_pending: false,
                     stale_ms: None,
                     limit_resets_ms: None,
+                    background: None,
                     stopping_ms: None,
                     stale_build: None,
                 };

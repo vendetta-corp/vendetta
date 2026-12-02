@@ -13,7 +13,7 @@ pub(crate) use methods::admin_projects;
 #[allow(unused_imports)]
 pub(crate) use resolve::{Resolved, Source, gets, resolve};
 #[allow(unused_imports)]
-pub(crate) use store::{Entry, Store, To, What};
+pub(crate) use store::{Entry, Login, Store, To, What};
 
 use crate::control::methods::Control;
 use anyhow::Result;

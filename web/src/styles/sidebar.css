@@ -121,6 +121,36 @@
   font: 400 var(--q-count) / 1 var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* A plugin's figure in the count's place: mono, in its tone, a dot first when it asks or alarms. */
+.nav-item__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--q-muted);
+  font: 400 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:is(.nav-item__status, .dock__status).is-ask {
+  color: var(--tone-ask);
+}
+:is(.nav-item__status, .dock__status).is-alarm {
+  color: var(--tone-alarm);
+}
+:is(.nav-item__status, .dock__status).is-ok {
+  color: var(--tone-live);
+}
+:is(.nav-item__status, .dock__status).is-muted {
+  color: var(--q-faint);
+}
+.nav-status__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .sidebar__search {
   display: grid;
   gap: var(--space-xs);

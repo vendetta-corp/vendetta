@@ -74,6 +74,13 @@ impl State {
             limit_resets_ms: (state == TopicState::Limited)
                 .then(|| self.limits.get(&topic.id).copied())
                 .flatten(),
+            background: (state == TopicState::Running)
+                .then(|| self.backgrounds.get(&topic.id))
+                .flatten()
+                .map(|work| wire::TopicBackground {
+                    jobs: work.jobs,
+                    since_ms: work.since_ms,
+                }),
             stopping_ms: self.stopping.get(&topic.id).copied(),
             stale_build: self
                 .stale_builds
@@ -356,6 +363,7 @@ impl State {
         let mut deletes = HashMap::new();
         let mut stale = HashMap::new();
         let mut limits = HashMap::new();
+        let mut backgrounds = HashMap::new();
         let mut stopping = HashMap::new();
         let mut stale_builds = HashMap::new();
         let mut machines = HashMap::new();
@@ -425,6 +433,9 @@ impl State {
             }
             if let Some(at) = chat.limit_resets_ms {
                 limits.insert(chat.topic.clone(), at);
+            }
+            if let Some(work) = chat.background {
+                backgrounds.insert(chat.topic.clone(), work);
             }
             if let Some(at) = chat.stopping_ms {
                 stopping.insert(chat.topic.clone(), at);
@@ -504,6 +515,14 @@ impl State {
                 .cloned(),
         );
         self.limits = limits;
+        changed.extend(
+            self.backgrounds
+                .keys()
+                .chain(backgrounds.keys())
+                .filter(|topic| self.backgrounds.get(*topic) != backgrounds.get(*topic))
+                .cloned(),
+        );
+        self.backgrounds = backgrounds;
         changed.extend(
             self.stopping
                 .keys()

@@ -62,6 +62,9 @@ pub struct Agent {
     /// turn starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_failed: Option<AuthFailed>,
+    /// While it reads running only for background work its ended turn left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundWork>,
 }
 
 /// A turn that ended on the provider refusing the login, as its harness
@@ -83,6 +86,14 @@ pub struct StaleBuild {
     pub running: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed: Option<String>,
+}
+
+/// Background work that keeps an agent's ended turn reading running: how many
+/// jobs, other than servers, and when the turn ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundWork {
+    pub jobs: u32,
+    pub since_ms: i64,
 }
 
 /// Where a linked window shows an agent's pane. One entry per tmux session
@@ -235,6 +246,9 @@ pub struct AgentInfo {
         skip_serializing_if = "Option::is_none"
     )]
     pub stale_build: Option<StaleBuild>,
+    /// While it reads running only for background work its ended turn left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundWork>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,

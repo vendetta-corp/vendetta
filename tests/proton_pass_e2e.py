@@ -37,7 +37,7 @@ BANK = 'pp-e2e-bank-Zc8Vm1Qk5Tr3'
 NTFY = 'tk_pp-e2e-ntfy-Wm5Rj2Gt7Lp0'
 SAVED = 'pp-e2e-saved-Hn6Kd3Bv8Ys1'
 VALUES = [GITHUB, NPM, TELEGRAM, BANK, NTFY, SAVED, TOKEN]
-METHODS = ['status', 'search', 'describe', 'reveal', 'save']
+METHODS = ['status', 'search', 'describe', 'reveal', 'urls', 'save']
 
 
 def sha(text):
