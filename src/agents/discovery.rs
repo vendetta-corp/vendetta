@@ -256,14 +256,19 @@ fn without_nested(discovered: Vec<Discovered>) -> Vec<Discovered> {
 
 /// Attach agents to the nearest pane in their ancestry, titled from the
 /// terminal. Agents outside every pane come back if they have a terminal of
-/// their own; one inside another tmux server belongs to that server, and one
-/// that reports to another state directory to that directory's worker.
+/// their own; one inside another tmux server belongs to that server. One that
+/// reports to another state directory is that directory's worker's, in a pane
+/// or not, and is dropped.
 pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered> {
     let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut unplaced = Vec::new();
     for mut found in discovered {
+        // Wherever it runs, even in one of this worker's panes.
+        if found.elsewhere {
+            continue;
+        }
         let Some(&index) = found.ancestry.iter().find_map(|pid| by_pid.get(pid)) else {
-            if found.terminal && !found.multiplexed && !found.elsewhere {
+            if found.terminal && !found.multiplexed {
                 unplaced.push(found);
             }
             continue;

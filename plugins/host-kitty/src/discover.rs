@@ -29,12 +29,14 @@ pub fn at(socket: &str) -> Option<Instance> {
     })
 }
 
-/// Every Kitty of this user with a listening socket. The panels Vendetta's own
+/// Every Kitty of this user with a listening socket that reports to this
+/// worker's state directory. The panels Vendetta's own
 /// plugins draw are Kitty processes too, with private sockets, and are no hosts.
 #[cfg(target_os = "linux")]
 pub fn instances() -> Vec<Instance> {
     let listening = listening_sockets();
     let uid = fs::metadata("/proc/self").map(|own| own.uid()).ok();
+    let own_state = vendetta_protocol::state_directory();
     let mut found = Vec::new();
     for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
         let Some(pid) = entry
@@ -57,6 +59,15 @@ pub fn instances() -> Vec<Instance> {
         if command
             .split(|byte| *byte == 0)
             .any(|part| part == b"panel" || part == b"+kitten")
+        {
+            continue;
+        }
+        // A Kitty whose environment names another state directory, such as
+        // an owned test's, hosts that directory's worker, never this one.
+        if fs::read(entry.path().join("environ"))
+            .ok()
+            .and_then(|environment| vendetta_protocol::state_directory_of(&environment))
+            .is_some_and(|theirs| theirs != own_state)
         {
             continue;
         }

@@ -91,7 +91,7 @@ host = "kitty"          # where agents go when nothing says otherwise
 [plugins.host-kitty]
 # tab_labels = true     # title tabs after the agents in them, until the plugin stops
 # popup = "auto"        # "panel" or "overlay"
-# sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux; required on macOS
+# sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux (not a Kitty of another state directory); required on macOS
 ```
 
 The host writes the bindings to
