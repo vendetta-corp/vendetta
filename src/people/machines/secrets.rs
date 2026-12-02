@@ -13,13 +13,16 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::secrets::{
-    AgentRef, DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_GRANTS, SECRET_REQUEST, SECRET_REVEAL,
-    SECRET_REVOKE, SECRET_SAVE, SECRET_SEARCH, SECRET_STATUS,
+    AgentRef, DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_CALLER, SECRET_GRANTS, SECRET_REQUEST,
+    SECRET_REVEAL, SECRET_REVOKE, SECRET_SAVE, SECRET_SEARCH, SECRET_STATUS,
 };
 
 /// What a machine's agents call; the owner's methods and `secret_config`
-/// never cross: nothing in a machine is the owner.
-const AGENT_METHODS: [&str; 7] = [
+/// never cross: nothing in a machine is the owner. `secret_caller` is
+/// signed by the host, for the agent's machine-wrapped key, so a filler on the
+/// host (brave-mcp, through the tools gateway) can name it.
+const AGENT_METHODS: [&str; 8] = [
+    SECRET_CALLER,
     SECRET_STATUS,
     SECRET_SEARCH,
     SECRET_REQUEST,
@@ -132,21 +135,53 @@ pub fn serve(machine: &str, payload: &Value, stop: &AtomicBool) -> Result<Value>
         .context("secrets_denied: inside a machine, only its agents ask for secrets")?;
     let wrapped = vendetta_protocol::machine_key(machine, key)
         .context("secrets_denied: not one of the machine's agents")?;
-    let listed = super::link::links()
-        .and_then(|links| links.get(machine))
-        .map(|link| link.agents_and_teams().0)
-        .unwrap_or_default();
+    let listed = listed(machine);
+    if method == SECRET_CALLER {
+        ensure!(
+            listed_agent(&listed, key).is_some(),
+            "secrets_denied: not one of the machine's running agents"
+        );
+        return vendetta_secrets::methods::serve_caller(
+            crate::secrets::worker(),
+            &payload["args"],
+            &wrapped,
+        );
+    }
     let agent = agent_ref(machine, key, wrapped, &listed);
     crate::people::secrets::seam::serve_agent(method, payload["args"].clone(), agent, stop)
+}
+
+/// The agents a machine's link lists now.
+fn listed(machine: &str) -> Vec<Value> {
+    super::link::links()
+        .and_then(|links| links.get(machine))
+        .map(|link| link.agents_and_teams().0)
+        .unwrap_or_default()
+}
+
+fn listed_agent<'a>(listed: &'a [Value], key: &str) -> Option<&'a Value> {
+    listed.iter().find(|entry| {
+        entry["conversation_key"].as_str() == Some(key)
+            || entry["process_key"].as_str() == Some(key)
+    })
+}
+
+/// On the host: the machine agent a caller token's machine-wrapped `key`
+/// names, while its machine's link lists it, with that machine.
+pub fn caller(key: &str) -> Option<(String, AgentRef)> {
+    let (machine, inner) = vendetta_protocol::machine_identity(key)?;
+    let listed = listed(machine);
+    listed_agent(&listed, inner)?;
+    Some((
+        machine.to_owned(),
+        agent_ref(machine, inner, key.to_owned(), &listed),
+    ))
 }
 
 /// The agent as the host knows it: its title and provider from the
 /// machine's listing, shown only; its project is the container project.
 fn agent_ref(machine: &str, key: &str, wrapped: String, listed: &[Value]) -> AgentRef {
-    let entry = listed.iter().find(|entry| {
-        entry["conversation_key"].as_str() == Some(key)
-            || entry["process_key"].as_str() == Some(key)
-    });
+    let entry = listed_agent(listed, key);
     let text = |name: &str, max: usize| {
         entry
             .and_then(|entry| entry[name].as_str())
@@ -203,6 +238,21 @@ mod tests {
         let big = json!({"fields": {"password": "x".repeat(MAX_PAYLOAD)}});
         let error = payload(SECRET_SAVE, big, &agent()).unwrap_err().to_string();
         assert!(error.starts_with("secrets_too_large"), "{error}");
+    }
+
+    #[test]
+    fn a_machine_agents_caller_token_is_the_hosts_for_a_listed_agent_alone() {
+        let made = payload(SECRET_CALLER, json!({}), &agent()).unwrap();
+        assert_eq!(made["secret"], SECRET_CALLER);
+        // No link lists the agent: the host signs nothing.
+        let error = serve("groceries", &made, &AtomicBool::new(false))
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("secrets_denied"), "{error}");
+        let key = agent()["conversation_key"].as_str().unwrap().to_owned();
+        let wrapped = vendetta_protocol::machine_key("groceries", &key).unwrap();
+        assert!(caller(&wrapped).is_none(), "no link lists it");
+        assert!(caller(&key).is_none(), "not a machine's key");
     }
 
     #[test]

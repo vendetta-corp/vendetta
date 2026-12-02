@@ -50,6 +50,8 @@ pub struct Upstream {
     closed: AtomicBool,
     /// It would not start: the bridge said so.
     failed: AtomicBool,
+    /// Its calls carry their caller (`bridge::takes_caller`).
+    takes_caller: bool,
 }
 
 impl Upstream {
@@ -80,7 +82,14 @@ impl Upstream {
                     }
                 })?;
         }
-        Self::over(near, &server.name, &server.hash, notify, INITIALIZE)
+        Self::start(
+            near,
+            &server.name,
+            &server.hash,
+            notify,
+            INITIALIZE,
+            bridge::takes_caller(server),
+        )
     }
 
     /// An MCP session over `stream`, said `initialize` to within `within`:
@@ -92,6 +101,17 @@ impl Upstream {
         notify: Notify,
         within: Duration,
     ) -> Result<Arc<Self>> {
+        Self::start(stream, name, hash, notify, within, false)
+    }
+
+    fn start(
+        stream: UnixStream,
+        name: &str,
+        hash: &str,
+        notify: Notify,
+        within: Duration,
+        takes_caller: bool,
+    ) -> Result<Arc<Self>> {
         let upstream = Arc::new(Self {
             name: name.to_owned(),
             hash: hash.to_owned(),
@@ -100,6 +120,7 @@ impl Upstream {
             next: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            takes_caller,
         });
         {
             let upstream = upstream.clone();
@@ -202,14 +223,29 @@ impl Upstream {
 
     /// One request; the server's own error answer is `Ok(Err)`, to pass on.
     pub fn ask(&self, method: &str, params: Value, timeout: Duration) -> Result<Reply> {
+        self.ask_for(method, params, timeout, None)
+    }
+
+    /// [`Self::ask`] for the agent `caller` names (a verified caller token),
+    /// when this server takes it.
+    pub fn ask_for(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        caller: Option<&str>,
+    ) -> Result<Reply> {
         if self.closed() {
             bail!("{} ended", self.name);
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::sync_channel(1);
         self.pending.lock().unwrap().insert(id, sender);
-        let sent =
-            self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let mut request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        if let Some(caller) = caller.filter(|_| self.takes_caller) {
+            request[bridge::CALLER_FIELD] = json!(caller);
+        }
+        let sent = self.write(&request);
         if let Err(error) = sent {
             self.pending.lock().unwrap().remove(&id);
             return Err(error);

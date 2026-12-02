@@ -1630,8 +1630,8 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_policy {}` | the owner, `approves_secrets` plugins | `{effective, config, app, config_pending?}`: policies (below). |
 | `secret_policy_set {policy}` | the owner, the app plugin | Replaces the apps' part: `{}`. |
 | `secret_policy_confirm {hash}` | the owner, the app plugin | Applies config's `[secrets]`, its `{ secret }` references with their tables' `command`, and new providers, as `config_pending` showed them: `{}`; refused `changed` when they differ. |
-| `secret_caller {}` | agents | `{token}`: names the calling agent's process (its key, signed with the worker's `secrets/caller.key`), so it ends with that process. A filler hands it back in `secret_fill`; brave-mcp's header helper gets it with `vendetta secret caller`. |
-| `secret_fill {caller, reference, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names, run by no agent | `{value, granted}`: one value for the live agent `caller` names, to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
+| `secret_caller {}` | agents | `{token}`: names the calling agent's process (its key, signed with the worker's `secrets/caller.key`), so it ends with that process; a machine's agent's is signed by its host, for its machine-wrapped key. A filler hands it back in `secret_fill`; brave-mcp's header helper gets it with `vendetta secret caller`, and an agent reaching brave-mcp through the [tools gateway](#shared-skills-and-mcp-tools) has its bridge hand it to the gateway. |
+| `secret_fill {caller, reference, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names, run by no agent | `{value, granted}`: one value for the live agent `caller` names (this worker's, or a machine's while its link lists it), to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
 | `secret_config {reference, wait_ms?}` | supervised plugins | `{value}`: a `{ secret = REF }` that the caller's own `[plugins.NAME]` table names, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. `TokenSource` calls it for a plugin. Waits for the provider to declare its service (30 s by default, at most 60 s). |
 
 "Agents" are callers with an agent of this worker among them and their ancestors, the
@@ -1721,7 +1721,7 @@ Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, 
 Inside a machine, the worker hands each `secret_*` call of its agents' to the host as a
 [`host_call`](#project-machines) `{secret: METHOD, args, caller: {conversation_key}}`,
 and waits the call's `wait_ms` (90 s by default, at most 10 minutes) plus 40 s. Only
-agents' methods cross (`secret_status`, `secret_search`, `secret_request`,
+agents' methods cross (`secret_caller`, `secret_status`, `secret_search`, `secret_request`,
 `secret_reveal`, `secret_save`, `secret_grants`, `secret_revoke`); the owner's methods and
 `secret_config` are `secrets_denied` there, as is a caller that is no agent. The host
 decides for the machine-wrapped key: its project is the container project, its grants are
@@ -1827,11 +1827,20 @@ and calls each on its server, run as the admin. A server's command, arguments, e
 URL, and headers never leave the plugin, nor does the admin's sign-in to an HTTP server
 (Claude's `mcpOAuth`), which the plugin sends, renews, and saves back for the admin's Claude.
 
+The bridge names the agent it runs under: on each connection it sends
+`notifications/vendetta/caller {token}`, the agent's [`secret_caller`](#secrets) token. The
+gateway asks the worker (`tools_caller`) whether it names a live agent of that very target; if
+so, each call the session makes to an HTTP server on loopback carries it as
+`X-Vendetta-Caller`, so a filler such as brave-mcp types a secret for that agent alone. Any
+other token is refused and the session's calls carry none; the admin's own headers never
+carry one, and no call to another gateway or off this computer does.
+
 | Method | Callers | Result |
 |---|---|---|
 | `tools_targets {}` | the plugin that shares tools | `{targets, browse, providers}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks, and the worker's `agents` (its own Claude agents, `tools/host`); `browse` while one of the [MCP gateway's pages](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-tools.md) was opened in the last 10 minutes, with `providers` the other gateways to show (linked workers whose `tools_offered` says so, and `coordinator` when it runs one). |
 | `tools_offered {}` | any (the fleet's listing) | `{offered}`: this worker's tools plugin runs and offers its gateway. |
 | `tools_report {targets}` | the plugin that shares tools | Each target's `{id, kind, instance, machine, state: "ready"\|"error", error, mcp_in_use, served}`, `mcp_in_use` `{SERVER: count}` the Claude sessions using each server now, `served` `{skills, mcp, tools}` the picks it serves now; kept until the next report or its connection ends. |
+| `tools_caller {target, token}` | the plugin that shares tools | `{}` when `token`, a [`secret_caller`](#secrets) token a session on target `target`'s gateway named itself with, names a live agent of that target (`agents`: this worker's own; `machine:NAME`: that machine's); else `secrets_denied`. |
 | `tools_status {}` | any | The latest `tools_report` with `plugin: "running"` and `pending`, the targets whose picks it does not serve yet (none in error), or `plugin: "unavailable"`. `vendetta share` waits for none pending. |
 | `share_items_report {skills, mcp}` | the plugin that shares tools | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", tools?, source, state: "ok"\|"refused"\|"failed", reason}]`, `tools` the names its last listing gave, and `fleet: [{provider, online, servers: [{name, tools}], skills: [{name, description}]}]`, the other gateways it reached, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. Its tools stay listed on the target's gateway as last listed, and a call is answered "NAME couldn't start on ADMIN's side", never the cause. Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
 | `share_clash_names {}` | the plugin that shares tools | `{people: {NAME: {skills, mcp}}, machines: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's container projects, which they are asked whether they have of their own. |

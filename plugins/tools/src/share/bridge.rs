@@ -22,6 +22,13 @@ use vendetta_git_proxy::http::{Upstream, read_response_head};
 pub const MAX_LINE: usize = 4 * 1024 * 1024;
 /// How long a stopped server has before SIGKILL.
 const GRACE: Duration = Duration::from_secs(5);
+/// The header naming the agent a call is for (docs/dev/plans/secrets.md,
+/// "Filling a page"): only the gateway's verified caller sets it, never the
+/// admin's headers.
+pub const CALLER_HEADER: &str = "X-Vendetta-Caller";
+/// The member of a line from the gateway that carries a call's caller token;
+/// taken off before the message goes on.
+pub const CALLER_FIELD: &str = "vendetta/caller";
 
 /// How a connection to a server went, for the admin's picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +195,43 @@ struct Address {
     authority: String,
 }
 
+/// Whether a server takes the caller header: an HTTP server on this
+/// computer, the only place a filler can use it.
+pub fn takes_caller(server: &Server) -> bool {
+    server.transport == Transport::Http
+        && server.definition["url"]
+            .as_str()
+            .and_then(|url| address(url).ok())
+            .is_some_and(|address| loopback(&address.authority))
+}
+
+fn loopback(authority: &str) -> bool {
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// A caller token as a header value: plain token characters, bounded.
+fn caller_value(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|token| {
+            !token.is_empty()
+                && token.len() <= 1024
+                && token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        })
+        .map(str::to_owned)
+}
+
 fn address(url: &str) -> Result<Address> {
     let (scheme, rest) = url.split_once("://").context("The server's URL")?;
     ensure!(
@@ -302,6 +346,8 @@ fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, St
             }
         }
     }
+    // Whom a call is for is the gateway's word alone, per call.
+    headers.retain(|(name, _)| !name.eq_ignore_ascii_case(CALLER_HEADER));
     for (name, value) in &headers {
         ensure!(
             !name.contains(['\r', '\n', ':']) && !value.contains(['\r', '\n']),
@@ -340,6 +386,8 @@ struct Session {
     id: Mutex<Option<String>>,
     version: Mutex<Option<String>>,
     client: Mutex<UnixStream>,
+    /// Whether calls may carry their caller's header ([`takes_caller`]).
+    takes_caller: bool,
 }
 
 fn error(id: &Value, message: &str) -> Value {
@@ -399,13 +447,13 @@ impl Session {
         }
     }
 
-    fn post(&self, body: &[u8], id: &Value) -> Result<u16> {
-        let status = self.post_once(body, id)?;
+    fn post(&self, body: &[u8], id: &Value, caller: Option<&str>) -> Result<u16> {
+        let status = self.post_once(body, id, caller)?;
         if status != 401 {
             return Ok(status);
         }
         if self.renewed() {
-            let status = self.post_once(body, id)?;
+            let status = self.post_once(body, id, caller)?;
             if status != 401 {
                 return Ok(status);
             }
@@ -415,7 +463,7 @@ impl Session {
     }
 
     /// One request, its answer relayed; a 401 is left to [`Self::post`].
-    fn post_once(&self, body: &[u8], id: &Value) -> Result<u16> {
+    fn post_once(&self, body: &[u8], id: &Value, caller: Option<&str>) -> Result<u16> {
         let mut connection = self.upstream.connect()?;
         let mut head = format!(
             "POST {} HTTP/1.1\r\nhost: {}\r\ncontent-type: application/json\r\naccept: application/json, text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n",
@@ -434,6 +482,9 @@ impl Session {
         }
         if let Some(token) = self.bearer.lock().unwrap().as_ref() {
             head.push_str(&format!("authorization: Bearer {token}\r\n"));
+        }
+        if let Some(caller) = caller {
+            head.push_str(&format!("{CALLER_HEADER}: {caller}\r\n"));
         }
         head.push_str("\r\n");
         connection.write_all(head.as_bytes())?;
@@ -563,6 +614,7 @@ fn http(
         id: Mutex::new(None),
         version: Mutex::new(None),
         client: Mutex::new(stream.try_clone()?),
+        takes_caller: takes_caller(server),
     });
     if session.sign_in().is_err() {
         session.sign_in_failed();
@@ -589,14 +641,19 @@ fn relay_http(session: &Arc<Session>, stream: UnixStream, started: &dyn Fn(Outco
             return Ok(());
         }
         ensure!(line.len() <= MAX_LINE, "A message over 4 MiB");
-        let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+        let Ok(mut message) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
+        let caller = message
+            .as_object_mut()
+            .and_then(|fields| fields.remove(CALLER_FIELD))
+            .and_then(|token| caller_value(&token))
+            .filter(|_| session.takes_caller);
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let body = message.to_string().into_bytes();
         // The session starts with initialize, which the rest need.
         if message["method"] == "initialize" {
-            match session.post(&body, &id) {
+            match session.post(&body, &id, None) {
                 Ok(status) if (200..300).contains(&status) => started(Outcome::Started),
                 Ok(_) => {}
                 Err(failure) => session.send(&error(
@@ -610,7 +667,7 @@ fn relay_http(session: &Arc<Session>, stream: UnixStream, started: &dyn Fn(Outco
         let _ = thread::Builder::new()
             .name("mcp bridge post".into())
             .spawn(move || {
-                if let Err(failure) = session.post(&body, &id)
+                if let Err(failure) = session.post(&body, &id, caller.as_deref())
                     && !id.is_null()
                 {
                     session.send(&error(
@@ -899,6 +956,31 @@ mod tests {
     }
 
     #[test]
+    fn only_an_http_server_on_this_computer_takes_the_caller() {
+        let http = |url: &str| server(Transport::Http, json!({"type": "http", "url": url}));
+        for url in [
+            "http://127.0.0.1:8931/mcp",
+            "http://localhost:1/mcp",
+            "http://[::1]:2/",
+            "https://localhost",
+        ] {
+            assert!(takes_caller(&http(url)), "{url}");
+        }
+        for url in ["https://example.com/mcp", "https://127.0.0.1.example.com/"] {
+            assert!(!takes_caller(&http(url)), "{url}");
+        }
+        let stdio = server(Transport::Stdio, json!({"command": "/bin/true"}));
+        assert!(!takes_caller(&stdio));
+        assert_eq!(
+            caller_value(&json!("vc1.a-b.c_d")).as_deref(),
+            Some("vc1.a-b.c_d")
+        );
+        for bad in [json!("vc1.a\r\nx: y"), json!(""), json!(7), json!("a b")] {
+            assert_eq!(caller_value(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn an_http_server_gets_the_admins_headers_and_its_session() {
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -924,6 +1006,7 @@ mod tests {
                 }
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
+                head.push_str(&String::from_utf8_lossy(&body));
                 record.lock().unwrap().push(head);
                 let reply = if index == 0 {
                     let body =
@@ -946,7 +1029,7 @@ mod tests {
         let stand = server(
             Transport::Http,
             json!({"type": "http", "url": format!("http://127.0.0.1:{port}/mcp"),
-                   "headers": {"Authorization": "Bearer ADMIN"}}),
+                   "headers": {"Authorization": "Bearer ADMIN", "X-Vendetta-Caller": "vc1.admin.x"}}),
         );
         let (client, served) = UnixStream::pair().unwrap();
         let store = Arc::new(Store::new("/nonexistent/.credentials.json".into()));
@@ -960,7 +1043,9 @@ mod tests {
         reader.read_line(&mut line).unwrap();
         assert!(line.contains("2025-06-18"), "{line}");
         writer
-            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n")
+            .write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"vendetta/caller\":\"vc1.agent.tag\"}\n",
+            )
             .unwrap();
         line.clear();
         reader.read_line(&mut line).unwrap();
@@ -972,6 +1057,16 @@ mod tests {
             heads[0]
         );
         assert!(heads[1].contains("mcp-session-id: S1"), "{}", heads[1]);
+        // Whom a call is for is the gateway's per call, never the admin's header,
+        // and the field is taken off the message.
+        assert!(!heads[0].contains("vc1.admin"), "{}", heads[0]);
+        assert!(!heads[0].contains("X-Vendetta-Caller"), "{}", heads[0]);
+        assert!(
+            heads[1].contains("X-Vendetta-Caller: vc1.agent.tag\r\n"),
+            "{}",
+            heads[1]
+        );
+        assert!(!heads[1].contains("vendetta/caller"), "{}", heads[1]);
         assert!(
             heads[1].contains("mcp-protocol-version: 2025-06-18"),
             "{}",

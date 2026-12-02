@@ -2,6 +2,11 @@
 //! mcp-bridge`, speaking MCP. It lists the target's tools, and calls each on
 //! its upstream through a session of its own, started at its first call and
 //! ended with it, so an upstream that keeps state keeps it per session.
+//!
+//! The bridge names the agent it runs under with a caller token
+//! ([`CALLER`]); once the worker confirms it names a live agent of this very
+//! target, calls to a server on this computer carry it (`bridge::CALLER_HEADER`),
+//! so a filler such as brave-mcp types a secret for that agent alone.
 use super::{Gate, Gateway, fleet, upstream::Upstream};
 use crate::share::bridge::MAX_LINE;
 use anyhow::Result;
@@ -22,6 +27,9 @@ use std::{
 const CALL: Duration = Duration::from_secs(30 * 60);
 /// Calls one session runs at once; more are refused until one ends.
 const CALLS: usize = 32;
+/// The notification a target's bridge names its agent with: `{token}`, the
+/// agent's `secret_caller` token.
+pub const CALLER: &str = "notifications/vendetta/caller";
 
 type Slot = Arc<Mutex<Option<Arc<Upstream>>>>;
 
@@ -29,6 +37,8 @@ pub struct Session {
     writer: Mutex<UnixStream>,
     upstreams: Mutex<HashMap<String, Slot>>,
     calls: AtomicUsize,
+    /// The agent this session is for, as a token the worker confirmed.
+    caller: Mutex<Option<String>>,
 }
 
 impl Session {
@@ -168,6 +178,7 @@ pub fn serve(
         writer: Mutex::new(stream.try_clone()?),
         upstreams: Mutex::default(),
         calls: AtomicUsize::new(0),
+        caller: Mutex::default(),
     });
     gate.register(&session);
     let mut reader = BufReader::new(stream);
@@ -196,6 +207,20 @@ pub fn serve(
                 .collect();
             let browse = message["params"]["browse"] == true;
             gateway.peer_wants(peer, Some((servers, browse)));
+            continue;
+        }
+        // A target's bridge names its agent; another gateway never does.
+        if peer.is_none() && method == Some(CALLER) {
+            let token = message["params"]["token"].as_str().unwrap_or_default();
+            let named = token.len() <= 1024 && gateway.caller_of(&gate.id, token);
+            if !named {
+                eprintln!(
+                    "vendetta-tools: {}: a session's caller token names no running agent of it; \
+                     its calls go without one",
+                    gate.id
+                );
+            }
+            *session.caller.lock().unwrap() = named.then(|| token.to_owned());
             continue;
         }
         let (Some(method), Some(id)) = (method, message.get("id")) else {
@@ -297,7 +322,8 @@ fn call(session: &Session, gate: &Gate, gateway: &Gateway, id: &Value, params: &
     if params["arguments"].is_null() {
         forwarded["arguments"] = json!({});
     }
-    match upstream.ask("tools/call", forwarded, CALL) {
+    let caller = session.caller.lock().unwrap().clone();
+    match upstream.ask_for("tools/call", forwarded, CALL, caller.as_deref()) {
         Ok(Ok(result)) => answer(id, result),
         Ok(Err(error)) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
         Err(error) => answer(id, failure(&format!("{name}: {error:#}"))),
