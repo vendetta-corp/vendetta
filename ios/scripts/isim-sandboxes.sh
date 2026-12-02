@@ -42,7 +42,7 @@ picker() {
   until_says "on the host lab"
   look picked; to "shot $out/picked.png"
 }
-drive ssh_host host MUX_SHARING=1
+drive host ssh_host MUX_SHARING=1
 drive updating updating MUX_SHARING=1 MUX_UPDATING=garden
 drive picker picker MUX_SHARING=1
 cases_done
