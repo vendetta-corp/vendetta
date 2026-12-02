@@ -64,6 +64,13 @@ pub fn conversation_key(
     }
 }
 
+/// The provider and session a host conversation key names: never a
+/// process key's, a machine's, a peer's, or a worker's.
+pub fn conversation_identity(key: &str) -> Option<(&str, &str)> {
+    let [provider, session] = serialized_parts::<2>(key, "conversation")?;
+    (!provider.is_empty() && !session.is_empty()).then_some((provider, session))
+}
+
 /// A typed project name folded to a machine name, as clients preview it;
 /// the shared kit holds the rules (`fixtures/machine-names.json`).
 pub use vendetta_kit::names::{machine_name, valid_machine_name, valid_person_name};

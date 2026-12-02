@@ -94,6 +94,8 @@ Harness plugin changes also run `python3 tests/harness_down.py`: an owned worker
 plugin killed, its agent stays listed and its records still update it until it restarts.
 Auto-delete or keep changes also run `python3 tests/auto_delete.py`; ephemeral changes
 `python3 tests/ephemeral.py` (owned workers and fixture conversations).
+`delete_agent` or `bound_topics` changes also run `python3 tests/orphan_chat_delete.py`: an
+owned worker and the real app plugin delete chats whose history entries aged out, live and exited.
 Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
 `python3 tests/project_file_idle.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an

@@ -2093,15 +2093,20 @@ impl Control {
         let history = self.call("list_history", json!({"limit": 2000}))?;
         let teams = crate::agents::teams::current();
         // A conversation that never took a prompt is in no listing once it
-        // ended, only in its team.
+        // ended, only in its team; one whose history entry is gone, only in
+        // its chats.
         let conversation = conversation_of(key, &live["agents"])
             .or_else(|| conversation_of(key, &history["entries"]))
             .transpose()?
             .or_else(|| {
                 (teams.is_manager(key) || !teams.managers_of(key).is_empty())
                     .then(|| key.to_owned())
-            })
-            .with_context(|| format!("Unknown agent {key}"))?;
+            });
+        let conversation = match conversation {
+            Some(conversation) => conversation,
+            None if !crate::agents::lifecycle::orphaned(key)?.is_empty() => key.to_owned(),
+            None => bail!("Unknown agent {key}"),
+        };
         if let Some(caller) = &caller {
             if !teams.manages(caller, &conversation) {
                 return Ok(rejected("A manager deletes only members of its own team"));
@@ -2164,7 +2169,8 @@ impl Control {
     /// idle or Unknown with no question open, which the guarded stop
     /// refuses, is closed regardless. One that never took a prompt, which
     /// the history never records, leaves only Vendetta's own state, its
-    /// teams and mutes among it, to forget. The number of chats and topics;
+    /// teams and mutes among it, to forget; one whose history entry is gone
+    /// leaves that and its chats. The number of chats and topics;
     /// why, when it left the conversation alone.
     pub(crate) fn stop_and_delete(
         &mut self,
@@ -2216,6 +2222,21 @@ impl Control {
                 let (_, panes) = self.snapshot()?;
                 let recorded = history::refresh_conversation(&panes, &self.unplaced, conversation);
                 if recorded.is_empty() {
+                    // Its history entry is gone, aged out or deleted, but
+                    // chats are still bound to it: they go as an exited
+                    // conversation's do.
+                    let orphaned = crate::agents::lifecycle::orphaned(conversation)?;
+                    if !orphaned.is_empty() {
+                        let plan = crate::agents::deletion::planned(
+                            &self.host.server_key()?,
+                            Vec::new(),
+                            &[],
+                            orphaned,
+                        )?;
+                        let topics = plan.entries.iter().map(|(_, bound)| bound.len()).sum();
+                        crate::agents::deletion::carry_out(&plan, &self.host, self.caller())?;
+                        return Ok(Ok(topics));
+                    }
                     let processes: Vec<String> = running
                         .iter()
                         .filter_map(|agent| agent["process_key"].as_str())
