@@ -64,11 +64,11 @@ Running it
   Publish the apps privately                new: tailnet, the Tailscale plugin, other reverse proxies
   The iPhone app                            TestFlight first, building it yourself second
   People                                    instances.md
-  Project machines (containers)             machines.md
+  Sandboxes                                 sandboxes.md
   Project file                              project-file.md (user half)
   Configuration reference                   configuration.md + generated from config.example.toml
   Command reference                         new, generated from each command's --help
-  Terminals: tmux, Kitty                    terminals.md, hosts.md
+  Terminals: tmux, Kitty                    terminals.md, terminal-protocol.md
   Upgrade                                   new, from install.md#upgrading
   Back up and move                          new: what is in the state and config folders
   Run at login                              from notifications.md
@@ -76,7 +76,7 @@ Running it
   Troubleshooting                           new: "agent shows unknown", pairing fails, no push, worker won't start
 
 Building on it
-  Architecture                              new: worker, hosts, plugins, clients, one diagram
+  Architecture                              new: worker, terminals, plugins, clients, one diagram
   Plugins that ship                         plugins.md (the first half), under Running it too
   Write a plugin                            plugins.md (the second half)
   Plugin UI                                 dev/plugin-ui*.md, as a reader's guide

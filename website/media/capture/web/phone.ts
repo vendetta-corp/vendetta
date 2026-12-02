@@ -57,8 +57,8 @@ const takes: Take[] = [
     alt: "An on-demand schedule on a phone: the support inbox's webhook address and the prompt each call runs",
   },
   {
-    slug: "container-project-web", world: "friends", route: "#/project/trail-maps",
-    alt: "A container project's machine on a phone: its repository, memory, and the controls to stop it, fetch branches, or recreate it",
+    slug: "sandbox-project-web", world: "friends", route: "#/project/trail-maps",
+    alt: "A project's sandbox on a phone: its repository, memory, and the controls to stop it, fetch branches, or recreate it",
     arrange: async (page) => { await page.getByRole("button", { name: "Machine" }).click(); await page.getByRole("dialog").waitFor(); },
   },
   {

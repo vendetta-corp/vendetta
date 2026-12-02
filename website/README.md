@@ -36,7 +36,7 @@ plan. How to work here: [AGENTS.md](AGENTS.md). Layout: [CONTRACT.md](CONTRACT.m
 | Headline | "Remote control for the agents on your computer" |
 | Domain | vendetta.sh |
 | iPhone app | Public TestFlight link at launch |
-| Approvals | Required by default for agents Vendetta starts on the host; the product's default changes. Agents in containers don't ask: the container is the boundary |
+| Approvals | Required by default for agents Vendetta starts on the host; the product's default changes. Agents in a sandbox don't ask: the sandbox is the boundary |
 | Install | From source, for the technical person who administers it |
 
 ## Open decisions

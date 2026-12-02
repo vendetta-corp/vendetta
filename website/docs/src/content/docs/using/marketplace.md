@@ -2,7 +2,7 @@
 title: "Marketplace"
 description: "An app is a page an agent can pick up ready-made: a gym log, a tracker, a checklist, with notes that tell the agent how to fill it and what to do with what you send back."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/marketplace.md"
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-03
 lead: false
 ---
 
@@ -19,7 +19,7 @@ type, and send from it, and it keeps its state. It has no network and no storage
 own. The page stays the same between uses; the agent writes each use into its state,
 such as today's session for a gym log, so an update to the app keeps what you entered.
 Agents read and write that state with `vendetta apps state PAGE` and `--set FILE`, the
-same in a container project. Each side writes its own keys: an agent's write keeps the
+same in a sandbox project. Each side writes its own keys: an agent's write keeps the
 keys the page writes, such as the gym log's `log`, as you last saved them.
 
 ## Official apps

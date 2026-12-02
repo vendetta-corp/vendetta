@@ -30,7 +30,7 @@ cargo build --release --locked
 | --- | --- |
 | `src/` | The `vendetta` binary: worker, scheduler, and CLI, a module per area |
 | `apps/tui` | The chooser, `vendetta tui` |
-| `crates/` | Shared libraries: `protocol`, `host`, `tmux`, `schedule`, `ui-common`, and others |
+| `crates/` | Shared libraries: `protocol`, `terminal`, `tmux`, `schedule`, `ui-common`, and others |
 | `plugins/` | One binary per plugin |
 | `integrations/` | What runs inside providers, and the agent skills |
 | `web/`, `ios/` | The apps |
@@ -50,10 +50,10 @@ Every area has a file with its rules, notes on its files, and its tests. `AGENTS
 | The chooser | `docs/dev/chooser.md` |
 | The app transport, `web/`, `ios/` | `docs/dev/apps.md` and `crates/chat-router/AGENTS.md` |
 | Telegram, Discord | `crates/chat-router/AGENTS.md`, then `plugins/telegram/AGENTS.md` or `plugins/discord/AGENTS.md` |
-| Hosts and keys | `crates/host/AGENTS.md` |
+| Terminals and keys | `crates/terminal/AGENTS.md` |
 | Plugin UI | `docs/dev/plugin-ui.md` |
 | The Claude integration | `integrations/claude/AGENTS.md` |
-| People, sharing, machines, providers | `docs/dev/people.md` |
+| People, sharing, sandboxes, providers | `docs/dev/people.md` |
 
 A new rule goes in its area's file, never in the root `AGENTS.md`. A new area gets a file of its own and a row in the table.
 
@@ -93,9 +93,9 @@ Checks:
       for: plugins/dashboard/src/page.rs
 ```
 
-`--run` runs the `before` commands, then each test through `tests/slot`, and goes on past failures. It exits nonzero if any failed. `tests/slot` has every checkout on the machine take turns at builds and integration tests, so several work trees can test at once.
+`--run` runs the `before` commands, then each test through `tests/slot`, and goes on past failures. It exits nonzero if any failed. `tests/slot` has every checkout on the host take turns at builds and integration tests, so several work trees can test at once.
 
-Some tests name what the machine must have, such as a provider's CLI, Chrome, or Docker. A test with no paths in the map is run by hand.
+Some tests name what the host must have, such as a provider's CLI, Chrome, or Docker. A test with no paths in the map is run by hand.
 
 ## The core checks
 

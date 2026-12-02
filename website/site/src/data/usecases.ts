@@ -129,9 +129,9 @@ export const usecases: UseCase[] = [
       { title: "Work in the same chat", text: "Every message says who sent it, and the agent answers that person." },
       { title: "Keep stop and delete to yourself", slug: "end-share", text: "Only you can stop or delete the project's agents, and you can end the share whenever you like." },
     ],
-    note: "A shared project's agents run in a container on your computer, and containers run Claude Code only.",
+    note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code only.",
     needs: [
-      ["One computer that stays on", "Yours. Linux or macOS, with rootless Podman for the containers."],
+      ["One computer that stays on", "Yours. Linux or macOS, with rootless Podman for the sandboxes."],
       ["A way for your friends to reach it", "Each friend installs Tailscale on their phone and signs in. Invite them to your tailnet, or share the machine with them."],
       ["A Claude account", "Yours runs the shared project's agents, so your friends' prompts count against your plan. Their own projects can use their own account."],
     ],
@@ -157,10 +157,10 @@ export const usecases: UseCase[] = [
       { title: "Tick it at the shop", slug: "page-pinned", text: "The list is a checklist page, pinned in the chat. Tick things as they go in the basket. Your ticks stay on your own phone, so tell the agent what you bought and it updates the list for both of you." },
       { title: "Get asked on Friday", text: "Every Friday at 17:00 a schedule starts an agent in the shared project. It reads the list and asks you both if you need anything for the weekend." },
     ],
-    note: "A shared project's agents run in a container on your computer, and containers run Claude Code only.",
+    note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code only.",
     needs: [
       ["Who installs what", "You install Vendetta. They install Tailscale and accept your invite, then open a link and enter a code."],
-      ["A computer that stays on", "Yours. Linux or macOS, with rootless Podman for the containers."],
+      ["A computer that stays on", "Yours. Linux or macOS, with rootless Podman for the sandboxes."],
       ["Their phone", `${phone}.`],
     ],
     guide: { slug: "guides/family-list", label: "Add a family member and share a list" },
@@ -183,7 +183,7 @@ export const usecases: UseCase[] = [
       { title: "Change a narration line", slug: "cue-sheet", text: "Open the narration, pick a cue, and change it to your exact words. The agent re-voices and re-renders." },
       { title: "Get the next cut", text: "The agent gets every mark numbered, up to 20 in one reply, fixes them, and sends the next cut." },
     ],
-    note: "Run the agent in a project on your computer, outside a container. A container agent's video and audio arrive as links.",
+    note: "Run the agent in a project on your computer, outside a sandbox. A sandboxed agent's video and audio arrive as links.",
     needs: [
       ["A computer that stays on", "Linux or macOS, with whatever the agent renders with, such as ffmpeg, installed"],
       ["An agent you already use", "It does the editing and rendering. Vendetta carries the cuts and your marks."],

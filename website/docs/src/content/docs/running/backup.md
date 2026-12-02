@@ -1,9 +1,9 @@
 ---
 title: Back up and move
-description: What Vendetta keeps in its config and state folders, what to back up, and how to move an install to another computer.
+description: What Vendetta keeps in its config and state folders, what to back up, and how to move an install to another host.
 ---
 
-What Vendetta keeps on disk and what is worth keeping a copy of, for whoever administers the computer. Two folders hold everything that is yours: the config folder and the state folder.
+What Vendetta keeps on disk and what is worth keeping a copy of, for whoever administers the host. Two folders hold everything that is yours: the config folder and the state folder.
 
 ## Back up
 
@@ -20,7 +20,7 @@ vendetta schedule start
 If systemd or launchd runs them, stop and start them there instead ([Run at login](/running/run-at-login/)).
 
 :::caution
-The state folder holds a GitHub token if you connected GitHub, people's folders with their conversations, and the clones of your project machines. Keep the archive as private as the folder itself.
+The state folder holds a GitHub token if you connected GitHub, people's folders with their conversations, and the clones of your sandboxes. Keep the archive as private as the folder itself.
 :::
 
 ## Where things are
@@ -57,7 +57,7 @@ Worth backing up:
 | `pages/` | Pages agents wrote for you, each with its saved state beside it |
 | `diff/` | Changes: `changes.json`, and `mirrors/`, a bare copy of each repo with every revision pinned |
 | `dictation/` | Dictations kept to send again: the newest 20, up to 1 GiB, for a week |
-| `machines/` | `projects.json`, the list of container projects, and each machine's clone at `machines/NAME/NAME` with its proxy sockets |
+| `sandboxes/` | `projects.json`, the list of sandbox projects, and each sandbox's clone at `sandboxes/NAME/NAME` with its proxy sockets |
 | `people/NAME/` | Each person's own state, config, and projects (`home/projects`) |
 | `instances.json`, `shares.json`, `shared-items.json` | The people you added, what is shared with whom, and the skills and MCP servers you picked for them |
 | `github/account.json` | Your GitHub token, if connected |
@@ -70,7 +70,7 @@ Not worth backing up:
 | Per-agent status records | They count only while their process lives |
 | `notifications/worker.log` | Emptied at each `vendetta notify start` |
 | `tmux/vendetta.conf`, `kitty/vendetta.conf` | Written again from your `keys` tables |
-| `tailscale/owned.json` | What the Tailscale plugin serves on this machine |
+| `tailscale/owned.json` | What the Tailscale plugin serves on this host |
 | `*.lock` | Locks |
 
 ## What is not in these folders
@@ -79,17 +79,17 @@ Not worth backing up:
 - **Messages in the apps.** The app plugin holds messages in memory; each device keeps its own history. Pins and chat pictures persist.
 - **Pending alerts and timers, and plans.** They live in the worker's memory and go when it restarts.
 - **Provider integrations.** The hooks, the extension, and the Mod live in each provider's folder. `install.sh` or `vendetta install-claude` and its siblings put them back.
-- **Project machines' volumes.** Docker or Podman keeps each machine's Claude config, Vendetta state, and installed tools.
+- **Sandboxes' volumes.** Docker or Podman keeps each sandbox's Claude config, Vendetta state, and installed tools.
 - **Service units.** `~/.config/systemd/user/vendetta-*.service` on Linux, `~/Library/LaunchAgents/dev.vendetta.*.plist` on macOS.
 
-## Move to another computer
+## Move to another host
 
 ::::path
-### On the old computer
+### On the old host
 
-Stop the worker and scheduler and make the archive, as above. Leave them stopped, so only one computer runs your schedules and bots.
+Stop the worker and scheduler and make the archive, as above. Leave them stopped, so only one host runs your schedules and bots.
 
-### On the new computer
+### On the new host
 
 Install Vendetta and the providers ([Install](/start/install/)), then, before starting the worker:
 
@@ -98,16 +98,16 @@ tar -xzf vendetta-backup.tar.gz -C ~
 vendetta config check
 ```
 
-### Fix what names the old computer
+### Fix what names the old host
 
 | What | Do |
 | --- | --- |
 | Absolute paths in `config.toml` (commands, `[master.start] cwd`, a vault) | Edit them, or keep the same user name and layout |
-| `[plugins.app] public_url` | Set it to the new computer's address and publish the port again ([Publish](/running/publish/)) |
+| `[plugins.app] public_url` | Set it to the new host's address and publish the port again ([Publish](/running/publish/)) |
 | Schedules | Each names a folder (`--cwd`) and a project; put the projects at the same paths, or update them with `vendetta schedule update` |
 | Paired devices | Their tokens came across. A device connects to the address it paired at, so with a new address, pair it again. |
 | Conversations to restore | Copy the providers' own folders and the project folders to the same paths |
-| Project machines | The clones came across with the state folder; the containers and their volumes did not. See [Project machines](/running/machines/) to make them again. |
+| Sandboxes | The clones came across with the state folder; the containers and their volumes did not. See [Sandboxes](/running/sandboxes/) to make them again. |
 | People | `vendetta people update` writes their config again and restarts their workers |
 
 ### Start and check

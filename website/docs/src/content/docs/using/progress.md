@@ -66,7 +66,7 @@ Each card on the [overview](/using/overview/) shows a thin bar and done of total
 
 ## On the lock screen
 
-On an iPhone, a status :term[Live Activity] sits on the lock screen and in the Dynamic Island. It needs push set up on the computer, which the TestFlight build can't use with a key of your own: see [The iPhone app](/running/iphone-app/#push-notifications). It shows:
+On an iPhone, a status :term[Live Activity] sits on the lock screen and in the Dynamic Island. It needs push set up on the host, which the TestFlight build can't use with a key of your own: see [The iPhone app](/running/iphone-app/#push-notifications). It shows:
 
 - how many agents need you, or else how many work;
 - a row per busy project in its colour, those needing you first, up to three and "+N more";
@@ -82,7 +82,7 @@ An agent can show an activity of its own with `vendetta live start`: a title, a 
 
 ### One chat's figures
 
-**Usage & Context** in a chat's menu opens that agent's figures, read from the agent's own records on your computer:
+**Usage & Context** in a chat's menu opens that agent's figures, read from the agent's own records on your host:
 
 ::clip{slug=usage}
 
@@ -113,6 +113,6 @@ The iPhone app's overview and the terminal overview do not show the strip.
 
 ## Look at its terminal
 
-**View terminal** in a chat's menu shows a read-only :term[terminal snapshot]: the last 200 lines of the agent's screen as they were when you asked. **Refresh** takes a new one; it does not update by itself. It needs the agent to run in a [terminal host](/running/terminals/); an agent outside one has no terminal Vendetta can read.
+**View terminal** in a chat's menu shows a read-only :term[terminal snapshot]: the last 200 lines of the agent's screen as they were when you asked. **Refresh** takes a new one; it does not update by itself. It needs the agent to run in tmux or Kitty, a [terminal](/running/terminals/) Vendetta can read; an agent outside one has none.
 
 For a terminal you can watch and type into, use the preview in [the chooser](/using/chooser/).

@@ -29,12 +29,12 @@ Add a button that sends you what is done.
 to write one: a single self-contained HTML file, phone first, light and dark. The
 agent ends its reply with a link, and the page opens inside the chat.
 
-An agent in a container project has that skill only once you
+An agent in a sandbox project has that skill only once you
 [give it](/guides/family-list/#give-the-agent-its-job).
 
 ### Tick it off
 
-Tap the items. The page saves its state on your computer on every change, so the
+Tap the items. The page saves its state on your host on every change, so the
 ticks are there when you open it on another device. A page that is already open
 elsewhere reads the saved state when it is next opened.
 
@@ -93,6 +93,6 @@ A page's saved state holds up to 256 KiB.
 - **Send without you.** A page sends only within five seconds of your tap.
 - **Share its ticks between people.** In a project shared with someone else, each
   person's copy of a page keeps its own state.
-- **Keep its state inside a container.** For an agent in a
-  [container project](/running/machines/), the page is copied out to show it, and the
+- **Keep its state inside a sandbox.** For an agent in a
+  [sandbox project](/running/sandboxes/), the page is copied out to show it, and the
   ticks are saved with that copy. Have such a page send the agent what changed.

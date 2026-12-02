@@ -11,7 +11,7 @@ The web client and the iPhone app have two modes: Simple for someone who wants t
 
 Open Settings. The first row is a switch, **Advanced**. Turn it on for Advanced, off for Simple.
 
-The choice belongs to the device: each browser and each phone keeps its own, and nothing on the computer changes. A :term[person] you invite starts in Simple too.
+The choice belongs to the device: each browser and each phone keeps its own, and nothing on the host changes. A :term[person] you invite starts in Simple too.
 
 ## What Simple shows
 

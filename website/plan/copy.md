@@ -21,14 +21,14 @@ Scenes with numbers ("five agents", "forty minutes") are illustrations, not clai
 
 **Title tag:** Vendetta: remote control for the agents on your computer
 **Meta description:** See every Claude Code, Codex, and OpenCode session running on your
-machine, and answer the one that needs you from your phone. Free, open source,
+computer, and answer the one that needs you from your phone. Free, open source,
 self-hosted.
 
 ### Hero
 
 > # Remote control for the agents on your computer
 >
-> Vendetta finds every Claude Code, Codex, and OpenCode session on your machine and
+> Vendetta finds every Claude Code, Codex, and OpenCode session on your computer and
 > gives each one a chat on your phone. Answer its question, approve a command, or start
 > new work from wherever you are.
 >
@@ -151,7 +151,7 @@ and marks have their own sections above. The full list is in [features.md](featu
 | Alerts and timers | An agent can ring your phone in 20 minutes or count down a break, heard even with notifications muted. |
 | Share from any app | Send a photo, a file, or a link from the iPhone share sheet into a chat. |
 | Dictate at your desk | Press a shortcut and talk. The words go to the agent in the window you're in. |
-| Agents in containers | Run a project's agents in a container on a private clone of the repository. |
+| Agents in sandboxes | Run a project's agents in a sandbox on a private clone of the repository. |
 
 Link: "All features".
 
@@ -203,7 +203,7 @@ Link: "All features".
 > connect. The history Vendetta keeps holds states and times. It never stores your
 > prompts, the agents' messages, or tool arguments.
 >
-> What leaves your machine is what you turn on: a Telegram bot, a transcription
+> What leaves your computer is what you turn on: a Telegram bot, a transcription
 > provider, push notifications. [What goes where]
 
 ### Works with
@@ -240,7 +240,7 @@ Heading: "Works with the agents you already run". The README's provider table, a
 Reuse the README's six, in this order, plus two:
 
 - Do I need tmux?
-- What leaves my machine?
+- What leaves my host?
 - Can I approve a tool call from my phone?
 - Is there an iPhone app? *(new: "Yes, on TestFlight" with the link; the web client
   works on any phone)*
@@ -318,7 +318,7 @@ enter a code."
 | /tour | Ninety seconds of Vendetta | The film, then every clip by capability. |
 | /install | Install Vendetta | Linux or macOS, a Rust toolchain, a provider you already use, and a phone to pair. |
 | /pricing | Free, and you run it | The whole product is open source under AGPL-3.0. A hosted version is planned. A commercial licence is available if AGPL doesn't suit your company. |
-| /security | What runs where | Your agents run with your privileges on your machine. This page says what Vendetta can do, what it can't, and what leaves the computer. |
+| /security | What runs where | Your agents run with your privileges on your computer. This page says what Vendetta can do, what it can't, and what leaves the computer. |
 | /invited | You've been invited to Vendetta | Someone you know runs Vendetta and has added you. Open their link, enter the code they sent, and you're in. |
 | /changelog | Changes | Dated entries, newest first. |
 | /press | Press kit | Logo, screenshots, films, and a paragraph you can paste. |

@@ -145,7 +145,7 @@ on?" is a question for it.
 
 ## Keep approvals
 
-Declared agents are started by Vendetta, so on your computer they ask before they run
+Declared agents are started by Vendetta, so on your host they ask before they run
 commands. An :term[approval] is never answered by a manager, the Master, or a
 schedule. It waits for you in the app's **Needs you** lane and at the agent's
 terminal. A muted member's approval is reported to its manager, whose job is to tell

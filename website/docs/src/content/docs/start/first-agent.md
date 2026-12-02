@@ -30,7 +30,7 @@ A second `start` does no harm. To have it start at login, see
 Vendetta binds no tmux key until you name it. Add the two this tutorial uses:
 
 ```toml title="~/.config/vendetta/config.toml"
-[plugins.host-tmux.keys]
+[plugins.terminal-tmux.keys]
 chooser = "alt+s"
 overview = "alt+w"
 ```

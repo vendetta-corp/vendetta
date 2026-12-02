@@ -8,7 +8,7 @@
 | Own layouts for docs, with Pagefind for search | One design across marketing and docs. A stock docs theme would look like every other project's docs. |
 | Cloudflare Pages at vendetta.sh, built by Forgejo CI from this repo | Static, free, the owner already uses Cloudflare. |
 | Videos as MP4 (H.264) and WebM with poster images, on R2 | Self-hosted, no third-party player or tracker. |
-| Cookieless analytics, or none | The product's promise is that nothing leaves your machine unasked. The site should behave the same. |
+| Cookieless analytics, or none | The product's promise is that nothing leaves your computer unasked. The site should behave the same. |
 | Waitlist form posting to a Worker that stores the address | One field. No account, no newsletter tool on the page. |
 
 Docs source stays in the product repo (`docs/`) so it changes with the code. The site
@@ -28,7 +28,7 @@ build checks out the product repo at a tag and renders it. See [docs.md](docs.md
 /tour                 the launch film and the capability clips in one place
 /install              install, pair, first agent (the docs quickstart, designed)
 /pricing              free and self-hosted now, hosted later, commercial licence
-/security             what runs where, what leaves the machine, approvals
+/security             what runs where, what leaves the computer, approvals
 /docs/…               documentation
 /changelog            releases
 /invited              "You've been invited": for a person added by a host
@@ -105,7 +105,7 @@ fits the page, it goes back.
 | Agents that lead agents | Master and managers | The team tree from the overview |
 | Plugins | It can be extended, and most of it already is | A short plugin file beside the page it adds in the app |
 | Sharing and people | Share a project, each from your own phone | Two phones, one shared chat, each message signed |
-| Yours | Self-hosted, what leaves the machine | The architecture diagram, redrawn in the site's type |
+| Yours | Self-hosted, what leaves the computer | The architecture diagram, redrawn in the site's type |
 | Works with | Provider table | Table from the README |
 | Hosted later | Waitlist | One field |
 | Install | The commands | Code block with a copy button |

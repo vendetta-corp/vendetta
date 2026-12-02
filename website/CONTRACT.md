@@ -45,7 +45,7 @@ not edited by hand here. New pages are written in this repo.
 | using/chooser, using/overview, using/apps, using/projects, using/marketplace, using/messaging, using/hud, using/hud-sections, using/scheduling, using/webhooks, using/tasks, using/changes, using/master, using/agents, using/notifications | synced (chooser.md, overview.md, apps.md, projects.md, marketplace.md, messaging.md, hud.md, hud-sections.md, scheduling.md, webhooks.md, tasks.md, changes.md, master.md, agents.md, notifications.md) |
 | using/voice | synced voice.md |
 | using/voice-mode, using/marks, using/progress, using/simple-advanced, using/search-keyboard | new |
-| running/people, running/machines, running/coordinator, running/project-file, running/configuration, running/terminals, running/hosts, running/plugins | synced (instances.md, machines.md, coordinator.md, project-file.md, configuration.md, terminals.md, hosts.md, plugins.md) |
+| running/people, running/sandboxes, running/coordinator, running/project-file, running/configuration, running/terminals, running/terminal-protocol, running/plugins | synced (people.md, sandboxes.md, coordinator.md, project-file.md, configuration.md, terminals.md, terminal-protocol.md, plugins.md) |
 | running/requirements, running/publish, running/iphone-app, running/commands, running/upgrade, running/backup, running/run-at-login, running/security, running/troubleshooting | new |
 | building/protocol, building/app-protocol | synced (protocol.md, app-protocol.md) |
 | building/architecture, building/write-a-plugin, building/plugin-ui, building/write-a-client, building/agent-skills, building/contribute, building/design-rules | new |
@@ -98,7 +98,7 @@ Slugs (clips unless noted):
 `marks-audio`, `queue`, `page-pinned`, `change-diff`, `schedule-history`, `webhook-run`,
 `new-agent`, `new-manager`, `team-tree`, `restore`, `live-activity`, `alert-timer`,
 `share-sheet`, `tab-labels`, `hud`, `hud-section`, `dictation`, `telegram`, `add-person`,
-`share-project`, `end-share`, `container-project`, `search`,
+`share-project`, `end-share`, `sandbox-project`, `search`,
 stills: `screen-terminal`, `screen-browser`, `screen-iphone`, `screen-lock`,
 `screen-telegram`, `screen-desktop`, `still-chooser`, `still-overview`, `still-chat`,
 `still-question`, `still-approval`, `still-schedules`, `still-tasks`, `still-settings-people`, `still-agent-terminal`, `still-chooser-full`, `screen-terminal-full`.
@@ -111,7 +111,7 @@ Added by the web capture (`media/README.md`):
   `simple-advanced-web`.
 - The full 1440×900 window of a desktop web clip or still whose slug is the focused view:
   `<slug>-full` for `overview-answer`, `usage`, `queue`, `schedule-history`, `search`,
-  `change-diff`, `marks-photo`, `marks-audio`, `webhook-run`, `container-project`,
+  `change-diff`, `marks-photo`, `marks-audio`, `webhook-run`, `sandbox-project`,
   `team-tree`, `plugin-page`, `screen-browser`, `still-overview`.
 - The focused view of a still whose slug is the full window: `<slug>-focus` for
   `still-chat`, `still-question`, `still-approval`, `still-schedules`, `still-tasks`,
@@ -146,7 +146,7 @@ Added as phone takes (`media/capture/web/phone.ts`, `media/capture/terminal/run.
 
 - Stills of the web client at 390 wide, `"surface": "web-phone"`: `still-overview-web`,
   `overview-answer-web`, `queue-web`, `schedule-history-web`, `search-web`, `change-diff-web`,
-  `marks-audio-web`, `webhook-run-web`, `container-project-web`, `team-tree-web`,
+  `marks-audio-web`, `webhook-run-web`, `sandbox-project-web`, `team-tree-web`,
   `plugin-page-web`, `usage-web`, `restore-web`, `still-tasks-web`,
   `still-settings-people-web`, `screen-browser-web`, `still-chat-web`.
 - The terminal at a phone-sized grid: `still-agent-terminal-phone` (50×30), `tab-labels-phone`
@@ -169,6 +169,6 @@ A capture agent may add slugs; it adds them to this list.
   change (a mock world, a UI test), work in a git worktree of it under
   `~/projects/vendetta-wt/<name>` on a branch of your own, commit there, and report the
   branch. Never touch its `main` or another agent's worktree.
-- Other agents are building product features on this computer and have priority. Run
+- Other agents are building product features on this host and have priority. Run
   heavy work under `nice -n 15`. Never take `tests/slot` locks. Don't use ports 8797,
   8798, 5180, 5181, 8743, 8790.
