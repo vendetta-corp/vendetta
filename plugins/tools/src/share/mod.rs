@@ -16,7 +16,7 @@ use crate::gateway::{Gate, Gateway};
 use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, remove_stale, stop_listener};
 use anyhow::Result;
 use inventory::{Inventory, Paths, Reader, State};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -67,7 +67,7 @@ impl Settings {
 
 /// What the worker picked for one target: skills, servers whole (every tool
 /// they list, new ones too), and tools one by one (`SERVER/TOOL`).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Picked {
     #[serde(default)]
     pub skills: Vec<String>,

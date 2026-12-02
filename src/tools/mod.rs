@@ -10,7 +10,9 @@ pub(crate) mod shared;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use vendetta_protocol::rpc::ui::{PluginState, ToolsReport, ToolsState, ToolsTargetList};
+use vendetta_protocol::rpc::ui::{
+    PluginState, ProxyTarget, ToolsReport, ToolsState, ToolsTargetList, ToolsTargetState,
+};
 
 static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 
@@ -56,6 +58,7 @@ fn valid(report: &Value) -> bool {
                                     | "state"
                                     | "error"
                                     | "mcp_in_use"
+                                    | "served"
                             )
                         })
                     }) && target.get("mcp_in_use").is_none_or(|in_use| {
@@ -107,13 +110,35 @@ pub fn status() -> ToolsState {
         .get()
         .and_then(|report| serde_json::from_value::<ToolsReport>(report).ok())
     {
-        Some(report) => ToolsState {
-            targets: report.targets,
-            offered: report.offered,
-            plugin: PluginState::Running,
-        },
+        Some(report) => {
+            let wanted = targets_value().map(|list| list.targets).unwrap_or_default();
+            ToolsState {
+                pending: pending(&wanted, &report.targets),
+                targets: report.targets,
+                offered: report.offered,
+                plugin: PluginState::Running,
+            }
+        }
         None => ToolsState::default(),
     }
+}
+
+/// The targets whose picks the plugin's report does not show served yet,
+/// but for those it reports in error: a target it has not heard of is
+/// pending too.
+fn pending(wanted: &[ProxyTarget], reported: &[ToolsTargetState]) -> Vec<String> {
+    wanted
+        .iter()
+        .filter(|target| {
+            reported
+                .iter()
+                .find(|state| state.id == target.id)
+                .is_none_or(|state| {
+                    state.state != "error" && state.served.as_ref() != Some(&target.shared)
+                })
+        })
+        .map(|target| target.id.clone())
+        .collect()
 }
 
 /// `vendetta tools status [--json]`: as the worker last heard it.
@@ -227,5 +252,38 @@ mod tests {
         extra["targets"][0]["command"] = json!("/bin/x");
         assert!(!valid(&extra));
         assert!(!valid(&json!({"targets": [], "more": 1})));
+    }
+
+    #[test]
+    fn a_target_is_pending_until_its_report_serves_its_picks() {
+        let names = |mcp: &[&str]| vendetta_protocol::rpc::ui::SharedNames {
+            mcp: mcp.iter().map(|name| name.to_string()).collect(),
+            ..Default::default()
+        };
+        let target = |id: &str, mcp: &[&str]| ProxyTarget {
+            id: id.into(),
+            shared: names(mcp),
+            ..Default::default()
+        };
+        let state = |id: &str, served: Option<&[&str]>, state: &str| ToolsTargetState {
+            id: id.into(),
+            state: state.into(),
+            served: served.map(names),
+            ..Default::default()
+        };
+        let wanted = [
+            target("host", &["stand@coordinator"]),
+            target("machine:a", &[]),
+            target("machine:b", &["web"]),
+            target("machine:c", &["web"]),
+        ];
+        let reported = [
+            state("host", Some(&[]), "ready"),
+            state("machine:a", Some(&[]), "ready"),
+            state("machine:b", None, "error"),
+        ];
+        assert_eq!(pending(&wanted, &reported), ["host", "machine:c"]);
+        let served = [state("host", Some(&["stand@coordinator"]), "ready")];
+        assert_eq!(pending(&wanted[..1], &served), Vec::<String>::new());
     }
 }

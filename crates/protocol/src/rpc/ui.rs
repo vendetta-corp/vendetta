@@ -751,6 +751,9 @@ pub struct ToolsTargetState {
     /// The Claude sessions using each server now, at most 256 servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_in_use: Option<BTreeMap<String, u64>>,
+    /// The picks it serves now: its skills and gateway entry in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served: Option<SharedNames>,
 }
 
 /// The tools plugin's latest report. Names, states, and counts only.
@@ -767,6 +770,10 @@ pub struct ToolsState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offered: Option<bool>,
     pub plugin: PluginState,
+    /// The targets whose picks the plugin does not serve yet, but for those
+    /// in error.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<String>,
 }
 
 /// The targets that take tools, with their picks. The plugin that

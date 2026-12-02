@@ -19,15 +19,30 @@ install_binary() (
     mv -f -- "$temporary" "$destination"
 )
 
+# The folder cargo builds release binaries in, as cargo itself says: CARGO_TARGET_DIR and a
+# config's `build.target-dir` move it from ./target.
+release_dir() (
+    set -euo pipefail
+    local target
+    target="$(cargo metadata --format-version 1 --no-deps --locked \
+        | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+    if [[ -z "$target" ]]; then
+        printf 'cargo metadata named no target directory\n' >&2
+        return 1
+    fi
+    printf '%s/release\n' "$target"
+)
+
 # Every `bin` line of LIST (integrations/binaries.txt) into BIN in order, but the optional ones, which
-# main builds where its platform allows. A harness's (`install`) runs its install once placed:
-# its hooks and Mod name its binary, so they move before `vendetta` is replaced.
+# main builds where its platform allows; each from RELEASE (target/release by default) unless it
+# names its own. A harness's (`install`) runs its install once placed: its hooks and Mod name its
+# binary, so they move before `vendetta` is replaced.
 install_binaries() (
     set -euo pipefail
-    local list="$1" bin="$2" kind name rest flag source run optional
+    local list="$1" bin="$2" release="${3:-target/release}" kind name rest flag source run optional
     while read -r kind name rest; do
         [[ "$kind" == bin ]] || continue
-        source="target/release/$name" run="" optional=""
+        source="$release/$name" run="" optional=""
         for flag in $rest; do
             case "$flag" in
                 install) run=1 ;;
@@ -252,19 +267,21 @@ main() {
         unset VENDETTA_REVISION VENDETTA_IMAGE_SOURCES
     fi
     cargo build --release --locked
+    local release
+    release="$(release_dir)"
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
-    install_binaries integrations/binaries.txt "$HOME/.local/bin"
+    install_binaries integrations/binaries.txt "$HOME/.local/bin" "$release"
     install_units integrations/binaries.txt "$HOME/.local/bin/vendetta"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud
-        install_binary target/release/vendetta-hud "$HOME/.local/bin/vendetta-hud"
+        install_binary "$release/vendetta-hud" "$HOME/.local/bin/vendetta-hud"
     # The Hyprland dictation frontend and HUD need GTK 4 and gtk4-layer-shell.
     elif pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null; then
         local desktop
         for desktop in dictation-hyprland hud; do
             cargo build --release --locked -p "vendetta-$desktop"
-            install_binary "target/release/vendetta-$desktop" "$HOME/.local/bin/vendetta-$desktop"
+            install_binary "$release/vendetta-$desktop" "$HOME/.local/bin/vendetta-$desktop"
         done
     fi
     if [[ "$(uname -s)" == Darwin ]]; then

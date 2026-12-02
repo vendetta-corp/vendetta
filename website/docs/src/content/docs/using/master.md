@@ -2,7 +2,7 @@
 title: "Master and agent control"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/master.md"
-lastUpdated: 2026-11-28
+lastUpdated: 2026-12-02
 lead: false
 ---
 
@@ -214,7 +214,9 @@ the built-in default. The launcher behaves as follows:
 mode. Set it up as follows:
 
 - Install [integrations/vendetta-auth-broker.service](https://github.com/vendetta-sh/vendetta/blob/main/integrations/vendetta-auth-broker.service)
-  as a systemd user unit, which shares model logins; the launcher starts it. The
+  as a systemd user unit, which shares model logins; the launcher starts it. On macOS,
+  `install.sh` places it as the launchd agent `dev.vendetta.auth-broker`, which the
+  launcher enables and starts. The
   profile's `agent/config.yml` points `auth.broker.url` at
   `http://127.0.0.1:18765`. Link `auth-broker.token` from `~/.omp`.
 

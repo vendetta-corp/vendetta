@@ -6,6 +6,7 @@ import { createConnection } from "node:net";
 import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import plugin from "../plugins/harness-opencode/integrations/opencode";
 import type { QuestionRequest } from "@opencode-ai/sdk/v2/client";
+import { kernel } from "../crates/harness/integrations/interactive";
 import type { Identity, Question, Request as InteractiveRequest } from "../crates/harness/integrations/interactive";
 
 type Reply = { ok: boolean; error?: string; rejected?: boolean; question?: Question | null; images_supported?: boolean; submitted?: boolean };
@@ -149,8 +150,26 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolea
   }
 }
 
-test("opencode journals only validated managed provenance and preserves physical identity", async () => {
-  await withPlugin(async ({ dir, emit, state, history }) => {
+// Where there is no /proc, as on macOS, the worker's `vendetta process-identity` says.
+test.each(["/proc", "vendetta"])("opencode journals only validated managed provenance and preserves physical identity (%s)", async (source) => {
+  const oldKernel = { ...kernel };
+  const standIn = mkdtempSync(join(tmpdir(), "vendetta-opencode-identity-"));
+  const asked = join(standIn, "asked");
+  if (source === "vendetta") {
+    writeFileSync(join(standIn, "process-identity"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(asked)}, process.argv.slice(2).join(" ") + "\\n");
+const starts = {};
+for (const pid of process.argv.slice(2)) {
+  try { const stat = fs.readFileSync("/proc/" + pid + "/stat", "utf8"); starts[pid] = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\\s+/)[19]; }
+  catch { starts[pid] = ""; }
+}
+console.log(JSON.stringify({ boot: fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(), starts }));
+`, { mode: 0o700 });
+    kernel.proc = join(standIn, "no-proc");
+    kernel.argv = [join(standIn, "process-identity")];
+  }
+  try { await withPlugin(async ({ dir, emit, state, history }) => {
     const previousPath = process.env.PATH;
     const response = join(dir, "location");
     writeFileSync(join(dir, "tmux"), `#!/bin/sh
@@ -193,10 +212,18 @@ exec /bin/cat '${response}'
       await emit("session.status", { sessionID: "root", status: { type: "busy" } });
       expect(state().activity).toBe("working");
       expect(history().at(-1)).toMatchObject({ project: "", tmux_session: "$0", pane: "%98", activity: "working" });
+      expect(state().process_start).toBe(start);
+      const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      expect(history().every((entry: { boot: string; server: string }) => entry.boot === boot
+        && entry.server === `/tmp/test-socket,${process.pid},${start},${boot}`)).toBe(true);
+      if (source === "vendetta") expect(readFileSync(asked, "utf8")).toContain(`${process.pid} ${process.pid}\n`);
     } finally {
       if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
     }
-  });
+  }); } finally {
+    Object.assign(kernel, oldKernel);
+    rmSync(standIn, { recursive: true, force: true });
+  }
 });
 
 

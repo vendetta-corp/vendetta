@@ -2,11 +2,14 @@
 """Master reboot selection uses exact saved identities, never deleted sessions."""
 import importlib.machinery
 import fcntl
+import http.server
 import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +44,68 @@ class AutostartCoalescing(unittest.TestCase):
                      patch.object(autostart.sys, 'argv', ['vendetta-master-autostart', socket]), \
                      patch.object(autostart.subprocess, 'run', side_effect=AssertionError('Overlapping hook replayed startup')):
                     self.assertEqual(autostart.main(), 0)
+
+
+class AuthBroker(unittest.TestCase):
+    """The broker starts through the computer's service manager: systemd, or launchd on macOS."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='vt-ab-')
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.calls = []
+
+    def run_as(self, system, loaded=True, healthy=True):
+        def run(command, **_):
+            self.calls.append(command)
+            return subprocess.CompletedProcess(command, 0 if loaded or command[1] != 'print' else 113)
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Healthz if healthy else Refused)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with patch.object(launcher.subprocess, 'run', side_effect=run), \
+             patch.object(launcher, 'BROKER', f'http://127.0.0.1:{server.server_port}'):
+            launcher.start_auth_broker(self.home, system=system, ready_s=1)
+
+    def test_linux_starts_the_systemd_unit(self):
+        self.run_as('Linux')
+        self.assertEqual(self.calls, [['systemctl', '--user', 'start', 'vendetta-auth-broker.service']])
+
+    def test_macos_enables_loads_and_starts_the_launch_agent_then_waits_for_it(self):
+        agents = self.home / 'Library/LaunchAgents'
+        agents.mkdir(parents=True)
+        (agents / 'dev.vendetta.auth-broker.plist').write_text('<plist/>')
+        service = f'gui/{os.getuid()}/dev.vendetta.auth-broker'
+        self.run_as('Darwin', loaded=False)
+        self.assertEqual(self.calls, [
+            ['launchctl', 'enable', service], ['launchctl', 'print', service],
+            ['launchctl', 'bootstrap', f'gui/{os.getuid()}', str(agents / 'dev.vendetta.auth-broker.plist')],
+            ['launchctl', 'kickstart', service]])
+        self.calls.clear()
+        self.run_as('Darwin')
+        self.assertNotIn('bootstrap', [command[1] for command in self.calls])
+        self.assertTrue(all(command[0] == 'launchctl' for command in self.calls))
+        with self.assertRaises(OSError):
+            self.run_as('Darwin', healthy=False)
+
+    def test_macos_without_the_launch_agent_says_to_reinstall(self):
+        with self.assertRaisesRegex(RuntimeError, 'install.sh'):
+            self.run_as('Darwin')
+        self.assertEqual(self.calls, [])
+
+
+class Healthz(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == '/v1/healthz' else 404)
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+class Refused(Healthz):
+    def do_GET(self):
+        self.send_response(503)
+        self.end_headers()
 
 
 class MasterSelection(unittest.TestCase):

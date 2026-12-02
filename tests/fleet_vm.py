@@ -475,13 +475,16 @@ credentials = "{home / 'no-credentials.json'}"
         vm.copy(bundle, '/tmp/vendetta.bundle')
         ref = 'HEAD' if revision == 'HEAD' else 'refs/heads/main'
         vm.ssh(f'git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle {ref} '
-               '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD && ln -sfn /cache/owner/target ~/vendetta/target')
+               '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD')
         if not options.no_shim:
             vm.ssh('sudo sh -s', user='admin', input=SHIM)
         path = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
         (vm_root / 'path').write_text(path)
         started = time.monotonic()
-        installed = vm.ssh(f'cd ~/vendetta && {path} bash install.sh', timeout=BUILD_S, check=False)
+        # The cargo target outlives the VM through CARGO_TARGET_DIR, as an owner's may be set:
+        # install.sh installs from where cargo built.
+        installed = vm.ssh(f'cd ~/vendetta && {path} CARGO_TARGET_DIR=/cache/owner/target bash install.sh',
+                           timeout=BUILD_S, check=False)
         (scratch / 'install.log').write_text(installed.stdout + installed.stderr)
         assert installed.returncode == 0, f'install.sh failed:\n{installed.stdout[-3000:]}\n{installed.stderr[-5000:]}'
         noted = [line for line in (installed.stdout + installed.stderr).splitlines()
@@ -600,12 +603,6 @@ git -C /tmp/app push -q origin main
         # The coordinator's MCP tool, through vm's tools gateway, for its own agents.
         waiting.wait(lambda: vt('tools status', check=False).returncode == 0,
                      lambda: 'vm\'s tools plugin never ran:\n' + vt('tools status', check=False).stdout, timeout=60)
-        shared = vt('share host --mcp cstand@coordinator', check=False, tty=True)
-        assert shared.returncode == 0, f'share host --mcp cstand@coordinator failed:\n{shared.stdout}\n{shared.stderr}'
-        # The plugin hands the gateway to the worker's own agents a moment later; Claude
-        # loads a plugin's servers when it starts.
-        waiting.wait(lambda: vm.ssh('grep -q \'"vendetta"\' ~/.local/state/vendetta/tools/host/shared/plugin/.mcp.json',
-                                    check=False).returncode == 0, 'vm\'s agents never got the gateway', timeout=60)
         # The owner allows the gateway's tools once, in Claude's own settings: plugin `shared`,
         # server `vendetta`. Claude's default auto mode asks the API's own safety check, which
         # the stand-in model has none of: its allow rules apply in the `default` mode.
@@ -622,6 +619,13 @@ config = json.loads(state.read_text())
 config['hasSeenAutoDefaultNudge'] = True
 state.write_text(json.dumps(config))
 EOF''')
+        shared = vt('share host --mcp cstand@coordinator', check=False, tty=True)
+        assert shared.returncode == 0, f'share host --mcp cstand@coordinator failed:\n{shared.stdout}\n{shared.stderr}'
+        # `share` returns once the plugin serves it: the gateway is already in the worker's
+        # agents' plugin, which Claude reads when it starts, so the agent created next has it.
+        handed = vm.ssh('grep -q \'"vendetta"\' ~/.local/state/vendetta/tools/host/shared/plugin/.mcp.json',
+                        check=False)
+        assert handed.returncode == 0, 'share host --mcp returned before vm\'s agents got the gateway'
         done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
                   timeout=180)
         assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
@@ -644,7 +648,8 @@ EOF''')
                     return agent
             return None
         again = waiting.wait(new_pid, 'the restarted agent never came back', timeout=120)
-        vt(f'agent wait {shlex.quote(key_of(again))} --state idle --timeout 60', check=False, timeout=90)
+        waited = vt(f'agent wait {shlex.quote(key_of(again))} --state idle --timeout 30', check=False, timeout=60)
+        assert waited.returncode == 0, f'the restarted agent never read idle:\n{waited.stdout}\n{waited.stderr}'
         vt(f'agent send {shlex.quote(key_of(again))} VM-PING-restarted')
         answered(key_of(again), 'VM-PONG-restarted')
         print('PASS agent restart: a new process resumes the conversation and answers')

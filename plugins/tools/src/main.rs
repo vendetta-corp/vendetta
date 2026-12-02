@@ -131,6 +131,8 @@ fn report(targets: &BTreeMap<String, Live>) -> Value {
             "error": live.share.error,
             // Each upstream's sessions using it now; counts only.
             "mcp_in_use": live.share.in_use(),
+            // Synced each turn: what `vendetta share` waits for.
+            "served": live.target.shared,
         })).collect::<Vec<_>>(),
     })
 }
@@ -244,6 +246,13 @@ fn run() -> Result<()> {
                 }
             }
             if targets.keys().ne(wanted.keys()) {
+                report_at = Instant::now() - report_every;
+            }
+            if wanted.iter().any(|(id, target)| {
+                targets
+                    .get(id)
+                    .is_some_and(|live| live.target.shared != target.shared)
+            }) {
                 report_at = Instant::now() - report_every;
             }
             for (id, target) in wanted {
