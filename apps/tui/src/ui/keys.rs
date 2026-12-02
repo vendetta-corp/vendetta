@@ -433,6 +433,19 @@ fn handle(
             }
             return Ok(Flow::Stay);
         }
+        Mode::Restart { target, force } => {
+            match action {
+                Some(Action::Cancel) => app.mode = Mode::Normal,
+                Some(Action::Confirm) => {
+                    let (target, force) = (target.clone(), *force);
+                    app.notice = format!("Restarting {}…", target_name(&target));
+                    app.restarting = Some(restart_agent(hosts, target, force));
+                    app.mode = Mode::Normal;
+                }
+                _ => {}
+            }
+            return Ok(Flow::Stay);
+        }
         Mode::FileInfo(folder) => {
             let folder = folder.clone();
             match action {
@@ -688,6 +701,7 @@ fn handle(
         Some(Action::Close) => app.kill_mode(false),
         Some(Action::CloseTagged) => app.kill_mode(true),
         Some(Action::Stop) => app.stop_mode(),
+        Some(Action::Restart) => app.restart_mode(),
         Some(Action::Absorb) => app.absorb_mode(),
         Some(Action::Mute) => app.toggle_mark(Mark::Mute, hosts.socket(), true),
         Some(Action::Keep) => app.toggle_mark(Mark::Keep, hosts.socket(), true),
@@ -1225,67 +1239,7 @@ impl App {
             self.error = "Agents are still stopping.".into();
             return;
         }
-        let mut targets: Vec<StopTarget> = Vec::new();
-        let machines = self.teams.machines.clone();
-        let mut add = |agent: &vendetta_protocol::agent::Agent, project: &str| {
-            if targets.iter().any(|t| t.pid == agent.pid) {
-                return;
-            }
-            let process_key = machines
-                .get(&agent.pid)
-                .map(|machine| machine.process_key.clone());
-            let start = match &process_key {
-                Some(_) => String::new(),
-                None => vendetta_ui_common::process::process_start(agent.pid),
-            };
-            if start.is_empty() && process_key.is_none() {
-                return;
-            }
-            targets.push(StopTarget {
-                provider: agent.provider.to_string(),
-                pid: agent.pid,
-                start,
-                process_key,
-                title: agent.title.clone(),
-                project: project.to_owned(),
-                state: agent.state,
-                stopping_ms: None,
-            });
-        };
-        if self.focus == Focus::History && self.tags.is_empty() {
-            if let Some(entry) = self.selected_history().filter(|entry| !entry.exited) {
-                let found = self
-                    .panes
-                    .iter()
-                    .flat_map(|pane| pane.agents.iter())
-                    .chain(self.unplaced.iter())
-                    .find(|agent| agent.pid == entry.pid);
-                if let Some(agent) = found {
-                    add(agent, &entry.project);
-                }
-            }
-        } else {
-            for (index, row) in self.rows.iter().enumerate() {
-                let chosen = if self.tags.is_empty() {
-                    index == self.selected
-                } else {
-                    self.tags.contains(&row.key)
-                };
-                if !chosen || row.archive.is_some() {
-                    continue;
-                }
-                for &member in &row.members {
-                    let pane = &self.panes[member];
-                    for agent in &pane.agents {
-                        add(agent, self.pane_project(pane));
-                    }
-                }
-                for &index in &row.agents {
-                    let agent = &self.unplaced[index];
-                    add(agent, &self.unplaced_project(agent));
-                }
-            }
-        }
+        let mut targets = self.live_targets(!self.tags.is_empty());
         // One a Stop has not ended is force stopped, once the kit offers it;
         // until then it is left stopping.
         let now = chrono::Utc::now().timestamp_millis();
@@ -1330,6 +1284,94 @@ impl App {
         }
         self.help_scroll = 0;
         self.mode = Mode::Stop(targets);
+    }
+
+    /// The live agents an action on the tagged rows, or else the selection,
+    /// reaches, each pinned by its process start.
+    fn live_targets(&self, tagged: bool) -> Vec<StopTarget> {
+        let mut targets: Vec<StopTarget> = Vec::new();
+        let machines = self.teams.machines.clone();
+        let mut add = |agent: &vendetta_protocol::agent::Agent, project: &str| {
+            if targets.iter().any(|t| t.pid == agent.pid) {
+                return;
+            }
+            let process_key = machines
+                .get(&agent.pid)
+                .map(|machine| machine.process_key.clone());
+            let start = match &process_key {
+                Some(_) => String::new(),
+                None => vendetta_ui_common::process::process_start(agent.pid),
+            };
+            if start.is_empty() && process_key.is_none() {
+                return;
+            }
+            targets.push(StopTarget {
+                provider: agent.provider.to_string(),
+                pid: agent.pid,
+                start,
+                process_key,
+                title: agent.title.clone(),
+                project: project.to_owned(),
+                state: agent.state,
+                stopping_ms: None,
+            });
+        };
+        if self.focus == Focus::History && !tagged {
+            if let Some(entry) = self.selected_history().filter(|entry| !entry.exited) {
+                let found = self
+                    .panes
+                    .iter()
+                    .flat_map(|pane| pane.agents.iter())
+                    .chain(self.unplaced.iter())
+                    .find(|agent| agent.pid == entry.pid);
+                if let Some(agent) = found {
+                    add(agent, &entry.project);
+                }
+            }
+        } else {
+            for (index, row) in self.rows.iter().enumerate() {
+                let chosen = if tagged {
+                    self.tags.contains(&row.key)
+                } else {
+                    index == self.selected
+                };
+                if !chosen || row.archive.is_some() {
+                    continue;
+                }
+                for &member in &row.members {
+                    let pane = &self.panes[member];
+                    for agent in &pane.agents {
+                        add(agent, self.pane_project(pane));
+                    }
+                }
+                for &index in &row.agents {
+                    let agent = &self.unplaced[index];
+                    add(agent, &self.unplaced_project(agent));
+                }
+            }
+        }
+        targets
+    }
+
+    /// Asks to restart the selected agent on the installed build of its harness.
+    pub(super) fn restart_mode(&mut self) {
+        if self.restarting.is_some() {
+            self.error = "An agent is still restarting.".into();
+            return;
+        }
+        let mut targets = self.live_targets(false);
+        let Some(target) = targets.pop().filter(|_| targets.is_empty()) else {
+            self.error = if targets.is_empty() {
+                "No running agent is selected.".into()
+            } else {
+                "Select one agent to restart.".into()
+            };
+            return;
+        };
+        self.mode = Mode::Restart {
+            target,
+            force: false,
+        };
     }
 
     /// The trust key: trusting the selected project's file, approving what it
@@ -1784,23 +1826,7 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
                 } else {
                     clean(&target.title)
                 };
-                let id = listed["agents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|agent| match &target.process_key {
-                        // A machine agent, by its key; its machine's worker pins it.
-                        Some(key) => agent["process_key"] == key.as_str(),
-                        None => {
-                            agent["pid"] == target.pid
-                                && agent["provider"] == target.provider.as_str()
-                        }
-                    })
-                    .and_then(|agent| agent["id"].as_str().map(str::to_owned));
-                let Some(id) = id.filter(|_| {
-                    target.process_key.is_some()
-                        || vendetta_ui_common::process::process_start(target.pid) == target.start
-                }) else {
+                let Some(id) = listed_id(&listed, target) else {
                     skipped.push(name);
                     continue;
                 };
@@ -1863,6 +1889,86 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
             sender.send(result.unwrap_or_else(|error| (false, format!("Stop failed: {error:#}"))));
     });
     receiver
+}
+
+/// The worker's id for `target` in `list_agents`, while it is still the same
+/// process.
+fn listed_id(listed: &serde_json::Value, target: &StopTarget) -> Option<String> {
+    let id = listed["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|agent| match &target.process_key {
+            // A machine agent, by its key; its machine's worker pins it.
+            Some(key) => agent["process_key"] == key.as_str(),
+            None => agent["pid"] == target.pid && agent["provider"] == target.provider.as_str(),
+        })
+        .and_then(|agent| agent["id"].as_str().map(str::to_owned));
+    id.filter(|_| {
+        target.process_key.is_some()
+            || vendetta_ui_common::process::process_start(target.pid) == target.start
+    })
+}
+
+/// Restarts one agent through the worker's `restart_agent`: its exact process
+/// stops and its conversation resumes on the installed build. Never retried.
+fn restart_agent(hosts: &Hosts, target: StopTarget, force: bool) -> mpsc::Receiver<Restarted> {
+    let (sender, receiver) = mpsc::channel();
+    let socket = hosts.socket().to_path_buf();
+    std::thread::spawn(move || {
+        let name = target_name(&target);
+        let result = (|| -> Result<Restarted> {
+            let control = crate::server::shared(&socket)?;
+            let listed = control.call("list_agents", serde_json::json!({}))?;
+            let Some(id) = listed_id(&listed, &target) else {
+                return Ok(Restarted::Failed(format!("{name} is no longer running.")));
+            };
+            let reply =
+                control.request(&vendetta_protocol::rpc::agents::RestartAgent { id, force })?;
+            Ok(restart_outcome(&reply, target, force))
+        })();
+        let _ = sender.send(result.unwrap_or_else(|error| {
+            Restarted::Failed(format!(
+                "Restart of {name}: outcome unknown, check before retrying: {error:#}"
+            ))
+        }));
+    });
+    receiver
+}
+
+/// What `restart_agent`'s reply means for `target`: a busy refusal asks to
+/// force it; another says why, without its code.
+pub(super) fn restart_outcome(
+    reply: &serde_json::Value,
+    target: StopTarget,
+    force: bool,
+) -> Restarted {
+    let name = target_name(&target);
+    if reply["restarted"] == true {
+        let resending = reply["resending"].as_u64().unwrap_or(0);
+        return Restarted::Done(match resending {
+            0 => format!("Restarted {name} on the installed build."),
+            1 => format!(
+                "Restarted {name} on the installed build; it gets its pending message again."
+            ),
+            n => format!(
+                "Restarted {name} on the installed build; it gets its {n} pending messages again."
+            ),
+        });
+    }
+    let reason = reply["reason"].as_str().unwrap_or_default();
+    if !force && vendetta_kit::restart::offers_force(reason) {
+        return Restarted::Busy(target);
+    }
+    let said = reason
+        .split_once(": ")
+        .map_or(reason, |(_, said)| said)
+        .trim();
+    Restarted::Failed(if said.is_empty() {
+        format!("{name} was not restarted.")
+    } else {
+        format!("{name} was not restarted: {said}")
+    })
 }
 
 /// Puts `members` in `manager`'s team through the worker, which tells the
