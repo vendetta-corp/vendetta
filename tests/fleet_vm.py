@@ -503,7 +503,7 @@ credentials = "{home / 'no-credentials.json'}"
 
         # Joined, its agents' Claude login the coordinator's.
         vt(f'coordinator join http://10.0.2.2:{port} {invite()} --name vm')
-        vm.ssh('printf \'\\n[claude]\\nlogin = "coordinator"\\n\\n[plugins.resources]\\n\' >> ~/.config/vendetta/config.toml')
+        vm.ssh('printf \'\\n[claude]\\nlogin = "coordinator"\\n\\n[plugins.resources]\\n\\n[plugins.tools]\\n\' >> ~/.config/vendetta/config.toml')
 
         def linked():
             done = vt('coordinator status --json', check=False)
@@ -593,7 +593,10 @@ git -C /tmp/app push -q origin main
         print('PASS git clones and pushes through the coordinator\'s git proxy; no token in the VM')
 
         # The coordinator's MCP tool, through vm's tools gateway, for its own agents.
-        vt('share host --mcp cstand@coordinator')
+        waiting.wait(lambda: vt('tools status', check=False).returncode == 0,
+                     lambda: 'vm\'s tools plugin never ran:\n' + vt('tools status', check=False).stdout, timeout=60)
+        shared = vt('share host --mcp cstand@coordinator', check=False)
+        assert shared.returncode == 0, f'share host --mcp cstand@coordinator failed:\n{shared.stdout}\n{shared.stderr}'
         done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
                   timeout=180)
         assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
