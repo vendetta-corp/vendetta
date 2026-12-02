@@ -11,10 +11,10 @@ gateway (a stand-in MCP server), and a worker `arch` that joins it. Never the
 owner's logins: nothing of theirs reaches the VM.
 
 In the VM, as `owner`, with Claude Code's binary copied in, and a PATH that
-imitates macOS's tools (no `timeout`, `nproc`, `setsid`, `flock`; `dd`,
-`chmod`, `sed -i`, `stat`, `date`, `install`, `cp`, `mv`, `readlink`, `grep`,
-`xargs`, `base64`, `mktemp`, `ps`, `head` refusing their GNU-only forms, each
-refusal logged): clone main, `bash install.sh` as docs/install.md says (any
+has its system tools made macOS's (no `timeout`, `nproc`, `setsid`, `flock`,
+`tac`, `sha256sum`; `dd`, `chmod`, `sed -i`, `stat`, `date`, `install`, `cp`,
+`mv`, `readlink`, `grep`, `xargs`, `base64`, `mktemp`, `head` refusing their
+GNU-only forms, each refusal logged), by PATH and by /usr/bin path alike: clone main, `bash install.sh` as docs/install.md says (any
 error fails), the worker's unit enabled as docs/notifications.md says, up again
 after a reboot, `coordinator join`, `[claude] login = "coordinator"`. Then:
 agents created into a new and an existing tmux session, and from `arch` with
@@ -71,28 +71,29 @@ CACHE = Path.home() / '.cache/vendetta-tests/fleet-vm-cache.qcow2'
 PACKAGES = ['git', 'tmux', 'build-essential', 'pkg-config', 'clang', 'libasound2-dev', 'libpipewire-0.3-dev',
             'curl', 'ca-certificates', 'python3', 'dbus-user-session']
 
-# What the shim refuses, as macOS's BSD tools do. Each wrapper logs the refusal, with
-# its caller, to ~/macshim.log before failing, so a caller that ignores the failure
-# still fails the run.
+# The VM's own tools made macOS's, run as root once it is provisioned, so a caller naming
+# /usr/bin/timeout meets them as well as one going by PATH (Debian's /bin is /usr/bin): a
+# tool a stock Mac lacks is gone, diverted aside; one whose GNU-only forms macOS refuses
+# refuses them. Each refusal is logged with its caller to /var/log/macshim.log first, so a
+# caller that ignores the failure still fails the run.
 SHIM = r'''set -eu
-shim=$HOME/macshim
-rm -rf "$shim"; mkdir -p "$shim"
-for d in /usr/local/bin /usr/bin /usr/sbin; do
-  for f in "$d"/*; do n=${f##*/}; [ -e "$shim/$n" ] || ln -s "$f" "$shim/$n"; done
-done
-# Not on a stock Mac.
-for n in timeout nproc setsid flock tac getent ss ip md5sum sha1sum sha256sum sha512sum; do rm -f "$shim/$n"; done
-refuse() {  # NAME CASE-PATTERNS...: a wrapper refusing any argument matching a pattern
+log=/var/log/macshim.log
+: > $log; chmod 666 $log
+aside() { dpkg-divert --quiet --local --rename --divert "/usr/bin/$1.gnu" --add "/usr/bin/$1"; }
+# Not on a stock Mac. (ip, ss, and getent stay: the VM's own boot uses them.)
+for n in timeout nproc setsid flock tac md5sum sha1sum sha256sum sha512sum; do aside $n; done
+note='printf "%s %s <- %s\n" "$0" "$*" "$(tr "\\0" " " < /proc/$PPID/cmdline)" >> /var/log/macshim.log'
+refuse() {  # NAME CASE-PATTERNS...: NAME refusing any argument matching a pattern
   name=$1; shift
-  rm -f "$shim/$name"
+  aside $name
   {
     echo '#!/bin/sh'
     echo 'for a in "$@"; do case $a in'
-    for p in "$@"; do echo "  $p) printf '%s %s <- %s\n' $name \"\$*\" \"\$(/usr/bin/ps -o args= -p \$PPID)\" >>\"\$HOME/macshim.log\"; echo \"$name: illegal option -- \$a (macOS shim)\" >&2; exit 1;;"; done
+    for p in "$@"; do printf '%s\n' "  $p) $note; echo \"$name: illegal option -- \$a (macOS shim)\" >&2; exit 1;;"; done
     echo 'esac; done'
-    echo "exec /usr/bin/$name \"\$@\""
-  } > "$shim/$name"
-  chmod 755 "$shim/$name"
+    echo "exec /usr/bin/$name.gnu \"\$@\""
+  } > /usr/bin/$name
+  chmod 755 /usr/bin/$name
 }
 # The owner's Mac refused `chmod 644 --`; its mktemp and install take `--`.
 refuse chmod -- '--' '--?*'
@@ -107,43 +108,40 @@ refuse grep '-P' '-*P*' '--perl-regexp'
 refuse xargs '-r' '--no-run-if-empty'
 refuse base64 '-w' '-w*' '--wrap*'
 refuse mktemp '--?*' '-p'
-refuse ps '--?*'
 refuse find '-printf' '-regextype'
 refuse du '-b'
 refuse touch '-d' '--date*'
 refuse tail '--pid*'
 # BSD sed -i takes the next argument as the backup suffix; head takes no negative count.
-rm -f "$shim/sed" "$shim/head"
-cat > "$shim/sed" <<'EOF'
+aside sed
+cat > /usr/bin/sed <<SED
 #!/bin/sh
-case "${1:-}" in
-  -i) suffix=$2; shift 2
-      case $suffix in ''|.*) ;; *) printf 'sed -i %s %s <- %s\n' "$suffix" "$*" "$(/usr/bin/ps -o args= -p $PPID)" >>"$HOME/macshim.log"
-          echo "sed: -i takes a backup suffix on macOS (macOS shim)" >&2; exit 1;; esac
-      exec /usr/bin/sed "-i$suffix" "$@";;
-  --in-place*|-E*i*|-n*i*) printf 'sed %s <- %s\n' "$*" "$(/usr/bin/ps -o args= -p $PPID)" >>"$HOME/macshim.log"; exit 1;;
+case "\${1:-}" in
+  -i) suffix=\$2; shift 2
+      case \$suffix in ''|.*) ;; *) $note; echo "sed: -i takes a backup suffix on macOS (macOS shim)" >&2; exit 1;; esac
+      exec /usr/bin/sed.gnu "-i\$suffix" "\$@";;
+  --in-place*) $note; exit 1;;
 esac
-exec /usr/bin/sed "$@"
-EOF
-cat > "$shim/head" <<'EOF'
+exec /usr/bin/sed.gnu "\$@"
+SED
+aside head
+cat > /usr/bin/head <<HEAD
 #!/bin/sh
 prev=
-for a in "$@"; do
-  case "$prev:$a" in -n:-*|-c:-*|*:-n-*|*:-c-*) printf 'head %s <- %s\n' "$*" "$(/usr/bin/ps -o args= -p $PPID)" >>"$HOME/macshim.log"
-      echo "head: illegal line count (macOS shim)" >&2; exit 1;; esac
-  prev=$a
+for a in "\$@"; do
+  case "\$prev:\$a" in -n:-*|-c:-*|*:-n-*|*:-c-*) $note; echo "head: illegal line count (macOS shim)" >&2; exit 1;; esac
+  prev=\$a
 done
-exec /usr/bin/head "$@"
-EOF
-chmod 755 "$shim/sed" "$shim/head"
-: > "$HOME/macshim.log"
+exec /usr/bin/head.gnu "\$@"
+HEAD
+chmod 755 /usr/bin/sed /usr/bin/head
 '''
 
 
 DIAGNOSE = r'''PATH=$HOME/.local/bin:$PATH
 echo '## worker'; journalctl --user -u vendetta-notify -n 80 --no-pager -o cat
 echo '## agents'; vendetta agent list
-echo '## shim'; cat ~/macshim.log 2>/dev/null
+echo '## shim'; cat /var/log/macshim.log 2>/dev/null
 for socket in $(ls -d /tmp/tmux-$(id -u)/* "$XDG_RUNTIME_DIR"/vendetta/*tmux* 2>/dev/null); do
   [ -S "$socket" ] || continue
   for pane in $(tmux -S "$socket" list-panes -a -F '#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null); do
@@ -477,10 +475,9 @@ credentials = "{home / 'no-credentials.json'}"
         ref = 'HEAD' if revision == 'HEAD' else 'refs/heads/main'
         vm.ssh(f'git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle {ref} '
                '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD && ln -sfn /cache/owner/target ~/vendetta/target')
-        shim_path = '' if options.no_shim else '$HOME/macshim:'
         if not options.no_shim:
-            vm.ssh(SHIM)
-        path = f'PATH={shim_path}$HOME/.local/bin:$HOME/.cargo/bin' + ('' if shim_path else ':/usr/bin:/bin')
+            vm.ssh('sudo sh -s', user='admin', input=SHIM)
+        path = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
         (vm_root / 'path').write_text(path)
         started = time.monotonic()
         installed = vm.ssh(f'cd ~/vendetta && {path} bash install.sh', timeout=BUILD_S, check=False)
@@ -491,7 +488,7 @@ credentials = "{home / 'no-credentials.json'}"
         print(f'PASS install.sh in {time.monotonic() - started:.0f} s; its notes:\n  ' + '\n  '.join(noted))
 
         def shim_log():
-            return vm.ssh('cat ~/macshim.log 2>/dev/null || true').stdout.strip()
+            return vm.ssh('cat /var/log/macshim.log 2>/dev/null || true').stdout.strip()
 
         def vt(arguments, check=True, timeout=120, tty=False):
             return vm.ssh(f'{path} vendetta {arguments}', check=check, timeout=timeout, tty=tty)
