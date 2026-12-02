@@ -29,7 +29,7 @@ between runs (~/.cache/vendetta-tests/fleet-vm-cache.qcow2), so only the first
 run builds everything. Skipped without /dev/kvm, qemu, or xorriso.
 
 Usage: tests/fleet_vm.py [--keep] [--no-shim]
-  --keep     leave the VM running and its folder, and print how to reach it
+  --keep     keep everything running at the end until SCRATCH/done exists, and the folder
   --no-shim  run with the VM's own GNU tools
 """
 import argparse
@@ -644,7 +644,12 @@ EOF''')
                 seen = vm.ssh(DIAGNOSE, check=False, timeout=60)
                 print('--- the VM\n' + seen.stdout[-12000:] + seen.stderr[-2000:], file=sys.stderr)
         if options.keep and vm:
-            print(f'kept {scratch}; ssh -F {vm.config} owner')
+            # Everything stays up, the coordinator and arch too, until `touch SCRATCH/done`.
+            print(f'kept {scratch}; ssh -F {vm.config} owner; touch {scratch}/done to end')
+            with contextlib.suppress(AssertionError):
+                waiting.wait(lambda: (scratch / 'done').exists(), '', timeout=4 * 3600, every=2)
+            vm.kill()
+            stack.close()
         else:
             if vm:
                 vm.kill()
