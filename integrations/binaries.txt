@@ -20,8 +20,8 @@ bin vendetta-app
 bin vendetta-telegram
 bin vendetta-discord
 bin vendetta-hud-kitty
-bin vendetta-host-tmux
-bin vendetta-host-kitty
+bin vendetta-terminal-tmux
+bin vendetta-terminal-kitty
 bin vendetta-provision-docker
 bin vendetta-provision-podman
 bin vendetta-provision-ssh

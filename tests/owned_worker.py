@@ -4,7 +4,7 @@ The chooser reaches agents, schedules, tasks, and history through the worker's
 control socket, and every Vendetta process reaches tmux through the host the
 worker supervises, so tmux tests run one beside their own tmux server. The
 environment must isolate XDG_STATE_HOME, which also names the control socket,
-and the config's `[plugins.host-tmux] socket` must name the owned tmux server.
+and the config's `[plugins.terminal-tmux] socket` must name the owned tmux server.
 The worker gives owner rights only to a terminal a person sees: a chooser or
 shell that acts as the owner runs in a window a client shows (`attach`), or in
 a popup of a server one is attached to.
@@ -82,10 +82,10 @@ def control_socket(env):
     return Path(env['XDG_RUNTIME_DIR']) / 'vendetta/control' / f'{value:016x}.sock'
 
 
-def host_socket(env, kind='tmux'):
-    """The socket the worker's `kind` host serves for `env`'s state directory."""
+def terminal_socket(env, kind='tmux'):
+    """The socket the worker's `kind` terminal serves for `env`'s state directory."""
     control = control_socket(env)
-    return control.parent.parent / 'hosts' / f'{control.stem}-{kind}.sock'
+    return control.parent.parent / 'terminals' / f'{control.stem}-{kind}.sock'
 
 
 # The chooser's tree layout, for tests of the tree: every project's agents in one
@@ -94,13 +94,13 @@ TREE_LAYOUT = '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { widt
 
 
 # Vendetta's keys in tmux; a host binds only the keys its table names.
-TMUX_KEYS = ('[plugins.host-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
+TMUX_KEYS = ('[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
              'master = "alt+shift+a"\nprevious = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
 
 
 def tmux_table(socket):
     """The config lines that have the worker serve the tmux server at `socket`."""
-    return f'[plugins.host-tmux]\nsocket = {json.dumps(str(socket))}\n'
+    return f'[plugins.terminal-tmux]\nsocket = {json.dumps(str(socket))}\n'
 
 
 def sandbox_projects(env, projects):
@@ -132,11 +132,11 @@ def serves(config, name):
 
 
 def serves_tmux(config):
-    return serves(config, 'host-tmux')
+    return serves(config, 'terminal-tmux')
 
 
-def wait_for_host(env, process, log, kind='tmux'):
-    path = host_socket(env, kind)
+def wait_for_terminal(env, process, log, kind='tmux'):
+    path = terminal_socket(env, kind)
     deadline = time.time() + 30
     while True:
         with sockets.socket(sockets.AF_UNIX) as probe:
@@ -148,14 +148,14 @@ def wait_for_host(env, process, log, kind='tmux'):
         if process.poll() is not None:
             raise AssertionError('Owned worker exited:\n' + open(log, errors='replace').read()[-4000:])
         if time.time() > deadline:
-            raise AssertionError(f'The owned {kind} host did not start:\n'
+            raise AssertionError(f'The owned {kind} terminal did not start:\n'
                                  + open(log, errors='replace').read()[-4000:])
         time.sleep(0.05)
 
 
 @contextlib.contextmanager
-def tmux_host(binary, socket, env, directory):
-    """A worker that serves only the tmux host, for tests about tmux alone."""
+def tmux_terminal(binary, socket, env, directory):
+    """A worker that serves only the tmux terminal, for tests about tmux alone."""
     config = Path(directory) / 'worker.toml'
     config.write_text(tmux_table(socket) + TMUX_KEYS)
     with worker(binary, socket, config, env, Path(directory) / 'worker.log') as process:
@@ -276,7 +276,7 @@ def worker(binary, socket, config, env, log):
         assert table.get('platform') == 'macos' \
             or env.get('HYPRLAND_INSTANCE_SIGNATURE') != os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') \
             or 'HYPRLAND_INSTANCE_SIGNATURE=' in command, 'Give the shortcuts plugin a stand-in Hyprland'
-    if serves(config, 'host-kitty'):
+    if serves(config, 'terminal-kitty'):
         # The Kitty host includes its shortcuts from kitty.conf.
         real = (Path.home() / '.config').resolve()
         assert env.get('XDG_CONFIG_HOME') and Path(env['XDG_CONFIG_HOME']).resolve() != real \
@@ -294,7 +294,7 @@ def worker(binary, socket, config, env, log):
                 raise AssertionError('Owned worker did not start')
             time.sleep(0.1)
         if serves_tmux(config):
-            wait_for_host(env, process, log)
+            wait_for_terminal(env, process, log)
         yield process
     finally:
         # With its state removed already, as tests do before their exit stops it, a stop

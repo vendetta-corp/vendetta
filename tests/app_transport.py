@@ -906,7 +906,7 @@ def main():
         (root / 'web').mkdir()
         (root / 'web/index.html').write_text('<title>Vendetta</title>')
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{tmux}"\n'
+            f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\nweb = "{root / "web"}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']

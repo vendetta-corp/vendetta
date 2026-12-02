@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check preview input through Kitty's key encoder, tmux, and a real popup.
 
-Without --to it starts its own hidden Kitty (as tests/kitty_host.py does), loading only
+Without --to it starts its own hidden Kitty (as tests/kitty_terminal.py does), loading only
 integrations/kitty.conf, with TMUX and KITTY_* unset: no window on the desktop, and nothing
 of the owner's Kitty."""
 import argparse
@@ -16,7 +16,7 @@ import time
 
 import owned_worker
 from fixtures import build
-from kitty_host import Kitty
+from kitty_terminal import Kitty
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
@@ -146,18 +146,18 @@ min_width = 60
         # The chooser gets its agents and history from a worker on this state.
         env['XDG_STATE_HOME'] = str(state)
         # A key only on the owned server: on the live one the owner's config decides.
-        keys = '' if args.socket else '[plugins.host-tmux.keys]\nchooser = "alt+s"\n'
+        keys = '' if args.socket else '[plugins.terminal-tmux.keys]\nchooser = "alt+s"\n'
         # The Master is on from the start on the owned server: changing [master] later
         # restarts the tmux host, and a key pressed meanwhile finds no client.
         master = '' if args.socket else owned_worker.master_start()
-        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
+        config.write_text(config.read_text() + f'[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n'
                           + keys + master)
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
         if not args.socket:
             # Shift+Enter reaches the chooser as itself only with extended keys on.
             wait_for(lambda: tmux('show-option', '-sv', 'extended-keys') == 'on',
-                     "The tmux host did not turn extended keys on")
+                     "The tmux terminal plugin did not turn extended keys on")
         popup = subprocess.Popen([str(args.binary.with_name("vendetta-tui")), '--socket', socket, '--client', client,
                                   '--config', str(config), 'popup'], env=env,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

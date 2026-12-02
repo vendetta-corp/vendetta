@@ -115,7 +115,7 @@ def build_of(env):
         return json.loads(data.split(b'\n')[0])['result']
 
 
-# A harmless agent outside every tmux server, as hostless_control.py's: a
+# A harmless agent outside every tmux server, as plain_terminal_control.py's: a
 # process named codex holding a pty, with its status record in the worker's state.
 AGENT = r'''
 import ctypes, json, os, pathlib, pty, select, sys, time
@@ -219,11 +219,11 @@ def main():
         for name in ('a', 'b', 'n'):
             env = environment(name, COORDINATOR_POLL=200)
             config = temp / name / 'worker.toml'
-            config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n')
+            config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n')
             if name == 'b':
                 env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
                 config.write_text(config.read_text() + '[harnesses]\ndefault = "codex"\n[launch]\n'
-                                  f'terminal = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n')
+                                  f'window = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n')
             process = stack.enter_context(owned_worker.worker(
                 BINARY, str(temp / name / 'tmux.sock'), config, env, temp / f'{name}.log'))
             workers[name] = dict(env=env, config=config, process=process,
@@ -429,7 +429,7 @@ def main():
         assert listed()['desk']['state'] == 'linked', 'the invite names the worker'
         left = cli(n['env'], n['config'], 'coordinator', 'leave')
         assert left.returncode == 0 and 'Left' in left.stdout, left
-        assert '[coordinator]' not in n['config'].read_text() and 'host-tmux' in n['config'].read_text()
+        assert '[coordinator]' not in n['config'].read_text() and 'terminal-tmux' in n['config'].read_text()
         waiting.wait(lambda: n['control'].call('coordinator_status')['state'] == 'off', 'N did not go off', 30)
         assert 'desk' not in listed()
         print('PASS leave revokes the worker and leaves it alone, its other settings kept')

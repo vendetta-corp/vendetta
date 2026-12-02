@@ -159,7 +159,7 @@ def main():
             env['PI_CODING_AGENT_DIR'] = str(sessions)
             config = temp / name / 'worker.toml'
             worker_port = waiting.free_port()
-            config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
+            config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
                               f'[plugins.app]\nlisten = "127.0.0.1:{worker_port}"\n'
                               f'public_url = "wss://{name}.example.invalid:{worker_port}/v1"\n')
             process = stack.enter_context(owned_worker.worker(

@@ -172,7 +172,7 @@ pub fn environment(pid: u32) -> Option<Vec<u8>> {
     imp::environment(pid)
 }
 
-/// The variables of a process's environment a terminal host places it by.
+/// The variables of a process's environment a terminal places it by.
 pub const TERMINAL_VARIABLES: [&str; 4] = ["TMUX", "TMUX_PANE", "KITTY_PID", "KITTY_WINDOW_ID"];
 
 /// `pid`'s [`TERMINAL_VARIABLES`], as `NAME=value`: where it runs, kept

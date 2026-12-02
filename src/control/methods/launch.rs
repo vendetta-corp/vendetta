@@ -57,7 +57,7 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
         anyhow::bail!(why);
     }
     let (project, folder, settings) = crate::agents::master_start::settings()?;
-    let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &project)?;
+    let guard = crate::agents::master_start::Guard::acquire(control.terminals.socket(), &project)?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
         return Control::master_result(&project, &pane, false);
     }
@@ -83,7 +83,7 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     let receipt =
         control
-            .host
+            .terminals
             .launch_master_command(&guard, &project, cwd, destination, &command)?;
     let target = receipt.target;
     let (session, rest) = target.split_once(':').context("Invalid launch target")?;
@@ -120,7 +120,8 @@ fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<V
 
 fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ConfirmMasterStart = serde_json::from_value(arguments)?;
-    let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &args.project)?;
+    let guard =
+        crate::agents::master_start::Guard::acquire(control.terminals.socket(), &args.project)?;
     let (id, pane) = control
         .master_candidate(&args.project)?
         .context("Master disappeared before startup confirmation")?;
@@ -349,11 +350,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let destination = LaunchDestination::New {
         name: &args.project,
     };
-    let hosts = control.host.preferring(args.host.clone());
+    let terminals = control.terminals.preferring(args.terminal.clone());
     let receipt = if let Some(profile) = &args.session_profile {
-        hosts.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)?
+        terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)?
     } else {
-        hosts.launch_agent(provider, &args.cwd, destination, &choice, &named)?
+        terminals.launch_agent(provider, &args.cwd, destination, &choice, &named)?
     };
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
@@ -361,11 +362,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             agent: Some(launcher.clone()),
             schedule: None,
         };
-        let _ = crate::agents::launch::record_origin(&*control.host, &receipt, &origin);
+        let _ = crate::agents::launch::record_origin(&*control.terminals, &receipt, &origin);
     }
     // The agent is the pane's process until discovery says otherwise.
     let started = control
-        .host
+        .terminals
         .master_receipt(&receipt.location())
         .map(|root| {
             process_key(
@@ -567,7 +568,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     // Claim before dispatch, including errors whose launch outcome is unknown.
     control.resumed.insert(args.id);
-    let receipt = control.host.restore(&current);
+    let receipt = control.terminals.restore(&current);
     if let Some(claim) = &declared {
         let failed = receipt
             .as_ref()

@@ -340,7 +340,7 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(
             &path,
-            "icons = 'text'\n[plugins.host-tmux]\nsocket = '/tmp/tmux.sock'\n\
+            "icons = 'text'\n[plugins.terminal-tmux]\nsocket = '/tmp/tmux.sock'\n\
              [plugins.hud]\nmonitor = 'DP-2'\nlayer = 'overlay'\nplatform = 'hyprland'\nopacity = 0.8\nfont_size = 15\n\
              collapse = 'hover'\n\
              [[plugins.hud.sections]]\ntype = 'todo'\nmax = 4\n\

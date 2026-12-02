@@ -14,7 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 unicode-width.workspace = true
-vendetta-host = { path = "../host" }
+vendetta-terminal = { path = "../terminal" }
 vendetta-kit = { path = "../kit" }
 vendetta-protocol = { path = "../protocol" }
 

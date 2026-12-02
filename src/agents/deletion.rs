@@ -4,7 +4,7 @@
 use crate::{
     agents::discovery::Monitor,
     chooser::history::Recorded as _,
-    hosts::host::{Host, Hosts},
+    terminals::terminal::{Terminal, Terminals},
 };
 use anyhow::Result;
 use std::{
@@ -17,7 +17,7 @@ pub(crate) use vendetta_protocol::deletion::{Deletion, Kind};
 pub(crate) fn planned(
     server: &str,
     targets: Vec<(Kind, vendetta_protocol::pane::TerminalRef)>,
-    panes: &[crate::hosts::host::Pane],
+    panes: &[crate::terminals::terminal::Pane],
     entries: Vec<crate::chooser::history::Entry>,
 ) -> Result<Deletion> {
     let entries = entries
@@ -52,12 +52,12 @@ pub(crate) fn holds_kept(plan: &Deletion) -> Result<bool> {
 /// What only the worker does with a plan: check it against the live state
 /// and carry it out.
 trait Carry {
-    fn validate(&self, hosts: &Hosts, chooser: u32) -> Result<()>;
-    fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()>;
+    fn validate(&self, terminals: &Terminals, chooser: u32) -> Result<()>;
+    fn execute(&self, terminals: &Terminals, chooser: u32) -> Result<()>;
 }
 
 impl Carry for Deletion {
-    fn validate(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
+    fn validate(&self, terminals: &Terminals, chooser: u32) -> Result<()> {
         for (entry, _) in &self.entries {
             if entry.exited {
                 anyhow::ensure!(
@@ -69,13 +69,13 @@ impl Carry for Deletion {
         if self.targets.is_empty() && self.scopes.is_empty() {
             return Ok(());
         }
-        let mut panes = hosts.panes()?;
+        let mut panes = terminals.panes()?;
         Monitor::default().refresh(&mut panes);
         anyhow::ensure!(
             self.targets
                 .iter()
                 .all(|(_, target)| panes.iter().any(|pane| pane.server == target.server)),
-            "Terminal host changed; review a fresh confirmation"
+            "Terminal changed; review a fresh confirmation"
         );
         self.validate_members(&panes)?;
         anyhow::ensure!(
@@ -130,8 +130,8 @@ impl Carry for Deletion {
 
     /// Carries out the plan for the chooser process `chooser`, which, with its
     /// ancestors, is never closed.
-    fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
-        self.validate(hosts, chooser)?;
+    fn execute(&self, terminals: &Terminals, chooser: u32) -> Result<()> {
+        self.validate(terminals, chooser)?;
         let directory = crate::agents::lifecycle::directory();
         let requests = crate::agents::lifecycle::prepare(&directory, &self.entries)?;
         // A declared agent the owner closes is paused before its pane goes,
@@ -171,10 +171,10 @@ impl Carry for Deletion {
             let original = if self.targets.is_empty() {
                 Vec::new()
             } else {
-                hosts.panes()?
+                terminals.panes()?
             };
             // Revalidate after durable preparation, before the first local mutation.
-            self.validate(hosts, chooser)?;
+            self.validate(terminals, chooser)?;
             let mut remaining = self.clone();
             for (kind, target) in &self.targets {
                 if !remaining
@@ -184,14 +184,14 @@ impl Carry for Deletion {
                 {
                     continue;
                 }
-                remaining.validate(hosts, chooser)?;
+                remaining.validate(terminals, chooser)?;
                 let target_scope = [(*kind, target.clone())];
                 let selected: HashSet<_> = original
                     .iter()
                     .filter(|pane| Self::contains(&target_scope, pane))
                     .map(|pane| (pane.server.as_str(), pane.id.as_str()))
                     .collect();
-                hosts.close((*kind).into(), target)?;
+                terminals.close((*kind).into(), target)?;
                 remaining.targets.retain(|(_, pending)| {
                     pending != target
                         && !pending.target.rsplit_once('.').is_some_and(|(_, id)| {
@@ -271,9 +271,9 @@ impl Carry for Deletion {
 
 /// Rebuilds a confirmed plan from the current state and carries it out
 /// only if it is unchanged.
-pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Result<()> {
-    let server = hosts.server_key()?;
-    let mut panes = hosts.panes()?;
+pub(crate) fn carry_out(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> Result<()> {
+    let server = terminals.server_key()?;
+    let mut panes = terminals.panes()?;
     Monitor::default().refresh(&mut panes);
     let mut fresh = planned(
         &server,
@@ -292,7 +292,7 @@ pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Re
         "Selected panes changed; review a fresh confirmation"
     );
     fresh.validate_members(&panes)?;
-    fresh.execute(hosts, chooser)?;
+    fresh.execute(terminals, chooser)?;
     let gone: Vec<String> = fresh
         .entries
         .iter()

@@ -134,7 +134,7 @@ def main():
                    PATH=f'{root / "bin"}:{env["PATH"]}')
         tmux_socket = str(root / 'tmux.sock')
         config = root / 'config.toml'
-        config.write_text(f'[plugins.host-tmux]\nsocket = {json.dumps(tmux_socket)}\n')
+        config.write_text(f'[plugins.terminal-tmux]\nsocket = {json.dumps(tmux_socket)}\n')
         env['VENDETTA_CONFIG'] = str(config)
 
         def tmux(*arguments):

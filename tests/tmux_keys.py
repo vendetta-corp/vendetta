@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The tmux host binds nothing and leaves the server alone with no keys table, and keeps
-[plugins.host-tmux.keys] bound in its server: from the start,
+[plugins.terminal-tmux.keys] bound in its server: from the start,
 after the table changes, and after the server restarts, on an owned server. Alt+Z
 toggles a project's Agents window between one agent and all of them, there with
 fixture agents."""
@@ -225,7 +225,7 @@ def main():
         start()
         config = temp / 'config.toml'
         config.write_text(owned_worker.tmux_table(socket))
-        keys = ('[plugins.host-tmux.keys]\nchooser = "alt+x"\nmaster = "alt+shift+a"\n'
+        keys = ('[plugins.terminal-tmux.keys]\nchooser = "alt+x"\nmaster = "alt+shift+a"\n'
                 'previous = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
         server = lambda: subprocess.run([*tmux, 'show-options', '-s'], env=env, capture_output=True,
                                         text=True).stdout + subprocess.run(
@@ -258,7 +258,7 @@ def main():
                 wait_for(lambda: not bound('M-x') and not bound('M-a'), 'Keys no longer in the table stayed bound')
                 print('PASS a changed or emptied key reaches tmux without a restart, and the old one is gone')
                 # A table that does not parse keeps what tmux has.
-                config.write_text(owned_worker.tmux_table(socket) + '[plugins.host-tmux.keys]\nchooser = 1\n')
+                config.write_text(owned_worker.tmux_table(socket) + '[plugins.terminal-tmux.keys]\nchooser = 1\n')
                 time.sleep(2.5)
                 assert 'display-popup' in bound('M-y'), bound('M-y')
                 config.write_text(owned_worker.tmux_table(socket) + keys.replace('alt+x', 'alt+y'))

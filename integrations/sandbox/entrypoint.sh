@@ -8,7 +8,7 @@ mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 mkdir -p "$CLAUDE_CONFIG_DIR" ~/.config/vendetta ~/.local/share/projects
 socket="/tmp/tmux-$(id -u)/vendetta"
 cat > ~/.config/vendetta/config.toml <<CONFIG
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 socket = "$socket"
 CONFIG
 /usr/bin/python3 - <<'PY'

@@ -2,7 +2,7 @@
 //! did not raise (docs/dev/agents.md): typed into the agent's tmux pane as
 //! keys, then seen closed by its Mod.
 use crate::agents::discovery::Agent;
-use crate::hosts::host::{Host, KeyPress, Pane};
+use crate::terminals::terminal::{KeyPress, Pane, Terminal};
 use anyhow::Result;
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -121,7 +121,7 @@ pub(crate) fn answer(
     agent: &Agent,
     start: &str,
     pane: Option<&Pane>,
-    host: &dyn Host,
+    host: &dyn Terminal,
     dialog_id: &str,
     choice: &DialogChoice,
 ) -> Result<Outcome> {

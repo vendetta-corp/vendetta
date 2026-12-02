@@ -68,7 +68,7 @@ def owned_host(worker):
             environment = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
         except OSError:
             continue
-        if arguments[0] == str(BINARY.parent / 'vendetta-host-tmux').encode() and state in environment:
+        if arguments[0] == str(BINARY.parent / 'vendetta-terminal-tmux').encode() and state in environment:
             return pid
     return None
 
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix='vt-ps-', dir='/tmp') as temporary:
     tmux('pipe-pane', '-O', '-t', owned, f'cat >> {owners_log}')
     socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
-    config.write_text(f'[plugins.host-tmux]\nsocket = "{socket}"\n')
+    config.write_text(f'[plugins.terminal-tmux]\nsocket = "{socket}"\n')
 
     def report(line):
         with open(fifo, 'w') as writer:

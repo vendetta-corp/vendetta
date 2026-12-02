@@ -5,7 +5,7 @@
 //! Master key in a viewport where one shows is the chooser's to act on.
 use crate::{
     agents::discovery::process_start,
-    hosts::host::{Hosts, Viewport},
+    terminals::terminal::{Terminals, Viewport},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -89,8 +89,8 @@ fn still_on_tty(record: &Record, tty: &str) -> bool {
 /// The chooser in `viewport`'s active pane, which the Master key there is
 /// for: none in a terminal that routes the key itself, or where none shows.
 /// A chooser or pane that changed meanwhile fails closed.
-pub(crate) fn in_viewport(hosts: &Hosts, viewport: &str) -> Result<Option<u32>> {
-    let current = hosts.viewports();
+pub(crate) fn in_viewport(terminals: &Terminals, viewport: &str) -> Result<Option<u32>> {
+    let current = terminals.viewports();
     if current
         .iter()
         .any(|candidate| candidate.id == viewport && candidate.pane_tty.is_empty())
@@ -102,7 +102,7 @@ pub(crate) fn in_viewport(hosts: &Hosts, viewport: &str) -> Result<Option<u32>> 
     let Some(record) = chooser_for_tty(&records, tty) else {
         return Ok(None);
     };
-    let again = hosts.viewports();
+    let again = terminals.viewports();
     ensure!(
         active_pane(&again, viewport)? == (pane, tty) && still_on_tty(record, tty),
         "Chooser or client changed before Master focus; press the shortcut again"

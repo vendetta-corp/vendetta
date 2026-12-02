@@ -9,7 +9,7 @@ pub(super) enum Flow {
     Stay,
     /// Leave the chooser, showing the target if there is one.
     Exit(Option<TerminalRef>),
-    /// Leave for the host's own chooser.
+    /// Leave for the terminal's own chooser.
     Native,
 }
 
@@ -19,12 +19,12 @@ pub(super) enum Flow {
 pub(super) fn event(
     app: &mut App,
     event: Event,
-    hosts: &Hosts,
-    launch_host: &Option<String>,
+    terminals: &Terminals,
+    launch_terminal: &Option<String>,
 ) -> Result<Flow> {
-    let flow = handle(app, event, hosts, launch_host)?;
+    let flow = handle(app, event, terminals, launch_terminal)?;
     if std::mem::take(&mut app.new_agent_wanted) {
-        new_agent(app, launch_host, None)?;
+        new_agent(app, launch_terminal, None)?;
     }
     Ok(flow)
 }
@@ -32,8 +32,8 @@ pub(super) fn event(
 fn handle(
     app: &mut App,
     event: Event,
-    hosts: &Hosts,
-    launch_host: &Option<String>,
+    terminals: &Terminals,
+    launch_terminal: &Option<String>,
 ) -> Result<Flow> {
     if let Event::Paste(text) = &event {
         if matches!(app.mode, Mode::Search) {
@@ -175,7 +175,7 @@ fn handle(
                         app.mode = Mode::Switcher(switcher);
                         return Ok(Flow::Stay);
                     };
-                    return Ok(match app.switch_to(&goal, hosts) {
+                    return Ok(match app.switch_to(&goal, terminals) {
                         Some(target) => Flow::Exit(Some(target)),
                         None if app.close => Flow::Exit(None),
                         None => Flow::Stay,
@@ -290,7 +290,7 @@ fn handle(
                     input.push(c);
                     if let Some(i) = hints.labels.iter().position(|label| label == input) {
                         if app.activate_hint(i)
-                            && let Some(target) = app.open_selected(hosts)
+                            && let Some(target) = app.open_selected(terminals)
                         {
                             return Ok(Flow::Exit(Some(target)));
                         }
@@ -317,13 +317,17 @@ fn handle(
                     if let Some(row) = app.rows.get(app.selected)
                         && let Some(target) = row.rename_target(&app.panes)
                     {
-                        // A host refuses a name in use; say so, keeping the name to edit.
-                        let taken = hosts.sessions_of(&target.server).ok().and_then(|sessions| {
-                            sessions
-                                .into_iter()
-                                .find(|session| session.name == *input)
-                                .map(|session| session.id)
-                        });
+                        // A terminal refuses a name in use; say so, keeping the name to edit.
+                        let taken =
+                            terminals
+                                .sessions_of(&target.server)
+                                .ok()
+                                .and_then(|sessions| {
+                                    sessions
+                                        .into_iter()
+                                        .find(|session| session.name == *input)
+                                        .map(|session| session.id)
+                                });
                         if row.kind == Kind::Session && taken.is_some_and(|id| id != target.target)
                         {
                             app.error = format!(
@@ -331,7 +335,7 @@ fn handle(
                             );
                             return Ok(Flow::Stay);
                         }
-                        let result = hosts.rename(row.kind.into(), &target, input);
+                        let result = terminals.rename(row.kind.into(), &target, input);
                         if let Err(e) = result {
                             app.error = e.to_string();
                         }
@@ -360,7 +364,7 @@ fn handle(
                 Some(Action::ClearInput) => input.clear(),
                 Some(Action::Confirm) => {
                     // The worker keeps the name; listings bring it back as the title.
-                    let named = crate::server::shared(hosts.socket()).and_then(|server| {
+                    let named = crate::server::shared(terminals.socket()).and_then(|server| {
                         server.call(
                             "rename_agent",
                             serde_json::json!({"conversation_key": conversation, "name": input}),
@@ -395,7 +399,7 @@ fn handle(
                     let deletion = deletion.clone();
                     match deletion_request(&deletion, sandbox_plan.as_ref()).and_then(
                         |(method, arguments)| {
-                            crate::server::shared(hosts.socket())?.call(method, arguments)
+                            crate::server::shared(terminals.socket())?.call(method, arguments)
                         },
                     ) {
                         Ok(_) => {
@@ -425,7 +429,7 @@ fn handle(
                         targets.len(),
                         if targets.len() == 1 { "" } else { "s" }
                     );
-                    app.stopping = Some(stop_agents(hosts, targets));
+                    app.stopping = Some(stop_agents(terminals, targets));
                     app.tags.clear();
                     app.mode = Mode::Normal;
                 }
@@ -439,7 +443,7 @@ fn handle(
                 Some(Action::Confirm) => {
                     let (target, force) = (target.clone(), *force);
                     app.notice = format!("Restarting {}…", target_name(&target));
-                    app.restarting = Some(restart_agent(hosts, target, force));
+                    app.restarting = Some(restart_agent(terminals, target, force));
                     app.mode = Mode::Normal;
                 }
                 _ => {}
@@ -467,7 +471,7 @@ fn handle(
                 Some(Action::Confirm) => {
                     if let Mode::ProjectFile(confirm) = std::mem::take(&mut app.mode) {
                         // Sent once with the hash shown; never retried.
-                        match crate::server::shared(hosts.socket())
+                        match crate::server::shared(terminals.socket())
                             .map_err(|error| format!("{error:#}"))
                             .and_then(|server| crate::project_file_ui::send(&server, &confirm))
                         {
@@ -490,11 +494,12 @@ fn handle(
                     match std::mem::take(&mut app.mode) {
                         Mode::Absorb { manager, members } => {
                             app.notice = format!("Making {} their manager…", manager.name);
-                            app.team_change = Some(assign_team(hosts.socket(), manager, members));
+                            app.team_change =
+                                Some(assign_team(terminals.socket(), manager, members));
                         }
                         Mode::Release(agents) => {
                             app.notice = "Releasing…".into();
-                            app.team_change = Some(release_team(hosts.socket(), agents));
+                            app.team_change = Some(release_team(terminals.socket(), agents));
                         }
                         _ => {}
                     }
@@ -534,18 +539,18 @@ fn handle(
         return Ok(Flow::Stay);
     }
     match action {
-        Some(Action::Schedule) => app.open_schedules(hosts.socket()),
-        Some(Action::Tasks) => app.open_tasks(hosts.socket(), false),
-        Some(Action::Calendar) => app.open_tasks(hosts.socket(), true),
+        Some(Action::Schedule) => app.open_schedules(terminals.socket()),
+        Some(Action::Tasks) => app.open_tasks(terminals.socket(), false),
+        Some(Action::Calendar) => app.open_tasks(terminals.socket(), true),
         Some(Action::People) => {
-            app.people_screen = Some(crate::people_ui::Screen::new(hosts.socket()))
+            app.people_screen = Some(crate::people_ui::Screen::new(terminals.socket()))
         }
         Some(Action::Close) if app.focus == Focus::History || app.selected_entry().is_some() => {
             if let Some(entry) = app.selected_entry().cloned() {
                 if !entry.exited {
                     app.error = "Select an exited history entry first.".into();
                 } else if app.sandbox(entry.pid).is_some() {
-                    app.delete_sandbox_conversation(&entry, hosts.socket());
+                    app.delete_sandbox_conversation(&entry, terminals.socket());
                 } else {
                     match planned(&app.server, Vec::new(), &app.panes, vec![entry], Vec::new()) {
                         Ok(deletion) => {
@@ -562,9 +567,9 @@ fn handle(
         }
         Some(Action::PreviewEnter) => {
             if let Some(pane) = app.selected_pane().cloned() {
-                match crate::preview::capture(hosts, &pane.location())
-                    .and_then(|preview| crate::host::pinned(&pane).map(|target| (target, preview)))
-                {
+                match crate::preview::capture(terminals, &pane.location()).and_then(|preview| {
+                    crate::terminal::pinned(&pane).map(|target| (target, preview))
+                }) {
                     Ok((target, preview)) => {
                         app.interaction = Some(target);
                         app.preview = Some(preview);
@@ -675,7 +680,7 @@ fn handle(
                 Err(error) => app.error = error.to_string(),
             }
         }
-        Some(Action::NewAgent) => new_agent(app, launch_host, None)?,
+        Some(Action::NewAgent) => new_agent(app, launch_terminal, None)?,
         Some(Action::Tag) => {
             if let Some(row) = app.rows.get(app.selected)
                 && (row.pane.is_some() || row.hostless().is_some())
@@ -703,10 +708,10 @@ fn handle(
         Some(Action::Stop) => app.stop_mode(),
         Some(Action::Restart) => app.restart_mode(),
         Some(Action::Absorb) => app.absorb_mode(),
-        Some(Action::Mute) => app.toggle_mark(Mark::Mute, hosts.socket(), true),
-        Some(Action::Keep) => app.toggle_mark(Mark::Keep, hosts.socket(), true),
+        Some(Action::Mute) => app.toggle_mark(Mark::Mute, terminals.socket(), true),
+        Some(Action::Keep) => app.toggle_mark(Mark::Keep, terminals.socket(), true),
         Some(Action::Release) => app.release_mode(),
-        Some(Action::TeamChoice) => app.team_choice_dialog(hosts),
+        Some(Action::TeamChoice) => app.team_choice_dialog(terminals),
         Some(Action::EditProject) => app.project_editor(),
         Some(Action::OtherPlace) => app.go_other_place(),
         Some(Action::Trust) if app.focus == Focus::Tree => app.project_file_mode(),
@@ -728,13 +733,13 @@ fn handle(
         }
         Some(Action::Overview) => {
             app.overview = Some(crate::pages_ui::Screen::new(
-                hosts.clone(),
+                terminals.clone(),
                 false,
                 app.wake.clone(),
             ));
         }
         Some(Action::Confirm) => {
-            if let Some(target) = app.open_selected(hosts) {
+            if let Some(target) = app.open_selected(terminals) {
                 return Ok(Flow::Exit(Some(target)));
             }
         }
@@ -744,7 +749,7 @@ fn handle(
                 let hints = app.jump_hints();
                 if let Some(index) = hints.labels.iter().position(|label| label == &input) {
                     if app.activate_hint(index)
-                        && let Some(target) = app.open_selected(hosts)
+                        && let Some(target) = app.open_selected(terminals)
                     {
                         return Ok(Flow::Exit(Some(target)));
                     }
@@ -763,13 +768,13 @@ fn handle(
 /// The launch dialog; a page's `draft` starts its first message.
 pub(super) fn new_agent(
     app: &mut App,
-    launch_host: &Option<String>,
+    launch_terminal: &Option<String>,
     draft: Option<String>,
 ) -> Result<()> {
     // Tagged agents get a new manager; it starts where the first one runs.
     let team = app.tagged_team_agents();
-    let in_terminal = launch_host.is_none() && crate::launch_options::terminal();
-    if !team.is_empty() && in_terminal {
+    let in_window = launch_terminal.is_none() && crate::launch_options::window();
+    if !team.is_empty() && in_window {
         app.error = "A manager starts in its project's Agents tab, and this chooser starts agents in a new terminal window; open the chooser in tmux to start one.".into();
         return Ok(());
     }
@@ -782,11 +787,11 @@ pub(super) fn new_agent(
         // From Chats, or with no project chosen, a new chat: neither a
         // project nor a folder. A terminal window needs a folder.
         None => match app.launch_place() {
-            Some((project, _)) if project == vendetta_protocol::CHATS && !in_terminal => {
+            Some((project, _)) if project == vendetta_protocol::CHATS && !in_window => {
                 (String::new(), String::new())
             }
             Some(place) => place,
-            None if in_terminal => (
+            None if in_window => (
                 String::new(),
                 std::env::current_dir()?.to_string_lossy().into_owned(),
             ),
@@ -815,9 +820,9 @@ pub(super) fn new_agent(
             .with_projects(app.teams.projects.clone())
             .with_sandboxes(app.teams.sandbox_projects.clone());
     // Started from a plain terminal, new agents open beside it.
-    match &launch_host {
-        Some(host) => dialog = dialog.in_host(host.clone()),
-        None if in_terminal => dialog = dialog.in_terminal(),
+    match &launch_terminal {
+        Some(terminal) => dialog = dialog.in_terminal(terminal.clone()),
+        None if in_window => dialog = dialog.in_window(),
         None => {}
     }
     // The selection's folder, in a worktree, gives way to the project's
@@ -1537,11 +1542,12 @@ impl App {
     }
 
     /// Opens the selected manager's "Team model & effort".
-    pub(super) fn team_choice_dialog(&mut self, hosts: &Hosts) {
+    pub(super) fn team_choice_dialog(&mut self, terminals: &Terminals) {
         match self.team_choice_manager() {
             Ok(manager) => {
-                self.team_dialog =
-                    Some(crate::launch_ui::TeamDialog::new(manager.key, manager.name).load(hosts));
+                self.team_dialog = Some(
+                    crate::launch_ui::TeamDialog::new(manager.key, manager.name).load(terminals),
+                );
             }
             Err(error) => self.error = error,
         }
@@ -1815,9 +1821,9 @@ fn scrolled(offset: usize, height: usize, len: usize, selected: usize) -> usize 
 /// Stops each agent through the core's guarded shutdown, the same one the app
 /// and Telegram use: exact identity, no open question or approval, one SIGTERM,
 /// and confirmed exit. Nothing is retried.
-fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool, String)> {
+fn stop_agents(terminals: &Terminals, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool, String)> {
     let (sender, receiver) = mpsc::channel();
-    let socket = hosts.socket().to_path_buf();
+    let socket = terminals.socket().to_path_buf();
     std::thread::spawn(move || {
         let result = (|| -> Result<(bool, String)> {
             let control = crate::server::shared(&socket)?;
@@ -1918,9 +1924,13 @@ fn listed_id(listed: &serde_json::Value, target: &StopTarget) -> Option<String> 
 
 /// Restarts one agent through the worker's `restart_agent`: its exact process
 /// stops and its conversation resumes on the installed build. Never retried.
-fn restart_agent(hosts: &Hosts, target: StopTarget, force: bool) -> mpsc::Receiver<Restarted> {
+fn restart_agent(
+    terminals: &Terminals,
+    target: StopTarget,
+    force: bool,
+) -> mpsc::Receiver<Restarted> {
     let (sender, receiver) = mpsc::channel();
-    let socket = hosts.socket().to_path_buf();
+    let socket = terminals.socket().to_path_buf();
     std::thread::spawn(move || {
         let name = target_name(&target);
         let result = (|| -> Result<Restarted> {

@@ -1,5 +1,5 @@
 //! The plugins' pages in the chooser: the overview (`w`, or `--overview`
-//! from the hosts' key) is the `nav` page a plugin makes home, the
+//! from the terminals' key) is the `nav` page a plugin makes home, the
 //! dashboard's, and the other `nav` pages sit beside it as tabs. Each is
 //! drawn by [`crate::plugin_page`] from what the worker holds
 //! (`ui_contributions`, `ui_page`, `ui` events); its actions go through
@@ -666,11 +666,11 @@ impl Drop for Screen {
 
 impl Screen {
     pub(crate) fn new(
-        hosts: crate::host::Hosts,
+        terminals: crate::terminal::Terminals,
         standalone: bool,
         wake: Option<mpsc::SyncSender<()>>,
     ) -> Self {
-        let socket = hosts.socket().to_path_buf();
+        let socket = terminals.socket().to_path_buf();
         let (sender, results) = mpsc::sync_channel(4);
         let (refresh, requests) = mpsc::sync_channel(1);
         let mut screen = Self::with(results, refresh, Worker::Socket(socket.clone()), standalone);

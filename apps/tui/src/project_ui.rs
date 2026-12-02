@@ -1,7 +1,7 @@
 //! The chooser's project editor: a project record's name, colour, and
 //! default place, saved through `project_set`.
 
-use crate::host::Hosts;
+use crate::terminal::Terminals;
 use crate::{
     dialog,
     keys::{Action, Keys},
@@ -115,7 +115,7 @@ impl Dialog {
     }
 
     /// Returns true when the dialog closes.
-    pub fn key(&mut self, key: KeyEvent, keys: &Keys, hosts: &Hosts) -> bool {
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, terminals: &Terminals) -> bool {
         if self.receiver.is_some() {
             return false;
         }
@@ -153,10 +153,10 @@ impl Dialog {
             Some(Action::Confirm) => match self.arguments() {
                 Ok(None) => return true,
                 Ok(Some(arguments)) => {
-                    let hosts = hosts.clone();
+                    let terminals = terminals.clone();
                     self.error.clear();
                     self.receiver = Some(crate::background(move || {
-                        crate::server::shared(hosts.socket())
+                        crate::server::shared(terminals.socket())
                             .and_then(|server| server.call("project_set", arguments))
                             .map_err(|error| error.to_string())
                     }));
@@ -270,9 +270,9 @@ impl crate::ui::Screen for Dialog {
         &mut self,
         key: KeyEvent,
         context: &crate::ui::ScreenContext,
-        hosts: &Hosts,
+        terminals: &Terminals,
     ) -> crate::ui::Keyed {
-        if !Dialog::key(self, key, context.keys, hosts) {
+        if !Dialog::key(self, key, context.keys, terminals) {
             crate::ui::Keyed::Stay
         } else if context.keys.action(key) == Some(Action::Abort) {
             crate::ui::Keyed::Quit
@@ -308,7 +308,7 @@ mod tests {
         dialog.key(
             KeyEvent::new(code, KeyModifiers::empty()),
             &Keys::default(),
-            &crate::host::tests::hosts("/unused".into()),
+            &crate::terminal::tests::terminals("/unused".into()),
         )
     }
 

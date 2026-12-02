@@ -9,7 +9,6 @@ mod config;
 mod control;
 mod coordinator;
 mod git_proxy;
-mod hosts;
 mod listing;
 mod migrate;
 mod migrate_project_groups;
@@ -19,6 +18,7 @@ mod projects;
 mod proxies;
 mod scheduling;
 mod secrets;
+mod terminals;
 mod tools;
 mod update;
 mod worker;
@@ -139,16 +139,16 @@ enum Action {
     AgentsLayout,
     /// A desktop-wide shortcut, run where the owner is; the shortcuts plugin binds these.
     Shortcut {
-        action: hosts::shortcut::Action,
+        action: terminals::shortcut::Action,
         /// The key that ran it, which a terminal passes on unchanged.
         #[arg(long)]
         key: String,
         /// The desktop window's process; the focused window's by default.
         #[arg(long, hide = true)]
         window: Option<u32>,
-        /// The host to use whatever has focus, such as kitty.
+        /// The terminal to use whatever has focus, such as kitty.
         #[arg(long)]
-        host: Option<String>,
+        terminal: Option<String>,
     },
     /// Open the live agent in an exact tmux pane, such as %12, or a sandbox's
     /// agent by its process key, on the client.
@@ -612,7 +612,7 @@ fn main() -> Result<()> {
     plugins::identify_kept_harnesses(&config);
     agents::master_start::configure(
         &config.master,
-        config.host_tmux().socket.as_deref(),
+        config.terminal_tmux().socket.as_deref(),
         cli.config.clone(),
     )?;
     agents::harnesses::configure(&config.harnesses);
@@ -642,32 +642,34 @@ fn main() -> Result<()> {
             .is_none()
             .then(|| config.tmux_socket())
     });
-    let hosts = hosts::host::open(socket)?;
+    let terminals = terminals::terminal::open(socket)?;
     match cli.command {
         Some(Action::Snapshot) => {
             let mut monitor = agents::discovery::Monitor::default();
-            let mut panes = hosts::host::Host::panes(hosts.as_ref())?;
+            let mut panes = terminals::terminal::Terminal::panes(terminals.as_ref())?;
             monitor.refresh(&mut panes);
             println!("{}", serde_json::to_string_pretty(&panes)?);
             Ok(())
         }
         Some(Action::MasterFocus) => {
-            let client = hosts.current_viewport(cli.client.as_deref())?;
-            chooser::navigation::focus_master(&hosts, client.as_deref())
+            let client = terminals.current_viewport(cli.client.as_deref())?;
+            chooser::navigation::focus_master(&terminals, client.as_deref())
         }
         Some(Action::LastAgent) => {
-            chooser::navigation::focus_previous_agent(&hosts, cli.client.as_deref())
+            chooser::navigation::focus_previous_agent(&terminals, cli.client.as_deref())
         }
         Some(Action::AgentFocus { pane, agent }) => match (pane, agent) {
             (_, Some(key)) => {
-                chooser::navigation::focus_sandbox_agent(&hosts, cli.client.as_deref(), &key)
+                chooser::navigation::focus_sandbox_agent(&terminals, cli.client.as_deref(), &key)
             }
             (Some(pane), None) => {
-                chooser::navigation::focus_agent(&hosts, cli.client.as_deref(), &pane)
+                chooser::navigation::focus_agent(&terminals, cli.client.as_deref(), &pane)
             }
             (None, None) => anyhow::bail!("Name a pane or --agent"),
         },
-        Some(Action::Open { link }) => chooser::open::command(&hosts, cli.client.as_deref(), &link),
+        Some(Action::Open { link }) => {
+            chooser::open::command(&terminals, cli.client.as_deref(), &link)
+        }
         Some(Action::MasterStart) => {
             // Another worker runs the Master: this one's autostart starts none.
             if let Some(why) = agents::master_start::elsewhere() {
@@ -675,10 +677,13 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             anyhow::ensure!(
-                agents::master_start::project(hosts::host::Host::socket(hosts.as_ref()))?.is_some(),
+                agents::master_start::project(terminals::terminal::Terminal::socket(
+                    terminals.as_ref()
+                ))?
+                .is_some(),
                 "Master startup requires [master.start] and the configured master socket"
             );
-            let receipt = control::methods::Control::new(hosts.clone())
+            let receipt = control::methods::Control::new(terminals.clone())
                 .call("start_master", serde_json::json!({}))?;
             println!("{}", receipt);
             Ok(())
@@ -687,24 +692,24 @@ fn main() -> Result<()> {
             action,
             key,
             window,
-            host,
-        }) => hosts::shortcut::command(
-            &hosts,
+            terminal,
+        }) => terminals::shortcut::command(
+            &terminals,
             cli.config.as_deref(),
             action,
             &key,
             window,
-            host.as_deref(),
+            terminal.as_deref(),
         ),
         Some(Action::AgentsFocus) => {
-            let client = hosts
+            let client = terminals
                 .current_viewport(cli.client.as_deref())?
                 .context("agents-focus needs a terminal to show them in")?;
-            let target = hosts.agents_pane(&client)?;
-            hosts.show(Some(&client), &target)
+            let target = terminals.agents_pane(&client)?;
+            terminals.show(Some(&client), &target)
         }
         Some(Action::AgentsLayout) => {
-            chooser::navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
+            chooser::navigation::toggle_agents_layout(&terminals, cli.client.as_deref())
         }
         _ => anyhow::bail!("Unknown command; see `vendetta --help`"),
     }
@@ -712,7 +717,7 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod cli_tests {
-    /// `vendetta tui --config X`, as the hosts' popups run it, finds its
+    /// `vendetta tui --config X`, as the terminals' popups run it, finds its
     /// command in X, never in the default config.
     #[test]
     fn a_plugin_command_finds_its_own_config() {

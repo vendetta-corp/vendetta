@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::host::Hosts;
+use crate::terminal::Terminals;
 
 const PLACEHOLDER: &str = "\u{10eeee}\u{305}\u{305}\u{10eeee}\u{305}\u{30d} ";
 
@@ -29,10 +29,10 @@ pub struct IconRenderer {
 }
 
 impl IconRenderer {
-    pub fn new(hosts: &Hosts, client: Option<&str>) -> Result<Self> {
+    pub fn new(terminals: &Terminals, client: Option<&str>) -> Result<Self> {
         let passthrough = std::env::var_os("TMUX").is_some();
         let terminal = if let Some(client) = client {
-            hosts
+            terminals
                 .viewports()
                 .into_iter()
                 .find(|viewport| viewport.id == client)
@@ -44,7 +44,10 @@ impl IconRenderer {
         };
         ensure!(terminal == "xterm-kitty", "Terminal graphics unavailable");
         if passthrough {
-            ensure!(hosts.graphics_pass(client)?, "tmux passthrough unavailable");
+            ensure!(
+                terminals.graphics_pass(client)?,
+                "tmux passthrough unavailable"
+            );
         }
         Ok(Self {
             passthrough,

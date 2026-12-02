@@ -14,7 +14,7 @@ import tempfile
 import termios
 import time
 
-import hostless_control
+import plain_terminal_control
 import owned_worker
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
@@ -117,12 +117,12 @@ with tempfile.TemporaryDirectory(prefix="vt-mf-") as temporary:
         socket = tmux("display-message", "-p", "#{socket_path}")
         # The chooser finds agents through an owned worker serving this server.
         worker_config = temp / "worker.toml"
-        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n'
+        worker_config.write_text(f'[plugins.terminal-tmux]\nsocket = {socket!r}\n'
                                  + owned_worker.master_start() + owned_worker.TMUX_KEYS)
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / "worker.log"))
         # The Master is called Master wherever it is listed, and keeps that name.
         rpc = owned_worker.Control(ENV)
-        master = hostless_control.wait_for(lambda: next((agent for agent in rpc.call("list_agents")["agents"]
+        master = plain_terminal_control.wait_for(lambda: next((agent for agent in rpc.call("list_agents")["agents"]
                                                      if agent["pane"] == target), None), "Master was not listed")
         assert master["title"] == "Master" and master.get("master") and master["project"] == "Chats", master
         entry = next(entry for entry in rpc.call("list_history")["entries"]
@@ -286,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix="vt-mf-") as temporary:
         # An absent configured Master fails without creating sessions or moving clients.
         tmux("kill-pane", "-t", target)
         rpc = owned_worker.Control(ENV)
-        hostless_control.wait_for(lambda: not any(agent.get("master") for agent in rpc.call("list_agents")["agents"]),
+        plain_terminal_control.wait_for(lambda: not any(agent.get("master") for agent in rpc.call("list_agents")["agents"]),
                                   "The stopped Master was still listed")
         rpc.close()
         before_sessions = tmux("list-sessions", "-F", "#{session_id}")

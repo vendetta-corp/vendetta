@@ -192,7 +192,7 @@ fn agents_are_discovered_before_any_pane_places_them() {
         dir.path().canonicalize().unwrap().to_str().unwrap()
     );
     assert!(!found.terminal);
-    let mut panes = crate::hosts::host::tests::panes();
+    let mut panes = crate::terminals::terminal::tests::panes();
     assert!(place(vec![found.clone()], &mut panes).is_empty());
     assert!(panes.iter().all(|pane| pane.agents.is_empty()));
     panes[1].pid = std::process::id();
@@ -206,7 +206,7 @@ fn agents_are_discovered_before_any_pane_places_them() {
     assert!(place(vec![found.clone()], &mut panes).is_empty());
     assert_eq!(panes[1].agents[0].pid, pid);
     assert_eq!(panes[1].agents[0].title, "Terminal title");
-    let mut panes = crate::hosts::host::tests::panes();
+    let mut panes = crate::terminals::terminal::tests::panes();
     let terminal = Discovered {
         terminal: true,
         multiplexed: false,

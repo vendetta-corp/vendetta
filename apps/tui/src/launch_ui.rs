@@ -1,10 +1,10 @@
 //! The chooser's new-agent dialog: provider, model, effort, and team members.
 
-use crate::host::Hosts;
+use crate::terminal::Terminals;
 use crate::{
     dialog,
-    host::LaunchReceipt,
     keys::{Action, Keys},
+    terminal::LaunchReceipt,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
@@ -37,7 +37,7 @@ pub(crate) struct Launched {
 /// here: it opens through `open_sandbox`, the worker's `focus_sandbox_agent`.
 fn launched(
     value: &serde_json::Value,
-    open_sandbox: impl FnOnce(&str) -> anyhow::Result<crate::host::TerminalRef>,
+    open_sandbox: impl FnOnce(&str) -> anyhow::Result<crate::terminal::TerminalRef>,
 ) -> anyhow::Result<Launched> {
     let warning = (value["briefed"] == false)
         .then(|| {
@@ -231,10 +231,10 @@ pub struct Dialog {
     field: usize,
     confirming: bool,
     dispatched: bool,
-    /// Start in a new `[launch] terminal` window instead of tmux.
-    terminal: bool,
-    /// The terminal host to start in, when not `[launch] host`.
-    host: Option<String>,
+    /// Start in a new `[launch] window` window instead of tmux.
+    window: bool,
+    /// The terminal to start in, when not `[launch] terminal`.
+    terminal: Option<String>,
     /// Start a manager, which gets a brief, instead of an ordinary agent.
     manager: bool,
     /// The host tmux server the chooser shows, where a sandbox agent's attach pane opens.
@@ -342,8 +342,8 @@ impl Dialog {
             field: 0,
             confirming: false,
             dispatched: false,
-            terminal: false,
-            host: None,
+            window: false,
+            terminal: None,
             server: String::new(),
             manager: false,
             members: Vec::new(),
@@ -369,7 +369,7 @@ impl Dialog {
 
     /// The sandbox project the launch starts in, if it names one.
     fn sandbox(&self) -> Option<&crate::sandboxes_ui::Project> {
-        if self.terminal || self.shared.is_some() {
+        if self.window || self.shared.is_some() {
             return None;
         }
         let project = self.project.trim();
@@ -417,7 +417,7 @@ impl Dialog {
             }
             None => format!(
                 "Starts {provider} in {}{first}. {confirm} confirms.",
-                if self.terminal {
+                if self.window {
                     "a new terminal window"
                 } else {
                     "the project's Agents window"
@@ -429,7 +429,7 @@ impl Dialog {
     /// Where the launch starts other than here, in words, and whether that
     /// is a sandbox the project's Agents window shows.
     fn whereabouts(&self) -> (Option<String>, bool) {
-        if self.terminal {
+        if self.window {
             return (None, false);
         }
         if let Some((_, choice)) = self.elsewhere() {
@@ -463,7 +463,7 @@ impl Dialog {
     /// The record it starts in: the one named as the Project, else the one
     /// whose checkout here holds the folder. Chats has no places to offer.
     fn record(&self) -> Option<&ListedProject> {
-        if self.terminal || self.shared.is_some() {
+        if self.window || self.shared.is_some() {
             return None;
         }
         let name = self.project.trim();
@@ -616,7 +616,7 @@ impl Dialog {
     /// Whether it starts a chat: in a host, with neither a project nor a
     /// folder, so the worker gives it a new folder in Chats.
     fn chat(&self) -> bool {
-        !self.terminal
+        !self.window
             && self.shared.is_none()
             && self.project.trim().is_empty()
             && self.cwd.trim().is_empty()
@@ -629,9 +629,9 @@ impl Dialog {
         self
     }
 
-    /// Launch in the host the chooser opened from.
-    pub fn in_host(mut self, host: String) -> Self {
-        self.host = Some(host);
+    /// Launch in the terminal the chooser opened from.
+    pub fn in_terminal(mut self, terminal: String) -> Self {
+        self.terminal = Some(terminal);
         self
     }
 
@@ -642,8 +642,8 @@ impl Dialog {
     }
 
     /// Launch outside tmux; the project is then the git root of the cwd.
-    pub fn in_terminal(mut self) -> Self {
-        self.terminal = true;
+    pub fn in_window(mut self) -> Self {
+        self.window = true;
         self
     }
 
@@ -673,7 +673,7 @@ impl Dialog {
 
     /// An ordinary agent's launch that sends its first message.
     fn prompts(&self) -> bool {
-        self.first && !self.manager && !self.terminal && self.shared.is_none()
+        self.first && !self.manager && !self.window && self.shared.is_none()
     }
 
     pub fn manager(&self) -> bool {
@@ -732,7 +732,7 @@ impl Dialog {
 
     /// Whether the dialog asks for a new manager's team model and effort.
     fn asks_team(&self) -> bool {
-        self.manager && !self.terminal
+        self.manager && !self.window
     }
 
     /// The configured session profiles for the provider, when it takes them.
@@ -799,7 +799,7 @@ impl Dialog {
             return Ok(value);
         }
         anyhow::ensure!(
-            !(self.manager && self.terminal),
+            !(self.manager && self.window),
             "A manager starts in its project's Agents tab, not a terminal window"
         );
         // Elsewhere: by the project's id, in its checkout there or a clone.
@@ -827,7 +827,7 @@ impl Dialog {
         // Neither a project nor a folder: the worker starts a chat in Chats.
         let chat = self.chat();
         anyhow::ensure!(
-            chat || self.terminal || !self.project.trim().is_empty(),
+            chat || self.window || !self.project.trim().is_empty(),
             "Enter a project name, or clear the folder to start a chat"
         );
         // A sandbox project's agent starts in its sandbox's clone, which
@@ -844,7 +844,7 @@ impl Dialog {
         );
         let value = if chat {
             serde_json::json!({"provider": self.provider})
-        } else if self.terminal {
+        } else if self.window {
             serde_json::json!({"provider": self.provider, "cwd": self.cwd, "placement": "terminal"})
         } else {
             serde_json::json!({"provider": self.provider, "project": self.project, "cwd": self.cwd})
@@ -852,11 +852,11 @@ impl Dialog {
         self.launch_options(value)
     }
 
-    /// The rest of a launch's arguments: its terminal host, profile, model,
+    /// The rest of a launch's arguments: its terminal, profile, model,
     /// effort, and a manager's team and request or an agent's first message.
     fn launch_options(&self, mut value: serde_json::Value) -> anyhow::Result<serde_json::Value> {
-        if let Some(host) = &self.host {
-            value["host"] = host.clone().into();
+        if let Some(terminal) = &self.terminal {
+            value["terminal"] = terminal.clone().into();
         }
         if self.profile > 0 {
             let profile = self.profiles().nth(self.profile - 1).ok_or_else(|| {
@@ -965,7 +965,7 @@ impl Dialog {
         }
         self.provisional = false;
         match self.input() {
-            Input::Project if !self.terminal => self.project.push_str(&dialog::pasted_line(text)),
+            Input::Project if !self.window => self.project.push_str(&dialog::pasted_line(text)),
             Input::Folder => {
                 self.folder_edited = true;
                 self.cwd.push_str(&dialog::pasted_line(text));
@@ -991,7 +991,7 @@ impl Dialog {
 
     // Returns true only when the dialog can be dismissed. Dispatch is one-shot:
     // errors may be uncertain and must never turn Enter into a duplicate launch.
-    pub fn key(&mut self, key: KeyEvent, keys: &Keys, hosts: &Hosts) -> bool {
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, terminals: &Terminals) -> bool {
         let action = keys.action(key);
         if self.receiver.is_some() {
             return false;
@@ -1011,7 +1011,7 @@ impl Dialog {
                 match self.arguments() {
                     Ok(arguments) => {
                         let (sender, receiver) = mpsc::channel();
-                        let hosts = hosts.clone();
+                        let terminals = terminals.clone();
                         // A first message waits for the agent to take input too.
                         let manager = self.manager || arguments.get("prompt").is_some();
                         let server = self.server.clone();
@@ -1021,16 +1021,16 @@ impl Dialog {
                             // A manager's launch waits for it to take its brief, on a
                             // connection of its own so the chooser's calls never wait.
                             let value = if manager {
-                                crate::server::dedicated(hosts.socket())
+                                crate::server::dedicated(terminals.socket())
                                     .and_then(|server| server.call("create_agent", arguments))
                             } else {
-                                crate::server::shared(hosts.socket())
+                                crate::server::shared(terminals.socket())
                                     .and_then(|server| server.call("create_agent", arguments))
                             };
                             let result = value
                                 .and_then(|value| {
                                     launched(&value, |key| {
-                                        crate::sandboxes_ui::focus(hosts.socket(), &server, key)
+                                        crate::sandboxes_ui::focus(terminals.socket(), &server, key)
                                     })
                                 })
                                 .map_err(|error| error.to_string());
@@ -1075,7 +1075,7 @@ impl Dialog {
                 Input::Request => {
                     self.task.pop();
                 }
-                _ if !self.terminal => {
+                _ if !self.window => {
                     self.project.pop();
                 }
                 _ => {}
@@ -1088,13 +1088,13 @@ impl Dialog {
                 Input::Model => self.model.clear(),
                 Input::TeamModel => self.team_model.clear(),
                 Input::Request => self.task.clear(),
-                _ if !self.terminal => self.project.clear(),
+                _ if !self.window => self.project.clear(),
                 _ => {}
             },
             Some(Action::Expand | Action::Down | Action::Collapse | Action::Up) => {
                 let backwards = matches!(action, Some(Action::Collapse | Action::Up));
                 match input {
-                    Input::Type if self.terminal => {
+                    Input::Type if self.window => {
                         self.error = "A manager starts in its project's Agents tab, so this chooser, which starts agents in a new terminal window, cannot start one.".into();
                     }
                     Input::Type => {
@@ -1198,16 +1198,14 @@ impl Dialog {
             .iter()
             .enumerate()
             .map(|(index, input)| match input {
-                Input::Type if self.terminal => {
-                    dialog::Field::fixed("Type", "Agent · a manager needs a host, not a window")
+                Input::Type if self.window => {
+                    dialog::Field::fixed("Type", "Agent · managers start in an Agents tab")
                 }
                 Input::Type => {
                     dialog::Field::choice("Type", if self.manager { "Manager" } else { "Agent" })
                 }
                 Input::Provider => dialog::Field::choice("Provider", &provider),
-                Input::Project if self.terminal => {
-                    dialog::Field::fixed("Project", &terminal_project)
-                }
+                Input::Project if self.window => dialog::Field::fixed("Project", &terminal_project),
                 Input::Project if self.shared.is_some() => {
                     dialog::Field::fixed("Project", &shared_project)
                 }
@@ -1406,13 +1404,13 @@ pub struct TeamDialog {
 
 /// Runs one worker call on the chooser's connection, off its thread.
 fn call(
-    hosts: &Hosts,
+    terminals: &Terminals,
     method: &'static str,
     arguments: serde_json::Value,
 ) -> mpsc::Receiver<Reply> {
-    let hosts = hosts.clone();
+    let terminals = terminals.clone();
     crate::background(move || {
-        crate::server::shared(hosts.socket())
+        crate::server::shared(terminals.socket())
             .and_then(|server| server.call(method, arguments))
             .map_err(|error| error.to_string())
     })
@@ -1437,9 +1435,9 @@ impl TeamDialog {
     }
 
     /// Reads the manager's team from the worker.
-    pub fn load(mut self, hosts: &Hosts) -> Self {
+    pub fn load(mut self, terminals: &Terminals) -> Self {
         self.loading = Some(call(
-            hosts,
+            terminals,
             "team",
             serde_json::json!({"manager": self.manager}),
         ));
@@ -1560,7 +1558,7 @@ impl TeamDialog {
     }
 
     /// Returns true when the dialog closes; never while a save is under way.
-    pub fn key(&mut self, key: KeyEvent, keys: &Keys, hosts: &Hosts) -> bool {
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, terminals: &Terminals) -> bool {
         if self.saving.is_some() {
             return false;
         }
@@ -1612,7 +1610,7 @@ impl TeamDialog {
             Some(Action::Confirm) => match self.arguments() {
                 Ok(arguments) => {
                     self.error.clear();
-                    self.saving = Some(call(hosts, "set_team_choice", arguments));
+                    self.saving = Some(call(terminals, "set_team_choice", arguments));
                 }
                 Err(error) => self.error = error.to_string(),
             },
@@ -1718,9 +1716,9 @@ impl crate::ui::Screen for Dialog {
         &mut self,
         key: KeyEvent,
         context: &crate::ui::ScreenContext,
-        hosts: &Hosts,
+        terminals: &Terminals,
     ) -> crate::ui::Keyed {
-        if !Dialog::key(self, key, context.keys, hosts) {
+        if !Dialog::key(self, key, context.keys, terminals) {
             crate::ui::Keyed::Stay
         } else {
             crate::ui::Keyed::Close
@@ -1745,9 +1743,9 @@ impl crate::ui::Screen for TeamDialog {
         &mut self,
         key: KeyEvent,
         context: &crate::ui::ScreenContext,
-        hosts: &Hosts,
+        terminals: &Terminals,
     ) -> crate::ui::Keyed {
-        if !TeamDialog::key(self, key, context.keys, hosts) {
+        if !TeamDialog::key(self, key, context.keys, terminals) {
             crate::ui::Keyed::Stay
         } else {
             crate::ui::Keyed::Close

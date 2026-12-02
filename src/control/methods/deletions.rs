@@ -77,7 +77,7 @@ fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Resu
     let args: DeleteSelection<crate::agents::deletion::Deletion> =
         serde_json::from_value(arguments)?;
     control.require_kept_deletion(name, &args.plan)?;
-    crate::agents::deletion::carry_out(&args.plan, &control.host, control.caller())?;
+    crate::agents::deletion::carry_out(&args.plan, &control.terminals, control.caller())?;
     Ok(serde_json::to_value(Done {})?)
 }
 
@@ -92,7 +92,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
         .context("Unknown history handle; call list_history first")?
         .clone();
     let entry = control.exited_history(&listed)?;
-    let plan = crate::agents::deletion::exited(&control.host.server_key()?, entry.clone())?;
+    let plan = crate::agents::deletion::exited(&control.terminals.server_key()?, entry.clone())?;
     control.require_kept_deletion(name, &plan)?;
     let topics = plan.entries[0]
         .1
@@ -125,10 +125,10 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
 fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: PlanSelection = serde_json::from_value(arguments)?;
-    let mut panes = control.host.panes()?;
+    let mut panes = control.terminals.panes()?;
     crate::agents::discovery::Monitor::default().refresh(&mut panes);
     let mut plan = crate::agents::deletion::planned(
-        &control.host.server_key()?,
+        &control.terminals.server_key()?,
         args.targets,
         &panes,
         args.entries,
@@ -150,13 +150,13 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
         "A history deletion deletes one exited conversation"
     );
     let entry = control.exited_history(&args.plan.entries[0].0)?;
-    let fresh = crate::agents::deletion::exited(&control.host.server_key()?, entry)?;
+    let fresh = crate::agents::deletion::exited(&control.terminals.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
         "This conversation or its chats changed; review the deletion again"
     );
     control.require_kept_deletion(name, &fresh)?;
-    crate::agents::deletion::carry_out(&fresh, &control.host, control.caller())?;
+    crate::agents::deletion::carry_out(&fresh, &control.terminals, control.caller())?;
     Ok(serde_json::to_value(
         vendetta_protocol::rpc::deletions::HistoryDeleted {},
     )?)

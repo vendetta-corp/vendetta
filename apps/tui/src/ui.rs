@@ -4,9 +4,9 @@ use crate::{
     chooser_layout::Panel,
     config::{Config, Expand, Focus, Sort, View},
     graphics::{IconRenderer, LargeIcon},
-    host::{Hosts, Pane, Pin, TerminalRef, Typed},
     keys::Action,
     preview::{Preview, Scroll},
+    terminal::{Pane, Pin, TerminalRef, Terminals, Typed},
 };
 use anyhow::{Context, Result};
 use crossterm::{
@@ -660,7 +660,7 @@ fn archive_location(
             pane.managed_project.is_none()
                 && pane.window_index == index
                 && !pane.dead
-                && (!pane.agents.is_empty() || !crate::host::is_shell(&pane.command))
+                && (!pane.agents.is_empty() || !crate::terminal::is_shell(&pane.command))
         })
     {
         return None;
@@ -1759,7 +1759,7 @@ impl App {
         }
     }
 
-    fn open_selected(&mut self, hosts: &Hosts) -> Option<TerminalRef> {
+    fn open_selected(&mut self, terminals: &Terminals) -> Option<TerminalRef> {
         // A project opens into its agents; one with none opens its session.
         if self.opens_agents() {
             self.enter_agents();
@@ -1779,7 +1779,7 @@ impl App {
         if let Some(entry) = self.selected_entry().filter(|entry| entry.exited)
             && let Some(shared) = self.sandbox(entry.pid).and_then(|m| m.shared.clone())
         {
-            if let Err(error) = resume_shared(hosts.socket(), entry) {
+            if let Err(error) = resume_shared(terminals.socket(), entry) {
                 self.error = crate::sandboxes_ui::refusal(&format!("{error:#}")).to_owned();
                 return None;
             }
@@ -1809,7 +1809,8 @@ impl App {
         }
         if let Some(sandbox) = hostless.and_then(|pid| self.sandbox(pid)) {
             // The worker selects it inside its sandbox; tmux shows the attach pane.
-            match crate::sandboxes_ui::focus(hosts.socket(), &self.server, &sandbox.process_key) {
+            match crate::sandboxes_ui::focus(terminals.socket(), &self.server, &sandbox.process_key)
+            {
                 Ok(target) => return Some(target),
                 Err(error) => self.error = format!("{error:#}"),
             }
@@ -1861,15 +1862,15 @@ impl App {
                             .any(|r| r.schedule.tmux_session == row.label))
             })
         {
-            self.open_schedules(hosts.socket());
+            self.open_schedules(terminals.socket());
             return None;
         }
         // A declared agent not running yet starts through its file.
-        if self.focus == Focus::Tree && self.start_declared(hosts.socket()) {
+        if self.focus == Focus::Tree && self.start_declared(terminals.socket()) {
             return None;
         }
         let result = if let Some(entry) = self.selected_entry().filter(|entry| entry.exited) {
-            restore(hosts.socket(), &self.server, entry)
+            restore(terminals.socket(), &self.server, entry)
         } else if self.focus == Focus::Tree
             && let Some(row) = self
                 .rows
@@ -1910,7 +1911,7 @@ impl App {
                         background: Vec::new(),
                     })
                 })?;
-            open_project(hosts.socket(), entry)
+            open_project(terminals.socket(), entry)
         } else {
             return self.selected_target();
         };
@@ -2117,7 +2118,7 @@ impl App {
     fn open_overview(
         &mut self,
         entry: crate::pages_ui::Entry,
-        hosts: &Hosts,
+        terminals: &Terminals,
     ) -> Option<TerminalRef> {
         use crate::pages_ui::Entry;
         match entry {
@@ -2135,7 +2136,7 @@ impl App {
                 {
                     self.focus = Focus::Tree;
                     if self.reveal(index) {
-                        return self.open_selected(hosts);
+                        return self.open_selected(terminals);
                     }
                 }
                 // Asked for by name, an ended conversation shows while this
@@ -2152,7 +2153,7 @@ impl App {
                     self.focus = Focus::History;
                     self.history_selected = row;
                     self.keep_visible();
-                    return self.open_selected(hosts);
+                    return self.open_selected(terminals);
                 }
                 self.offer_restore(row);
                 None
@@ -2167,7 +2168,7 @@ impl App {
                         self.schedule_manager = Some(crate::scheduling_ui::Manager::new(
                             record.schedule.clone(),
                             true,
-                            hosts.socket(),
+                            terminals.socket(),
                         ));
                     }
                     None => self.error = format!("Schedule {id} no longer exists."),
@@ -2175,7 +2176,7 @@ impl App {
                 None
             }
             Entry::Task(id) => {
-                self.open_tasks(hosts.socket(), false);
+                self.open_tasks(terminals.socket(), false);
                 if let Some(screen) = &mut self.tasks_screen {
                     screen.select_task(&id);
                 }

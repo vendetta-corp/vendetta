@@ -17,8 +17,8 @@ import subprocess
 import tempfile
 
 import owned_worker
-from hostless_control import BINARY, wait_for
-from kitty_host import FIXTURE, HOST_PLUGIN, Host, Kitty, host_socket
+from plain_terminal_control import BINARY, wait_for
+from kitty_terminal import FIXTURE, TERMINAL_PLUGIN, Terminal, Kitty, terminal_socket
 
 
 def fixture_pids(state):
@@ -27,7 +27,7 @@ def fixture_pids(state):
 
 
 def main():
-    assert BINARY.is_file() and HOST_PLUGIN.is_file(), 'Build the test binaries first'
+    assert BINARY.is_file() and TERMINAL_PLUGIN.is_file(), 'Build the test binaries first'
     if not shutil.which('kitty'):
         print('SKIP Kitty is not installed')
         return
@@ -64,9 +64,9 @@ def main():
         tmux = ['tmux', '-S', socket]
         config = temp / 'config.toml'
         config.write_text(
-            f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
+            f'[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n'
             # No `sockets`: Kitty is found from /proc, as on the owner's host.
-            f'[plugins.host-kitty]\ncommand = [{json.dumps(str(HOST_PLUGIN))}]\n')
+            f'[plugins.terminal-kitty]\ncommand = [{json.dumps(str(TERMINAL_PLUGIN))}]\n')
         kitties = []
         bare = None
         try:
@@ -76,7 +76,7 @@ def main():
                 subprocess.run([*tmux, 'new-session', '-d', '-s', 'foreign', '-c', str(pane_folder),
                                 '-e', f"XDG_STATE_HOME={foreign_state}", '-e', f"FIXTURE_LOG={env['FIXTURE_LOG']}",
                                 str(fixture)], env=env, check=True)
-                # in a Kitty of that state, as tests/kitty_host.py's,
+                # in a Kitty of that state, as tests/kitty_terminal.py's,
                 (Path(short) / 'foreign').mkdir()
                 kitties.append(Kitty(Path(short) / 'foreign', foreign))
                 kitties[-1].tab(foreign, str(fixture), cwd=str(kitty_repo), title='foreign')
@@ -101,7 +101,7 @@ def main():
                                      for agent in agents()), f'The own agent was never listed in its Kitty: {agents()}')
                 listed = {agent['pid'] for agent in agents()}
                 assert not listed & foreign_pids, f'Another state\'s agents listed: {listed & foreign_pids}'
-                panes = json.dumps(Host(host_socket(env)).call('panes'))
+                panes = json.dumps(Terminal(terminal_socket(env)).call('panes'))
                 assert str(kitty_repo) not in panes and str(kitties[0].pid) not in panes, panes
                 print('PASS no agent of another state directory is listed, in a pane, a Kitty, or no host')
 

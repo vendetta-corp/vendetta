@@ -60,11 +60,11 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn dispatch(&self, socket: &Path, schedule: &Schedule) -> Result<Value> {
-        dispatch::dispatch(&crate::hosts::host::at(socket), schedule)
+        dispatch::dispatch(&crate::terminals::terminal::at(socket), schedule)
     }
 
     fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
-        crate::hosts::host::resolve_socket(socket)
+        crate::terminals::terminal::resolve_socket(socket)
     }
 
     fn config_path(&self) -> Option<PathBuf> {

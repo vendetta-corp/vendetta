@@ -5,7 +5,7 @@ import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
-const TOML = ['[plugins.host-tmux]', 'socket = "default"', "", "# the labels tmux shows", "tab_labels = [", '  "agent",', '\t"project",', "]", "", "[tui]", "theme = 'dark'"].join("\n");
+const TOML = ['[plugins.terminal-tmux]', 'socket = "default"', "", "# the labels tmux shows", "tab_labels = [", '  "agent",', '\t"project",', "]", "", "[tui]", "theme = 'dark'"].join("\n");
 
 async function open(page: Page) {
   await fetch(`${MOCK}/reset`);
@@ -28,7 +28,7 @@ test("a code block copies its exact source, by its button and by selection", asy
   test.skip(browserName !== "chromium", "only Chrome grants the clipboard to tests");
   await open(page);
   await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent(`Put this in your config:\n\n\`\`\`toml\n${TOML}\n\`\`\`\n\nThen restart.`)}`);
-  const block = page.locator("figure.code").filter({ hasText: "plugins.host-tmux" });
+  const block = page.locator("figure.code").filter({ hasText: "plugins.terminal-tmux" });
   await expect(block).toBeVisible();
 
   await block.getByRole("button", { name: "Copy code" }).click();

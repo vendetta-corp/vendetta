@@ -57,8 +57,8 @@ class Smoke:
         config.parent.mkdir(parents=True, exist_ok=True)
         base = re.sub(re.escape(MARK) + r'.*?' + re.escape(END) + r'\n', '',
                       config.read_text() if config.exists() else '', flags=re.S)
-        if not re.search(r'^\[plugins\.host-tmux\]', base, re.M):
-            base += f'\n[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
+        if not re.search(r'^\[plugins\.terminal-tmux\]', base, re.M):
+            base += f'\n[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n'
         command = [str(unit_binary), '--exact', test, '--ignored', '--nocapture']
         config.write_text(base + f'{MARK}\n[plugins.telegram]\ncommand = {json.dumps(command)}\n{END}\n')
         runtime = root / 'runtime'
@@ -73,7 +73,7 @@ class Smoke:
         self.plugin = None
         self.finished = None
         # This worker serves the tmux host while it runs.
-        self.restore = tmux_control.yield_tmux_host(self.env)
+        self.restore = tmux_control.yield_tmux_terminal(self.env)
         self.worker = subprocess.Popen(
             [self.binary, '--socket', socket, 'notify', 'run'], env=self.env, cwd=ROOT,
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
@@ -126,7 +126,7 @@ class Smoke:
             self.config.write_text(re.sub(re.escape(MARK) + r'.*?' + re.escape(END) + r'\n', '',
                                           self.config.read_text(), flags=re.S))
         if self.restore:
-            tmux_control.ensure_tmux_host(*self.restore)
+            tmux_control.ensure_tmux_terminal(*self.restore)
             self.restore = None
 
     def terminate(self):

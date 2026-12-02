@@ -35,7 +35,7 @@ class AutostartCoalescing(unittest.TestCase):
             socket = str(home / 'owned.sock')
             (home / 'config/vendetta').mkdir(parents=True)
             (home / 'config/vendetta/config.toml').write_text(
-                f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
+                f'[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n')
             with (state / 'master-autostart.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 with patch.object(Path, 'home', return_value=home), \

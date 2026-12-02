@@ -4,7 +4,7 @@
 
 use crate::{
     control::methods::Control,
-    hosts::host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
+    terminals::terminal::{LaunchDestination, LaunchReceipt, Terminal, TerminalRef},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -195,7 +195,7 @@ fn guard(schedule: &Schedule) -> Result<bool> {
 }
 
 fn launch_master(
-    host: &Arc<crate::hosts::host::Hosts>,
+    host: &Arc<crate::terminals::terminal::Terminals>,
     schedule: &Schedule,
     saved: &Path,
 ) -> Result<LaunchReceipt> {
@@ -354,7 +354,7 @@ pub(crate) fn reusable(
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
 pub(crate) fn dispatch(
-    host: &Arc<crate::hosts::host::Hosts>,
+    host: &Arc<crate::terminals::terminal::Terminals>,
     schedule: &Schedule,
 ) -> Result<Value> {
     if let Some(placement) = &schedule.placement {
@@ -423,7 +423,7 @@ pub(crate) fn dispatch(
 /// record, then run in the checkout it found, here or in its sandbox. With
 /// none there yet, the run clones one first, as a job, and waits for it.
 fn dispatch_placed(
-    host: &Arc<crate::hosts::host::Hosts>,
+    host: &Arc<crate::terminals::terminal::Terminals>,
     schedule: &Schedule,
     placement: &Placement,
 ) -> Result<Value> {
@@ -538,7 +538,7 @@ fn cloning(client: &vendetta_protocol::Client, id: &str) -> Result<Option<String
 /// conversation while it runs, else a certain failure. It never launches:
 /// starting declared agents is the worker's.
 fn dispatch_declared(
-    host: &Arc<crate::hosts::host::Hosts>,
+    host: &Arc<crate::terminals::terminal::Terminals>,
     schedule: &Schedule,
     folder: &str,
     id: &str,
@@ -890,7 +890,10 @@ fn dispatch_declared_sandbox(
     send_in_sandbox(&client, schedule, &agent, receipt)
 }
 
-fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -> Result<Value> {
+fn dispatch_target(
+    host: &Arc<crate::terminals::terminal::Terminals>,
+    schedule: &Schedule,
+) -> Result<Value> {
     if !guard(schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
@@ -1390,7 +1393,7 @@ mod tests {
         }))
         .unwrap();
         let socket = directory.path().join("absent.sock");
-        let host = crate::hosts::host::at(&socket);
+        let host = crate::terminals::terminal::at(&socket);
         let error = dispatch(&host, &schedule).unwrap_err();
         assert!(
             error

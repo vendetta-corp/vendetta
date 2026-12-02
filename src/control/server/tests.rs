@@ -203,14 +203,18 @@ fn lifecycle_events_tell_of_this_sandboxes_agents_starting_and_exiting() {
     };
     assert_eq!(started.len(), 2, "{started:?}");
     assert_eq!(
-        (agent.pid, agent.start_time.as_str(), agent.host.as_str()),
+        (
+            agent.pid,
+            agent.start_time.as_str(),
+            agent.terminal.as_str()
+        ),
         (own, start.as_str(), "tmux-1")
     );
     assert_eq!(
         (agent.cwd.as_str(), agent.project.as_str()),
         ("/work", "work")
     );
-    assert!(matches!(&started[1], Event::AgentStarted(agent) if agent.host.is_empty()));
+    assert!(matches!(&started[1], Event::AgentStarted(agent) if agent.terminal.is_empty()));
     // Unlisted while it runs: no exit; listed again: no second start.
     hub.deliver(&Arc::new(vec![entry(own, &start, "%1")]));
     hub.deliver(&Arc::new(vec![
