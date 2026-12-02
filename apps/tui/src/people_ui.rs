@@ -769,6 +769,7 @@ impl crate::ui::Screen for Screen {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+    use vendetta_app_wire::SharingKind;
 
     fn fixture() -> serde_json::Value {
         let path = concat!(
@@ -848,7 +849,10 @@ mod tests {
         let own = sharing.iter().find(|item| item.here).unwrap();
         assert_eq!(from(own, Some("Ana")), None);
         let pinebox = &ana.project_sharing.as_ref().unwrap()["pinebox"];
-        let claude = pinebox.iter().find(|item| item.what == "claude").unwrap();
+        let claude = pinebox
+            .iter()
+            .find(|item| item.kind == SharingKind::Claude)
+            .unwrap();
         assert_eq!(from(claude, Some("Ana")).as_deref(), Some("From Ana"));
     }
 
@@ -871,7 +875,8 @@ mod tests {
             text.contains("https://vendetta-ana.example.ts.net/"),
             "{text}"
         );
-        assert!(text.contains("Your login, through you"), "{text}");
+        // Claude's line says whose login it is.
+        assert!(text.contains("Your login, from this worker"), "{text}");
         assert!(text.contains("From Everyone"), "{text}");
         // Boris's address needs fixing: the steps as a list, never numbered.
         let boris = screen

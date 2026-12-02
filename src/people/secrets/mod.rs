@@ -188,7 +188,7 @@ mod tests {
                 vault: "v-home".into(),
                 item: "i-wifi".into(),
             },
-            What::Claude,
+            What::Claude(None),
         ]);
         assert_eq!(given.schemes(), ["pass"]);
         assert_eq!(given.vault("pass", "v-team"), Some(true));

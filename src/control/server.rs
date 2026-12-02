@@ -1419,7 +1419,11 @@ fn serve_connection(
                 })(),
                 "proxy_targets" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "proxy_targets")?;
-                    crate::claude_proxy::targets_value()
+                    crate::claude_proxy::targets_value(if as_proxy.is_some() {
+                        crate::claude_proxy::Login::Coordinator
+                    } else {
+                        crate::claude_proxy::Login::Own
+                    })
                 })(),
                 "proxy_report" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "proxy_report")?;
@@ -1429,7 +1433,7 @@ fn serve_connection(
                     ) {
                         return Ok(json!({}));
                     }
-                    crate::claude_proxy::report(params)?;
+                    crate::claude_proxy::report(params, as_proxy.is_some())?;
                     proxy_reported = as_proxy.is_none();
                     Ok(json!({}))
                 })(),
@@ -1692,9 +1696,8 @@ fn serve_connection(
     // A dictation outlives no plugin that reported it, nor do its keys, nor
     // does its hold on alerts, nor the proxy's status.
     let mut hub = hub.lock().unwrap();
-    // Never the reports of a proxy the coordinator runs for this worker now.
-    let claude_here = !crate::worker::proxies::elsewhere(crate::worker::proxies::CLAUDE_PLUGIN);
-    if proxy_reported && claude_here {
+    // This worker's own Claude proxy ended: its report goes; the coordinator's stays.
+    if proxy_reported {
         crate::claude_proxy::forget();
     }
     if git_reported && !crate::worker::proxies::elsewhere(crate::worker::proxies::GIT_PLUGIN) {

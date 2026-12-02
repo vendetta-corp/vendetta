@@ -56,6 +56,8 @@ pub struct Config {
     pub coordinator: Option<crate::worker::coordinator::Settings>,
     /// The releases `vendetta update apply` installs.
     pub updates: Updates,
+    /// Where targets' Claude login comes from by default (`[claude] login`).
+    pub claude: crate::claude_proxy::Settings,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -116,6 +118,7 @@ impl Default for Config {
             coordinator: None,
             worker: Worker::default(),
             updates: Updates::default(),
+            claude: crate::claude_proxy::Settings::default(),
         }
     }
 }

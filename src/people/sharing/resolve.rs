@@ -24,15 +24,19 @@ pub(crate) struct Resolved {
 }
 
 /// Whether `target` can take `what` at all: a project has no apps (no
-/// Voice), and the admin's own projects always have the admin's Claude and
-/// Git, so neither is listed for them.
+/// Voice), and the admin's own projects and agents always have the admin's
+/// Claude and Git, so neither is listed for them, but for Claude's source.
 pub(crate) fn takes(target: &To, what: &What) -> bool {
     match target {
         To::Everyone | To::Person(_) => true,
-        To::Host => matches!(what, What::Skill(_) | What::Mcp(_) | What::Tool { .. }),
+        To::Host => matches!(
+            what,
+            What::Skill(_) | What::Mcp(_) | What::Tool { .. } | What::Claude(Some(_))
+        ),
         To::Project { owner, .. } => match what {
             What::Voice => false,
-            What::Claude | What::Git => owner.is_some(),
+            What::Claude(Some(_)) => true,
+            What::Claude(None) | What::Git => owner.is_some(),
             _ => true,
         },
     }
@@ -62,10 +66,21 @@ pub(crate) fn resolve_in(store: &Store, target: &To) -> Vec<Resolved> {
             if !takes(target, what) {
                 continue;
             }
-            match resolved.iter_mut().find(|item| &item.what == what) {
+            // Your own projects' Claude source is their own, never Everyone's.
+            if matches!(what, What::Claude(_))
+                && matches!(target, To::Project { owner: None, .. })
+                && *source != Source::Project
+            {
+                continue;
+            }
+            match resolved.iter_mut().find(|item| item.what.same(what)) {
                 Some(item) => {
                     if !item.sources.contains(source) {
                         item.sources.push(*source);
+                    }
+                    // Claude's source: the narrowest level that names one.
+                    if let What::Claude(Some(_)) = what {
+                        item.what = what.clone();
                     }
                 }
                 None => resolved.push(Resolved {
@@ -90,9 +105,17 @@ pub(crate) fn resolve(target: &To) -> Result<Vec<Resolved>> {
     Ok(resolve_in(&store, target))
 }
 
-/// Whether `target` gets `what` now.
+/// Whether `target` gets `what` now (Claude from any source).
 pub(crate) fn gets(target: &To, what: &What) -> bool {
-    resolve(target).is_ok_and(|items| items.iter().any(|item| &item.what == what))
+    resolve(target).is_ok_and(|items| items.iter().any(|item| item.what.same(what)))
+}
+
+/// The source `target`'s Claude names, if any level of it does.
+pub(crate) fn claude_source(items: &[Resolved]) -> Option<super::store::Login> {
+    items.iter().find_map(|item| match item.what {
+        What::Claude(source) => source,
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -182,5 +205,34 @@ mod tests {
                 ("skill:a".into(), vec![Everyone]),
             ]
         );
+    }
+
+    #[test]
+    fn claudes_source_is_the_narrowest_named_and_your_own_take_only_theirs() {
+        use super::super::store::Login;
+        let store = store(&[
+            ("everyone", "claude@coordinator"),
+            ("person:ana", "claude"),
+            ("project:ana/pinebox", "claude@own"),
+            ("project:groceries", "claude@own"),
+            ("host", "claude@coordinator"),
+        ]);
+        let source = |to: &str| claude_source(&resolve_in(&store, &To::parse(to).unwrap()));
+        // A plain entry keeps the wider source; a named one wins.
+        assert_eq!(source("person:ana"), Some(Login::Coordinator));
+        assert_eq!(source("project:ana/pinebox"), Some(Login::Own));
+        assert_eq!(
+            listed(&store, "project:ana/pinebox")[0],
+            (
+                "claude@own".into(),
+                vec![Source::Everyone, Source::Person, Source::Project]
+            )
+        );
+        // Your own projects and agents: their own entry only, never Everyone's.
+        assert_eq!(source("project:groceries"), Some(Login::Own));
+        assert_eq!(source("project:garden"), None);
+        assert_eq!(source("host"), Some(Login::Coordinator));
+        assert!(takes(&To::Host, &What::Claude(Some(Login::Own))));
+        assert!(!takes(&To::Host, &What::Claude(None)));
     }
 }

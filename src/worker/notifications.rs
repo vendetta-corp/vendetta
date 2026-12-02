@@ -501,6 +501,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             crate::worker::serving();
             // The sharing store, whoever wrote it: `sharing` when it changed.
             crate::people::sharing::watch(server.publisher());
+            // Which targets take the coordinator's Claude login: their sockets here.
+            crate::worker::proxies::watch();
             Some(server)
         }
         Err(error) if plugins_enabled => {
@@ -811,6 +813,7 @@ fn reload(
     }
     // Cheap, and read as each reminder is set or due.
     crate::agents::relay::configure(&new.config.teams);
+    crate::claude_proxy::configure(&new.config.claude);
     if plan.launch {
         crate::agents::terminal::configure(&new.config.launch);
     }

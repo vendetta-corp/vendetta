@@ -19,6 +19,10 @@ pub struct Share {
     pub target: Option<String>,
     #[arg(long)]
     pub claude: bool,
+    /// Where TARGET's Claude login comes from: `own` (this worker's),
+    /// `coordinator`, or `default` (the worker's `[claude] login`).
+    #[arg(long, value_name = "SOURCE", value_parser = ["own", "coordinator", "default"])]
+    pub claude_login: Option<String>,
     #[arg(long)]
     pub git: bool,
     #[arg(long)]
@@ -188,6 +192,14 @@ pub(crate) fn describe(items: &Value) -> String {
             Some("ok") | None => {}
             Some(state) => line.push_str(&format!("  [{state}]")),
         }
+        match item["login"]["uses"].as_str() {
+            Some("coordinator") => line.push_str(", from the coordinator"),
+            Some(_) if item["login"]["here"].is_null() => {
+                line.push_str(", from this worker (default)")
+            }
+            Some(_) => line.push_str(", from this worker"),
+            None => {}
+        }
         if let Some(restart) = item["restart"].as_array().filter(|r| !r.is_empty()) {
             let names: Vec<&str> = restart.iter().filter_map(Value::as_str).collect();
             line.push_str(&format!("  applies when {} restarts", names.join(", ")));
@@ -259,6 +271,28 @@ pub fn share(args: Share) -> Result<()> {
         .call_timeout("people_overview", json!({}), SLOW)
         .unwrap_or_else(|e| refused(&e));
     let to = target(&word, &overview).unwrap_or_else(|e| refused(&e));
+    if let Some(login) = &args.claude_login {
+        anyhow::ensure!(
+            args.items().is_empty() && !args.off,
+            "--claude-login takes no other flags"
+        );
+        let said = client
+            .call_timeout(
+                "sharing_set",
+                json!({"to": to, "what": "claude", "login": login}),
+                SLOW,
+            )
+            .unwrap_or_else(|e| refused(&e));
+        println!(
+            "Claude for {to} now comes from {}",
+            match said["login"].as_str() {
+                Some("own") => "this worker",
+                Some("coordinator") => "the coordinator",
+                _ => "the worker's default",
+            }
+        );
+        return Ok(());
+    }
     let items = args.items();
     if items.is_empty() {
         let list = list_of(&overview, &to).cloned().unwrap_or(json!([]));
