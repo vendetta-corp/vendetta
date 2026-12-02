@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashMap, path::Path};
-use vendetta_host::{
+use vendetta_terminal::{
     Pane, ProgramState, ProgramWait,
     program::{Record, Reporters},
 };

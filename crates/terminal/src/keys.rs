@@ -170,7 +170,7 @@ pub fn tmux_key(key: &str) -> Option<String> {
     Some(out)
 }
 
-/// What the chooser opens on (docs/hosts.md, "The chooser's command line").
+/// What the chooser opens on (docs/terminals.md, "The chooser's command line").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChooserView {
     Tree,

@@ -11,10 +11,11 @@ use std::{
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    /// The terminal argv; the agent command is appended and `{cwd}` is replaced.
-    pub(super) terminal: Vec<String>,
-    /// The host a launch goes to when nothing says where: `tmux`, `kitty`, ...
-    pub(super) host: String,
+    /// The argv that opens a terminal window; the agent command is appended and
+    /// `{cwd}` is replaced.
+    pub(super) window: Vec<String>,
+    /// The terminal a launch goes to when nothing says where: `tmux`, `kitty`, ...
+    pub(super) terminal: String,
 }
 
 static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
@@ -31,25 +32,25 @@ fn settings() -> &'static Settings {
 
 pub(crate) fn validate(settings: &Settings) -> Result<()> {
     ensure!(
-        settings.terminal.is_empty()
-            || (!settings.terminal[0].is_empty()
-                && settings.terminal.iter().all(|arg| !arg.contains('\0'))),
-        "launch.terminal must be a nonempty argv without NUL bytes"
+        settings.window.is_empty()
+            || (!settings.window[0].is_empty()
+                && settings.window.iter().all(|arg| !arg.contains('\0'))),
+        "launch.window must be a nonempty argv without NUL bytes"
     );
     Ok(())
 }
 
-/// The host launches go to when nothing says where.
-pub(crate) fn default_host() -> &'static str {
-    match settings().host.as_str() {
-        "" => vendetta_host::TMUX,
-        host => host,
+/// The terminal launches go to when nothing says where.
+pub(crate) fn default_terminal() -> &'static str {
+    match settings().terminal.as_str() {
+        "" => vendetta_terminal::TMUX,
+        terminal => terminal,
     }
 }
 
 /// Whether agents can start outside tmux.
 pub(crate) fn configured() -> bool {
-    !settings().terminal.is_empty()
+    !settings().window.is_empty()
 }
 
 /// Start `provider` in `cwd` in a new terminal window, with an optional
@@ -63,10 +64,10 @@ pub(crate) fn launch(
 ) -> Result<Option<String>> {
     crate::people::person::refuse_host("a launch")?;
     crate::people::machines::refuse_clone(cwd)?;
-    let terminal = &settings().terminal;
+    let terminal = &settings().window;
     ensure!(
         !terminal.is_empty(),
-        "Set [launch] terminal to start agents outside tmux"
+        "Set [launch] window to start agents outside tmux"
     );
     let policy = crate::agents::harnesses::policy(provider)?;
     let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
@@ -117,17 +118,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_argv_must_be_usable() {
+    fn window_argv_must_be_usable() {
         validate(&Settings::default()).unwrap();
         validate(&Settings {
-            terminal: vec!["kitty".into(), "--detach".into()],
+            window: vec!["kitty".into(), "--detach".into()],
             ..Settings::default()
         })
         .unwrap();
-        for terminal in [vec![String::new()], vec!["kitty".into(), "a\0b".into()]] {
+        for window in [vec![String::new()], vec!["kitty".into(), "a\0b".into()]] {
             assert!(
                 validate(&Settings {
-                    terminal,
+                    window,
                     ..Settings::default()
                 })
                 .is_err()

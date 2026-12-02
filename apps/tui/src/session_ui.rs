@@ -1,10 +1,10 @@
 //! The chooser's new-session dialog.
 
-use crate::host::{Hosts, validate_session};
+use crate::terminal::{Terminals, validate_session};
 use crate::{
     dialog,
-    host::TerminalRef,
     keys::{Action, Keys},
+    terminal::TerminalRef,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
@@ -78,7 +78,7 @@ impl Dialog {
 
     // Once dispatched, even an error is not permission to repeat creation.
     // Keep the dialog open until the worker returns so cancellation is unambiguous.
-    pub fn key(&mut self, key: KeyEvent, keys: &Keys, hosts: &Hosts) -> bool {
+    pub fn key(&mut self, key: KeyEvent, keys: &Keys, terminals: &Terminals) -> bool {
         if self.receiver.is_some() {
             return false;
         }
@@ -96,13 +96,13 @@ impl Dialog {
                 {
                     Ok(()) => {
                         let (sender, receiver) = mpsc::channel();
-                        let hosts = hosts.clone();
+                        let terminals = terminals.clone();
                         let name = self.name.clone();
                         let cwd = self.cwd.clone();
                         self.dispatched = true;
                         self.receiver = Some(receiver);
                         std::thread::spawn(move || {
-                            let result = hosts
+                            let result = terminals
                                 .create_session(&name, &cwd)
                                 .map_err(|error| error.to_string());
                             let _ = sender.send(result);
@@ -148,7 +148,7 @@ impl Dialog {
             {
                 // tmux refuses a name in use; say so before anything is sent.
                 // Names are compared, not targeted: a dot in a target names a pane.
-                Ok(()) if hosts.session_named(&self.name) => {
+                Ok(()) if terminals.session_named(&self.name) => {
                     self.error = format!(
                         "A session named {} already exists; choose another name.",
                         self.name
@@ -266,9 +266,9 @@ impl crate::ui::Screen for Dialog {
         &mut self,
         key: KeyEvent,
         context: &crate::ui::ScreenContext,
-        hosts: &Hosts,
+        terminals: &Terminals,
     ) -> crate::ui::Keyed {
-        if !Dialog::key(self, key, context.keys, hosts) {
+        if !Dialog::key(self, key, context.keys, terminals) {
             crate::ui::Keyed::Stay
         } else if context.keys.action(key) == Some(Action::Abort) {
             crate::ui::Keyed::Quit
@@ -298,31 +298,31 @@ mod tests {
     #[test]
     fn literal_input_validation_review_and_cancel_never_dispatch() {
         let keys = Keys::default();
-        let hosts = &crate::host::tests::hosts("/unused".into());
+        let terminals = &crate::terminal::tests::terminals("/unused".into());
         let mut dialog = Dialog::new("/".into());
-        dialog.key(key(KeyCode::Enter), &keys, hosts);
+        dialog.key(key(KeyCode::Enter), &keys, terminals);
         assert!(!dialog.confirming && !dialog.error.is_empty());
         for c in "nNqsfhjkl".chars() {
-            dialog.key(key(KeyCode::Char(c)), &keys, hosts);
+            dialog.key(key(KeyCode::Char(c)), &keys, terminals);
         }
         dialog.paste(" space#");
         assert_eq!(dialog.name, "nNqsfhjkl space#");
         // Ctrl+u clears the field, as in search and rename.
         let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
-        dialog.key(clear, &keys, hosts);
+        dialog.key(clear, &keys, terminals);
         assert!(dialog.name.is_empty());
         dialog.paste("nNqsfhjkl space#");
-        dialog.key(key(KeyCode::Tab), &keys, hosts);
-        dialog.key(key(KeyCode::Backspace), &keys, hosts);
+        dialog.key(key(KeyCode::Tab), &keys, terminals);
+        dialog.key(key(KeyCode::Backspace), &keys, terminals);
         dialog.paste("relative");
-        dialog.key(key(KeyCode::Enter), &keys, hosts);
+        dialog.key(key(KeyCode::Enter), &keys, terminals);
         assert!(!dialog.confirming && !dialog.error.is_empty());
         dialog.cwd = "/".into();
-        dialog.key(key(KeyCode::Enter), &keys, hosts);
+        dialog.key(key(KeyCode::Enter), &keys, terminals);
         assert!(dialog.confirming);
         dialog.paste("ignored");
         assert_eq!(dialog.cwd, "/");
-        assert!(dialog.key(key(KeyCode::Esc), &keys, hosts));
+        assert!(dialog.key(key(KeyCode::Esc), &keys, terminals));
         assert!(!dialog.dispatched && dialog.receiver.is_none());
     }
 
@@ -330,7 +330,7 @@ mod tests {
     fn a_name_in_use_is_caught_before_creating_even_with_a_dot() {
         let dir = crate::test_support::tempdir().unwrap();
         let socket = dir.path().join("owned.sock");
-        let hosts = &crate::host::tests::hosts(socket.clone());
+        let terminals = &crate::terminal::tests::terminals(socket.clone());
         let created = vendetta_tmux::Tmux {
             socket: socket.clone(),
         }
@@ -349,11 +349,11 @@ mod tests {
         .to_owned();
         let mut dialog = Dialog::new("/".into());
         dialog.paste(&name);
-        dialog.key(key(KeyCode::Enter), &Keys::default(), hosts);
+        dialog.key(key(KeyCode::Enter), &Keys::default(), terminals);
         let in_use = (dialog.confirming, dialog.error.clone());
         // What the host reported, should it not have seen the name.
-        let seen = hosts
-            .default_host()
+        let seen = terminals
+            .default_terminal()
             .and_then(|host| host.sessions())
             .map(|(_, sessions)| {
                 sessions
@@ -362,7 +362,7 @@ mod tests {
                     .collect::<Vec<_>>()
             });
         dialog.name = "my".into();
-        dialog.key(key(KeyCode::Enter), &Keys::default(), hosts);
+        dialog.key(key(KeyCode::Enter), &Keys::default(), terminals);
         let _ = vendetta_tmux::Tmux { socket }
             .command()
             .arg("kill-server")
@@ -381,20 +381,20 @@ mod tests {
     #[test]
     fn pending_and_uncertain_creation_cannot_be_replayed() {
         let keys = Keys::default();
-        let hosts = &crate::host::tests::hosts("/unused".into());
+        let terminals = &crate::terminal::tests::terminals("/unused".into());
         let mut dialog = Dialog::new("/".into());
         let (sender, receiver) = mpsc::channel();
         dialog.dispatched = true;
         dialog.receiver = Some(receiver);
-        assert!(!dialog.key(key(KeyCode::Esc), &keys, hosts));
+        assert!(!dialog.key(key(KeyCode::Esc), &keys, terminals));
         assert!(dialog.outcome().is_none());
         drop(sender);
         assert!(dialog.outcome().unwrap().is_err());
-        assert!(!dialog.key(key(KeyCode::Enter), &keys, hosts));
+        assert!(!dialog.key(key(KeyCode::Enter), &keys, terminals));
         dialog.paste("ignored");
         assert!(dialog.name.is_empty());
         assert!(dialog.receiver.is_none());
-        assert!(dialog.key(key(KeyCode::Esc), &keys, hosts));
+        assert!(dialog.key(key(KeyCode::Esc), &keys, terminals));
     }
 
     #[test]
@@ -403,18 +403,18 @@ mod tests {
             "confirm = ['F7']\nnext_project = ['F8']\nprevious_project = ['F9']\ncancel = ['F10']",
         )
         .unwrap();
-        let hosts = &crate::host::tests::hosts("/unused".into());
+        let terminals = &crate::terminal::tests::terminals("/unused".into());
         let mut dialog = Dialog::new("/".into());
         dialog.paste("session");
-        dialog.key(key(KeyCode::F(8)), &keys, hosts);
+        dialog.key(key(KeyCode::F(8)), &keys, terminals);
         assert_eq!(dialog.field, 1);
-        dialog.key(key(KeyCode::F(9)), &keys, hosts);
+        dialog.key(key(KeyCode::F(9)), &keys, terminals);
         assert_eq!(dialog.field, 0);
-        dialog.key(key(KeyCode::F(7)), &keys, hosts);
+        dialog.key(key(KeyCode::F(7)), &keys, terminals);
         assert!(dialog.confirming);
-        dialog.key(key(KeyCode::F(8)), &keys, hosts);
+        dialog.key(key(KeyCode::F(8)), &keys, terminals);
         assert!(!dialog.confirming);
-        assert!(dialog.key(key(KeyCode::F(10)), &keys, hosts));
+        assert!(dialog.key(key(KeyCode::F(10)), &keys, terminals));
         assert!(!dialog.dispatched);
     }
 }

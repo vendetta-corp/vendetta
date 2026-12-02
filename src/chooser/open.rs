@@ -1,12 +1,12 @@
 //! `vendetta open LINK`: a `vendetta://conversation/…` link opens its live
 //! agent through the worker's `focus_agent`, as a HUD click does, in the
 //! terminal the owner is at. The URL handler `install.sh` registers runs it.
-use crate::hosts::host::Hosts;
+use crate::terminals::terminal::Terminals;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use vendetta_protocol::reference;
 
-pub(crate) fn command(hosts: &Hosts, client: Option<&str>, link: &str) -> Result<()> {
+pub(crate) fn command(terminals: &Terminals, client: Option<&str>, link: &str) -> Result<()> {
     let wanted = reference::parse(link).context(
         "Not a Vendetta link; links look like vendetta://conversation/HASH or …/HASH/reply/ANCHOR",
     )?;
@@ -41,7 +41,7 @@ pub(crate) fn command(hosts: &Hosts, client: Option<&str>, link: &str) -> Result
     let id = agent["id"].as_str().context("The worker named no agent")?;
     // Where the link was clicked, when that is in a terminal; else the worker
     // finds where the owner is.
-    let viewport = hosts.current_viewport(client)?;
+    let viewport = terminals.current_viewport(client)?;
     worker.request(&vendetta_protocol::rpc::desktop::FocusAgent {
         id: Some(id.to_owned()),
         viewport,

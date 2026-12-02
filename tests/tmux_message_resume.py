@@ -148,7 +148,7 @@ def main():
                 'Path(sys.argv[2]).write_text("done")\n'
                 'import time; time.sleep(120)\n')
             # The hook records its pane through the worker's tmux host.
-            tmux_control.ensure_tmux_host(socket, env)
+            tmux_control.ensure_tmux_terminal(socket, env)
             hook_pane = subprocess.check_output(tmux + [
                 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'{project}:7',
                 '-n', 'hook-fixture', '-c', str(root / 'project'), '--', sys.executable,

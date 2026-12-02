@@ -10,8 +10,8 @@ use vendetta_protocol::rpc::launch::Choice;
 struct Options {
     default_provider: String,
     providers: Vec<(String, Vec<LaunchModel>, Choice)>,
-    terminal: bool,
-    host: String,
+    window: bool,
+    terminal: String,
 }
 
 static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
@@ -19,17 +19,17 @@ static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
 /// Reads the worker's options.
 pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
     let value = server.call("launch_options", serde_json::json!({}))?;
-    let terminal = value["terminal"] == true;
-    let host = value["host"]
+    let window = value["window"] == true;
+    let terminal = value["terminal"]
         .as_str()
-        .unwrap_or(vendetta_host::TMUX)
+        .unwrap_or(vendetta_terminal::TMUX)
         .to_owned();
     let launch: LaunchOptions = serde_json::from_value(value)?;
-    set(&launch, terminal, host);
+    set(&launch, window, terminal);
     Ok(())
 }
 
-fn set(launch: &LaunchOptions, terminal: bool, host: String) {
+fn set(launch: &LaunchOptions, window: bool, terminal: String) {
     let providers = launch
         .providers
         .iter()
@@ -46,8 +46,8 @@ fn set(launch: &LaunchOptions, terminal: bool, host: String) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Options {
         default_provider: launch.default_provider.clone(),
         providers,
+        window,
         terminal,
-        host,
     });
 }
 
@@ -64,8 +64,8 @@ fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
         None => read(&Options {
             default_provider: String::new(),
             providers: Vec::new(),
-            terminal: false,
-            host: vendetta_host::TMUX.to_owned(),
+            window: false,
+            terminal: vendetta_terminal::TMUX.to_owned(),
         }),
     }
 }
@@ -114,15 +114,15 @@ pub(crate) fn team(provider: &str) -> Choice {
     })
 }
 
-/// The kind of host a launch with no place to follow goes to (`[launch] host`).
-pub(crate) fn host() -> String {
-    with(|options| options.host.clone())
+/// The terminal a launch with no place to follow goes to (`[launch] terminal`).
+pub(crate) fn terminal() -> String {
+    with(|options| options.terminal.clone())
 }
 
 /// Whether agents start in a terminal window of their own outside tmux
-/// (`[launch] terminal`).
-pub(crate) fn terminal() -> bool {
-    with(|options| options.terminal)
+/// (`[launch] window`).
+pub(crate) fn window() -> bool {
+    with(|options| options.window)
 }
 
 #[cfg(test)]
@@ -168,7 +168,7 @@ pub(crate) mod tests {
                 providers,
             },
             false,
-            vendetta_host::TMUX.to_owned(),
+            vendetta_terminal::TMUX.to_owned(),
         );
     }
 }

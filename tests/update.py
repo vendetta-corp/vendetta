@@ -111,7 +111,7 @@ def main():
         live['socket'] = str(temp / 'tmux.sock')
         config = temp / 'live/config.toml'
         untrusted = temp / 'live/untrusted.toml'
-        table = f'icons = "text"\n[plugins.host-tmux]\nsocket = {live["socket"]!r}\n'
+        table = f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {live["socket"]!r}\n'
         untrusted.write_text(table)
         config.write_text(table + f'[updates]\nrelease_keys = [{json.dumps(key)}]\n')
         env = {key: value for key, value in live.items() if key != 'socket'}

@@ -27,7 +27,7 @@ pub fn run(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
 }
 
 fn label(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
-    let mut feed = Feed::connect("host-tmux")?;
+    let mut feed = Feed::connect("terminal-tmux")?;
     let heartbeat = Heartbeat::new("Tab labels", Duration::from_secs(120));
     let mut agents: Vec<AgentInfo> = Vec::new();
     let mut published: Option<HashMap<String, String>> = None;
@@ -39,7 +39,7 @@ fn label(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
         if feed.dirty() {
             match feed.agents() {
                 Ok(next) => agents = next,
-                Err(error) => eprintln!("vendetta-host-tmux: {error:#}"),
+                Err(error) => eprintln!("vendetta-terminal-tmux: {error:#}"),
             }
         }
         let labels = labels(&agents, icons, feed.harnesses(), width);

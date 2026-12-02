@@ -13,7 +13,7 @@ from kitty.fast_data_types import get_os_window_size
 
 # Over a connection to another machine, the key belongs to that machine.
 REMOTE = {'ssh', 'mosh-client', 'et', 'autossh'}
-# The chooser's popups: their command line comes from host-kitty whole.
+# The chooser's popups: their command line comes from terminal-kitty whole.
 POPUPS = ('chooser', 'history', 'overview')
 NAVIGATION = {
     'master': 'master-focus',

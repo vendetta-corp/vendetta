@@ -1,22 +1,22 @@
-//! The terminal hosts as the chooser reaches them over their sockets
-//! ([`vendetta_host::client::Hosts`]), and the pane that carries the agents
+//! The terminal terminals as the chooser reaches them over their sockets
+//! ([`vendetta_terminal::client::Terminals`]), and the pane that carries the agents
 //! the worker placed in it.
 use std::path::PathBuf;
-pub(crate) use vendetta_host::{
+pub(crate) use vendetta_terminal::{
     Input as Typed, KeyPress, LaunchReceipt, Pin, TerminalRef,
-    client::{Hosts, pinned},
+    client::{Terminals, pinned},
     is_shell, validate_session,
 };
 
 /// A host pane with the agents the worker listed in it.
-pub(crate) type Pane = vendetta_host::Pane<vendetta_protocol::agent::Agent>;
+pub(crate) type Pane = vendetta_terminal::Pane<vendetta_protocol::agent::Agent>;
 
 /// Every host of this user on the tmux server at `socket`.
-pub(crate) fn hosts(socket: PathBuf) -> Hosts {
-    Hosts::new(
+pub(crate) fn terminals(socket: PathBuf) -> Terminals {
+    Terminals::new(
         socket,
-        vendetta_host::client::Settings {
-            default_kind: Box::new(crate::launch_options::host),
+        vendetta_terminal::client::Settings {
+            default_kind: Box::new(crate::launch_options::terminal),
             raise: Box::new(|pid| {
                 let _ = crate::ui::focus_window(pid);
             }),
@@ -67,13 +67,13 @@ pub(crate) fn key_press(event: crossterm::event::KeyEvent) -> Option<KeyPress> {
 pub(crate) mod tests {
     use super::*;
 
-    /// Hosts for a unit test: tmux at `socket` in this process, never the
-    /// hosts the owner runs.
-    pub(crate) fn hosts(socket: PathBuf) -> Hosts {
-        Hosts::new(
+    /// Terminals for a unit test: tmux at `socket` in this process, never the
+    /// terminals the owner runs.
+    pub(crate) fn terminals(socket: PathBuf) -> Terminals {
+        Terminals::new(
             socket.clone(),
-            vendetta_host::client::Settings {
-                default_kind: Box::new(|| vendetta_host::TMUX.to_owned()),
+            vendetta_terminal::client::Settings {
+                default_kind: Box::new(|| vendetta_terminal::TMUX.to_owned()),
                 raise: Box::new(|_| {}),
                 discover: false,
                 local: vec![std::sync::Arc::new(vendetta_tmux::Tmux { socket })],

@@ -2,24 +2,29 @@
 
 use super::*;
 
-pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool) -> Result<()> {
+pub fn run(
+    terminals: Terminals,
+    client: Option<String>,
+    config: Config,
+    overview: bool,
+) -> Result<()> {
     // Capture the invoking context before asynchronous discovery or navigation.
     // An explicit popup client takes precedence over inherited pane variables.
     // The origin is its session name plus the exact active pane, which selects
     // the current agent when its row is visible.
     // Launches started here follow the host the owner is looking through.
-    let viewport = hosts.current_viewport(client.as_deref()).ok().flatten();
-    let launch_host = viewport
+    let viewport = terminals.current_viewport(client.as_deref()).ok().flatten();
+    let launch_terminal = viewport
         .as_deref()
-        .and_then(|viewport| hosts.innermost_kind(viewport));
-    let hosts = hosts.preferring(launch_host.clone());
+        .and_then(|viewport| terminals.innermost_kind(viewport));
+    let terminals = terminals.preferring(launch_terminal.clone());
     // Where the chooser was opened from, found beside the first reads: it
     // matters only once they arrive.
     let (origin_sender, origin) = mpsc::sync_channel(1);
     {
-        let (hosts, client) = (hosts.clone(), client.clone());
+        let (terminals, client) = (terminals.clone(), client.clone());
         std::thread::spawn(move || {
-            let _ = origin_sender.send(origin_pane(&hosts, client.as_deref()));
+            let _ = origin_sender.send(origin_pane(&terminals, client.as_deref()));
         });
     }
     // Taken at the first panes that list it: `Some(None)` once used or not found.
@@ -33,7 +38,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let worker_wake = wake_sender.clone();
     let screens_wake = wake_sender.clone();
     let waker = std::task::Waker::from(std::sync::Arc::new(UiWake(wake_sender.clone())));
-    let worker_hosts = hosts.clone();
+    let worker_terminals = terminals.clone();
     let history_config = config.history.clone();
     // The worker's latest agents, history, and teams, which the panes thread
     // places in the panes it lists; `None` until the first read ends.
@@ -41,14 +46,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         std::sync::Arc::default();
     let (worker_read, worker_reads) = mpsc::sync_channel::<()>(1);
     {
-        let (state, hosts) = (worker_state.clone(), worker_hosts.clone());
+        let (state, terminals) = (worker_state.clone(), worker_terminals.clone());
         let read = worker_read.clone();
-        std::thread::spawn(move || read_worker(&hosts, &history_config, &state, &read, refresh));
+        std::thread::spawn(move || {
+            read_worker(&terminals, &history_config, &state, &read, refresh)
+        });
     }
     // Schedules on their own, so a slow one holds nothing else up.
     let (schedules_sender, schedules_receiver) = mpsc::sync_channel(1);
     {
-        let (socket, wake) = (worker_hosts.socket().to_path_buf(), worker_wake.clone());
+        let (socket, wake) = (worker_terminals.socket().to_path_buf(), worker_wake.clone());
         std::thread::spawn(move || {
             loop {
                 let observed_at = Instant::now();
@@ -78,7 +85,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             // once the worker's agents are in, or it could not say, and again as
             // either changes. A send waits for the loop to take the one before.
             if let Some(snapshot) = Snapshot::load()
-                && worker_hosts
+                && worker_terminals
                     .server_key()
                     .is_ok_and(|server| server == snapshot.server)
             {
@@ -99,11 +106,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 let _ = worker_wake.try_send(());
             }
             loop {
-                let server = worker_hosts.server_key().unwrap_or_default();
-                let result = worker_hosts
+                let server = worker_terminals.server_key().unwrap_or_default();
+                let result = worker_terminals
                     .panes()
                     .and_then(|mut panes: Vec<Pane>| {
-                        let current = worker_hosts.server_key()?;
+                        let current = worker_terminals.server_key()?;
                         anyhow::ensure!(
                             !server.is_empty() && server == current,
                             "The tmux server changed while refreshing; waiting for a fresh snapshot."
@@ -154,7 +161,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let (socket, client, stop, wake) = (
-            hosts.socket().to_path_buf(),
+            terminals.socket().to_path_buf(),
             client.clone(),
             shown.clone(),
             wake_sender.clone(),
@@ -176,7 +183,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         let (hub_sender, hub_results) = mpsc::sync_channel(1);
         let (refresh, refresh_requests) = mpsc::sync_channel::<()>(1);
         let hub_wake = wake_sender.clone();
-        let socket = hosts.socket().to_path_buf();
+        let socket = terminals.socket().to_path_buf();
         std::thread::spawn(move || {
             let mut watcher: Option<crate::server::Server> = None;
             loop {
@@ -246,10 +253,10 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let (icon_sender, icon_receiver) = mpsc::sync_channel(1);
     let mut icons_drawn = None;
     if app.config.large_icons {
-        let icon_hosts = hosts.clone();
+        let icon_terminals = terminals.clone();
         let icon_client = client.clone();
         std::thread::spawn(move || {
-            let mut renderer = IconRenderer::new(&icon_hosts, icon_client.as_deref()).ok();
+            let mut renderer = IconRenderer::new(&icon_terminals, icon_client.as_deref()).ok();
             for request in icon_requests {
                 let icons: Vec<(String, LargeIcon)> = request
                     .into_iter()
@@ -266,7 +273,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     }
     if overview {
         app.overview = Some(crate::pages_ui::Screen::new(
-            hosts.clone(),
+            terminals.clone(),
             true,
             app.wake.clone(),
         ));
@@ -310,7 +317,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 .overview
                 .as_mut()
                 .and_then(crate::pages_ui::Screen::poll)
-                && let Some(target) = overview_outcome(&mut app, outcome, &hosts, &launch_host)?
+                && let Some(target) =
+                    overview_outcome(&mut app, outcome, &terminals, &launch_terminal)?
             {
                 return Ok(target);
             }
@@ -583,7 +591,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 .map(|pane| pane.target.clone());
             if let Some(key) = &machine_key {
                 let screens = app.machine_screens.get_or_insert_with(|| {
-                    crate::machines_ui::Screens::new(hosts.socket(), screens_wake.clone())
+                    crate::machines_ui::Screens::new(terminals.socket(), screens_wake.clone())
                 });
                 screens.want(Some((key, preview_interval)));
                 let pane = target
@@ -619,9 +627,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 if Some(&pane) != app.preview_pane.as_ref() {
                     app.preview_scroll = Scroll::default();
                 }
-                match crate::preview::capture(&hosts, &pane) {
+                match crate::preview::capture(&terminals, &pane) {
                     Ok(preview) => {
-                        fit_preview(&mut app, &hosts, &pane, preview.size());
+                        fit_preview(&mut app, &terminals, &pane, preview.size());
                         app.preview = Some(preview);
                         app.preview_error.clear();
                     }
@@ -671,7 +679,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             if let Some((screen, context)) = app.keyed_screen() {
                 let keyed = match event {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        screen.key(key, &context, &hosts)
+                        screen.key(key, &context, &terminals)
                     }
                     Event::Paste(text) => {
                         screen.paste(&text);
@@ -710,7 +718,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     }
                     _ => crate::pages_ui::Outcome::Stay,
                 };
-                if let Some(target) = overview_outcome(&mut app, outcome, &hosts, &launch_host)? {
+                if let Some(target) =
+                    overview_outcome(&mut app, outcome, &terminals, &launch_terminal)?
+                {
                     return Ok(target);
                 }
                 continue;
@@ -727,11 +737,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         app.interaction = None;
                         continue;
                     }
-                    Event::Key(key) => match crate::host::key_press(*key) {
-                        Some(key) => hosts.type_into(target, &Typed::Key(key)),
+                    Event::Key(key) => match crate::terminal::key_press(*key) {
+                        Some(key) => terminals.type_into(target, &Typed::Key(key)),
                         None => Ok(()),
                     },
-                    Event::Paste(text) => hosts.type_into(target, &Typed::Paste(text.clone())),
+                    Event::Paste(text) => terminals.type_into(target, &Typed::Paste(text.clone())),
                     Event::Mouse(mouse)
                         if app
                             .preview_area
@@ -752,7 +762,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 continue;
             }
-            match keys::event(&mut app, event, &hosts, &launch_host)? {
+            match keys::event(&mut app, event, &terminals, &launch_terminal)? {
                 Flow::Stay => {}
                 Flow::Exit(target) => return Ok(target),
                 Flow::Native => {
@@ -776,9 +786,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     }
     let shown = (|| {
         if let Some(target) = result? {
-            hosts.show(client.as_deref(), &target)?;
+            terminals.show(client.as_deref(), &target)?;
         } else if native {
-            hosts.native_chooser(client.as_deref())?;
+            terminals.native_chooser(client.as_deref())?;
         }
         Ok(())
     })();
@@ -810,9 +820,14 @@ fn load_file_open() -> HashMap<String, bool> {
 
 /// Ask the host to size a previewed pane that is not the preview's size, once
 /// per pane and size, again after a while if it still is not: a client that
-/// showed its window meanwhile sized it back. Hosts leave panes they may not
+/// showed its window meanwhile sized it back. Terminals leave panes they may not
 /// size as they are, and a failure leaves the preview showing the pane as is.
-fn fit_preview(app: &mut App, hosts: &crate::host::Hosts, pane: &TerminalRef, size: (u16, u16)) {
+fn fit_preview(
+    app: &mut App,
+    terminals: &crate::terminal::Terminals,
+    pane: &TerminalRef,
+    size: (u16, u16),
+) {
     let area = app.preview_area;
     if area.is_empty() || size == (area.width, area.height) {
         return;
@@ -829,7 +844,7 @@ fn fit_preview(app: &mut App, hosts: &crate::host::Hosts, pane: &TerminalRef, si
         return;
     }
     app.preview_fit = Some((pane.clone(), area.width, area.height, Instant::now()));
-    let _ = hosts.fit(pane, area.width, area.height);
+    let _ = terminals.fit(pane, area.width, area.height);
 }
 
 fn save_file_open(open: &HashMap<String, bool>) {
@@ -1012,7 +1027,7 @@ impl Snapshot {
 /// agents go out before the history, which is slower to list, so the tree
 /// shows without waiting for it. A worker that cannot say keeps the last read.
 fn read_worker(
-    hosts: &Hosts,
+    terminals: &Terminals,
     history_config: &crate::config::History,
     state: &std::sync::Mutex<Option<WorkerRead>>,
     read: &mpsc::SyncSender<()>,
@@ -1034,7 +1049,7 @@ fn read_worker(
     // its snapshot stay: the agents go out first, and with nothing else they
     // emptied the history, keys pressed meanwhile finding no rows.
     if let Some(snapshot) = Snapshot::load()
-        && hosts
+        && terminals
             .server_key()
             .is_ok_and(|server| server == snapshot.server)
     {
@@ -1074,7 +1089,7 @@ fn read_worker(
         let worker = (|| -> Result<()> {
             if watcher.as_ref().is_none_or(crate::server::Server::closed) {
                 watcher = Some(crate::server::watch(
-                    hosts.socket(),
+                    terminals.socket(),
                     &[
                         vendetta_protocol::Topic::Agents,
                         vendetta_protocol::Topic::History,
@@ -1195,10 +1210,10 @@ fn read_worker(
 type Origin = (String, Option<(String, String)>);
 
 /// The pane the chooser was opened from.
-fn origin_pane(hosts: &Hosts, client: Option<&str>) -> Option<String> {
+fn origin_pane(terminals: &Terminals, client: Option<&str>) -> Option<String> {
     match client {
-        Some(client) => Some(hosts.innermost(client)?.pane),
-        None => Some(hosts.current_pane()?.1),
+        Some(client) => Some(terminals.innermost(client)?.pane),
+        None => Some(terminals.current_pane()?.1),
     }
 }
 
@@ -1226,8 +1241,8 @@ fn worker_schedules(socket: &std::path::Path) -> Result<vendetta_schedule::Snaps
 fn overview_outcome(
     app: &mut App,
     outcome: crate::pages_ui::Outcome,
-    hosts: &Hosts,
-    launch_host: &Option<String>,
+    terminals: &Terminals,
+    launch_terminal: &Option<String>,
 ) -> Result<Option<Option<TerminalRef>>> {
     use crate::pages_ui::Outcome;
     match outcome {
@@ -1242,23 +1257,23 @@ fn overview_outcome(
         }
         Outcome::Close => app.overview = None,
         Outcome::Open(entry) => {
-            if let Some(target) = app.open_overview(entry, hosts) {
+            if let Some(target) = app.open_overview(entry, terminals) {
                 return Ok(Some(Some(target)));
             }
             if std::mem::take(&mut app.new_agent_wanted) {
-                keys::new_agent(app, launch_host, None)?;
+                keys::new_agent(app, launch_terminal, None)?;
             }
         }
-        Outcome::Act(action, entry) => app.overview_action(action, entry, hosts.socket()),
+        Outcome::Act(action, entry) => app.overview_action(action, entry, terminals.socket()),
         // The launch dialog, over the overview, in the project the page named.
         Outcome::NewAgent { project, draft } => {
             if let Some(project) = project {
                 app.select_session(&project);
             }
-            keys::new_agent(app, launch_host, draft)?;
+            keys::new_agent(app, launch_terminal, draft)?;
         }
-        Outcome::Schedules => app.open_schedule_list(hosts.socket()),
-        Outcome::Tasks => app.open_tasks(hosts.socket(), false),
+        Outcome::Schedules => app.open_schedule_list(terminals.socket()),
+        Outcome::Tasks => app.open_tasks(terminals.socket(), false),
         Outcome::Project(name) => app.open_project_named(&name),
     }
     Ok(None)

@@ -185,7 +185,7 @@ class Owned:
         self.config = root / 'config/vendetta/config.toml'
         self.config.write_text(f'''
 icons = "text"
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 socket = {json.dumps(self.socket)}
 
 [plugins.personal-hub]

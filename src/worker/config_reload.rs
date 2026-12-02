@@ -120,7 +120,7 @@ impl Plan {
             .collect();
         let changed = |section: &str| sections.contains(section);
         let restart = if old.config.tmux_socket() != new.config.tmux_socket() {
-            Some("plugins.host-tmux.socket changed".to_owned())
+            Some("plugins.terminal-tmux.socket changed".to_owned())
         } else if changed("person") {
             Some("[person] changed".to_owned())
         } else {
@@ -314,7 +314,7 @@ mod tests {
         );
         assert!(plan.master && plan.shared);
 
-        let socket = loaded("[plugins.host-tmux]\nsocket = '/tmp/another.sock'\n");
+        let socket = loaded("[plugins.terminal-tmux]\nsocket = '/tmp/another.sock'\n");
         assert!(Plan::new(&old, &socket).restart.is_some());
         let person = loaded("[person]\nname = 'ana'\nadmin = 'admin'\nroot = '/r'\nlinks = '/l'\n");
         assert!(Plan::new(&loaded(""), &person).restart.is_some());

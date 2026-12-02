@@ -463,7 +463,7 @@ fn deliver(
         return taken;
     }
     if control.is_none() {
-        *control = crate::hosts::host::open(Some(tmux_socket.to_path_buf()))
+        *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
                 crate::control::methods::Control::new(host)
@@ -484,7 +484,7 @@ fn deliver(
             let waiting = waiting(&batch.manager, &idle(control), &shown);
             control.tell_team_update(&batch.manager, &notice(&shown, &waiting, above, now_ms))
         }
-        None => Some("No terminal host".into()),
+        None => Some("No terminal".into()),
     };
     match refused {
         Some(reason) => eprintln!(
@@ -521,7 +521,7 @@ fn remind(
         return;
     }
     if control.is_none() {
-        *control = crate::hosts::host::open(Some(tmux_socket.to_path_buf()))
+        *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
                 crate::control::methods::Control::new(host)
@@ -536,7 +536,7 @@ fn remind(
             manager,
             &reminder(&events, above, chrono::Utc::now().timestamp_millis()),
         ),
-        None => Some("No terminal host".into()),
+        None => Some("No terminal".into()),
     };
     if let Some(reason) = refused {
         eprintln!(

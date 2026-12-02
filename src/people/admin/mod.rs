@@ -658,7 +658,7 @@ fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
         .into_iter()
         .map(|entry| crate::agents::deletion::exited(&server, entry))
         .collect::<Result<Vec<_>>>()?;
-    let hosts = control.hosts().clone();
+    let terminals = control.terminals().clone();
     let mut argv = vec![
         "machine",
         "project",
@@ -688,7 +688,7 @@ fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
             }
             for deletion in &deletions {
                 if let Err(error) =
-                    crate::agents::deletion::carry_out(deletion, &hosts, std::process::id())
+                    crate::agents::deletion::carry_out(deletion, &terminals, std::process::id())
                 {
                     eprintln!(
                         "Removing {}: a conversation stays: {error:#}",

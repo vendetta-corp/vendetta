@@ -61,7 +61,7 @@ impl Control {
         }
         if let Some(pane) = &pane
             && crate::agents::master_start::is_master(
-                crate::agents::master_start::project(self.host.socket())?,
+                crate::agents::master_start::project(self.terminals.socket())?,
                 pane.project(),
                 &agent.cwd,
             )
@@ -121,9 +121,12 @@ impl Control {
         }
         // Vendetta's launch is kept for the resume; another resumes as its
         // harness's program resumes a conversation.
-        let _ =
-            self.host
-                .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, true);
+        let _ = self.terminals.validate_idle_restore(
+            &entry,
+            identity.pane_pid,
+            &identity.pane_start,
+            true,
+        );
         history::save_before_idle_stop(&entry)?;
         let process = match AgentProcess::pin(agent.pid) {
             Ok(process) => process,
@@ -180,7 +183,7 @@ impl Control {
         }
         // Its exit is confirmed: the entry is the exited conversation's.
         entry.exited = true;
-        let receipt = self.host.restore(&entry);
+        let receipt = self.terminals.restore(&entry);
         if let Some(claim) = &claim {
             let failed = receipt
                 .as_ref()
@@ -197,7 +200,7 @@ impl Control {
         let resent = resend.len();
         if !resend.is_empty() {
             crate::agents::restarts::resend(
-                self.host.socket().to_owned(),
+                self.terminals.socket().to_owned(),
                 conversation.clone(),
                 agent.pid,
                 resend,

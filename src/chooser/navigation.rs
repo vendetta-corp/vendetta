@@ -1,12 +1,12 @@
-//! Navigation that needs agents, for the CLI and the keys the hosts bind:
+//! Navigation that needs agents, for the CLI and the keys the terminals bind:
 //! the worker names the Master's pane, an agent's, the previously focused
 //! agent's, or a project header's session, and the command shows it here.
-use crate::hosts::host::{Hosts, Pane, TerminalRef};
+use crate::terminals::terminal::{Pane, TerminalRef, Terminals};
 use anyhow::{Context, Result, ensure};
-use vendetta_host::keys::{ChooserView, chooser_args};
 use vendetta_protocol::rpc::desktop::{
     AgentLocation, ChooserFocusMaster, MasterLocation, PreviousAgent,
 };
+use vendetta_terminal::keys::{ChooserView, chooser_args};
 
 /// The worker, which finds agents; navigation only shows what it names.
 fn worker(name: &str) -> Result<vendetta_protocol::Client> {
@@ -18,7 +18,7 @@ fn worker(name: &str) -> Result<vendetta_protocol::Client> {
 /// selected terminal.
 /// The Master's pane, shown in `viewport`; a chooser showing there selects
 /// the Master itself instead.
-pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
+pub(crate) fn focus_master(terminals: &Terminals, viewport: Option<&str>) -> Result<()> {
     let worker = worker("master-focus")?;
     if let Some(viewport) = viewport
         && worker
@@ -31,18 +31,18 @@ pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>) -> Result<()> 
     }
     let found = worker.request(&MasterLocation {})?;
     let target = found.location.context("The Master agent is not running")?;
-    hosts.show(viewport, &target)
+    terminals.show(viewport, &target)
 }
 
 /// Open the live agent in exactly `pane`; a pane without one is refused.
-pub(crate) fn focus_agent(hosts: &Hosts, viewport: Option<&str>, pane: &str) -> Result<()> {
+pub(crate) fn focus_agent(terminals: &Terminals, viewport: Option<&str>, pane: &str) -> Result<()> {
     let found = worker("agent-focus")?.request(&AgentLocation {
         pane: pane.to_owned(),
     })?;
     let target = found
         .location
         .with_context(|| format!("No live agent runs in pane {pane}"))?;
-    hosts.show(viewport, &target)
+    terminals.show(viewport, &target)
 }
 
 /// The Master's pane among `panes`: its agent's, in the Master's folder in
@@ -85,7 +85,11 @@ pub(crate) fn agent_target(panes: &[Pane], pane: &str) -> Result<TerminalRef> {
 
 /// Open a machine's agent: the worker opens or finds the host pane attached
 /// to the machine and selects the agent inside; this shows that pane.
-pub(crate) fn focus_machine_agent(hosts: &Hosts, viewport: Option<&str>, key: &str) -> Result<()> {
+pub(crate) fn focus_machine_agent(
+    terminals: &Terminals,
+    viewport: Option<&str>,
+    key: &str,
+) -> Result<()> {
     let client =
         vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "agent-focus")
             .context("Opening a machine's agent needs the worker")?;
@@ -96,22 +100,22 @@ pub(crate) fn focus_machine_agent(hosts: &Hosts, viewport: Option<&str>, key: &s
     let pane = focused["host_pane"]
         .as_str()
         .context("The worker named no attach pane")?;
-    let target = hosts
+    let target = terminals
         .panes::<()>()?
         .into_iter()
         .find(|candidate| !candidate.dead && candidate.id == pane)
         .with_context(|| format!("The attach pane {pane} is gone"))?;
-    hosts.show(viewport, &target.location())
+    terminals.show(viewport, &target.location())
 }
 
 /// Open the most recently focused live agent other than the viewport's pane.
-pub(crate) fn focus_previous_agent(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
-    let viewport = hosts.current_viewport(viewport)?;
+pub(crate) fn focus_previous_agent(terminals: &Terminals, viewport: Option<&str>) -> Result<()> {
+    let viewport = terminals.current_viewport(viewport)?;
     let found = worker("last-agent")?.request(&PreviousAgent {
         viewport: viewport.clone(),
     })?;
     match found.location {
-        Some(target) => hosts.show(viewport.as_deref(), &target),
+        Some(target) => terminals.show(viewport.as_deref(), &target),
         None => Ok(()),
     }
 }
@@ -141,22 +145,22 @@ pub(crate) fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Opt
 /// tab lays out with focus staying put; laid out, the pane in focus zooms, the
 /// one last shown or the one the owner moved to. From another tab of the
 /// project, its Agents tab shows laid out.
-pub(crate) fn toggle_agents_layout(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
-    let viewport = hosts
+pub(crate) fn toggle_agents_layout(terminals: &Terminals, viewport: Option<&str>) -> Result<()> {
+    let viewport = terminals
         .current_viewport(viewport)?
         .context("This project's Agents need a terminal that shows them")?;
-    let shown = hosts
+    let shown = terminals
         .innermost(&viewport)
         .context("Originating terminal disappeared")?;
-    let backend = hosts.host_of(&shown.id)?;
+    let backend = terminals.terminal_of(&shown.id)?;
     let (target, zoomed) = agents_layout(&backend.panes()?, &shown)?;
     backend.zoom(Some(&shown.id), &target, zoomed)
 }
 
 /// The pane [`toggle_agents_layout`] shows, and whether zoomed.
 fn agents_layout<A>(
-    panes: &[vendetta_host::Pane<A>],
-    shown: &vendetta_host::Viewport,
+    panes: &[vendetta_terminal::Pane<A>],
+    shown: &vendetta_terminal::Viewport,
 ) -> Result<(TerminalRef, bool)> {
     let here = panes
         .iter()
@@ -187,7 +191,7 @@ fn agents_layout<A>(
 /// an ordinary shell session in the recorded directory. A project header never
 /// resumes one of its conversations.
 pub(crate) fn open_project(
-    hosts: &vendetta_host::client::Hosts,
+    terminals: &vendetta_terminal::client::Terminals,
     entry: &crate::chooser::history::Entry,
 ) -> Result<TerminalRef> {
     let project = &entry.project;
@@ -195,14 +199,14 @@ pub(crate) fn open_project(
         !project.is_empty() && !project.chars().any(char::is_control) && !project.contains(':'),
         "The original project name is not a valid session name"
     );
-    let (backend, existing) = hosts
+    let (backend, existing) = terminals
         .find_project(project, &entry.server)
         .or_else(|error| {
             // Its host's identity may have ended; the project still has a home.
             if entry.server.is_empty() {
                 Err(error)
             } else {
-                hosts.find_project(project, "")
+                terminals.find_project(project, "")
             }
         })?;
     let server = backend.server_key()?;
@@ -210,7 +214,7 @@ pub(crate) fn open_project(
         entry.server.is_empty()
             || crate::chooser::history::server_namespace(&server)
                 == crate::chooser::history::server_namespace(&entry.server),
-        "This history belongs to a different terminal host"
+        "This history belongs to a different terminal"
     );
     if let Some(id) = existing {
         return Ok(TerminalRef::new(server, id));
@@ -234,19 +238,19 @@ pub(crate) fn open_project(
 
 /// Show the chooser in a popup over `viewport`.
 pub(crate) fn popup(
-    hosts: &Hosts,
+    terminals: &Terminals,
     viewport: &str,
     config: Option<&std::path::Path>,
     view: ChooserView,
 ) -> Result<()> {
-    let command = chooser_command(hosts, Some(viewport), config, view)?;
+    let command = chooser_command(terminals, Some(viewport), config, view)?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
-    hosts.popup(viewport, view.title(), &command)
+    terminals.popup(viewport, view.title(), &command)
 }
 
 /// The chooser's argv (`vendetta tui`), for `viewport` or for none.
 pub(crate) fn chooser_command(
-    hosts: &Hosts,
+    terminals: &Terminals,
     viewport: Option<&str>,
     config: Option<&std::path::Path>,
     view: ChooserView,
@@ -257,7 +261,7 @@ pub(crate) fn chooser_command(
     let mut command = vec![vendetta, "tui".to_owned()];
     command.extend(chooser_args(
         view,
-        Some(&hosts.socket().to_string_lossy()),
+        Some(&terminals.socket().to_string_lossy()),
         viewport,
         config.map(|path| path.to_string_lossy()).as_deref(),
     ));
@@ -267,7 +271,7 @@ pub(crate) fn chooser_command(
 mod tests {
     use super::*;
     use crate::agents::discovery::Agent;
-    use crate::hosts::host::tests::master_pane;
+    use crate::terminals::terminal::tests::master_pane;
 
     #[test]
     fn master_focus_targets_the_master_agent_not_the_selected_terminal() {
@@ -324,20 +328,21 @@ mod tests {
 
     #[test]
     fn the_agents_layout_toggles_in_their_tab_and_opens_it_from_another() {
-        let pane = |window: &str, id: &str, managed: bool, active: bool| vendetta_host::Pane::<()> {
-            window: window.into(),
-            id: id.into(),
-            managed_project: managed.then(|| "site".into()),
-            active,
-            session_name: "site".into(),
-            ..master_pane().empty()
-        };
+        let pane =
+            |window: &str, id: &str, managed: bool, active: bool| vendetta_terminal::Pane::<()> {
+                window: window.into(),
+                id: id.into(),
+                managed_project: managed.then(|| "site".into()),
+                active,
+                session_name: "site".into(),
+                ..master_pane().empty()
+            };
         let panes = [
             pane("@1", "%1", true, false),
             pane("@1", "%2", true, true),
             pane("@2", "%3", false, true),
         ];
-        let shown = |window: &str, pane: &str, zoomed| vendetta_host::Viewport {
+        let shown = |window: &str, pane: &str, zoomed| vendetta_terminal::Viewport {
             pane: pane.into(),
             session: panes[0].session.clone(),
             window: window.into(),

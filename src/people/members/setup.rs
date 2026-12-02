@@ -76,7 +76,7 @@ impl Person<'_> {
              [plugins.{}]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
              [plugins.dashboard]\n\n\
              [plugins.apps]\n\n\
-             [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
+             [plugins.terminal-tmux]\nenabled = false\nsocket = {:?}\n",
             // Their Master runs in their Chats container project.
             if self.master {
                 "[master.start]\n"
@@ -242,7 +242,7 @@ mod tests {
         };
         let limits = crate::people::person::Limits::default();
         let inherited: toml::Table = toml::from_str(
-            "[github]\nclient_id = \"Iv1.abc\"\n[host-tmux]\nsocket = \"/elsewhere\"\n",
+            "[github]\nclient_id = \"Iv1.abc\"\n[terminal-tmux]\nsocket = \"/elsewhere\"\n",
         )
         .unwrap();
         let ana = person(&root, &machines, &limits, &inherited);
@@ -264,7 +264,7 @@ mod tests {
             "Pull before you start.\nPush when done."
         );
         assert!(config.master.on());
-        assert!(!config.plugins["host-tmux"].enabled);
+        assert!(!config.plugins["terminal-tmux"].enabled);
         assert!(config.plugins["dashboard"].enabled);
         // Their own apps plugin: their sources, installs, and own apps.
         assert!(config.plugins["apps"].enabled);
@@ -276,7 +276,7 @@ mod tests {
         );
         // A table Vendetta sets keeps its own values.
         assert_ne!(
-            config.plugins["host-tmux"]
+            config.plugins["terminal-tmux"]
                 .settings::<toml::Table>()
                 .unwrap()["socket"]
                 .as_str(),

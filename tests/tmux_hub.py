@@ -85,7 +85,7 @@ def main():
         )
         backend.chmod(0o700)
         (root / 'config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
+            f'[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n'
             + owned_worker.master_start() +
             '[plugins.personal-hub]\n'
             f'executable = {json.dumps(str(backend))}\nvault = {json.dumps(str(vault))}\n'

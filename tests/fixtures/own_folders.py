@@ -11,7 +11,7 @@ folder, its config and images under the real XDG_CONFIG_HOME and XDG_DATA_HOME, 
 refuses another.
 
 Either way, the check fails when it leaves a socket or lock in the real runtime folder's
-vendetta/{control,harnesses,hosts}: one named, as the core names them, after the state folder
+vendetta/{control,harnesses,terminals}: one named, as the core names them, after the state folder
 of a process the check started. While it runs, the processes carrying its mark
 (`VENDETTA_OWN_FOLDERS`) are sampled for the state folder they use; files of other checks
 and workers beside it are none of its. It also fails when the state folder of a `vendetta`
@@ -33,7 +33,7 @@ from pathlib import Path
 FOLDERS = ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME')
 MARK = 'VENDETTA_OWN_FOLDERS'
 # Where the core names files after a worker's state folder: `HASH.sock`, `HASH-tmux.sock`...
-WATCHED = ('control', 'harnesses', 'hosts')
+WATCHED = ('control', 'harnesses', 'terminals')
 # The longest XDG_STATE_HOME whose native bridges' sockets fit a Unix socket path: 107 bytes,
 # less `/vendetta/interactive/` and the longest socket name (native.rs `LONGEST_SOCKET_NAME`).
 MAX_STATE = 107 - len('/vendetta/interactive/') - 50

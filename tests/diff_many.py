@@ -59,7 +59,7 @@ def main():
         tmux = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{tmux}"\n[plugins.diff]\n')
+            f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n[plugins.diff]\n')
 
         # The repo: main, and an open change's branch; every merged change's branch and base are gone.
         project = root / 'project'

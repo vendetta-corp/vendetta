@@ -191,7 +191,7 @@ pub(crate) enum Command {
         timeout: Option<u64>,
     },
     /// Start an agent in its project's Agents window, or with --placement
-    /// terminal in a new [launch] terminal window. Without --project or
+    /// terminal in a new terminal window ([launch] window). Without --project or
     /// --cwd, a chat: in Chats, in a folder Vendetta makes, named from --name.
     Create {
         /// Its working directory (default with --project: the project's main
@@ -216,9 +216,9 @@ pub(crate) enum Command {
         /// folder, and a manager's agent joins its team, muted, as here.
         #[arg(long)]
         place: Option<String>,
-        /// The terminal host, such as tmux or kitty (default: [launch] host).
+        /// The terminal, such as tmux or kitty (default: [launch] terminal).
         #[arg(long)]
-        host: Option<String>,
+        terminal: Option<String>,
         /// The session's name from the start, for a harness that takes one
         /// at launch.
         #[arg(long)]
@@ -670,7 +670,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             project,
             placement,
             place,
-            host,
+            terminal,
             name,
             model,
             effort,
@@ -722,7 +722,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("project", json!(project)),
                     ("placement", json!(placement)),
                     ("place", json!(place)),
-                    ("host", json!(host)),
+                    ("terminal", json!(terminal)),
                     ("name", json!(name)),
                     ("model", json!(model)),
                     ("effort", json!(effort)),

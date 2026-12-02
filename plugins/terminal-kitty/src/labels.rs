@@ -1,6 +1,6 @@
 //! Optional tab titles from the agents in each tab. A tab with none gets its
 //! own title back, so a Kitty tab reads as itself once its agents end.
-use crate::{host::Kitty, rc};
+use crate::{kitty::Kitty, rc};
 use anyhow::Result;
 use serde_json::json;
 use std::{
@@ -90,7 +90,7 @@ pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<JoinHandle<()>> {
                     if terminating() {
                         return;
                     }
-                    eprintln!("vendetta-host-kitty: lost the worker");
+                    eprintln!("vendetta-terminal-kitty: lost the worker");
                     std::process::exit(1);
                 };
                 let wanted = labels(&agents);

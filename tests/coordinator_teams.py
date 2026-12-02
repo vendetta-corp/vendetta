@@ -94,7 +94,7 @@ def main():
             socket = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'
             config.write_text(owned_worker.tmux_table(socket) + '[harnesses]\ndefault = "codex"\n[launch]\n'
-                              f'terminal = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n')
+                              f'window = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n')
             env['VENDETTA_CONFIG'] = str(config)
             tmux = ['tmux', '-S', socket]
             subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],

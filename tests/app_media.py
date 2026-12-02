@@ -205,7 +205,7 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.speech.transcription]\nprovider = "command"\n'
             f'command = ["python3", "{stand_in}", "{root}"]\ntimeout_seconds = 30\n'
-            f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
+            f'[plugins.terminal-tmux]\nsocket = "{tmux_socket}"\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         tmux = ['tmux', '-S', str(tmux_socket)]

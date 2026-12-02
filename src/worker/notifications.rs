@@ -478,7 +478,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         .is_some();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
-            server.offer_actions(crate::hosts::shortcut::actions(config_path.as_deref())?);
+            server.offer_actions(crate::terminals::shortcut::actions(config_path.as_deref())?);
             // Project machines: linked here, listed and reached through this socket.
             if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none() {
                 crate::people::machines::link::start(config_path.clone(), server.publisher());
@@ -807,7 +807,7 @@ fn reload(
     if plan.master {
         crate::agents::master_start::configure(
             &new.config.master,
-            new.config.host_tmux().socket.as_deref(),
+            new.config.terminal_tmux().socket.as_deref(),
             crate::agents::master_start::config_path().map(Path::to_path_buf),
         )?;
     }

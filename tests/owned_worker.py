@@ -4,7 +4,7 @@ The chooser reaches agents, schedules, tasks, and history through the worker's
 control socket, and every Vendetta process reaches tmux through the host the
 worker supervises, so tmux tests run one beside their own tmux server. The
 environment must isolate XDG_STATE_HOME, which also names the control socket,
-and the config's `[plugins.host-tmux] socket` must name the owned tmux server.
+and the config's `[plugins.terminal-tmux] socket` must name the owned tmux server.
 The worker gives owner rights only to a terminal a person sees: a chooser or
 shell that acts as the owner runs in a window a client shows (`attach`), or in
 a popup of a server one is attached to.
@@ -94,13 +94,13 @@ TREE_LAYOUT = '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { widt
 
 
 # Vendetta's keys in tmux; a host binds only the keys its table names.
-TMUX_KEYS = ('[plugins.host-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
+TMUX_KEYS = ('[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
              'master = "alt+shift+a"\nprevious = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
 
 
 def tmux_table(socket):
     """The config lines that have the worker serve the tmux server at `socket`."""
-    return f'[plugins.host-tmux]\nsocket = {json.dumps(str(socket))}\n'
+    return f'[plugins.terminal-tmux]\nsocket = {json.dumps(str(socket))}\n'
 
 
 def container_projects(env, projects):
@@ -132,7 +132,7 @@ def serves(config, name):
 
 
 def serves_tmux(config):
-    return serves(config, 'host-tmux')
+    return serves(config, 'terminal-tmux')
 
 
 def wait_for_host(env, process, log, kind='tmux'):
@@ -154,7 +154,7 @@ def wait_for_host(env, process, log, kind='tmux'):
 
 
 @contextlib.contextmanager
-def tmux_host(binary, socket, env, directory):
+def tmux_terminal(binary, socket, env, directory):
     """A worker that serves only the tmux host, for tests about tmux alone."""
     config = Path(directory) / 'worker.toml'
     config.write_text(tmux_table(socket) + TMUX_KEYS)
@@ -276,7 +276,7 @@ def worker(binary, socket, config, env, log):
         assert table.get('platform') == 'macos' \
             or env.get('HYPRLAND_INSTANCE_SIGNATURE') != os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') \
             or 'HYPRLAND_INSTANCE_SIGNATURE=' in command, 'Give the shortcuts plugin a stand-in Hyprland'
-    if serves(config, 'host-kitty'):
+    if serves(config, 'terminal-kitty'):
         # The Kitty host includes its shortcuts from kitty.conf.
         real = (Path.home() / '.config').resolve()
         assert env.get('XDG_CONFIG_HOME') and Path(env['XDG_CONFIG_HOME']).resolve() != real \

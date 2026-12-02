@@ -134,7 +134,7 @@ def main():
         for name in ('a', 'b'):
             env = environment(name)
             config = temp / name / 'worker.toml'
-            config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
+            config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
                               + plugin('chatty', name, 'chat', 'owner_id = "me"\n')
                               + plugin('hubby', name, 'personal-hub'))
             process = stack.enter_context(owned_worker.worker(

@@ -58,7 +58,7 @@ import coordinator as fleet  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
-PLUGINS = ['vendetta-claude-proxy', 'vendetta-git-proxy', 'vendetta-tools', 'vendetta-host-tmux']
+PLUGINS = ['vendetta-claude-proxy', 'vendetta-git-proxy', 'vendetta-tools', 'vendetta-terminal-tmux']
 STAND_IN_MCP = ROOT / 'tests/stand_in_mcp.py'
 CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-fleetvm-' + 'f' * 40
 GIT_TOKEN = forge.TOKENS[0]

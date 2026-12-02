@@ -196,7 +196,7 @@ def main():
             assert Path('/proc', receipt[4], 'comm').read_text().strip() == 'sh', receipt
             return receipt
 
-        host = owned_worker.tmux_host(binary, socket, env, root)
+        host = owned_worker.tmux_terminal(binary, socket, env, root)
         host.__enter__()
         try:
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(project),

@@ -240,7 +240,7 @@ pub fn edit(path: &Path, edit: impl FnOnce(&str) -> Result<String>) -> Result<()
 mod tests {
     use super::*;
 
-    const CONFIG: &str = "# mine\n[master]\nharness = \"claude\"\n\n[plugins.host-tmux]\n\n[plugins.other]\ncommand = [\"x\"]\n";
+    const CONFIG: &str = "# mine\n[master]\nharness = \"claude\"\n\n[plugins.terminal-tmux]\n\n[plugins.other]\ncommand = [\"x\"]\n";
 
     fn table() -> toml::Table {
         toml::from_str(

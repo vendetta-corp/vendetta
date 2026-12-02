@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-tabs-') as temporary:
     config = temp / 'config.toml'
 
     def write_config(icons='text', width=100):
-        config.write_text(f'icons = "{icons}"\n[plugins.host-tmux]\nsocket = "{socket}"\ntab_labels = true\ntab_label_width = {width}\n')
+        config.write_text(f'icons = "{icons}"\n[plugins.terminal-tmux]\nsocket = "{socket}"\ntab_labels = true\ntab_label_width = {width}\n')
     fixture = temp / 'agent.py'
     fixture.write_text('''import ctypes, pathlib, sys, time
 ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)
@@ -83,7 +83,7 @@ while True:
         global worker
         with (temp / 'worker.log').open('a') as log:
             worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
-        wait_for(lambda: 'host-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout,
+        wait_for(lambda: 'terminal-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout,
                  'tmux host did not start')
 
     def stop_worker():

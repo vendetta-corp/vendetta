@@ -128,10 +128,10 @@ pub(crate) fn style() -> Style {
 
 /// A pane's screen, captured for the preview.
 pub(crate) fn capture(
-    hosts: &crate::host::Hosts,
-    location: &crate::host::TerminalRef,
+    terminals: &crate::terminal::Terminals,
+    location: &crate::terminal::TerminalRef,
 ) -> anyhow::Result<Preview> {
-    let screen = hosts.screen_at(location)?;
+    let screen = terminals.screen_at(location)?;
     Ok(Preview::new(
         &screen.text,
         screen.width,

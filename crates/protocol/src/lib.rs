@@ -9,7 +9,6 @@ mod dictation;
 pub mod dirs;
 mod harness;
 pub mod history;
-mod host_tmux;
 mod keys;
 mod master;
 mod messages;
@@ -36,6 +35,7 @@ mod shortcuts;
 mod state;
 mod supervised;
 pub mod tasks;
+mod terminal_tmux;
 mod watchdog;
 mod wire;
 
@@ -62,7 +62,6 @@ pub use harness::{
     HarnessIcon, HarnessInfo, Harnesses, IconRef, Logo, LogoFormat, LogoRef, MAX_DIALOG_TEXT,
     PaneTitle, ProviderId, Refusals, Runtime, Script, Services, TitleStep,
 };
-pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
     conversation_identity, conversation_key, key_provider, machine_identity, machine_key,
     machine_name, peer_identity, peer_key, process_identity, process_key, serialized_key,
@@ -95,6 +94,7 @@ pub use state::{
     write_state,
 };
 pub use supervised::{control_socket, idle, run_main, supervise, terminating, watch_termination};
+pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};
 pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
     AgentLifecycle, BuildInfo, Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe,

@@ -132,7 +132,7 @@ def main():
                 install(Path(env['VENDETTA_INSTALL_PREFIX']), 'v1')
             owned_worker.own_data(env)
             config = temp / name / 'worker.toml'
-            table = f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
+            table = f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
             if name == 'b':
                 table += f'[plugins.probe]\ncommand = [{json.dumps(env["VENDETTA_INSTALL_PREFIX"] + "/bin/vendetta-ntfy")}]\n'
             config.write_text(table)

@@ -35,7 +35,7 @@ from fixtures import build, waiting  # noqa: E402
 BINARY = build.BIN / 'vendetta'
 
 WORKER = '''# Vendetta, as the owner keeps it
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 socket = "/run/user/1000/tmux-1000/default"
 
 [plugins.app]

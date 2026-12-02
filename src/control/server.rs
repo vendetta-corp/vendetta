@@ -4,7 +4,7 @@
 
 use crate::{
     control::methods::Control,
-    hosts::host::{Host, Hosts},
+    terminals::terminal::{Terminal, Terminals},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -816,30 +816,32 @@ fn serve_connection(
         let hub = hub.lock().unwrap();
         (hub.prompts.clone(), hub.scans.clone())
     };
-    let mut control = Control::new(crate::hosts::host::open(Some(tmux_socket.to_path_buf()))?)
-        .supervised({
-            let peer = peer.clone();
-            move || reporter || peer.plugin().is_some()
-        })
-        .relays_owner({
-            let peer = peer.clone();
-            move || {
-                reporter
-                    || peer
-                        .supervised()
-                        .is_some_and(|(_, manifest)| manifest.approves_secrets)
-            }
-        })
-        .owner(if reporter || coordinator {
-            crate::control::owner::Owner::Always
-        } else {
-            crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer.pid)))
-        })
-        .peer(peer.pid)
-        .machine_link(reporter)
-        .coordinator_link(coordinator)
-        .prompts(prompts)
-        .sharing_scans(scans);
+    let mut control = Control::new(crate::terminals::terminal::open(Some(
+        tmux_socket.to_path_buf(),
+    ))?)
+    .supervised({
+        let peer = peer.clone();
+        move || reporter || peer.plugin().is_some()
+    })
+    .relays_owner({
+        let peer = peer.clone();
+        move || {
+            reporter
+                || peer
+                    .supervised()
+                    .is_some_and(|(_, manifest)| manifest.approves_secrets)
+        }
+    })
+    .owner(if reporter || coordinator {
+        crate::control::owner::Owner::Always
+    } else {
+        crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer.pid)))
+    })
+    .peer(peer.pid)
+    .machine_link(reporter)
+    .coordinator_link(coordinator)
+    .prompts(prompts)
+    .sharing_scans(scans);
     // The supervised plugin calling `method`, refused to any other caller.
     let supervised = |method: &str| {
         peer.plugin()
@@ -1604,7 +1606,7 @@ fn serve_connection(
                     git_reported = as_proxy.is_none();
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
-                // Hosts, states, and counts only; never a token.
+                // Terminals, states, and counts only; never a token.
                 "git_login" => (|| -> Result<Value> {
                     let _: vendetta_protocol::rpc::ui::GitLogin = serde_json::from_value(params)?;
                     Ok(serde_json::to_value(crate::git_proxy::status_answer())?)
@@ -1852,7 +1854,7 @@ fn serve_connection(
                     let args: vendetta_protocol::rpc::desktop::ChooserFocusMaster =
                         serde_json::from_value(params)?;
                     let chooser =
-                        crate::chooser::choosers::in_viewport(control.hosts(), &args.viewport)?;
+                        crate::chooser::choosers::in_viewport(control.terminals(), &args.viewport)?;
                     if let Some(pid) = chooser {
                         hub.lock().unwrap().publish(&Event::FocusMaster { pid });
                     }
@@ -2680,7 +2682,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
         if hub.lock().unwrap().active() {
             if control.is_none() {
                 let scans = hub.lock().unwrap().scans.clone();
-                control = crate::hosts::host::open(Some(tmux_socket.to_path_buf()))
+                control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
                     .ok()
                     .map(|host| (Control::new(host.clone()).publishing_scans(scans), host));
             }
@@ -2879,7 +2881,7 @@ fn transcript_events(observed: &mut Observed) -> Vec<Event> {
     events
 }
 
-fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Event> {
+fn scan(control: &mut Control, host: &Terminals, observed: &mut Observed) -> Vec<Event> {
     let mut events = Vec::new();
     let statuses = changed(
         &mut observed.statuses,
@@ -2993,7 +2995,7 @@ fn agent_lifecycle(agent: &Value) -> Option<vendetta_protocol::AgentLifecycle> {
         provider: provider.to_owned(),
         cwd: text("cwd"),
         project: text("project"),
-        host: if shown {
+        terminal: if shown {
             text("server_key")
         } else {
             String::new()
@@ -3003,7 +3005,7 @@ fn agent_lifecycle(agent: &Value) -> Option<vendetta_protocol::AgentLifecycle> {
 
 fn scan_agents(
     control: &mut Control,
-    host: &Hosts,
+    host: &Terminals,
     observed: &mut Observed,
     events: &mut Vec<Event>,
 ) {

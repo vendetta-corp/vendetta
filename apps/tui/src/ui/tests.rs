@@ -1335,7 +1335,7 @@ fn deletion_scope_enumerates_all_descendants_without_prefix_matches() {
         vec!["%1", "%2"]
     );
 }
-use crate::host::tests::panes;
+use crate::terminal::tests::panes;
 
 /// Makes pane `index` of `app` the Master's: in Chats, in the Master's
 /// folder, its agent listed `master: true`; then rebuilds.
@@ -1645,7 +1645,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
 
 #[test]
 fn focus_master_preserves_pending_mutations_and_their_receipts() {
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     for kind in 0..3 {
         let mut app = App::new(Config {
             view: View::All,
@@ -1672,7 +1672,7 @@ fn focus_master_preserves_pending_mutations_and_their_receipts() {
                 assert!(!dialog.key(
                     crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
                     &app.config.keys,
-                    hosts,
+                    terminals,
                 ));
                 assert!(!dialog.busy(), "uncertain creation was dispatched again");
             }
@@ -1692,12 +1692,12 @@ fn focus_master_preserves_pending_mutations_and_their_receipts() {
                 assert!(!dialog.key(
                     crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
                     &app.config.keys,
-                    hosts,
+                    terminals,
                 ));
                 assert!(!dialog.busy(), "uncertain launch was dispatched again");
             }
             _ => {
-                app.open_schedules(hosts.socket());
+                app.open_schedules(terminals.socket());
                 let (sender, receiver) = mpsc::channel();
                 app.schedule_manager
                     .as_mut()
@@ -1954,8 +1954,8 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     let screen = rendered(&mut app, 200, 50);
     assert!(screen.contains("▸ ≡ vendetta.toml  Trusted"), "{screen}");
     // Enter shows what it declares, its schedule in words, and the action.
-    let hosts = &crate::host::tests::hosts("/unused".into());
-    assert_eq!(app.open_selected(hosts), None);
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    assert_eq!(app.open_selected(terminals), None);
     assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
     let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
     for shown in [
@@ -2069,17 +2069,17 @@ fn the_projects_view_lists_projects_and_the_selected_ones_agents() {
 
 #[test]
 fn enter_on_a_project_goes_into_its_agents_and_one_with_none_opens() {
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     let mut app = projects_fixture();
     app.selected = 0;
     assert!(app.opens_agents());
-    assert_eq!(app.open_selected(hosts), None);
+    assert_eq!(app.open_selected(terminals), None);
     assert_eq!(app.list_panel(), Panel::Agents);
     assert!(app.rows[app.selected].label.starts_with("0: Alpha one"));
     // Back out and in again, at the agent last selected there.
     app.move_by(1);
     app.branch(false);
-    assert_eq!(app.open_selected(hosts), None);
+    assert_eq!(app.open_selected(terminals), None);
     assert!(app.rows[app.selected].label.starts_with("1: Alpha two"));
     // A hint that opens at once goes in the same way.
     app.branch(false);
@@ -2087,7 +2087,7 @@ fn enter_on_a_project_goes_into_its_agents_and_one_with_none_opens() {
     rendered(&mut app, 200, 50);
     assert!(app.activate_hint(1));
     assert_eq!(app.rows[app.selected].label, "beta");
-    assert_eq!(app.open_selected(hosts), None);
+    assert_eq!(app.open_selected(terminals), None);
     assert!(app.rows[app.selected].label.starts_with("0: Beta one"));
     // A project with nothing beneath it still opens its session.
     app.panes
@@ -3151,7 +3151,7 @@ fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
     assert_eq!(archives(&app), 0);
     // Opened from the overview by name, it shows again for this chooser.
     let entry = app.history[0].clone();
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     let opened = app.open_overview(
         crate::pages_ui::Entry::Agent {
             pid: entry.pid,
@@ -3159,7 +3159,7 @@ fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
             pane: String::new(),
             exited: true,
         },
-        hosts,
+        terminals,
     );
     assert!(opened.is_none() && !app.hide_exited);
     assert_eq!(app.history_rows[app.history_selected], 0);
@@ -3186,9 +3186,9 @@ fn an_ended_agent_on_a_page_is_restored_or_deleted_from_the_history() {
         pane: String::new(),
         exited: true,
     };
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     // Enter selects its history row, where Enter restores it.
-    let opened = app.open_overview(ended(), hosts);
+    let opened = app.open_overview(ended(), terminals);
     assert!(opened.is_none() && !app.hide_exited && app.focus == Focus::History);
     let selected = app.history_rows[app.history_selected];
     assert_eq!(app.history[selected].pid, entry.pid);
@@ -4981,12 +4981,12 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
     );
     // Its New agent dialog pre-fills the main checkout, where the worker
     // starts it, never the worktree that agent runs in.
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     let n = Event::Key(crossterm::event::KeyEvent::new(
         KeyCode::Char('n'),
         KeyModifiers::empty(),
     ));
-    keys::event(&mut app, n, hosts, &None).unwrap();
+    keys::event(&mut app, n, terminals, &None).unwrap();
     let screen = rendered(&mut app, 120, 40);
     let folder = screen.lines().find(|line| line.contains("Folder")).unwrap();
     assert!(
@@ -5042,7 +5042,7 @@ fn the_project_editor_opens_on_a_records_header_only() {
 
 #[test]
 fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine() {
-    let hosts = &crate::host::tests::hosts("/unused".into());
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
     let mut app = App::new(Config {
         view: View::All,
         icons: vendetta_ui_common::icons::Icons::Text,
@@ -5094,7 +5094,7 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
         app.launch_dialog = None;
         app.selected = row_of(&app, "groceries");
         assert!(matches!(
-            keys::event(&mut app, key(code), hosts, &None).unwrap(),
+            keys::event(&mut app, key(code), terminals, &None).unwrap(),
             keys::Flow::Stay
         ));
         assert!(app.launch_dialog.is_some(), "{code:?}");

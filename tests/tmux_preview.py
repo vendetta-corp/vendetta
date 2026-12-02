@@ -81,7 +81,7 @@ while True:
                       '-x', '180', '-y', '48', '-P', '-F', '#{pane_id}', 'python3', str(fixture))
         owned = True
         socket = tmux('display-message', '-p', '-t', target, '#{socket_path}')
-        host = owned_worker.tmux_host(binary, socket, env, temp)
+        host = owned_worker.tmux_terminal(binary, socket, env, temp)
         host.__enter__()
         config = temp / 'config.toml'
         config.write_text('tui.view = "all"\nicons = "text"\n[tui.history]\nenabled = false\n'

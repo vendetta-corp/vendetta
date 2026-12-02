@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A private file under the runtime directory for the user's hosts at the
+/// A private file under the runtime directory for the user's terminals at the
 /// tmux `socket`, shared by the chooser, the HUD, and the tab labels.
 pub fn runtime_file(socket: &Path, extension: &str) -> Result<PathBuf> {
     let base = vendetta_protocol::runtime_directory().unwrap_or_else(|| {
@@ -22,10 +22,10 @@ pub fn runtime_file(socket: &Path, extension: &str) -> Result<PathBuf> {
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
-    // The socket, not the server's lifetime: these files serve a user's hosts
+    // The socket, not the server's lifetime: these files serve a user's terminals
     // whether or not a tmux server runs.
     // Every reader must name it alike, so links are resolved: /tmp is one on macOS.
-    let socket = vendetta_host::canonical_socket(socket)?;
+    let socket = vendetta_terminal::canonical_socket(socket)?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     socket.hash(&mut hash);
     Ok(dir.join(format!("{:016x}.{extension}", hash.finish())))

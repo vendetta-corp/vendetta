@@ -62,7 +62,7 @@ def main():
         tmux = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{tmux}"\n'
+            f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n'
             f'[plugins.diff]\n')

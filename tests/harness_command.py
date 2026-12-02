@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory(prefix='vt-hc-', dir='/tmp') as temporary:
     tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'command', '-x', '120', '-y', '30', 'sleep', '600')
     socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
-    base = f'[plugins.host-tmux]\nsocket = "{socket}"\n'
+    base = f'[plugins.terminal-tmux]\nsocket = "{socket}"\n'
     config.write_text(base + '[harnesses.codex]\ncommand = ["vendetta-no-such-codex"]\n')
 
     def reload():

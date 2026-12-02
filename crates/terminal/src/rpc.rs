@@ -138,13 +138,13 @@ struct Hello {
 }
 
 /// The directory host sockets live in, for every state directory of this user.
-fn hosts_directory() -> Result<PathBuf> {
+fn terminals_directory() -> Result<PathBuf> {
     let control = vendetta_protocol::socket_path()?;
     let root = control
         .parent()
         .and_then(Path::parent)
         .context("Invalid control socket")?;
-    Ok(root.join("hosts"))
+    Ok(root.join("terminals"))
 }
 
 /// A shared host's socket: as short as the control socket's path, beside the
@@ -152,7 +152,7 @@ fn hosts_directory() -> Result<PathBuf> {
 pub fn shared_socket(kind: &str) -> Result<PathBuf> {
     let control = vendetta_protocol::socket_path()?;
     let name = control.file_stem().context("Invalid control socket")?;
-    Ok(hosts_directory()?.join(format!("{}-{kind}.sock", name.to_string_lossy())))
+    Ok(terminals_directory()?.join(format!("{}-{kind}.sock", name.to_string_lossy())))
 }
 
 /// Serve `backend` on this user's socket for its kind until the process ends,
@@ -179,7 +179,7 @@ fn serve_at(
     backend: Arc<dyn Backend>,
     programs: Option<Arc<dyn Programs>>,
 ) -> Result<()> {
-    let directory = path.parent().context("Invalid host socket")?;
+    let directory = path.parent().context("Invalid terminal socket")?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -190,7 +190,7 @@ fn serve_at(
         bail!("Another {} host is running", backend.kind());
     }
     let _ = fs::remove_file(path);
-    let listener = UnixListener::bind(path).context("Could not bind the host socket")?;
+    let listener = UnixListener::bind(path).context("Could not bind the terminal socket")?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     std::thread::Builder::new()
         .name("host-accept".into())
@@ -336,10 +336,11 @@ impl Remote {
         })
     }
 
-    /// The hosts serving this user's directory. A socket no one answers is a
+    /// The terminals serving this user's directory. A socket no one answers is a
     /// host that is not running.
     pub fn discover() -> Vec<Self> {
-        let (Ok(directory), Ok(control)) = (hosts_directory(), vendetta_protocol::socket_path())
+        let (Ok(directory), Ok(control)) =
+            (terminals_directory(), vendetta_protocol::socket_path())
         else {
             return Vec::new();
         };
@@ -350,7 +351,7 @@ impl Remote {
         let Ok(entries) = fs::read_dir(directory) else {
             return Vec::new();
         };
-        let mut hosts: Vec<_> = entries
+        let mut terminals: Vec<_> = entries
             .flatten()
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
             .map(|entry| entry.path())
@@ -360,8 +361,8 @@ impl Remote {
             })
             .filter_map(|path| Self::connect(&path).ok())
             .collect();
-        hosts.sort_by(|left, right| left.hello.kind.cmp(&right.hello.kind));
-        hosts
+        terminals.sort_by(|left, right| left.hello.kind.cmp(&right.hello.kind));
+        terminals
     }
 
     fn call<T: DeserializeOwned>(&self, request: &Request) -> Result<T> {
@@ -371,7 +372,7 @@ impl Remote {
 
 fn call_at<T: DeserializeOwned>(path: &Path, request: &Request, timeout: Duration) -> Result<T> {
     // Nothing was sent until the connection stands; refusing here is certain.
-    let stream = UnixStream::connect(path).context("The host is not running")?;
+    let stream = UnixStream::connect(path).context("The terminal is not running")?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     let mut line = serde_json::to_vec(request)?;
@@ -379,16 +380,16 @@ fn call_at<T: DeserializeOwned>(path: &Path, request: &Request, timeout: Duratio
     let mut writer = stream.try_clone()?;
     writer
         .write_all(&line)
-        .map_err(|error| Uncertain(format!("The host may have acted: {error}")))?;
+        .map_err(|error| Uncertain(format!("The terminal may have acted: {error}")))?;
     let mut reader = BufReader::new(stream.take(MAX_LINE));
     let mut answer = String::new();
     let read = reader
         .read_line(&mut answer)
-        .map_err(|error| Uncertain(format!("The host may have acted: {error}")))?;
+        .map_err(|error| Uncertain(format!("The terminal may have acted: {error}")))?;
     if read == 0 {
-        return Err(Uncertain("The host ended before answering".into()).into());
+        return Err(Uncertain("The terminal ended before answering".into()).into());
     }
-    let mut answer: Value = serde_json::from_str(&answer).context("Invalid host answer")?;
+    let mut answer: Value = serde_json::from_str(&answer).context("Invalid terminal answer")?;
     if let Some(error) = answer.get("error").and_then(Value::as_str) {
         return Err(anyhow!("{error}"));
     }

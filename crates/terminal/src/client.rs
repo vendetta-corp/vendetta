@@ -1,5 +1,5 @@
 //! Every host of this user, as a process reaches them over their sockets
-//! (docs/hosts.md): found and rechecked once a second, each behind
+//! (docs/terminals.md): found and rechecked once a second, each behind
 //! [`Backend`], routed by the kind in a server identity, and showing a pane
 //! through whichever viewport can. The worker builds its launch rules on
 //! top; the TUI uses it as it is.
@@ -79,10 +79,10 @@ fn serves(remote: &crate::rpc::Remote, socket: &Path) -> bool {
 }
 
 /// Every host of this user. `socket` scopes the Master, Personal Hub, and the
-/// launches the scheduler makes. Hosts are plugins the worker runs, found by
+/// launches the scheduler makes. Terminals are plugins the worker runs, found by
 /// their sockets, rechecked at most once a second.
 #[derive(Clone)]
-pub struct Hosts {
+pub struct Terminals {
     socket: PathBuf,
     inventory: Arc<Mutex<Inventory>>,
     /// Where a launch with no place to follow goes, if not `[launch] host`.
@@ -90,16 +90,16 @@ pub struct Hosts {
     settings: Arc<Settings>,
 }
 
-/// What the process holding the hosts decides for them.
+/// What the process holding the terminals decides for them.
 pub struct Settings {
     /// The kind a launch with no place to follow goes to: `[launch] host`.
     pub default_kind: Box<dyn Fn() -> String + Send + Sync>,
     /// Brings forward the desktop window that holds a process, where a host
     /// cannot raise itself.
     pub raise: Box<dyn Fn(u32) + Send + Sync>,
-    /// Whether to find the hosts that run; unit tests never reach the owner's.
+    /// Whether to find the terminals that run; unit tests never reach the owner's.
     pub discover: bool,
-    /// Hosts in this process, such as a unit test's own tmux.
+    /// Terminals in this process, such as a unit test's own tmux.
     pub local: Vec<Arc<dyn Backend>>,
 }
 
@@ -117,7 +117,7 @@ const DISCOVERY: Duration = Duration::from_secs(1);
 /// How long a host's panes outlast the host before they count as gone.
 const PANES_OUTLIVE: Duration = Duration::from_secs(30);
 
-impl Hosts {
+impl Terminals {
     pub fn new(socket: PathBuf, settings: Settings) -> Self {
         Self {
             socket,
@@ -127,12 +127,12 @@ impl Hosts {
         }
     }
 
-    /// The tmux server these hosts are scoped to.
+    /// The tmux server these terminals are scoped to.
     pub fn socket(&self) -> &Path {
         &self.socket
     }
 
-    /// These hosts, sending launches with no place to follow to `kind`.
+    /// These terminals, sending launches with no place to follow to `kind`.
     pub fn preferring(&self, kind: Option<String>) -> Self {
         Self {
             preferred: kind.or_else(|| self.preferred.clone()),
@@ -147,7 +147,7 @@ impl Hosts {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if inventory.checked.is_none_or(|at| at.elapsed() >= DISCOVERY) {
-            // A unit test must never reach the hosts the owner is running.
+            // A unit test must never reach the terminals the owner is running.
             inventory.remotes = self
                 .settings
                 .discover
@@ -165,7 +165,7 @@ impl Hosts {
     }
 
     /// Where a launch goes without a place to follow: `[launch] host`, else tmux.
-    pub fn default_host(&self) -> Result<Arc<dyn Backend>> {
+    pub fn default_terminal(&self) -> Result<Arc<dyn Backend>> {
         let kind = match &self.preferred {
             Some(kind) => kind.clone(),
             None => (self.settings.default_kind)(),
@@ -174,34 +174,35 @@ impl Hosts {
             .backends()
             .into_iter()
             .find(|backend| backend.kind() == kind);
-        found.with_context(|| format!("The {kind} host is not running"))
+        found.with_context(|| format!("The {kind} terminal is not running"))
     }
 
     /// The host of a server identity; identities of no running host are refused.
-    pub fn host_of(&self, server: &str) -> Result<Arc<dyn Backend>> {
+    pub fn terminal_of(&self, server: &str) -> Result<Arc<dyn Backend>> {
         let kind = crate::server_kind(server).context("This has no terminal to act on")?;
         self.backends()
             .into_iter()
             .find(|backend| backend.kind() == kind)
-            .with_context(|| format!("The {kind} host is not running"))
+            .with_context(|| format!("The {kind} terminal is not running"))
     }
 
     /// The sessions of the host of `server`.
     pub fn sessions_of(&self, server: &str) -> Result<Vec<Session>> {
-        Ok(self.host_of(server)?.sessions()?.1)
+        Ok(self.terminal_of(server)?.sessions()?.1)
     }
 
     /// Size the pane at `location` for a preview of `width`×`height`, where its
     /// host may (see [`crate::Backend::fit`]).
     pub fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
-        self.host_of(&location.server)?.fit(location, width, height)
+        self.terminal_of(&location.server)?
+            .fit(location, width, height)
     }
 
     pub fn screen_at(&self, location: &TerminalRef) -> Result<Screen> {
         // A chooser previewing its own pane would mirror itself.
         let own = vendetta_protocol::process::descriptor(std::process::id(), 0)
             .map(|path| path.to_string_lossy().into_owned());
-        self.host_of(&location.server)?
+        self.terminal_of(&location.server)?
             .screen(location, own.as_deref())
     }
 
@@ -219,16 +220,16 @@ impl Hosts {
     }
 
     pub fn type_into(&self, pin: &Pin, what: &Typed) -> Result<()> {
-        self.host_of(&pin.location.server)?.input(pin, what)
+        self.terminal_of(&pin.location.server)?.input(pin, what)
     }
 
     pub fn rename(&self, scope: Scope, location: &TerminalRef, name: &str) -> Result<()> {
-        self.host_of(&location.server)?
+        self.terminal_of(&location.server)?
             .rename(scope, location, name)
     }
 
     pub fn close(&self, scope: Scope, location: &TerminalRef) -> Result<()> {
-        self.host_of(&location.server)?.close(scope, location)
+        self.terminal_of(&location.server)?.close(scope, location)
     }
 
     /// Show `location` in `viewport`, or where this process runs. A viewport of
@@ -236,7 +237,7 @@ impl Hosts {
     /// runs inside it, else one reachable beside it, else a new attachment.
     pub fn show(&self, viewport: Option<&str>, location: &TerminalRef) -> Result<()> {
         let viewport = self.current_viewport(viewport)?;
-        let backend = self.host_of(&location.server)?;
+        let backend = self.terminal_of(&location.server)?;
         let Some(viewport) = viewport else {
             backend.open(None, location)?;
             self.raise(&*backend, location);
@@ -250,7 +251,7 @@ impl Hosts {
             }
             return Ok(());
         };
-        let front = self.host_of(&viewport)?;
+        let front = self.terminal_of(&viewport)?;
         if front.kind() == backend.kind() {
             return backend.open(Some(&viewport), location);
         }
@@ -364,7 +365,7 @@ impl Hosts {
     }
 
     pub fn popup(&self, viewport: &str, title: &str, command: &[&str]) -> Result<()> {
-        self.host_of(viewport)?.popup(viewport, title, command)
+        self.terminal_of(viewport)?.popup(viewport, title, command)
     }
 
     /// The viewports of every host, each host's most recently used first.
@@ -419,7 +420,7 @@ impl Hosts {
                 return Ok(());
             }
         }
-        anyhow::bail!("Nothing here can float the chooser over the desktop; Kitty's host can")
+        anyhow::bail!("Nothing here can float the chooser over the desktop; Kitty can")
     }
 
     /// The viewport this process runs in, given an explicit one or found from
@@ -451,8 +452,8 @@ impl Hosts {
     /// The host's own chooser in `viewport`.
     pub fn native_chooser(&self, viewport: Option<&str>) -> Result<()> {
         match viewport {
-            Some(viewport) => self.host_of(viewport)?.native_chooser(Some(viewport)),
-            None => self.default_host()?.native_chooser(None),
+            Some(viewport) => self.terminal_of(viewport)?.native_chooser(Some(viewport)),
+            None => self.default_terminal()?.native_chooser(None),
         }
     }
 
@@ -467,8 +468,8 @@ impl Hosts {
     /// Whether a viewport's host lets graphics through to its terminal.
     pub fn graphics_pass(&self, viewport: Option<&str>) -> Result<bool> {
         match viewport {
-            Some(viewport) => self.host_of(viewport)?.graphics_pass(),
-            None => self.default_host()?.graphics_pass(),
+            Some(viewport) => self.terminal_of(viewport)?.graphics_pass(),
+            None => self.default_terminal()?.graphics_pass(),
         }
     }
 
@@ -480,9 +481,9 @@ impl Hosts {
         server: &str,
     ) -> Result<(Arc<dyn Backend>, Option<String>)> {
         let backend = if server.is_empty() {
-            self.default_host()?
+            self.default_terminal()?
         } else {
-            self.host_of(server)?
+            self.terminal_of(server)?
         };
         let (_, sessions) = backend.sessions()?;
         let id = sessions
@@ -494,13 +495,13 @@ impl Hosts {
 
     /// Whether a session named `name` already exists in the default host.
     pub fn session_named(&self, name: &str) -> bool {
-        self.default_host()
+        self.default_terminal()
             .and_then(|backend| backend.sessions())
             .is_ok_and(|(_, sessions)| sessions.iter().any(|session| session.name == name))
     }
 
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
-        self.default_host()?.create_session(name, cwd)
+        self.default_terminal()?.create_session(name, cwd)
     }
 
     /// Bring the desktop window of a pane forward where its host cannot;
@@ -525,7 +526,7 @@ impl Hosts {
     /// The current host lifetime of the default host; placed agents carry
     /// it as their server.
     pub fn server_key(&self) -> Result<String> {
-        match self.default_host() {
+        match self.default_terminal() {
             Ok(host) => host.server_key(),
             // No host to launch into is no reason to stop listing agents.
             Err(_) => Ok(self.socket.to_string_lossy().into_owned()),
@@ -583,7 +584,7 @@ impl Hosts {
     /// host has none to offer. Each session names its own lifetime.
     pub fn sessions(&self) -> Result<(String, Vec<Session>)> {
         let server = self.server_key()?;
-        let default = self.default_host().ok();
+        let default = self.default_terminal().ok();
         let kind = default.as_ref().map(|host| host.kind());
         let mut sessions = match default {
             Some(host) => host.sessions()?.1,
@@ -600,7 +601,8 @@ impl Hosts {
     }
 
     pub fn capture<A>(&self, pane: &Pane<A>, lines: u32) -> Result<String> {
-        self.host_of(&pane.server)?.capture(&pane.location(), lines)
+        self.terminal_of(&pane.server)?
+            .capture(&pane.location(), lines)
     }
 
     pub fn screen<A>(&self, pane: &Pane<A>) -> Result<Screen> {
@@ -608,11 +610,12 @@ impl Hosts {
     }
 
     pub fn pane_viewers<A>(&self, pane: &Pane<A>) -> Result<String> {
-        self.host_of(&pane.server)?.pane_viewers(&pane.location())
+        self.terminal_of(&pane.server)?
+            .pane_viewers(&pane.location())
     }
 
     pub fn input_revision(&self, server: &str, pane: &str) -> Result<String> {
-        self.host_of(server)?.input_revision(server, pane)
+        self.terminal_of(server)?.input_revision(server, pane)
     }
 
     pub fn input_revisions(&self) -> String {
@@ -661,13 +664,13 @@ impl Hosts {
             .collect()
     }
 
-    pub fn destination_host(
+    pub fn destination_terminal(
         &self,
         destination: &LaunchDestination<'_>,
     ) -> Result<Arc<dyn Backend>> {
         match destination {
-            LaunchDestination::Existing { server, .. } => self.host_of(server),
-            LaunchDestination::New { .. } => self.default_host(),
+            LaunchDestination::Existing { server, .. } => self.terminal_of(server),
+            LaunchDestination::New { .. } => self.default_terminal(),
         }
     }
 }

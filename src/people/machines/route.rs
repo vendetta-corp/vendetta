@@ -726,7 +726,10 @@ pub(super) fn machine_tags(settings: &super::Settings, machine: &super::Machine)
 
 /// The host panes attached to a machine's tmux, each with its attach tag:
 /// panes whose process is the runtime's attach for that container.
-fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::hosts::host::Pane, String)> {
+fn attach_panes(
+    control: &mut Control,
+    link: &Link,
+) -> Vec<(crate::terminals::terminal::Pane, String)> {
     let container = link.machine.container.as_bytes();
     // The provisioner keeps the tag as the end of one argument (docs/plugins.md).
     let marker = format!("{}=", super::ATTACH_ENV);
@@ -781,8 +784,8 @@ fn after<'a>(argument: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
         .map(|at| &argument[at + marker.len()..])
 }
 
-fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::hosts::host::Pane> {
-    // A person's link sees no host pane, so it never scans the hosts for one.
+fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::terminals::terminal::Pane> {
+    // A person's link sees no host pane, so it never scans the terminals for one.
     if control.is_machines_only() {
         return None;
     }
@@ -811,7 +814,7 @@ fn ensure_attach(
     control: &mut Control,
     links: &Links,
     link: &Link,
-) -> Result<(crate::hosts::host::Pane, bool)> {
+) -> Result<(crate::terminals::terminal::Pane, bool)> {
     if let Some(pane) = attach_pane(control, link) {
         return Ok((pane, false));
     }

@@ -272,6 +272,8 @@ main() {
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
     install_binaries integrations/binaries.txt "$HOME/.local/bin" "$release"
     install_units integrations/binaries.txt "$HOME/.local/bin/vendetta"
+    # The terminal plugins' former names.
+    rm -f -- "$HOME/.local/bin/vendetta-host-tmux" "$HOME/.local/bin/vendetta-host-kitty"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud
