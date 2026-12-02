@@ -88,8 +88,11 @@ These rules are the owner's: change them only when asked, and add new ones here,
   results; unknown is not empty. Installation never changes authentication,
   permission policy, trust, or unrelated plugins. Managed Claude launches pre-accept
   workspace trust for the launch's git root (or directory) through Claude's
-  documented `hasTrustDialogAccepted` entry, under Claude's config lock; on any
-  failure Claude asks as usual. Never answer trust dialogs. The owner, alone, may
+  documented `hasTrustDialogAccepted` entry, under Claude's config lock, making a
+  missing `~/.claude.json` (0600), and mark first-run onboarding done
+  (`hasCompletedOnboarding`) only where it is absent: a computer whose login is the
+  coordinator's never runs Claude by hand, and its theme picker would hold the
+  launch (tests/fleet_vm.py). On any failure Claude asks as usual. Never answer trust dialogs. The owner, alone, may
   answer the main loop's permission dialog from an app device the app plugin
   serves (`answer_agent_approval`, supervised plugins only): the Mod ends that exact
   call, refused, or unrun with a one-time approval of exactly the same call made again
