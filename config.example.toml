@@ -18,11 +18,11 @@ keep_finished = 20
 # [launch]
 # The terminal (tmux or Kitty) for launches with no place to follow: schedules, messaging,
 # and the Master. "tmux" by default, or "kitty" with [plugins.terminal-kitty]. See docs/terminals.md.
-# host = "tmux"
+# terminal = "tmux"
 # Start agents outside tmux and Kitty in a new window of this terminal: the chooser's `n`
 # when it runs outside them, and `vendetta agent create --placement terminal`. The
 # agent command is appended and {cwd} becomes its directory.
-# terminal = ["kitty", "--detach", "--directory", "{cwd}"]
+# window = ["kitty", "--detach", "--directory", "{cwd}"]
 
 [plugins.terminal-tmux]
 # tmux as a terminal, run by the `vendetta notify start` worker. Remove this table
