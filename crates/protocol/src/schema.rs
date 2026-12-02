@@ -68,7 +68,7 @@ pub(crate) fn pair<P: JsonSchema, R: JsonSchema>(method: &'static str) -> Typed 
 pub fn typed_methods() -> Vec<Typed> {
     vec![
         pair::<crate::Hello, crate::Welcome>("hello"),
-        pair::<crate::Subscribe, Value>("subscribe"),
+        pair::<crate::Subscribe, rpc::plugins::Done>("subscribe"),
         typed::<rpc::activity::ActivityRead>(),
         typed::<rpc::agents::AgentCommands>(),
         typed::<rpc::agents::AgentInfo>(),

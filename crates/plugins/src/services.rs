@@ -20,7 +20,9 @@ use std::{
 };
 use vendetta_protocol::{
     Caller, CallerKind, Event, MethodDeclaration, PeopleDeclaration, Remote, ServiceCall,
-    ServiceDeclaration, valid_service_name,
+    ServiceDeclaration,
+    rpc::plugins::{ServiceEntry, ServiceList, ServiceMethod},
+    valid_service_name,
 };
 
 use vendetta_protocol::services::{
@@ -232,9 +234,7 @@ fn service(declared: &ServiceDeclaration) -> Result<Service> {
 
 /// A plugin's services, replacing what it declared before. Names and the
 /// events they raise are each one plugin's.
-pub fn set(connection: u64, plugin: &str, services: &Value) -> Result<()> {
-    let declared: Vec<ServiceDeclaration> =
-        serde_json::from_value(services.clone()).context("services is a list of services")?;
+pub fn set(connection: u64, plugin: &str, declared: &[ServiceDeclaration]) -> Result<()> {
     ensure!(
         declared.len() <= MAX_SERVICES,
         "A plugin serves at most {MAX_SERVICES} services"
@@ -294,34 +294,41 @@ pub fn forget(connection: u64) -> bool {
 
 /// Every service, by name: its plugin, its methods and who may call them,
 /// and the events it raises.
-pub fn list() -> Value {
+pub fn listing() -> ServiceList {
     let registry = registry().lock().unwrap();
-    let mut services: Vec<Value> = registry
+    let mut services: Vec<ServiceEntry> = registry
         .plugins
         .values()
         .flat_map(|(plugin, services)| {
-            services.iter().map(move |service| {
-                json!({
-                    "name": service.name,
-                    "plugin": plugin,
-                    "events": service.events,
-                    "methods": service.methods.iter().map(|method| json!({
-                        "name": method.name,
-                        "callers": method.callers,
-                        "deadline_ms": method.deadline.as_millis() as u64,
-                        "max_args": method.max_args,
-                        "max_result": method.max_result,
-                        "max_calls": method.max_calls,
-                        "people": method.people,
-                        "limits": method.limits,
-                        "remote": method.remote,
-                    })).collect::<Vec<_>>(),
-                })
+            services.iter().map(move |service| ServiceEntry {
+                name: service.name.clone(),
+                plugin: plugin.clone(),
+                events: service.events.clone(),
+                methods: service
+                    .methods
+                    .iter()
+                    .map(|method| ServiceMethod {
+                        name: method.name.clone(),
+                        callers: method.callers.clone(),
+                        deadline_ms: method.deadline.as_millis() as u64,
+                        max_args: method.max_args,
+                        max_result: method.max_result,
+                        max_calls: method.max_calls,
+                        people: method.people,
+                        limits: method.limits.clone(),
+                        remote: method.remote.clone(),
+                    })
+                    .collect(),
             })
         })
         .collect();
-    services.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    json!({ "services": services })
+    services.sort_by(|a, b| a.name.cmp(&b.name));
+    ServiceList { services }
+}
+
+/// [`listing`] as JSON.
+pub fn list() -> Value {
+    serde_json::to_value(listing()).unwrap_or_default()
 }
 
 /// Who may call a method, besides the worker.
@@ -483,7 +490,7 @@ fn cancel(call: u64) -> bool {
 }
 
 /// The owning plugin reads a call announced to it, once.
-pub fn take(connection: u64, call: u64) -> Result<Value> {
+pub fn take(connection: u64, call: u64) -> Result<ServiceCall> {
     let mut registry = registry().lock().unwrap();
     let entry = registry
         .calls
@@ -492,14 +499,14 @@ pub fn take(connection: u64, call: u64) -> Result<Value> {
         .context("service_call_unknown: no such call for this plugin")?;
     ensure!(!entry.taken, "service_call_taken: already read");
     entry.taken = true;
-    Ok(serde_json::to_value(ServiceCall {
+    Ok(ServiceCall {
         call,
         service: entry.service.clone(),
         method: entry.method.clone(),
         args: entry.args.clone(),
         caller: entry.caller.clone(),
         deadline_ms: entry.deadline_ms,
-    })?)
+    })
 }
 
 /// The owning plugin answers a call it read. A result over the method's bound
@@ -604,6 +611,12 @@ pub fn call_as_worker(
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// Declares services as a plugin sends them.
+    fn set(connection: u64, plugin: &str, services: &Value) -> Result<()> {
+        let declared: Vec<ServiceDeclaration> = serde_json::from_value(services.clone())?;
+        super::set(connection, plugin, &declared)
+    }
 
     fn hub(callers: &[&str]) -> Value {
         json!([
@@ -839,7 +852,7 @@ mod tests {
             let busy = begin("test-hub", "snapshot", json!({}), plugin_caller(), None).unwrap_err();
             assert!(busy.to_string().contains("service_busy"), "{busy}");
             assert!(take(7999, call).is_err(), "another plugin read the call");
-            let read: ServiceCall = serde_json::from_value(take(owner, call).unwrap()).unwrap();
+            let read = take(owner, call).unwrap();
             assert_eq!(read.args, json!({"q": 1}));
             assert_eq!(read.caller.plugin.as_deref(), Some("messaging"));
             assert!(take(owner, call).is_err(), "read twice");

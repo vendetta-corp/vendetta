@@ -11,7 +11,6 @@
 use crate::agents::discovery::Agent;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::path::PathBuf;
@@ -31,6 +30,7 @@ const MAX_REMEMBERED_BYTES: u64 = 2 * 1024 * 1024;
 pub(crate) use vendetta_harness::native::Delivery;
 
 pub(crate) use vendetta_protocol::rpc::conversation::{Origin, OriginKind, Via};
+use vendetta_protocol::rpc::plugins::PromptState;
 
 /// This worker's prompts, for the in-process controls that send them (the
 /// relay, briefs, schedules run from the worker) as its connections do.
@@ -391,26 +391,31 @@ impl Prompts {
 
     /// One conversation's prompts, as [`Self::list`] lists them, and the
     /// origins remembered for it that no listed prompt already names.
-    pub(crate) fn list_for(&self, conversation_key: &str) -> Vec<Value> {
-        let mut listed: Vec<Value> = self
+    pub(crate) fn list_for(&self, conversation_key: &str) -> Vec<PromptState> {
+        let mut listed: Vec<PromptState> = self
             .list()
             .into_iter()
-            .filter(|prompt| prompt["conversation_key"] == conversation_key)
+            .filter(|prompt| prompt.conversation_key == conversation_key)
             .collect();
         for (index, kept) in self.remembered.iter().enumerate().rev() {
             if kept.conversation_key != conversation_key
                 || listed.iter().any(|prompt| {
-                    prompt["text_hash"] == kept.text_hash.as_str()
-                        && prompt["origin"] == json!(kept.origin)
+                    prompt.text_hash == kept.text_hash && prompt.origin == kept.origin
                 })
             {
                 continue;
             }
-            listed.push(json!({"prompt": format!("kept-{index}"),
-                "conversation_key": kept.conversation_key, "changed_ms": kept.changed_ms,
-                "origin": kept.origin, "text_hash": kept.text_hash}));
+            listed.push(PromptState {
+                prompt: format!("kept-{index}"),
+                conversation_key: kept.conversation_key.clone(),
+                delivery: None,
+                cancellable: false,
+                changed_ms: kept.changed_ms,
+                origin: kept.origin.clone(),
+                text_hash: kept.text_hash.clone(),
+            });
         }
-        listed.sort_by_key(|prompt| std::cmp::Reverse(prompt["changed_ms"].as_i64()));
+        listed.sort_by_key(|prompt| std::cmp::Reverse(prompt.changed_ms));
         listed
     }
 
@@ -428,22 +433,19 @@ impl Prompts {
 
     /// Every waiting prompt and the newest settled and untracked, the most
     /// recently changed first.
-    pub(crate) fn list(&self) -> Vec<Value> {
+    pub(crate) fn list(&self) -> Vec<PromptState> {
         let mut prompts: Vec<&Prompt> = self.prompts.iter().collect();
         prompts.sort_by_key(|p| std::cmp::Reverse(p.changed_ms));
         prompts
             .into_iter()
-            .map(|p| {
-                let mut listed = json!({"prompt": p.id,
-                    "conversation_key": p.conversation_key,
-                    "changed_ms": p.changed_ms, "origin": p.origin, "text_hash": p.text_hash});
-                if let Some(delivery) = p.delivery {
-                    listed["delivery"] = json!(delivery);
-                }
-                if p.cancellable() {
-                    listed["cancellable"] = json!(true);
-                }
-                listed
+            .map(|p| PromptState {
+                prompt: p.id.clone(),
+                conversation_key: p.conversation_key.clone(),
+                delivery: p.delivery,
+                cancellable: p.cancellable(),
+                changed_ms: p.changed_ms,
+                origin: p.origin.clone(),
+                text_hash: p.text_hash.clone(),
             })
             .collect()
     }
@@ -756,8 +758,17 @@ fn write_remembered(directory: &std::path::Path, remembered: &VecDeque<Remembere
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
     use std::io::Write;
     use vendetta_protocol::reference::prompt_hash;
+
+    /// A listing as the control socket carries it.
+    fn values(listed: Vec<PromptState>) -> Vec<Value> {
+        listed
+            .into_iter()
+            .map(|prompt| serde_json::to_value(prompt).unwrap())
+            .collect()
+    }
 
     fn target(pid: u32, start: &str, provider: &str) -> Target {
         Target {
@@ -819,7 +830,7 @@ mod tests {
         assert!(!refresh(&prompts));
         writeln!(file).unwrap();
         assert!(refresh(&prompts));
-        let list = prompts.lock().unwrap().list();
+        let list = values(prompts.lock().unwrap().list());
         assert_eq!(list[0]["prompt"], id);
         assert_eq!(list[0]["delivery"], "read");
         assert_eq!(list[0]["conversation_key"], "conversation");
@@ -848,7 +859,7 @@ mod tests {
             2,
         );
         assert!(refresh(&prompts));
-        let list = prompts.lock().unwrap().list();
+        let list = values(prompts.lock().unwrap().list());
         let delivery =
             |id: &str| list.iter().find(|p| p["prompt"] == id).unwrap()["delivery"].clone();
         assert_eq!(delivery(&id), "dropped");
@@ -897,8 +908,7 @@ mod tests {
             4,
         );
         let listed = |prompts: &Prompts, id: &str| {
-            prompts
-                .list()
+            values(prompts.list())
                 .into_iter()
                 .find(|p| p["prompt"] == id)
                 .unwrap()
@@ -1021,7 +1031,7 @@ mod tests {
                 1000 + n,
             );
         }
-        let list = prompts.list();
+        let list = values(prompts.list());
         assert_eq!(
             list.iter().filter(|p| p["delivery"] == "waiting").count(),
             MAX_WAITING
@@ -1074,17 +1084,17 @@ mod tests {
         // A restarted worker: nothing live, the origins remembered.
         let restarted = std::sync::Mutex::new(Prompts::default());
         restarted.lock().unwrap().remember_in(state.clone());
-        let listed = restarted.lock().unwrap().list_for("conversation");
+        let listed = values(restarted.lock().unwrap().list_for("conversation"));
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0]["origin"], json!(brief));
         assert_eq!(listed[0]["text_hash"], prompt_hash("SECRET_BRIEF"));
         assert!(listed[0].get("delivery").is_none());
         assert_eq!(
-            restarted.lock().unwrap().list_for("other")[0]["origin"],
+            values(restarted.lock().unwrap().list_for("other"))[0]["origin"],
             json!(update)
         );
         assert!(
-            restarted.lock().unwrap().list().is_empty(),
+            values(restarted.lock().unwrap().list()).is_empty(),
             "the full listing is live only"
         );
         // Live, the same prompt is listed once; resent, it is only newer.
@@ -1096,7 +1106,7 @@ mod tests {
                 brief.clone(),
                 9,
             );
-            let listed = prompts.list_for("conversation");
+            let listed = values(prompts.list_for("conversation"));
             assert_eq!(listed.len(), 1);
             assert_eq!(listed[0]["changed_ms"], 9);
             for n in 0..(MAX_REMEMBERED as i64 + 10) {
@@ -1113,13 +1123,13 @@ mod tests {
         again.lock().unwrap().remember_in(state);
         let again = again.lock().unwrap();
         assert_eq!(again.remembered.len(), MAX_REMEMBERED);
-        let busy = again.list_for("busy");
+        let busy = values(again.list_for("busy"));
         assert_eq!(
             busy[0]["text_hash"],
             prompt_hash(&(MAX_REMEMBERED as i64 + 9).to_string())
         );
         assert!(
-            again.list_for("conversation").is_empty(),
+            values(again.list_for("conversation")).is_empty(),
             "the oldest are forgotten"
         );
     }
@@ -1157,7 +1167,7 @@ mod tests {
             Origin::of(OriginKind::Schedule, Some("daily-seo".into())),
             3,
         );
-        let list = prompts.list();
+        let list = values(prompts.list());
         let listed = |id: &str| list.iter().find(|p| p["prompt"] == id).unwrap().clone();
         assert_eq!(
             listed(&followed)["origin"],
@@ -1186,7 +1196,7 @@ mod tests {
             prompts.record("c".into(), "0".repeat(64), Origin::owner(), 10 + n);
         }
         assert!(prompts.waiting().iter().all(|(id, _, _)| *id == followed));
-        let list = prompts.list();
+        let list = values(prompts.list());
         assert_eq!(
             list.iter().filter(|p| p.get("delivery").is_none()).count(),
             MAX_UNTRACKED

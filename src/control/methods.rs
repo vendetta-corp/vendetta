@@ -3466,12 +3466,21 @@ impl Control {
         images: &[vendetta_media::Image],
         text: &str,
     ) -> Result<Value> {
+        let receipt = |submitted: bool| {
+            serde_json::to_value(vendetta_protocol::rpc::plugins::Receipt {
+                id: id.to_owned(),
+                submitted,
+                completed: submitted.then_some(false),
+                rejected: !submitted,
+                ..Default::default()
+            })
+        };
         let (_, agent) = match self.writable(id, true) {
             Ok(target) => target,
-            Err(_) => return Ok(json!({"id":id,"submitted":false,"rejected":true})),
+            Err(_) => return Ok(receipt(false)?),
         };
         if agent.question_pending || text.len() > 64 * 1024 {
-            return Ok(json!({"id":id,"submitted":false,"rejected":true}));
+            return Ok(receipt(false)?);
         }
         // In a machine, a provider with no native images gets them as files
         // written here, as a local agent gets them: the host has no path in it.
@@ -3489,11 +3498,9 @@ impl Control {
         match crate::agents::interactive::send_image(&agent, start, images, text) {
             Ok(()) => {
                 self.prompted(id);
-                Ok(json!({"id":id,"submitted":true,"completed":false}))
+                Ok(receipt(true)?)
             }
-            Err(error) if crate::agents::interactive::rejected(&error) => {
-                Ok(json!({"id":id,"submitted":false,"rejected":true}))
-            }
+            Err(error) if crate::agents::interactive::rejected(&error) => Ok(receipt(false)?),
             Err(error) => Err(error),
         }
     }

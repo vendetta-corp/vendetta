@@ -21,4 +21,4 @@ pub struct CanvasColor {
     pub person: Option<String>,
 }
 
-request!(CanvasColor = "canvas_color");
+request!(CanvasColor = "canvas_color" => super::plugins::Done);

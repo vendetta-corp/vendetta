@@ -5,7 +5,7 @@
 
 use crate::config::Config;
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
@@ -175,16 +175,16 @@ impl Outcome {
         format!("Config reloaded: {}", parts.join("; "))
     }
 
-    pub(super) fn json(&self) -> Value {
-        json!({
-            "changed": self.sections,
-            "started": self.plugins.started,
-            "stopped": self.plugins.stopped,
-            "restarted": self.plugins.restarted,
-            "errors": self.errors,
-            "restart": self.restart,
-            "summary": self.summary(),
-        })
+    pub(super) fn answer(&self) -> vendetta_protocol::rpc::plugins::ConfigReloaded {
+        vendetta_protocol::rpc::plugins::ConfigReloaded {
+            changed: self.sections.iter().cloned().collect(),
+            started: self.plugins.started.clone(),
+            stopped: self.plugins.stopped.clone(),
+            restarted: self.plugins.restarted.clone(),
+            errors: self.errors.clone(),
+            restart: self.restart.clone(),
+            summary: self.summary(),
+        }
     }
 }
 
@@ -208,7 +208,7 @@ pub(super) enum Trigger {
     /// The file changed and then stayed quiet.
     Changed,
     /// `config_reload` asked; the reply is the outcome or the error.
-    Asked(SyncSender<Result<Value, String>>),
+    Asked(SyncSender<Result<vendetta_protocol::rpc::plugins::ConfigReloaded, String>>),
 }
 
 static ASKS: Mutex<Option<Sender<Trigger>>> = Mutex::new(None);
@@ -224,7 +224,7 @@ pub(super) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {
 }
 
 /// `config_reload`: has the worker's loop read and apply the file now.
-pub(crate) fn ask() -> Result<Value> {
+pub(crate) fn ask() -> Result<vendetta_protocol::rpc::plugins::ConfigReloaded> {
     let sender = ASKS
         .lock()
         .unwrap()

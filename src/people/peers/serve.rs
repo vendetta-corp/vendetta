@@ -806,7 +806,11 @@ impl Session {
             .into_iter()
             .filter_map(|prompt| serde_json::to_value(prompt).ok())
             .collect();
-        listed.extend(crate::people::machines::route::machine_prompts());
+        listed.extend(
+            crate::people::machines::route::machine_prompts()
+                .into_iter()
+                .filter_map(|prompt| serde_json::to_value(prompt).ok()),
+        );
         let prompts: Vec<Value> = listed
             .into_iter()
             .filter(|prompt| {
