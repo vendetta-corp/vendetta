@@ -18,7 +18,7 @@ request!(ResumeAgent = "resume_agent" => Resumed);
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Resumed {
-    /// Its terminal host's pane, `session:window.pane`; for a machine's, the
+    /// Its terminal's pane, `session:window.pane`; for a machine's, the
     /// host's attach pane, empty without one.
     pub target: String,
     pub server_key: String,
@@ -177,7 +177,7 @@ pub struct Checked {
 pub enum Launched {
     /// In a new terminal window, outside every host.
     Terminal(InTerminal),
-    /// In its project's Agents tab of a terminal host.
+    /// In its project's Agents tab of a terminal.
     Managed(Box<Managed>),
 }
 

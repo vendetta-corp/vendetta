@@ -18,7 +18,7 @@ fn session_wizard_offers_the_workers_providers_and_binds_one_without_profiles() 
             .into(),
     );
     router.configure_default_provider(ProviderId::new("codex").ok());
-    // No terminal host runs: the history's projects are offered alone.
+    // No terminal runs: the history's projects are offered alone.
     harness.lock().fail_list_sessions = true;
     let destination = destination(Some("fresh-topic"));
     let mut first = rich_update(1, destination.clone());
