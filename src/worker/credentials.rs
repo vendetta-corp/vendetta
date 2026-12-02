@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
 use vendetta_protocol::Event;
+use vendetta_protocol::rpc::ui;
 use vendetta_secrets::sealed::{Kept, Sealed, public_key, valid_name};
 
 const CALL_TIME: Duration = Duration::from_secs(20);
@@ -344,26 +345,36 @@ fn claude_value(bytes: &[u8]) -> Result<Vec<u8>> {
 /// `claude_sync {has_login}`, the Claude proxy's only: whether the owner
 /// synced the `claude` credential here, and then whether this worker, with
 /// its own login, holds `refresh:claude`. Any other gets the synced token.
-pub fn claude_sync(params: &Value) -> Result<Value> {
+pub fn claude_sync(params: &ui::ClaudeSync) -> Result<ui::ClaudeSynced> {
     if mine(CLAUDE).is_none() {
-        return Ok(json!({"synced": false}));
+        return Ok(ui::ClaudeSynced::default());
     }
     // Only a worker with Claude's own login asks for the lease, and so refreshes.
-    if params["has_login"] == true && crate::worker::leases::gate(CLAUDE_JOB) {
-        return Ok(json!({"synced": true, "holder": true}));
+    if params.has_login && crate::worker::leases::gate(CLAUDE_JOB) {
+        return Ok(ui::ClaudeSynced {
+            synced: true,
+            holder: Some(true),
+            token: None,
+        });
     }
     let Some(value) = value(CLAUDE)? else {
-        return Ok(json!({"synced": false}));
+        return Ok(ui::ClaudeSynced::default());
     };
     let file: Value = serde_json::from_slice(&value)?;
     let oauth = &file["claudeAiOauth"];
-    Ok(json!({"synced": true, "holder": false,
-        "token": {"access": oauth["accessToken"], "expires_ms": oauth["expiresAt"]}}))
+    Ok(ui::ClaudeSynced {
+        synced: true,
+        holder: Some(false),
+        token: Some(ui::SyncedToken {
+            access: oauth["accessToken"].as_str().map(str::to_owned),
+            expires_ms: oauth["expiresAt"].as_u64(),
+        }),
+    })
 }
 
 /// `claude_push {access, expires_ms}`, the Claude proxy's only: the
 /// holder's refreshed token, pushed back sealed under its epoch.
-pub fn claude_push(params: &Value) -> Result<Value> {
+pub fn claude_push(params: &ui::ClaudePush) -> Result<ui::Pushed> {
     ensure!(
         mine(CLAUDE).is_some(),
         "The claude credential is not synced here"
@@ -378,12 +389,11 @@ pub fn claude_push(params: &Value) -> Result<Value> {
                 vendetta_protocol::rpc::coordinator::LEASE_STALE
             )
         })?;
-    let access = params["access"]
-        .as_str()
-        .context("claude_push names a token")?;
     let value = serde_json::to_vec(
-        &json!({"claudeAiOauth": {"accessToken": access, "expiresAt": params["expires_ms"]}}),
+        &json!({"claudeAiOauth": {"accessToken": params.access, "expiresAt": params.expires_ms}}),
     )?;
     let answer = sync(CLAUDE, &value, Some(epoch))?;
-    Ok(json!({"version": answer["version"]}))
+    Ok(ui::Pushed {
+        version: answer["version"].as_u64(),
+    })
 }

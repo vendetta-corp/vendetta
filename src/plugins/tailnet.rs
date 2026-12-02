@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+use vendetta_protocol::rpc::ui;
 use vendetta_protocol::services::{ENDPOINT, Endpoint};
 
 /// Where an app endpoint's address went, in a worker's state directory: the
@@ -147,12 +148,15 @@ pub(super) fn endpoint() -> Option<Endpoint> {
 
 /// `app_address`: this worker's app endpoint's address in use and its port,
 /// each null without an endpoint.
-pub(crate) fn app_address() -> Value {
+pub(crate) fn app_address() -> ui::Address {
     let Some(endpoint) = endpoint() else {
-        return json!({"url": null, "port": null});
+        return ui::Address::default();
     };
     let moved = read_moved(&vendetta_protocol::state_directory());
-    json!({"url": in_use(moved.as_ref(), &endpoint.public_url), "port": endpoint.port()})
+    ui::Address {
+        url: Some(in_use(moved.as_ref(), &endpoint.public_url)),
+        port: endpoint.port(),
+    }
 }
 
 /// The app endpoint's address in use and its port, asked of this user's
@@ -252,8 +256,16 @@ fn coordinator_app_port(plugins: &toml::Table) -> Option<u16> {
     }
 }
 
-pub(crate) fn targets_value() -> Result<Value> {
-    Ok(json!({ "targets": current_targets()? }))
+pub(crate) fn targets_value() -> Result<ui::ExposeTargetList> {
+    let targets = current_targets()?
+        .into_iter()
+        .map(|target| ui::ExposeTarget {
+            id: target.id,
+            instance: target.instance,
+            port: target.port,
+        })
+        .collect();
+    Ok(ui::ExposeTargetList { targets })
 }
 
 static REPORT: crate::proxies::Report = crate::proxies::Report::new();
@@ -369,7 +381,8 @@ fn wording(target: &Value) -> Result<()> {
 }
 
 /// The plugin's report, kept until the next.
-pub(crate) fn report(report: Value) -> Result<()> {
+pub(crate) fn report(report: &ui::ExposeReport) -> Result<()> {
+    let report = serde_json::to_value(report)?;
     ensure!(valid(&report), "expose_report takes {{node, targets}}");
     for target in report["targets"].as_array().into_iter().flatten() {
         wording(target)?;
@@ -392,22 +405,46 @@ pub(crate) fn forget() {
 
 /// `tailnet`: the latest report, each target with its addresses and a
 /// sentence for the owner, or that the plugin is not running.
-pub(crate) fn status() -> Value {
-    let Some(mut report) = REPORT.get() else {
-        return json!({"plugin": "unavailable", "node": null, "targets": []});
+pub(crate) fn status_answer() -> ui::TailnetStatus {
+    let Some(report) = REPORT
+        .get()
+        .and_then(|report| serde_json::from_value::<ui::ExposeReport>(report).ok())
+    else {
+        return ui::TailnetStatus::default();
     };
-    let node = report["node"].clone();
-    if let Some(targets) = report["targets"].as_array_mut() {
-        for target in targets {
-            let address = address(&node, target);
-            target["port_url"] = json!(address.port_url);
-            target["service_url"] = json!(address.service_url);
-            target["url"] = json!(address.url);
-            target["note"] = json!(address.note);
-        }
+    let node = serde_json::to_value(&report.node).unwrap_or_default();
+    let targets = report
+        .targets
+        .into_iter()
+        .map(|target| {
+            let address = address(&node, &serde_json::to_value(&target).unwrap_or_default());
+            ui::TailnetTarget {
+                id: target.id,
+                port: target.port,
+                port_state: target.port_state,
+                port_error: target.port_error,
+                service: target.service,
+                host: target.host,
+                state: target.state,
+                error: target.error,
+                fix_steps: target.fix_steps,
+                port_url: address.port_url,
+                service_url: address.service_url,
+                url: address.url,
+                note: address.note,
+            }
+        })
+        .collect();
+    ui::TailnetStatus {
+        node: Some(report.node),
+        targets,
+        plugin: ui::PluginState::Running,
     }
-    report["plugin"] = json!("running");
-    report
+}
+
+/// [`status_answer`] as JSON, for the worker's own readers.
+pub(crate) fn status() -> Value {
+    serde_json::to_value(status_answer()).unwrap_or_default()
 }
 
 /// The status as a client reads it: from this worker, or `None` without
