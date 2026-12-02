@@ -2527,8 +2527,10 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
     let target = target.clone();
     assert!(rendered(&mut app, 200, 50).contains("Restart this agent?"));
     // A busy refusal asks again, to force it.
-    let busy = serde_json::json!({"id": "a", "restarted": false, "rejected": true,
-        "reason": "busy: It is in a turn"});
+    let busy: vendetta_protocol::rpc::agents::Restarted =
+        serde_json::from_value(serde_json::json!({"id": "a", "restarted": false,
+            "rejected": true, "reason": "busy: It is in a turn"}))
+        .unwrap();
     assert!(matches!(
         keys::restart_outcome(&busy, target.clone(), false),
         Restarted::Busy(_)
@@ -2548,8 +2550,10 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
         message.ends_with("was not restarted: It is in a turn"),
         "{message}"
     );
-    let gone = serde_json::json!({"id": "a", "restarted": false, "rejected": true,
-        "reason": "gone: It is no longer running"});
+    let gone: vendetta_protocol::rpc::agents::Restarted =
+        serde_json::from_value(serde_json::json!({"id": "a", "restarted": false,
+            "rejected": true, "reason": "gone: It is no longer running"}))
+        .unwrap();
     let Restarted::Failed(message) = keys::restart_outcome(&gone, target.clone(), false) else {
         panic!("a gone agent was offered force");
     };
@@ -2558,8 +2562,10 @@ fn restart_confirms_then_forces_a_busy_agent_and_says_why_others_were_refused() 
         "{message}"
     );
     assert!(!message.contains("gone:"));
-    let done = serde_json::json!({"id": "a", "restarted": true, "target": "%1",
-        "conversation_key": "c", "resending": 1});
+    let done: vendetta_protocol::rpc::agents::Restarted =
+        serde_json::from_value(serde_json::json!({"id": "a", "restarted": true,
+            "target": "%1", "conversation_key": "c", "resending": 1}))
+        .unwrap();
     let Restarted::Done(message) = keys::restart_outcome(&done, target, false) else {
         panic!("a restart read as refused");
     };
@@ -4595,11 +4601,11 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
 
 #[test]
 fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place() {
-    let receipt = serde_json::json!({
+    let receipt = resumed(serde_json::json!({
         "machine": {"name": "project", "state": "running"},
         "process_key": "vendetta:machine:v1/7:project/5:inner",
         "server_key": "inside,9", "target": "$9:@9.%9", "pane": "%9",
-    });
+    }));
     let mut asked = None;
     let opened = restored(&receipt, |key| {
         asked = Some(key.to_owned());
@@ -4615,24 +4621,28 @@ fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
         ("host,1", "$1:@2.%3")
     );
     let host = restored(
-        &serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"}),
+        &resumed(serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"})),
         |_| panic!("a host conversation never opens through a machine"),
     )
     .unwrap();
     assert_eq!(host.target, "$1:@1.%1");
 
     // Resumed but not listed yet: the host attach pane its receipt names.
-    let unlisted = serde_json::json!({
+    let unlisted = resumed(serde_json::json!({
         "machine": {"name": "project", "target": "$9:@9.%9"},
         "process_key": null, "server_key": "host,1", "target": "$1:@2.%41",
-    });
+    }));
     let opened = restored(&unlisted, |_| panic!("no key to focus")).unwrap();
     assert_eq!(opened.target, "$1:@2.%41");
-    let detached = serde_json::json!({
+    let detached = resumed(serde_json::json!({
         "machine": {"name": "project"}, "process_key": null,
         "server_key": "", "target": "",
-    });
+    }));
     assert!(restored(&detached, |_| panic!("no key to focus")).is_err());
+}
+
+fn resumed(receipt: serde_json::Value) -> vendetta_protocol::rpc::launch::Resumed {
+    serde_json::from_value(receipt).unwrap()
 }
 
 #[test]

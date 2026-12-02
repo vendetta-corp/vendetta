@@ -8,7 +8,6 @@ use crate::{
     hosts::host::{Host, Input, LaunchDestination, Pane, TerminalRef},
 };
 use anyhow::{Context, Result, bail, ensure};
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -105,17 +104,27 @@ struct SessionIdentity {
     session_id: String,
 }
 
-#[derive(Serialize)]
 struct TmuxSession {
     id: String,
     tmux_session_id: String,
     tmux_session_name: String,
     cwd: String,
     attached_clients: u32,
-    #[serde(skip)]
     server: String,
-    #[serde(skip)]
     activity: u64,
+}
+
+impl TmuxSession {
+    /// As `list_tmux_sessions` shows it.
+    fn shown(self) -> vendetta_protocol::rpc::agents::TmuxSession {
+        vendetta_protocol::rpc::agents::TmuxSession {
+            id: self.id,
+            tmux_session_id: self.tmux_session_id,
+            tmux_session_name: self.tmux_session_name,
+            cwd: self.cwd,
+            attached_clients: self.attached_clients,
+        }
+    }
 }
 
 /// How long an overview peek's missing transcript goes unsearched.
@@ -788,7 +797,7 @@ impl Control {
     /// prompts of its own (the scheduler's) tells the worker who sent it.
     fn track_prompt(
         &self,
-        receipt: &mut Value,
+        receipt: &mut vendetta_protocol::rpc::conversation::Sent,
         sent: Option<(
             crate::agents::prompts::Target,
             crate::agents::prompts::Origin,
@@ -816,8 +825,8 @@ impl Control {
             chrono::Utc::now().timestamp_millis(),
         );
         if followed {
-            receipt["prompt"] = json!(id);
-            receipt["delivery"] = json!(delivery);
+            receipt.prompt = Some(id);
+            receipt.delivery = Some(delivery);
         }
     }
 
@@ -2190,15 +2199,15 @@ impl Control {
             }
             let id = agent["id"].as_str().context("Invalid agent listing")?;
             let mut closed = self.close_agent(id, true)?;
-            if closed["terminated"] != true && stuck {
+            if !closed.terminated && stuck {
                 closed = self.close_agent(id, false)?;
             }
-            if closed["stopping"] == true {
+            if closed.stopping {
                 return Ok(Err(
                     "It did not exit after Stop; force stop it, then delete it",
                 ));
             }
-            if closed["terminated"] != true {
+            if !closed.terminated {
                 return Ok(Err(
                     "It changed while being stopped and was left running; inspect it before trying again",
                 ));
@@ -2457,7 +2466,12 @@ impl Control {
         id
     }
 
-    fn describe(id: &str, pane: Option<&Pane>, agent: &Agent, identity: &Identity) -> Value {
+    fn describe(
+        id: &str,
+        pane: Option<&Pane>,
+        agent: &Agent,
+        identity: &Identity,
+    ) -> vendetta_protocol::rpc::agents::Described {
         let process_key = process_key(
             &identity.boot,
             &identity.provider,
@@ -2471,69 +2485,71 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let launch_token =
-            crate::agents::session_profiles::process_marker(agent.pid, &identity.start);
-        let mut described = json!({"id":id,"provider":agent.provider,"title":agent.title,
-            "state":agent.state,"pid":agent.pid,"session_id":agent.session_id,
-            "conversation_key":conversation_key,"process_key":process_key,
-            "project":discovery::project(&agent.cwd),"cwd":agent.cwd,"pane":"","window":"",
-            "updated_ms":agent.updated_ms,"detail":agent.detail,"tmux_session_id":"",
-            "tmux_session_name":"","managed":false,"launch_token":launch_token,
-            "server_key":identity.server,"source":agent.source,
-            "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
-            "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start)});
-        if let Some(at) = agent.bridge_stale_ms {
-            described["bridge_stale_ms"] = json!(at);
-        }
-        if let Some(at) = agent.limit_resets_ms {
-            described["limit_resets_ms"] = json!(at);
-        }
-        if let Some(failed) = agent.auth_failed {
-            described["auth_failed"] = json!(failed);
-        }
-        if let Some(stale) =
-            crate::agents::builds::stale(agent.provider.as_str(), &agent.cwd, &identity.executable)
-        {
-            described["stale_build"] = json!(stale);
-        }
-        if let Some(work) = agent.background {
-            described["background"] = json!(work);
-        }
-        if let Some(at) = crate::agents::stopping::since(&process_key) {
-            described["stopping_ms"] = json!(at);
-        }
         let located = crate::projects::registry::locate(&agent.cwd);
-        described["project_id"] = json!(located.id);
-        if let Some(name) = crate::projects::registry::name_of(&located.id) {
-            // Its folder removed, it stays in the project it was in.
-            if located.id != vendetta_protocol::rpc::projects::CHATS_ID
-                && crate::projects::registry::gone(&agent.cwd)
-            {
-                described["project"] = json!(name);
-            }
-            described["project_name"] = json!(name);
+        let project_name = crate::projects::registry::name_of(&located.id);
+        let mut project = discovery::project(&agent.cwd);
+        // Its folder removed, it stays in the project it was in.
+        if let Some(name) = &project_name
+            && located.id != vendetta_protocol::rpc::projects::CHATS_ID
+            && crate::projects::registry::gone(&agent.cwd)
+        {
+            project = name.clone();
         }
-        if let Some(checkout) = located.checkout {
-            described["checkout"] = json!(checkout);
-        }
-        if let Some(branch) = located.branch {
-            described["branch"] = json!(branch);
-        }
+        let mut described = vendetta_protocol::rpc::agents::Described {
+            id: id.to_owned(),
+            provider: agent.provider.to_string(),
+            title: agent.title.clone(),
+            state: agent.state,
+            pid: agent.pid,
+            session_id: agent.session_id.clone(),
+            stopping_ms: crate::agents::stopping::since(&process_key),
+            conversation_key,
+            process_key,
+            project,
+            project_id: located.id,
+            project_name,
+            checkout: located.checkout,
+            branch: located.branch,
+            cwd: agent.cwd.clone(),
+            pane: String::new(),
+            window: String::new(),
+            updated_ms: agent.updated_ms,
+            detail: agent.detail.clone(),
+            tmux_session_id: String::new(),
+            tmux_session_name: String::new(),
+            managed: false,
+            launch_token: crate::agents::session_profiles::process_marker(
+                agent.pid,
+                &identity.start,
+            ),
+            server_key: identity.server.clone(),
+            source: agent.source.clone(),
+            question_pending: agent.question_pending,
+            pane_index: 0,
+            window_index: 0,
+            window_name: String::new(),
+            starting: discovery::starting(agent.updated_ms, &identity.start),
+            bridge_stale_ms: agent.bridge_stale_ms,
+            limit_resets_ms: agent.limit_resets_ms,
+            auth_failed: agent.auth_failed,
+            stale_build: crate::agents::builds::stale(
+                agent.provider.as_str(),
+                &agent.cwd,
+                &identity.executable,
+            ),
+            background: agent.background,
+        };
         if let Some(pane) = pane {
-            for (key, value) in [
-                ("project", json!(pane.project())),
-                ("cwd", json!(pane.cwd)),
-                ("pane", json!(pane.id)),
-                ("window", json!(pane.window)),
-                ("tmux_session_id", json!(pane.session)),
-                ("tmux_session_name", json!(pane.session_name)),
-                ("managed", json!(pane.managed_project.is_some())),
-                ("pane_index", json!(pane.index)),
-                ("window_index", json!(pane.window_index)),
-                ("window_name", json!(pane.window_name)),
-            ] {
-                described[key] = value;
-            }
+            described.project = pane.project().to_owned();
+            described.cwd.clone_from(&pane.cwd);
+            described.pane.clone_from(&pane.id);
+            described.window.clone_from(&pane.window);
+            described.tmux_session_id.clone_from(&pane.session);
+            described.tmux_session_name.clone_from(&pane.session_name);
+            described.managed = pane.managed_project.is_some();
+            described.pane_index = pane.index;
+            described.window_index = pane.window_index;
+            described.window_name.clone_from(&pane.window_name);
         }
         described
     }
@@ -3075,8 +3091,21 @@ impl Control {
         Ok((current_pane, current))
     }
 
-    fn close_agent(&mut self, id: &str, guard_state: bool) -> Result<Value> {
-        let rejected = || json!({"id":id,"terminated":false,"rejected":true});
+    fn close_agent(
+        &mut self,
+        id: &str,
+        guard_state: bool,
+    ) -> Result<vendetta_protocol::rpc::agents::Closed> {
+        use vendetta_protocol::rpc::agents::Closed;
+        let closed = |terminated: bool| Closed {
+            id: id.to_owned(),
+            terminated,
+            ..Closed::default()
+        };
+        let rejected = || Closed {
+            rejected: true,
+            ..closed(false)
+        };
         let (_, agent) = match self.shutdown_target(id, guard_state) {
             Ok(target) => target,
             Err(_) => return Ok(rejected()),
@@ -3106,8 +3135,13 @@ impl Control {
         if crate::projects::file::is_declared(&keys.0, &keys.1) {
             // A schedule or a shell is no owner either.
             if !self.is_owner() {
-                return Ok(json!({"id":id,"terminated":false,"rejected":true,
-                    "reason":"declared: its project's vendetta.toml keeps it running; only the owner stops it"}));
+                return Ok(Closed {
+                    reason: Some(
+                        "declared: its project's vendetta.toml keeps it running; only the owner stops it"
+                            .into(),
+                    ),
+                    ..rejected()
+                });
             }
             let paused = crate::projects::file::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
@@ -3121,17 +3155,25 @@ impl Control {
         crate::agents::stopping::record(&key, pid, &start);
         // Still running past the wait: it is stopping, and may be force stopped.
         if !process.exited(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))? {
-            return Ok(json!({"id":id,"terminated":false,"stopping":true}));
+            return Ok(Closed {
+                stopping: true,
+                ..closed(false)
+            });
         }
         crate::agents::stopping::forget(&key);
-        Ok(json!({"id":id,"terminated":true}))
+        Ok(closed(true))
     }
 
     /// Force stop: SIGKILL to the exact process a Stop did not end. Any other
     /// process, a new run of the conversation included, is refused.
-    fn kill_agent(&mut self, id: &str) -> Result<Value> {
-        let rejected =
-            |reason: &str| json!({"id":id,"killed":false,"rejected":true,"reason":reason});
+    fn kill_agent(&mut self, id: &str) -> Result<vendetta_protocol::rpc::agents::Killed> {
+        use vendetta_protocol::rpc::agents::Killed;
+        let rejected = |reason: &str| Killed {
+            id: id.to_owned(),
+            killed: false,
+            rejected: true,
+            reason: Some(reason.to_owned()),
+        };
         let Ok((_, agent)) = self.controllable(id) else {
             return Ok(rejected(
                 "It is no longer running; nothing was force stopped.",
@@ -3166,7 +3208,11 @@ impl Control {
         process.kill()?;
         process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         crate::agents::stopping::forget(&key);
-        Ok(json!({"id":id,"killed":true}))
+        Ok(Killed {
+            id: id.to_owned(),
+            killed: true,
+            ..Killed::default()
+        })
     }
 
     /// Whether the agent may be stopped for inactivity, and its activity key.
@@ -3291,14 +3337,16 @@ impl Control {
         ))
     }
 
-    fn idle_agent_status(&mut self, id: &str) -> Value {
-        match self.idle_target(id, true) {
-            Ok((_, key)) => {
-                json!({"id":id,"eligible":true,"reason":"safely idle","activity_key":key})
-            }
-            Err(error) => {
-                json!({"id":id,"eligible":false,"reason":error.to_string(),"activity_key":""})
-            }
+    fn idle_agent_status(&mut self, id: &str) -> vendetta_protocol::rpc::agents::IdleStatus {
+        let (eligible, reason, activity_key) = match self.idle_target(id, true) {
+            Ok((_, key)) => (true, "safely idle".to_owned(), key),
+            Err(error) => (false, error.to_string(), String::new()),
+        };
+        vendetta_protocol::rpc::agents::IdleStatus {
+            id: id.to_owned(),
+            eligible,
+            reason,
+            activity_key,
         }
     }
 
@@ -3331,14 +3379,18 @@ impl Control {
     fn close_idle_agent(
         &mut self,
         args: vendetta_protocol::rpc::agents::CloseIdleAgent,
-    ) -> Result<Value> {
+    ) -> Result<vendetta_protocol::rpc::agents::ClosedIdle> {
         self.close_idle(args, false)
     }
 
     /// The project files' reconciler stops a declared agent its file lets
     /// stop while idle, behind every check `close_idle_agent` makes; it is
     /// marked idle-stopped before the signal, so it is not restarted.
-    pub(crate) fn close_idle_declared(&mut self, id: &str, activity_key: &str) -> Result<Value> {
+    pub(crate) fn close_idle_declared(
+        &mut self,
+        id: &str,
+        activity_key: &str,
+    ) -> Result<vendetta_protocol::rpc::agents::ClosedIdle> {
         self.close_idle(
             vendetta_protocol::rpc::agents::CloseIdleAgent {
                 id: id.to_owned(),
@@ -3352,9 +3404,14 @@ impl Control {
         &mut self,
         args: vendetta_protocol::rpc::agents::CloseIdleAgent,
         declared_stop: bool,
-    ) -> Result<Value> {
+    ) -> Result<vendetta_protocol::rpc::agents::ClosedIdle> {
         let id = &args.id;
-        let rejected = || json!({"id":id,"terminated":false,"rejected":true});
+        let closed = |terminated: bool| vendetta_protocol::rpc::agents::ClosedIdle {
+            id: id.clone(),
+            terminated,
+            rejected: !terminated,
+        };
+        let rejected = || closed(false);
         // Its project file keeps it running: stopping it idle would only
         // restart it, unless the file lets it stop and the reconciler does.
         let declared = self
@@ -3457,7 +3514,7 @@ impl Control {
             return Err(error);
         }
         process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
-        Ok(json!({"id":id,"terminated":true,"rejected":false}))
+        Ok(closed(true))
     }
 
     pub(super) fn send_image(
@@ -3574,7 +3631,10 @@ impl Control {
     /// [`agents::offered`] picks them. Every folder seen, the open sessions'
     /// too, is kept by its project's name. A machine's folder is left to its
     /// machine.
-    pub(crate) fn known_projects(&mut self, open: &[(String, String)]) -> Vec<Value> {
+    pub(crate) fn known_projects(
+        &mut self,
+        open: &[(String, String)],
+    ) -> Vec<vendetta_protocol::rpc::agents::KnownProject> {
         let state = vendetta_protocol::state_directory();
         let mut found: Vec<(String, String)> = match self.snapshot() {
             Ok((_, panes)) => history::refresh(&panes, &self.unplaced, usize::MAX)
