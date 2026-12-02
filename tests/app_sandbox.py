@@ -81,8 +81,8 @@ class StandIn:
 
     def agent(self):
         return {'id': 'sandbox-1', 'provider': 'claude', 'title': 'Shopping', 'state': 'idle',
-                'pid': 0, 'process_key': key('sandbox', 'groceries', PROCESS),
-                'conversation_key': key('sandbox', 'groceries', CONVERSATION),
+                'pid': 0, 'process_key': key('machine', 'groceries', PROCESS),
+                'conversation_key': key('machine', 'groceries', CONVERSATION),
                 'session_id': 'session-m', 'project': 'groceries', 'updated_ms': 1_700_000_000_000,
                 'cwd': '/state/sandboxes/groceries/groceries', 'pane': '', 'window': '',
                 'tmux_session_id': '', 'sessions': [], 'server_key': '', 'managed': True,
