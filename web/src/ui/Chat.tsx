@@ -18,6 +18,7 @@ import { ChatPictureDialog } from "./ChatPicture";
 import { ChatPhotos } from "./Media";
 import { chatMedia } from "../model/viewer";
 import { MessageRow } from "./MessageRow";
+import { GROWING_TEXT, OPENING_TEXT, filling } from "./opening";
 import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
 import { SubagentStrip } from "./Subagents";
@@ -206,7 +207,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   useEffect(() => {
     if (progressReply) setReplyToMessage(undefined);
   }, [progressReply]);
-  const [shown, setShown] = useState(PAGE);
+  const [shown, setShown] = useState(() => filling(all ?? [], 0, OPENING_TEXT));
   const [reading, setReading] = useState<Message>();
   const [photos, setPhotos] = useState(false);
   const [picture, setPicture] = useState(false);
@@ -292,7 +293,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   useEffect(() => {
     setReplyTo(undefined);
     store.replyToProgressItem(undefined);
-    setShown(PAGE);
+    setShown(filling(store.state.messages[topic ?? ""] ?? [], 0, OPENING_TEXT));
     setFinding(null);
     setUsage(false);
     setTeamChoices(false);
@@ -300,6 +301,22 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     store.markRead(topic);
     store.sendPresence();
   }, [topic]);
+
+  // The rest of the first page, a few screens at a time once the chat has shown.
+  useEffect(() => {
+    if (shown >= PAGE || !list.length) return;
+    // All of it shows: a page, so what arrives next adds to it.
+    if (start === 0) return setShown(PAGE);
+    let timer = 0;
+    // After the frame that shows what is laid out.
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => setShown((n) => (n >= PAGE ? n : Math.min(PAGE, n + filling(list, n, GROWING_TEXT)))));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [shown, start, list]);
 
   // Where following the end last put the scroller: its scroll event can
   // arrive after the content grew again, as when pages load, and must not
@@ -728,6 +745,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {info?.state === "approval" && <ApprovalBanner project={project} call={(info.tools ?? []).filter((t) => !t.done).at(-1)} answerable={messages.some((m) => m.approval && !m.approval.decision && m.buttons.length > 0)} />}
       <div
         className="chat__scroll"
+        // Laying out the rest of its first page after opening.
+        data-growing={shown < PAGE && start > 0 ? "" : undefined}
         ref={scroller}
         onClickCapture={(e) => {
           if ((e.target as Element).closest(".thinking.is-toggle, .more-button, .folded, .asked__line")) held.current = Date.now() + 1000;
