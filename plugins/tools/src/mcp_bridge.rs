@@ -11,6 +11,11 @@
 //! calls are refused, until it comes back. A server that could not start on
 //! the admin's side says so (the cause stays in the admin's log), and the
 //! bridge tries again now and then.
+//!
+//! It names the agent it runs under to the gateway on each connection with
+//! that agent's caller token (`secret_caller` from its own worker; in a
+//! machine the host signs it), which the gateway has the worker check before
+//! a call carries it (`gateway::session::CALLER`).
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -32,6 +37,8 @@ const REPLAY: &str = "vendetta-bridge-initialize";
 use vendetta_protocol::MCP_START_FAILED as START_FAILED;
 /// How long a server that would not start waits before the next try.
 const START_AGAIN: Duration = Duration::from_secs(30);
+/// How long the worker has to give the caller token: in a machine, its host signs it.
+const CALLER_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct State {
@@ -51,6 +58,48 @@ struct State {
     answered_initialize: bool,
     /// Ever connected, and gone now.
     gone: bool,
+    /// The calling agent's caller token, once its worker gave it.
+    caller: Option<String>,
+    /// The worker answered for the caller token, or would not: calls wait
+    /// for it, so the first one goes for its agent too.
+    caller_asked: bool,
+}
+
+/// The line that names the agent to the gateway.
+fn caller_line(token: &str) -> Vec<u8> {
+    let mut line = json!({"jsonrpc": "2.0", "method": crate::gateway::session::CALLER,
+        "params": {"token": token}})
+    .to_string()
+    .into_bytes();
+    line.push(b'\n');
+    line
+}
+
+/// Asks this process's worker for its agent's caller token and tells the
+/// gateway; none for a process no agent runs.
+fn name_caller(shared: &Shared) {
+    let token = (|| -> Result<String> {
+        let client =
+            vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "mcp-bridge")?;
+        let answer = client.call_timeout(
+            vendetta_protocol::secrets::SECRET_CALLER,
+            json!({}),
+            CALLER_WAIT,
+        )?;
+        let token = answer["token"].as_str().unwrap_or_default();
+        anyhow::ensure!(token.starts_with("vc1."), "No caller token");
+        Ok(token.to_owned())
+    })();
+    let mut state = shared.state.lock().unwrap();
+    if let Ok(token) = token {
+        if let Some(server) = state.server.as_mut() {
+            let _ = server.write_all(&caller_line(&token));
+        }
+        state.caller = Some(token);
+    }
+    state.caller_asked = true;
+    drop(state);
+    shared.changed.notify_all();
 }
 
 struct Shared {
@@ -222,6 +271,9 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
         }
         {
             let mut state = shared.state.lock().unwrap();
+            if let Some(token) = &state.caller {
+                let _ = writer.write_all(&caller_line(token));
+            }
             state.server = Some(writer);
             state.gone = false;
         }
@@ -321,6 +373,12 @@ pub fn run(socket: &Path, admin: String) -> Result<()> {
             .name("mcp-bridge".into())
             .spawn(move || connector(shared, socket))?;
     }
+    {
+        let shared = shared.clone();
+        thread::Builder::new()
+            .name("mcp-bridge caller".into())
+            .spawn(move || name_caller(&shared))?;
+    }
     let mut stdin = BufReader::new(std::io::stdin());
     let mut line = Vec::new();
     while read_line(&mut stdin, &mut line)? {
@@ -333,6 +391,13 @@ pub fn run(socket: &Path, admin: String) -> Result<()> {
             state.initialize = Some(message.clone());
         } else if method == "notifications/initialized" {
             state.initialized = Some(message.clone());
+        }
+        // A call waits until the gateway knows whom it is for.
+        if method == "tools/call" {
+            let deadline = Instant::now() + CALLER_WAIT;
+            while !state.caller_asked && Instant::now() < deadline {
+                state = shared.changed.wait_timeout(state, RETRY).unwrap().0;
+            }
         }
         // The first requests wait for the server while it may still come.
         let deadline = Instant::now() + FIRST;

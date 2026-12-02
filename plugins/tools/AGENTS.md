@@ -89,6 +89,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   A server's `headersHelper` runs once at a time, its whole process group ended at its
   30 s limit, and after a failure pauses (15 s, doubling to 5 min) with the target told the
   server couldn't start, so a slow password manager is never asked once per connection.
+  Whom a call is for is the gateway's word alone (owner, 2026-12-02, #58): the target's bridge
+  names its agent with that agent's `secret_caller` token (a machine's signed by its host),
+  the worker confirms it names a live agent of that very target (`tools_caller`), and only
+  then do the session's calls to an HTTP server on loopback carry it as `X-Vendetta-Caller`;
+  the admin's headers never carry one, nor does a call to another gateway or off this
+  computer. A token the worker refuses leaves the session's calls with none.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
   own skill or server of the same name wins in each machine of theirs (the admin's container
   projects' too); the host's Claude folders are the admin's, never a person's own. The admin's changes reach people with no
@@ -126,6 +132,10 @@ as couldn't start, and no token on the person's side or in a log.
 agents take one tool of the other's, every tool of the coordinator's, and the other's skill;
 calls run on each provider's side, a new tool travels the chain, a provider stopped stays
 listed and is told offline, and no provider's mark reaches the consumer.
+`python3 tests/gateway_caller.py` has an owned machine's Claude agent call a stand-in browser
+server's `type_secret` through its gateway: the server, in a confirmed filler unit, hears a
+host-signed caller naming that agent and fills after the owner's card; a forged caller from
+inside is refused and no header reaches the server.
 `python3 tests/tools_pages.py` has the real pages on an owned worker: listed, a switch sharing
 a tool, All, Add and Remove in the config, and a caller not the owner refused; the apps' checks
 are `docs/dev/plugin-ui-tools.md`'s.

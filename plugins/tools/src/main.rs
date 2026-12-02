@@ -149,6 +149,9 @@ fn main() {
     vendetta_protocol::run_main("vendetta-tools", run);
 }
 
+/// How long the worker has to check a session's caller token.
+const CALLER_CHECK: Duration = Duration::from_secs(10);
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
@@ -187,6 +190,19 @@ fn run() -> Result<()> {
     );
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     sharing.add(settings.upstreams, stop.clone());
+    {
+        let client = client.clone();
+        *sharing.gateway.callers.write().unwrap() =
+            Some(Arc::new(move |target: &str, token: &str| {
+                client
+                    .call_timeout(
+                        "tools_caller",
+                        json!({"target": target, "token": token}),
+                        CALLER_CHECK,
+                    )
+                    .is_ok()
+            }));
+    }
     if let Some(name) = admin_name(&client) {
         *sharing.gateway.admin.write().unwrap() = name;
     }

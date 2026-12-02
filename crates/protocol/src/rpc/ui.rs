@@ -784,6 +784,18 @@ pub struct ToolsTargets {}
 
 request!(ToolsTargets = "tools_targets" => ToolsTargetList);
 
+/// Whether `token`, a caller token a session on target `target`'s gateway
+/// handed it, names a live agent of that target. The plugin that shares
+/// tools only; refused `secrets_denied`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsCaller {
+    pub target: String,
+    pub token: String,
+}
+
+request!(ToolsCaller = "tools_caller" => Done);
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ToolsTargetList {
     pub targets: Vec<ProxyTarget>,

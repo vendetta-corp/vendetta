@@ -118,6 +118,14 @@ sees it (issue #58; the owner's choices, 2026-12-02):
   `vendetta secret caller` (`secret_caller`, agents only) and sends it as the
   `X-Vendetta-Caller` MCP header. The token signs the agent's process key, so it names
   that process alone and ends with it; the tab's `agent` name is never trusted.
+- Through the tools gateway (a machine's agents, or any target the admin shares brave-mcp
+  with), the helper runs once as the admin and names no one, so its `X-Vendetta-Caller`
+  is dropped. The target's `vendetta mcp-bridge`, the agent's child, gets the agent's
+  token instead (in a machine the host signs it, for the agent's machine-wrapped key)
+  and hands it to the gateway, which has the worker check that it names a live agent
+  of that target before the session's calls to a loopback HTTP server carry it. A
+  forged token, or one naming another target's agent, is refused, and those calls carry
+  none. Only the header crosses; the value goes from the worker to the filler alone.
 - Who gets the value: `secret_fill` answers only a process inside a systemd user unit
   `[secrets] fillers` names, with no agent among its ancestors. Adding a filler loosens
   the policy, so it waits for the owner's confirmation.

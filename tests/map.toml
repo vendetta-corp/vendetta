@@ -1072,6 +1072,14 @@ needs = "Docker or Podman"
 dirs = "real"  # rootless Podman
 
 [[test]]
+run = "python3 tests/gateway_caller.py"
+paths = ["plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/gateway/session.rs", "plugins/tools/src/gateway/upstream.rs", "plugins/tools/src/share/bridge.rs", "src/people/machines/secrets.rs", "crates/secrets/src/caller.rs", "tests/gateway_caller.py"]
+before = ["itest", "machine"]
+needs = "Podman and a systemd user manager"
+dirs = "real"  # rootless Podman
+note = "A machine agent's type_secret through the tools gateway: the browser's server hears a host-signed caller naming that agent and fills after the owner's card; a forged caller from inside is refused."
+
+[[test]]
 run = "python3 tests/secrets_people.py"
 paths = ["src/people/secrets/**", "src/people/peers/serve.rs", "src/people/shared_services.rs", "src/people/sharing/**", "src/secrets/mod.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/sight.rs", "crates/secrets/src/policy.rs", "tests/secrets_people.py"]
 before = ["itest"]

@@ -165,6 +165,10 @@ impl Gate {
     }
 }
 
+/// Whether a caller token names a live agent of a target (the worker's
+/// `tools_caller`): target, then token.
+pub type Callers = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
 pub struct Gateway {
     pub inventory: Arc<RwLock<Inventory>>,
     pub store: Arc<Store>,
@@ -188,6 +192,8 @@ pub struct Gateway {
     next_peer: AtomicU64,
     /// Skills from other gateways, by `NAME@PROVIDER`: the last copy kept.
     remote_skills: Mutex<BTreeMap<String, Skill>>,
+    /// Checks a session's caller token; none set, every token is refused.
+    pub callers: RwLock<Option<Callers>>,
 }
 
 impl Gateway {
@@ -213,10 +219,17 @@ impl Gateway {
             peer_wanted: Mutex::default(),
             next_peer: AtomicU64::new(1),
             remote_skills: Mutex::default(),
+            callers: RwLock::default(),
         };
         gateway.load_cache();
         gateway.load_remote_skills();
         Arc::new(gateway)
+    }
+
+    /// Whether `token` names a live agent of target `target`.
+    pub fn caller_of(&self, target: &str, token: &str) -> bool {
+        let check = self.callers.read().unwrap().clone();
+        check.is_some_and(|check| check(target, token))
     }
 
     pub fn version(&self) -> u64 {

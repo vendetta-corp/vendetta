@@ -1286,7 +1286,8 @@ fn serve_connection(
                     let args = vendetta_secrets::methods::fill_args(params)?;
                     let agent = secrets
                         .caller_process(&args.caller)
-                        .and_then(|key| live_agent(&mut control, &key))
+                        .and_then(|key| caller_agent(&mut control, &key))
+                        .map(|(_, agent)| agent)
                         .ok_or_else(|| {
                             anyhow::anyhow!(
                                 "secrets_denied: the caller token names no running agent of this worker"
@@ -1520,6 +1521,24 @@ fn serve_connection(
                     let _: vendetta_protocol::rpc::ui::ToolsTargets =
                         serde_json::from_value(params)?;
                     Ok(serde_json::to_value(crate::tools::targets_value()?)?)
+                })(),
+                // A gateway session's caller: only a live agent of that
+                // very target, so a machine can't name another's agent.
+                "tools_caller" => (|| -> Result<Value> {
+                    tools_role(&peer, "tools_caller")?;
+                    let args: vendetta_protocol::rpc::ui::ToolsCaller =
+                        serde_json::from_value(params)
+                            .context("tools_caller takes {target, token}")?;
+                    let named = crate::secrets::worker()
+                        .caller_process(&args.token)
+                        .and_then(|key| caller_agent(&mut control, &key))
+                        .is_some_and(|(place, _)| place == args.target);
+                    anyhow::ensure!(
+                        named,
+                        "secrets_denied: the caller token names no running agent of {}",
+                        args.target
+                    );
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 "tools_report" => (|| -> Result<Value> {
                     tools_role(&peer, "tools_report")?;
@@ -2014,6 +2033,20 @@ fn live_agent(
         .iter()
         .find(|agent| agent["process_key"].as_str() == Some(process_key))
         .map(agent_ref)
+}
+
+/// The running agent a caller token's key names, and the tools target it
+/// runs in: this worker's own (`agents`), or a machine's of the admin's
+/// (`machine:NAME`), while its link lists it.
+fn caller_agent(
+    control: &mut Control,
+    key: &str,
+) -> Option<(String, vendetta_protocol::secrets::AgentRef)> {
+    if vendetta_protocol::machine_identity(key).is_some() {
+        return crate::people::machines::secrets::caller(key)
+            .map(|(machine, agent)| (format!("machine:{machine}"), agent));
+    }
+    live_agent(control, key).map(|agent| (crate::claude_proxy::HOST_TOOLS.to_owned(), agent))
 }
 
 /// The systemd unit a process runs in, from its cgroup (`brave-mcp.service`).
