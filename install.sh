@@ -8,7 +8,7 @@ install_binary() (
     trap 'rm -f -- "$temporary"' EXIT
     install -m 755 -- "$source" "$temporary" || return $?
     if [[ -f "$destination" && ! -L "$destination" ]] && cmp -s -- "$temporary" "$destination"; then
-        chmod 755 -- "$destination" || return $?
+        chmod 755 "$destination" || return $?
         return 0
     fi
     # BSD mv has no -T: a directory there would take the binary inside it.
@@ -78,7 +78,7 @@ install_units() (
                 '/^# Provider executables/ { print line; skip = 1; next } skip && /^#/ { next } { skip = 0; print }' \
                 "integrations/$name" >"$temporary"
         fi
-        chmod 644 -- "$temporary"
+        chmod 644 "$temporary"
         mv -f -- "$temporary" "$destination"
         placed=1
     done < <(grep -v '^[[:space:]]*#' -- "$list")
@@ -205,7 +205,7 @@ install_web() (
     staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
     trap 'rm -rf -- "$staging"' EXIT
     cp -R -- "$source/dist/." "$staging/"
-    chmod -R u=rwX,go=rX -- "$staging"
+    chmod -R u=rwX,go=rX "$staging"
     # Each rename's target is gone first, so mv never moves into a directory.
     rm -rf -- "${destination}.old"
     if [[ -d "$destination" ]]; then
@@ -226,7 +226,7 @@ install_marketplace() (
     staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
     trap 'rm -rf -- "$staging"' EXIT
     cp -R -- "$source/." "$staging/"
-    chmod -R u=rwX,go=rX -- "$staging"
+    chmod -R u=rwX,go=rX "$staging"
     rm -rf -- "${destination}.old"
     if [[ -d "$destination" ]]; then
         mv -- "$destination" "${destination}.old"
