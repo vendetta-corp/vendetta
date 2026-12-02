@@ -85,7 +85,7 @@ aside() { dpkg-divert --quiet --local --rename --divert "/usr/bin/$1.gnu" --add 
 wrap() { cp -p "/usr/bin/$1" "/usr/bin/$1.gnu"; }
 # Not on a stock Mac. (ip, ss, and getent stay: the VM's own boot uses them.)
 for n in timeout nproc setsid flock tac md5sum sha1sum sha256sum sha512sum; do aside $n; done
-note='printf "%s %s <- %s\n" "$0" "$*" "$(tr "\\0" " " < /proc/$PPID/cmdline)" >> /var/log/macshim.log'
+note='printf "%s %s %s <- %s\n" "$(id -un)" "$0" "$*" "$(tr "\\0" " " < /proc/$PPID/cmdline)" >> /var/log/macshim.log'
 refuse() {  # NAME CASE-PATTERNS...: NAME refusing any argument matching a pattern
   name=$1; shift
   wrap $name
@@ -489,7 +489,8 @@ credentials = "{home / 'no-credentials.json'}"
         print(f'PASS install.sh in {time.monotonic() - started:.0f} s; its notes:\n  ' + '\n  '.join(noted))
 
         def shim_log():
-            return vm.ssh('cat /var/log/macshim.log 2>/dev/null || true').stdout.strip()
+            # The owner's alone: the VM's own boot scripts (growpart, e2scrub) are Debian's.
+            return vm.ssh('grep "^owner " /var/log/macshim.log 2>/dev/null || true').stdout.strip()
 
         def vt(arguments, check=True, timeout=120, tty=False):
             return vm.ssh(f'{path} vendetta {arguments}', check=check, timeout=timeout, tty=tty)
