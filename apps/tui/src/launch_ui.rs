@@ -269,9 +269,22 @@ pub struct Dialog {
 /// What a place offers a launch, in words: its os and tags, then its
 /// checkout, a clone, or why it cannot start there.
 fn place_words(choice: &PlaceChoice) -> String {
-    let mut words = vec![choice.place.clone()];
-    if !choice.os.is_empty() {
-        words.push(choice.os.clone());
+    let sandbox = choice.kind == vendetta_protocol::rpc::projects::PlaceKind::Sandbox;
+    let on = if choice.on.is_empty() {
+        "this computer"
+    } else {
+        choice.on.as_str()
+    };
+    let mut words = vec![match (sandbox, &choice.checkout) {
+        (false, _) => choice.place.clone(),
+        (true, None) => format!("new sandbox on {on}"),
+        (true, Some(_)) => format!("sandbox {} on {on}", choice.place),
+    }];
+    match choice.os.as_str() {
+        "" => {}
+        "linux" => words.push("Linux".into()),
+        "macos" => words.push("macOS".into()),
+        os => words.push(os.to_owned()),
     }
     if !choice.tags.is_empty() {
         words.push(choice.tags.join(", "));
@@ -299,6 +312,7 @@ fn refusal(reason: &str) -> String {
         refusals::UNREACHABLE => "its remote does not answer from there".into(),
         refusals::PLACE_UNKNOWN => "no such place".into(),
         refusals::UNKNOWN => "the worker has no such project".into(),
+        refusals::WORKER_UNREACHABLE => "that computer does not answer now".into(),
         _ => reason.to_owned(),
     }
 }
@@ -533,6 +547,58 @@ impl Dialog {
             .and_then(|(_, choice)| choice.checkout.clone())
     }
 
+    /// The checkout here that holds the folder, the innermost of several.
+    fn checkout_of_folder(&self) -> Option<&str> {
+        let folder = self.cwd.trim().trim_end_matches('/');
+        self.record()?
+            .record
+            .checkouts
+            .iter()
+            .filter(|checkout| checkout.own_host() && inside(folder, &checkout.path))
+            .map(|checkout| checkout.path.trim_end_matches('/'))
+            .max_by_key(|path| path.len())
+    }
+
+    /// A folder the owner did not type, in another of the project's
+    /// checkouts here (a worktree an agent runs in): the checkout a start
+    /// here takes, as the worker picks it, at the same folder within it
+    /// when it has that folder.
+    pub fn at_main_checkout(mut self) -> Self {
+        if self.folder_edited {
+            return self;
+        }
+        let Some(record) = self.record() else {
+            return self;
+        };
+        let (Some(main), Some(from)) = (record.checkout_here(), self.checkout_of_folder()) else {
+            return self;
+        };
+        let main = main.trim_end_matches('/');
+        if main == from {
+            return self;
+        }
+        let folder = self.cwd.trim().trim_end_matches('/');
+        let within = folder[from.len()..].trim_start_matches('/');
+        let moved = std::path::Path::new(main).join(within);
+        self.cwd = if !within.is_empty() && moved.is_dir() {
+            moved.display().to_string()
+        } else {
+            main.to_owned()
+        };
+        self
+    }
+
+    /// Whether the owner typed a folder in a checkout here other than the
+    /// one a launch by the project's id would take: it starts there, by folder.
+    fn typed_other_checkout(&self) -> bool {
+        self.folder_edited
+            && self.checkout_of_folder().is_some_and(|from| {
+                self.record()
+                    .and_then(|record| record.checkout_here())
+                    .is_some_and(|main| main.trim_end_matches('/') != from)
+            })
+    }
+
     /// Whether the folder is in the project's checkout here.
     fn in_checkout_here(&self) -> bool {
         let folder = self.cwd.trim().trim_end_matches('/');
@@ -738,6 +804,12 @@ impl Dialog {
         if let Some((record, choice)) = self.place() {
             if let Some(reason) = &choice.reason {
                 anyhow::bail!("It cannot start on {}: {}", choice.place, refusal(reason));
+            }
+            // A worktree the owner typed: by its folder, which the worker
+            // files under the record; a name would route to a machine sharing it.
+            if choice.place == HOST && self.typed_other_checkout() {
+                let value = serde_json::json!({"provider": self.provider, "cwd": self.cwd.trim()});
+                return self.launch_options(value);
             }
             // Here too in its checkout: a folder launch by a name its machine
             // shares would start in that machine.

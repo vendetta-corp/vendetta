@@ -3,12 +3,16 @@
 // it can start on. acme-art.shop starts on gpu-box by default, which clones it first;
 // kernel-notes' default, mac-mini, cannot reach its remote; every project's mac-mini refuses.
 // `/checkouts` puts two of vendetta's chats in its worktree, as the plugin's `checkout` says;
-// `/chats-places` gives Chats another worker's place, vm, and one that refuses.
+// `/chats-places` gives Chats another worker's place, vm, and one that refuses; `/fleet-places`
+// gives every other project the fleet's workers, mac (macOS, no checkout, so a start clones it
+// there first) and edge, enrolled but not linked now, and its own sandbox, not made yet.
 import type { J } from "./base";
 import { colorList, setColor } from "./colors";
 
 interface Place {
   place: string;
+  kind?: "host" | "sandbox";
+  on?: string;
   os: string;
   tags: string[];
   checkout?: string;
@@ -65,6 +69,17 @@ export function resetProjects(projects: { name: string; cwd: string }[]) {
 export function fleetChats() {
   const chats = records.find((r) => r.chats)!;
   chats.places.push({ place: "vm", os: "linux", tags: [], clonable: false }, { place: "mac-mini", os: "macos", tags: [], clonable: false, refused: "place_unknown", reason: "mac-mini is not linked" });
+}
+
+/** `/fleet-places`: every project but Chats also lists the fleet's other workers, as a worker linked to a coordinator does. */
+export function fleetWorkers() {
+  for (const record of records.filter((r) => !r.chats)) {
+    record.places.push(
+      { place: "mac", kind: "host", os: "macos", tags: [], clonable: true },
+      { place: "edge", kind: "host", os: "linux", tags: [], clonable: false, refused: "worker_unreachable", reason: "Not linked to the coordinator now" },
+      { place: record.name.replace(/\./g, "-"), kind: "sandbox", os: "linux", tags: [], clonable: true },
+    );
+  }
 }
 
 /** `/checkouts`: some of vendetta's chats work in its worktree. */

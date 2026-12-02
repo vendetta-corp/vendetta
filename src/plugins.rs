@@ -1,7 +1,9 @@
 //! The worker's side of its plugins (`crates/plugins`): what it does as a
 //! harness plugin starts and ends, a harness's `install`, and the tailnet
-//! plugin's endpoints (`tailnet`).
+//! plugin's endpoints (`tailnet`), and plugins installed from a Git
+//! repository (`install`).
 
+pub(crate) mod install;
 pub(crate) mod tailnet;
 
 use crate::config::Config;

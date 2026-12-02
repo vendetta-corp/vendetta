@@ -124,7 +124,7 @@ fn a_prompt_whose_answer_a_lost_link_took_is_asked_once_more_under_its_request_i
 }
 
 #[test]
-fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
+fn unconfirmed_input_never_replays_and_the_replacement_takes_the_next_prompt() {
     let boot = vendetta_protocol::process::boot_id();
     let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
     let old_key = vendetta_protocol::process_key(&server, "omp", 41, "1");
@@ -140,27 +140,18 @@ fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
         101,
         "uncertain private prompt",
     ));
-    assert!(router.tick().is_err());
+    // Unconfirmed: settled at once, never resent, the chat free.
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
     harness.lock().fail_input = false;
     harness.lock().agents[0]["process_key"] = json!(new_key);
     harness.lock().agents[0]["id"] = json!("resumed-handle");
-    let _ = router.tick();
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
-    assert!(router.state.topics[0].retired_input.is_none());
-    // The core proves the old process exited and the replacement is live.
     harness
         .lock()
         .replaced
         .push((old_key.clone(), new_key.clone()));
-    let _ = router.tick();
-    assert!(router.state.topics[0].pending.is_none());
     router.tick().unwrap();
-    let retired = router.state.topics[0].retired_input.as_ref().unwrap();
-    assert_eq!(retired.process_key, old_key);
-    assert_eq!(retired.sequence, 1);
+    assert!(router.state.topics[0].pending.is_none());
     assert_eq!(
         router.state.topics[0].destination.as_ref(),
         Some(&destination)
@@ -223,7 +214,7 @@ fn process_replacement_never_retires_shutdown_delivery_or_interrupt_uncertainty(
 }
 
 #[test]
-fn uncertain_history_submission_never_replays_or_unblocks_on_restart() {
+fn uncertain_history_submission_never_replays_and_never_blocks_after_restart() {
     let (directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();
     let destination = router.state.topics[0].destination.clone().unwrap();
@@ -234,22 +225,21 @@ fn uncertain_history_submission_never_replays_or_unblocks_on_restart() {
         101,
         "uncertain private input",
     ));
-    assert!(router.tick().is_err());
+    router.tick().unwrap();
     assert_eq!(mutations(&harness).len(), 1);
     drop(router);
     harness.lock().fail_input = false;
     harness.lock().rich_updates = vec![
         historical_update(2, destination.clone(), 101, "uncertain private input"),
-        historical_update(3, destination, 102, "must not bypass uncertainty"),
+        historical_update(3, destination, 102, "the next message"),
     ];
     let mut router = reopen(&directory, &harness);
-    // Refused in its own chat; messaging stays available.
     router.tick().unwrap();
-    assert_eq!(mutations(&harness).len(), 1);
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
+    // The unconfirmed one is never sent again; the next goes through.
+    let calls = mutations(&harness);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].1["text"], "the next message");
+    assert!(router.state.topics[0].pending.is_none());
 }
 
 #[test]

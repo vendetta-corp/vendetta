@@ -404,6 +404,10 @@ pub(super) fn name_places(projects: &mut wire::ProjectChoices, own: &str, worker
         name(&mut project.default_place);
         for place in &mut project.places {
             name(&mut place.place);
+            // Its own sandboxes are on it, by its name, as another worker's are.
+            if place.kind == Some(wire::PlaceKind::Sandbox) && place.on.is_none() {
+                place.on = Some(own.to_owned());
+            }
         }
     }
 }
@@ -431,6 +435,11 @@ fn project_place(place: vendetta_protocol::rpc::projects::PlaceChoice) -> wire::
         None => (None, None),
     };
     wire::ProjectPlace {
+        kind: Some(match place.kind {
+            vendetta_protocol::rpc::projects::PlaceKind::Host => wire::PlaceKind::Host,
+            vendetta_protocol::rpc::projects::PlaceKind::Sandbox => wire::PlaceKind::Sandbox,
+        }),
+        on: Some(place.on).filter(|on| !on.is_empty()),
         place: place.place,
         os: place.os,
         tags: place.tags,
@@ -450,5 +459,6 @@ pub(super) fn refusal_words(refusal: wire::ProjectRefusal) -> &'static str {
             "It has no checkout there, and its repository cannot be cloned there."
         }
         wire::ProjectRefusal::ProjectUnreachable => "Its repository does not answer from there.",
+        wire::ProjectRefusal::WorkerUnreachable => "That computer does not answer now.",
     }
 }

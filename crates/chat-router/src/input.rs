@@ -6,6 +6,9 @@
 
 use super::*;
 
+/// What a prompt whose delivery could not be confirmed says on its message.
+pub(super) const UNCONFIRMED: &str = "Vendetta couldn't confirm this reached the agent, so it may not have arrived. It won't be sent again on its own; check the agent's reply before resending it.";
+
 /// A stage that answered or refused the input: it goes no further.
 fn done<T>(result: Result<()>) -> Result<Option<T>> {
     result.map(|()| None)
@@ -493,6 +496,7 @@ impl Router {
                 &format!("{}\n{summary}", self.idle_scope_status()),
             ));
         }
+        self.release_earlier_input(index, update.sequence)?;
         // The owner's new /stop supersedes an uncertain interrupt: both only end the turn.
         if (self.state.topics[index].pending.is_some()
             && !(ordinary_prompt
@@ -1296,7 +1300,14 @@ impl Router {
                     &format!("Nothing was submitted. {error}"),
                 );
             }
-            receipt => receipt?,
+            // Sent, but not confirmed: marked on its message, never resent,
+            // and the chat takes the next one at once.
+            Err(error) => {
+                self.active()?;
+                self.release_unconfirmed(update, &error)?;
+                return Ok(());
+            }
+            Ok(receipt) => receipt,
         };
         if receipt["id"] == current.id
             && receipt["submitted"] == false
@@ -1313,10 +1324,11 @@ impl Router {
                 &format!("Nothing was submitted. {}", reason.message()),
             );
         }
-        ensure!(
-            receipt["id"] == current.id && receipt["submitted"] == true,
-            "Invalid agent input receipt; outcome is uncertain"
-        );
+        if !(receipt["id"] == current.id && receipt["submitted"] == true) {
+            let error = anyhow::anyhow!("Invalid agent input receipt; outcome is uncertain");
+            self.release_unconfirmed(update, &error)?;
+            return Ok(());
+        }
         if self.has(current.provider.as_str(), Capability::Transcripts) {
             match self.live_text.get_mut(&key) {
                 Some(live) if live.process_key == current.process_key => {
@@ -1496,6 +1508,39 @@ impl Router {
                     delivery_event(DeliveryEvent::ReactionFailed, member, Some(&error));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Settles this update's prompt delivery, which could not be confirmed:
+    /// never resent, its message marked and told so plainly, and its chat free
+    /// for the next one at once. False when the update left none.
+    pub(super) fn release_unconfirmed(
+        &mut self,
+        update: &Incoming,
+        error: &anyhow::Error,
+    ) -> Result<bool> {
+        let Some(index) = self.state.topics.iter().position(|topic| {
+            topic.destination.as_ref() == Some(&update.destination)
+                && matches!(topic.pending, Some(Pending::Input { sequence }) if sequence == update.sequence)
+        }) else {
+            return Ok(false);
+        };
+        delivery_event(DeliveryEvent::Unconfirmed, update, Some(error));
+        recovery::release_input(&mut self.state, index)?;
+        // Consumed with the release: never replayed.
+        self.input_outcome(update, InputOutcome::Rejected)?;
+        self.notice(&update.destination, UNCONFIRMED)?;
+        Ok(true)
+    }
+
+    /// Settles a prompt delivery an earlier update left unconfirmed (a restart
+    /// while it was sent): it never holds the chat's next message.
+    pub(super) fn release_earlier_input(&mut self, index: usize, sequence: i64) -> Result<()> {
+        if matches!(self.state.topics[index].pending, Some(Pending::Input { sequence: earlier }) if earlier != sequence)
+        {
+            recovery::release_input(&mut self.state, index)?;
+            self.save()?;
         }
         Ok(())
     }

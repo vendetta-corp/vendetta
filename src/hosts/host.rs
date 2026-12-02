@@ -350,6 +350,7 @@ pub(crate) mod tests {
                 title: "Terminal title".into(),
                 cwd: "/tmp/project".into(),
                 dead: false,
+                program: None,
                 agents: vec![],
             })
             .collect()
@@ -373,6 +374,7 @@ pub(crate) mod tests {
             pid: 100,
             command: "fish".into(),
             dead: false,
+            program: None,
             title: "Master".into(),
             cwd: vendetta_protocol::master_directory()
                 .to_string_lossy()

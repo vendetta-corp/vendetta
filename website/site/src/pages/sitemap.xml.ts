@@ -13,6 +13,7 @@ const paths = [
   "/pricing",
   "/security",
   "/press",
+  "/plugins",
   "/changelog",
   "/privacy",
   "/licence",

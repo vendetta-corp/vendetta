@@ -64,7 +64,9 @@ New Agent. Each place says whether it has a checkout, would clone one, or cannot
 project, and why. From the command line, `vendetta agent create --place NAME`;
 `vendetta agent options` lists the places.
 
-- **A checkout there:** the agent starts in the same folder of it.
+- **A checkout there:** the agent starts in the same folder of it: the main checkout, or with
+  none there, the worktree used last. The chooser's Folder starts there too; type a
+  worktree's folder, or give `--cwd`, to start in that worktree.
 - **No checkout:** Vendetta clones `origin` first. On this computer it goes into
   `[machines] checkouts`/NAME. For its own machine, Vendetta makes the project's container,
   named after it, from `origin`, with git through your

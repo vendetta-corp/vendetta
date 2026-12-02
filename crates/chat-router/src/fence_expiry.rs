@@ -79,10 +79,44 @@ impl Router {
         Ok(())
     }
 
+    /// An unconfirmed prompt delivery never holds its chat: one an update left
+    /// behind (a restart while it was sent) settles at the first look, on every
+    /// platform, told once and never resent.
+    fn release_inputs(&mut self) -> Result<()> {
+        let mut told = Vec::new();
+        for index in 0..self.state.topics.len() {
+            let topic = &self.state.topics[index];
+            let claimed = self
+                .state
+                .update
+                .as_ref()
+                .is_some_and(|claim| topic.destination.as_ref() == Some(&claim.destination));
+            if claimed || !matches!(topic.pending, Some(Pending::Input { .. })) {
+                continue;
+            }
+            if let Some(destination) = topic.destination.clone() {
+                told.push(destination);
+            }
+            recovery::release_input(&mut self.state, index)?;
+        }
+        if told.is_empty() {
+            return Ok(());
+        }
+        // No transport call may precede the release checkpoint.
+        self.save()?;
+        for destination in told {
+            if !self.notice_pending(&destination) {
+                let _ = self.notice(&destination, "Vendetta couldn't confirm an earlier message here reached the agent, so it may not have arrived. It won't be sent again on its own.");
+            }
+        }
+        Ok(())
+    }
+
     /// Retire fences and notice intents that stayed uncertain past the timeout.
     /// First sightings are kept in memory, so a restart only delays expiry.
     pub(super) fn expire_fences(&mut self) -> Result<()> {
         self.active()?;
+        self.release_inputs()?;
         if !self.transport.capabilities().owner_chat {
             return Ok(());
         }

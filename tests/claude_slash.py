@@ -7,8 +7,10 @@ the Mod installed, and a synthetic loopback model. The project has a command,
 accepted, never joins the running turn as text, and runs exactly once after
 the turn ends: the model reads its body, with its arguments, in a request of
 its own. It settles at once, shows above Claude's prompt until then, and the
-session takes other prompts meanwhile. Sent idle, it runs at once. Nothing touches the
-terminal.
+session takes other prompts meanwhile. Sent idle, it runs at once. A /compact whose
+summary takes longer than the helper's deadline is accepted while it runs, and a prompt
+sent meanwhile waits held and reaches the model once it has compacted. Nothing touches
+the terminal.
 """
 import http.server
 import json
@@ -32,6 +34,9 @@ TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
 PROBE = 'SYNTHETIC SLASH PROBE BODY'
 MEANWHILE = 'SYNTHETIC PROMPT SENT AFTER THE COMMAND'
 IDLE_ARG = 'idle-argument'
+AFTER_COMPACT = 'SYNTHETIC PROMPT SENT WHILE COMPACTING'
+# Past the helper's 8 s deadline for a slash command: the summary request waits this long.
+COMPACT_SECONDS = 10
 BUSY_ARG = 'busy-argument'
 GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-slash-{os.getpid()}.gate'
 SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
@@ -71,6 +76,11 @@ class Model(http.server.BaseHTTPRequestHandler):
         tool = None
         if 'Write a title' in text or 'Write the title' in text:
             answer = 'Synthetic slash fixture'
+        elif 'create a detailed summary' in text:
+            with lock:
+                requests.append('COMPACT SUMMARY REQUEST')
+            time.sleep(COMPACT_SECONDS)
+            answer = '<summary>Synthetic compact summary.</summary>'
         else:
             with lock:
                 requests.append(text)
@@ -228,8 +238,22 @@ def main():
                 last = requests[-1]
             assert last.count(f'{PROBE} {BUSY_ARG}') == 1, 'The mid-turn command ran more than once'
             assert len(carrying(f'{PROBE} {BUSY_ARG}')) == 1, 'The mid-turn command ran more than once'
+
+            # /compact outlasts the helper's deadline: accepted while it runs, never
+            # uncertain, and a prompt sent meanwhile goes once it has compacted.
+            start = time.monotonic()
+            send('/compact')
+            print(f'/compact: settled in {time.monotonic() - start:.2f}s')
+            wait(lambda: carrying('COMPACT SUMMARY REQUEST'), lambda: f'/compact did not run:\n{screen()}')
+            send(AFTER_COMPACT)
+            assert not carrying(AFTER_COMPACT), 'Read while compacting'
+            wait(lambda: carrying(AFTER_COMPACT),
+                 lambda: f'The prompt sent while compacting never reached the model:\n{screen()}', timeout=60)
+            wait(idle, lambda: f'Claude did not end the turn after compacting:\n{screen()}', timeout=60)
+            assert len(carrying(AFTER_COMPACT)) >= 1
         print('PASS a slash command sent to a Claude session runs at once idle, and sent mid-turn '
-              'settles at once, leaves the session taking prompts, and runs once after the turn ends')
+              'settles at once, leaves the session taking prompts, and runs once after the turn ends; '
+              'a long /compact is accepted and a prompt sent meanwhile goes after it')
     finally:
         if control is not None:
             control.socket.close()

@@ -274,8 +274,15 @@
   font-size: var(--q-meta);
   color: var(--q-muted);
 }
-.place-row__status.is-refused {
-  color: var(--color-danger, #d33);
+.place-list__group {
+  margin: var(--space-sm) 0 2px;
+  padding: 0 var(--space-sm);
+  font-size: var(--q-meta);
+  font-weight: 600;
+  color: var(--q-muted);
+}
+.place-list__group:first-child {
+  margin-top: 0;
 }
 .place-row__check {
   flex: none;

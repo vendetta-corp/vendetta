@@ -196,6 +196,13 @@ fn agents_are_discovered_before_any_pane_places_them() {
     assert!(place(vec![found.clone()], &mut panes).is_empty());
     assert!(panes.iter().all(|pane| pane.agents.is_empty()));
     panes[1].pid = std::process::id();
+    // Another worker's agent stays out of this worker's pane too.
+    let in_pane_elsewhere = Discovered {
+        elsewhere: true,
+        ..found.clone()
+    };
+    assert!(place(vec![in_pane_elsewhere], &mut panes).is_empty());
+    assert!(panes.iter().all(|pane| pane.agents.is_empty()));
     assert!(place(vec![found.clone()], &mut panes).is_empty());
     assert_eq!(panes[1].agents[0].pid, pid);
     assert_eq!(panes[1].agents[0].title, "Terminal title");

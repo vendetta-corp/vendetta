@@ -197,6 +197,45 @@ test("a project's name stays in its header on a phone, its actions in one menu",
   await page.screenshot({ path: `test-results/places-header-${test.info().project.name}.png` });
 });
 
+test("computers first, then the project's sandbox: one with no checkout clones there first, one not linked says why quietly", async ({ page }) => {
+  await project(page, "acme-art.shop");
+  await fetch(`${MOCK}/fleet-places`);
+  await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
+  const screen = newChat(page);
+  await screen.getByRole("button", { name: "Place: gpu-box" }).click();
+  const sheet = page.getByRole("dialog", { name: "Start acme-art.shop on" });
+  const places = sheet.getByRole("option");
+  await expect(places).toHaveCount(6);
+  await expect(sheet.locator(".place-list__group")).toHaveText(["Computers", "Sandboxes"]);
+  await expect(places.nth(3)).toContainText("mac");
+  await expect(places.nth(3)).toContainText("macOS");
+  await expect(places.nth(3)).toContainText("Clones it there first");
+  await expect(places.nth(3)).toBeEnabled();
+  await expect(places.nth(4)).toContainText("edge");
+  await expect(places.nth(4)).toContainText("Not linked to the coordinator now");
+  await expect(places.nth(4)).toBeDisabled();
+  // Nothing to fix there: said quietly, not as an error.
+  const quiet = await places.nth(4).locator(".place-row__status").evaluate((el) => getComputedStyle(el).color);
+  const muted = await places.nth(3).locator(".place-row__status").evaluate((el) => getComputedStyle(el).color);
+  expect(quiet).toBe(muted);
+  // The sandbox comes last, as a new one, never as a computer named like the project.
+  await expect(places.nth(5)).toContainText("New sandbox for acme-art.shop");
+  await expect(places.nth(5)).toContainText("On this computer · Linux");
+  await expect(places.nth(5)).toContainText("Made first, with its own clone");
+  await settled(sheet);
+  await page.screenshot({ path: `test-results/places-fleet-${test.info().project.name}.png` });
+  await places.nth(5).click();
+  await expect(screen.getByRole("button", { name: "Place: acme-art-shop" })).toContainText("In a new sandbox");
+  await expect(screen.locator(".place-line__note")).toHaveText("Makes a sandbox for acme-art.shop on this computer first");
+  await screen.getByRole("button", { name: "Place: acme-art-shop" }).click();
+  await sheet.getByRole("option").nth(3).click();
+  await expect(screen.getByRole("button", { name: "Place: mac" })).toBeVisible();
+  await expect(screen.locator(".place-line__note")).toHaveText("Clones acme-art.shop there first");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Build it on the Mac");
+  await screen.getByRole("button", { name: "Start in acme-art.shop" }).click();
+  await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("acme-art.shop"), place: "mac", prompt: "Build it on the Mac" })]);
+});
+
 test("Chats offers each place of the fleet that does not refuse, and starts there by its id", async ({ page }) => {
   await open(page, "#/");
   await fetch(`${MOCK}/chats-places`);

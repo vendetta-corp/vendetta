@@ -36,7 +36,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
   reads is unchanged, for at most a minute, since each adapter call starts the hub's program. The core's part is
   `src/scheduling/dispatch.rs`'s `master`/`guard` and its `[vendetta-schedule ID]` run marker. The core and clients
   name no task plugin: they find the `tasks` service in `services {}`.
-- `install.sh`: local binary, initial config, and integration installation.
+- `install.sh`: binary, config, integrations. `src/plugins/install/`: plugin-install.md.
 
 ## Config reload
 

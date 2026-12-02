@@ -54,6 +54,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   and runs through Claude's command API at turn end or reload, in the order it came,
   so the session keeps taking Vendetta input (Claude's run of a command queued behind
   a turn settles only once it has run);
+  a command it runs idle that still runs 4.5 s with no dialog (`/compact` compacting)
+  is accepted, and prompts and commands sent until it has run are held, in order, and
+  go once it has (owner, 2026-12-02);
   a turn Vendetta interrupts keeps them out of its refused tools' results, so they run
   as the next turn (the apps' Send now). An interrupt holds until its turn ends: a call
   queued behind the refused ones, or streamed after them, is refused before it starts;

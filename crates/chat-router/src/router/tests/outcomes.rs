@@ -116,17 +116,26 @@ fn rejection_receipts_require_exact_id_and_explicit_false_submission() {
         router.tick().unwrap();
         harness.lock().input_receipt = Some(receipt.clone());
         update(&mut router, &harness, 42, "prompt", false);
-        assert!(router.tick().is_err(), "{receipt}");
-        assert!(matches!(
-            router.state.topics[0].pending,
-            Some(Pending::Input { sequence: 42 })
-        ));
-        assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
+        // Not a clean refusal: unconfirmed, marked on its message, never resent.
+        router.tick().unwrap();
+        assert!(router.state.topics[0].pending.is_none(), "{receipt}");
+        let marked = vec![(
+            router.state.topics[0].destination.clone().unwrap(),
+            "owner-message-42".to_owned(),
+            InputOutcome::Rejected,
+        )];
+        assert_eq!(harness.lock().acknowledgments, marked, "{receipt}");
+        assert!(
+            sent_text(&harness)
+                .iter()
+                .any(|text| text == crate::router::input::UNCONFIRMED),
+            "{receipt}"
+        );
         drop(router);
         let mut router = reopen(&directory, &harness);
         let _ = router.tick();
         assert_eq!(mutations(&harness).len(), 1, "{receipt}");
-        assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
+        assert_eq!(harness.lock().acknowledgments, marked, "{receipt}");
     }
 }
 
@@ -355,10 +364,11 @@ fn input_reactions_require_owner_message_and_confirmed_durable_outcome() {
         let result = router.tick();
         assert_eq!(
             result.is_err(),
-            matches!(boundary, "uncertain" | "shutdown" | "save-failure"),
+            matches!(boundary, "shutdown" | "save-failure"),
             "{boundary}"
         );
-        let expected = if matches!(boundary, "approval" | "rejected") {
+        // An unconfirmed delivery marks its message, never resent.
+        let expected = if matches!(boundary, "approval" | "rejected" | "uncertain") {
             vec![(
                 router.state.topics[0].destination.clone().unwrap(),
                 "owner-message-42".into(),
@@ -492,13 +502,10 @@ fn typed_question_reacts_only_after_confirmed_outcome() {
             };
             h.rich_updates.push(incoming);
         }
-        assert_eq!(
-            router.tick().is_err(),
-            matches!(outcome, "uncertain" | "wrong-id"),
-            "{outcome}"
-        );
+        // An unconfirmed answer marks its message and never blocks the chat.
+        router.tick().unwrap();
         assert_eq!(native_answers(&harness).len(), 1, "{outcome}");
-        let expected = if matches!(outcome, "accepted" | "rejected") {
+        let expected = if matches!(outcome, "accepted" | "rejected" | "uncertain" | "wrong-id") {
             vec![(
                 router.state.topics[0].destination.clone().unwrap(),
                 "owner-message-2".into(),

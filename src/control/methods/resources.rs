@@ -36,15 +36,27 @@ fn resources_snapshot(control: &mut Control, name: &str, _: Value) -> Result<Val
 }
 
 /// `{workers: [{id, name, result}]}`: every other linked worker's
-/// `resources_snapshot`; none without a coordinator.
+/// `resources_snapshot`, and `{id, name, unreachable: true}` for each other
+/// enrolled worker that did not answer; none without a coordinator.
 fn fleet_resources(control: &mut Control, name: &str, _: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    let Some(link) = crate::worker::fleet::link() else {
-        return Ok(json!({"workers": []}));
+    let asked = match crate::worker::fleet::link() {
+        Some(link) => crate::worker::fleet::asked(&link, "resources_snapshot", &json!({})),
+        None => crate::worker::fleet::Asked {
+            answered: Vec::new(),
+            unanswered: crate::worker::fleet::unlinked(),
+        },
     };
-    let workers: Vec<Value> = crate::worker::fleet::fleet(&link, "resources_snapshot", &json!({}))
+    let mut workers: Vec<Value> = asked
+        .answered
         .into_iter()
         .map(|(id, name, result)| json!({"id": id, "name": name, "result": result}))
         .collect();
+    workers.extend(
+        asked
+            .unanswered
+            .into_iter()
+            .map(|worker| json!({"id": worker.id, "name": worker.name, "unreachable": true})),
+    );
     Ok(json!({"workers": workers}))
 }

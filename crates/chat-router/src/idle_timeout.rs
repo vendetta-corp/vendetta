@@ -825,11 +825,19 @@ impl Router {
             self.state.topics[index].closing = false;
             self.save()?;
             // Reuse every normal input guard and final pre-send readiness check.
-            let result = self.handle_input(&update, Some(agent));
+            let mut result = self.handle_input(&update, Some(agent));
             match &result {
                 Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),
                 Err(error) => {
                     delivery_event(DeliveryEvent::HandlerFailed, &update, Some(error));
+                }
+            }
+            // Sent but unconfirmed: marked on its message, never resent, and
+            // the held prompts after it still go.
+            if let Err(error) = &result {
+                self.active()?;
+                if self.release_unconfirmed(&update, error)? {
+                    result = Ok(());
                 }
             }
             if !held.updates.is_empty() {
@@ -844,7 +852,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
             if result.is_err() {
-                self.notice(&update.destination, "The held prompt could not be completed and will not be replayed. Inspect the terminal before retrying: any attempted submission may be uncertain; later held prompts remain blocked by an unresolved submission.")?;
+                self.notice(&update.destination, "The held prompt could not be completed and will not be replayed. Inspect the terminal before retrying: any attempted submission may be uncertain.")?;
             }
         }
         Ok(())

@@ -131,7 +131,10 @@ more at once than the sockets hold.
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.
 - `src/worker/fleet.rs`: a worker's fleet route: merged listings with this connection's
-  handles, calls forwarded through the coordinator, and the link it holds.
+  handles, calls forwarded through the coordinator, and the link it holds. `asked` keeps
+  who did not answer (a linked worker's failed call, or an enrolled one not linked, from
+  `registry::fleet_places`), so every enrolled worker is a place of every project and a
+  Resources host, unreachable ones refused `worker_unreachable`.
 - `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
   `enrollment.json`, and the link thread `notifications.rs` starts: it rereads the
   table and enrollment every `COORDINATOR_POLL`, so a join or leave needs no restart.
@@ -148,6 +151,9 @@ more at once than the sockets hold.
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
 `python3 tests/coordinator_setup.py`: `coordinator setup` on owned config with a stand-in
 `systemctl`: the config it writes runs a coordinator, the refusal without `--force`.
+`python3 tests/coordinator_fleet_places.py`: an owned coordinator, A with a checkout and
+`mac` with none: A offers mac (clonable), a launch there clones and starts there, and with
+mac stopped A still offers it, refused `worker_unreachable`, and Resources lists it.
 `python3 tests/coordinator_leases.py` (scripted leased plugins; `VENDETTA_TEST_LEASE_TTL_MS`).
 `python3 tests/coordinator_master.py`: an owned coordinator and two owned workers with tmux
 servers and the fixture Master: only the master worker starts one, start_master from the

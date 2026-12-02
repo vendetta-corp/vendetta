@@ -32,6 +32,12 @@ pub fn zombie(pid: u32) -> bool {
     imp::zombie(pid)
 }
 
+/// The process group in front of `pid`'s controlling terminal, its leader's
+/// pid; `None` when it has no terminal or is gone.
+pub fn foreground_group(pid: u32) -> Option<u32> {
+    imp::foreground_group(pid)
+}
+
 /// Whether a process has a controlling terminal.
 pub fn terminal(pid: u32) -> bool {
     imp::terminal(pid)

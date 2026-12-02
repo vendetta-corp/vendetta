@@ -14,7 +14,40 @@ public enum ProjectPlace {
         return parts.count == 2 ? "\(parts[1]) on \(parts[0])" : place
     }
 
-    /// Its system and tags, as one line: "Linux · gpu, big".
+    /// A project's sandbox, not a computer.
+    public static func isSandbox(_ place: WireProjectPlace) -> Bool { place.kind == .sandbox }
+
+    /// A sandbox not made yet: a start there makes it first.
+    public static func isNewSandbox(_ place: WireProjectPlace) -> Bool {
+        isSandbox(place) && place.checkout == nil
+    }
+
+    /// Its name in a picker: a computer by `title`, a sandbox by its own name,
+    /// or one not made yet as "New sandbox for vendetta".
+    public static func name(_ place: WireProjectPlace, project: String) -> String {
+        guard isSandbox(place) else { return title(place.place) }
+        if isNewSandbox(place) { return "New sandbox for \(project)" }
+        return String(place.place.split(separator: "/").last ?? Substring(place.place))
+    }
+
+    /// The new chat's place chip: "On This computer", "In sandbox vendetta",
+    /// "In a new sandbox".
+    public static func chip(_ place: WireProjectPlace, project: String) -> String {
+        guard isSandbox(place) else { return "On \(title(place.place))" }
+        return isNewSandbox(place) ? "In a new sandbox" : "In sandbox \(name(place, project: project))"
+    }
+
+    /// The computer a sandbox is on: "this computer", or its worker's name.
+    public static func computer(_ place: WireProjectPlace) -> String { place.on ?? "this computer" }
+
+    /// An SF Symbol: a laptop for a Mac, a desktop for another computer, a box for a sandbox.
+    public static func symbol(_ place: WireProjectPlace) -> String {
+        if isSandbox(place) { return "shippingbox" }
+        return place.os == "macos" ? "laptopcomputer" : "desktopcomputer"
+    }
+
+    /// Where a sandbox is, then its system and tags, as one line:
+    /// "Linux · gpu, big", "Sandbox on mac · Linux", "On this computer · Linux".
     public static func detail(_ place: WireProjectPlace) -> String {
         let os: String? = switch place.os {
         case "": nil
@@ -23,7 +56,23 @@ public enum ProjectPlace {
         default: place.os
         }
         let tags = place.tags.isEmpty ? nil : place.tags.joined(separator: ", ")
-        return [os, tags].compactMap { $0 }.joined(separator: " · ")
+        let at: String? = !isSandbox(place) ? nil
+            : isNewSandbox(place) ? "On \(computer(place))" : "Sandbox on \(computer(place))"
+        return [at, os, tags].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The places as a picker groups them: computers, then sandboxes, each in the order given.
+    public static func groups(_ places: [WireProjectPlace]) -> (computers: [WireProjectPlace], sandboxes: [WireProjectPlace]) {
+        (places.filter { !isSandbox($0) }, places.filter(isSandbox))
+    }
+
+    /// What starting a project's agent there does, under the new chat's place:
+    /// its checkout, a clone first, a new sandbox first, or why it cannot.
+    public static func note(_ place: WireProjectPlace, project: String, chats: Bool = false) -> String {
+        if !starts(place, chats: chats) { return "Can't start here: \(status(place, chats: chats))" }
+        if chats { return status(place, chats: true) }
+        if isNewSandbox(place) { return "Makes a sandbox for \(project) on \(computer(place)) first" }
+        return place.checkout == nil ? "Clones \(project) there first" : status(place)
     }
 
     /// Whether an agent can start there: in Chats, any place that does not refuse.
@@ -35,11 +84,14 @@ public enum ProjectPlace {
     public static func status(_ place: WireProjectPlace, chats: Bool = false) -> String {
         if chats, place.refused == nil { return "In a folder of its own there" }
         if let checkout = place.checkout, place.refused == nil { return "In \(shortPath(checkout))" }
-        if place.clonable && place.refused == nil { return "Clones it there first" }
+        if place.clonable && place.refused == nil {
+            return isSandbox(place) ? "Made first, with its own clone" : "Clones it there first"
+        }
         if let reason = place.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty { return reason }
         return switch place.refused {
         case .projectNoCheckout: "No checkout there, and it cannot be cloned"
         case .projectUnreachable: "Its remote does not answer from there"
+        case .workerUnreachable: "Not reachable now"
         case .placeUnknown: "No such place"
         case .projectUnknown: "No such project"
         case nil: "No checkout there"

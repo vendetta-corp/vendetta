@@ -820,6 +820,12 @@ pub(super) fn new_agent(
         None if in_terminal => dialog = dialog.in_terminal(),
         None => {}
     }
+    // The selection's folder, in a worktree, gives way to the project's
+    // main checkout, where the worker starts it; a manager starts where its
+    // first member runs.
+    if team.is_empty() {
+        dialog = dialog.at_main_checkout();
+    }
     if !team.is_empty() {
         dialog = dialog.managing(
             team.into_iter()

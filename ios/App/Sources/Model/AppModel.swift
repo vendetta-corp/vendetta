@@ -1931,14 +1931,16 @@ final class AppModel {
 
     /// A sent message's attachments, as this device kept them under its
     /// client ID until Vendetta passed it on, or else cached them.
-    private func savedAttachments(_ message: Message) -> [OutgoingAttachment]? {
+    func savedAttachments(_ message: Message) -> [OutgoingAttachment]? {
         var attachments: [OutgoingAttachment] = []
         for (index, blob) in message.blobs.enumerated() {
             let kept = message.clientId.flatMap { blobs.url("local-\($0)-\(index)") }
             // One sent in pieces goes again from its file; `post` names its upload by the send.
             // A video that couldn't be made one went as a document, and goes so again.
             let video = blob.isVideo && message.kind != .document
-            if video || blob.id.hasPrefix("m-") || blob.size > DocumentPreparation.maxBytes {
+            // A photo Vendetta keeps goes again as a photo, never a document.
+            let photo = message.kind != .document && blob.mime.hasPrefix("image/") && blob.size <= PhotoPreparation.maxBytes
+            if video || (blob.id.hasPrefix("m-") && !photo) || blob.size > DocumentPreparation.maxBytes {
                 guard let file = kept ?? blobs.url(blob.id) ?? (video ? videoCache.file(blob) : nil) else { return nil }
                 attachments.append(.uploaded(
                     kind: video ? .video : .document, file: file, mime: blob.mime, fileName: blob.fileName,

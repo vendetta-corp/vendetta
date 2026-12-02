@@ -444,40 +444,37 @@ fn stop_after_rename_prevents_delivery_and_input() {
 }
 
 #[test]
-fn cosmetic_intent_never_overwrites_uncertain_input_or_reply() {
-    for pending in [
-        Pending::Input { sequence: 1 },
-        Pending::Reply {
-            message_id: "reply".into(),
-            chunk: 0,
-            started_ms: Some(chrono::Utc::now().timestamp_millis()),
-        },
-    ] {
-        let (_directory, harness, mut router) = fixture("idle");
-        router.tick().unwrap();
-        let expected = serde_json::to_value(&pending).unwrap();
-        router.state.topics[0].pending = Some(pending);
-        router.state.topics[0].rename = Some(RenameIntent {
-            name: Some("✓ project / Previous title".into()),
-        });
-        router.save().unwrap();
-        harness.lock().agents[0]["title"] = json!("New title");
-        update(&mut router, &harness, 2, "must not submit", false);
-        router.tick().unwrap();
-        assert!(
-            router
-                .rename_topic(0, "✓ project / New title".into())
-                .is_err()
-        );
-        assert_eq!(
-            serde_json::to_value(&router.state.topics[0].pending).unwrap(),
-            expected
-        );
-        assert!(harness.lock().renamed.is_empty());
-        assert!(harness.lock().confirmed_names.is_empty());
-        assert!(mutations(&harness).is_empty());
-        assert!(replies(&harness).is_empty());
-    }
+fn cosmetic_intent_never_overwrites_an_uncertain_reply() {
+    // An unconfirmed prompt never holds its chat (guards.rs); a reply does.
+    let pending = Pending::Reply {
+        message_id: "reply".into(),
+        chunk: 0,
+        started_ms: Some(chrono::Utc::now().timestamp_millis()),
+    };
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let expected = serde_json::to_value(&pending).unwrap();
+    router.state.topics[0].pending = Some(pending);
+    router.state.topics[0].rename = Some(RenameIntent {
+        name: Some("✓ project / Previous title".into()),
+    });
+    router.save().unwrap();
+    harness.lock().agents[0]["title"] = json!("New title");
+    update(&mut router, &harness, 2, "must not submit", false);
+    router.tick().unwrap();
+    assert!(
+        router
+            .rename_topic(0, "✓ project / New title".into())
+            .is_err()
+    );
+    assert_eq!(
+        serde_json::to_value(&router.state.topics[0].pending).unwrap(),
+        expected
+    );
+    assert!(harness.lock().renamed.is_empty());
+    assert!(harness.lock().confirmed_names.is_empty());
+    assert!(mutations(&harness).is_empty());
+    assert!(replies(&harness).is_empty());
 }
 
 #[test]
