@@ -1262,6 +1262,15 @@ export interface Pin {
 }
 
 /**
+ * The build of its harness a chat's agent runs, and the one a restart moves
+ * it to, each where its file names a version.
+ */
+export interface StaleBuild {
+	running?: string;
+	installed?: string;
+}
+
+/**
  * The checkout a chat's agent works in: its project's chats are grouped
  * by it.
  */
@@ -1361,6 +1370,12 @@ export interface Topic {
 	 * `FORCE_STOP_AFTER_MS` passed; live state, never history.
 	 */
 	stopping_ms?: number;
+	/**
+	 * Its agent runs an older build of its harness than a launch starts now:
+	 * clients show "update available" with Restart (`agents restart`); live
+	 * state, never history.
+	 */
+	stale_build?: StaleBuild;
 	/**
 	 * When auto-delete will remove this stopped conversation; absent while
 	 * it is live, kept, otherwise exempt, or auto-delete is off.

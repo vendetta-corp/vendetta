@@ -313,6 +313,8 @@ pub struct KitTopic {
     pub stale_ms: Option<i64>,
     pub limit_resets_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
+    /// `wire::StaleBuild` as JSON, while its agent runs an older build.
+    pub stale_build: Option<String>,
     pub deletes_ms: Option<i64>,
     pub machine: Option<String>,
     pub worker: Option<String>,
@@ -370,6 +372,7 @@ fn topic(t: &Topic) -> KitTopic {
         stale_ms: t.stale_ms,
         limit_resets_ms: t.limit_resets_ms,
         stopping_ms: t.stopping_ms,
+        stale_build: some_json(&t.stale_build),
         deletes_ms: t.deletes_ms,
         subagents: (!t.subagents.is_empty()).then(|| json(&t.subagents)),
         machine: some_json(&t.machine),

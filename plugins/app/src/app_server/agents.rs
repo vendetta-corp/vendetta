@@ -610,6 +610,47 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<Va
     )
 }
 
+/// Restart: the core's `restart_agent`, the owner's. The exact process stops
+/// and its conversation resumes in the same chat on the harness build a
+/// launch starts now; messages it held are sent again once. Refused mid-turn
+/// or with a question or approval open, unless `force`.
+pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) -> Result<Value> {
+    const UNDONE: &str = "Nothing was restarted.";
+    ensure!(
+        vendetta_protocol::peer_identity(conversation).is_none(),
+        "sharer_only: Only the person who shares this project can restart its agents. {UNDONE}"
+    );
+    let client = client(shared)?;
+    let id = live_agent(shared, &client, conversation, UNDONE)?;
+    let uncertain = || {
+        anyhow::Error::new(vendetta_protocol::Uncertain(
+            "The restart's outcome is unknown; check the agent before trying again.".into(),
+        ))
+    };
+    let receipt = client
+        .call_timeout(
+            "restart_agent",
+            json!({"id": id, "force": force}),
+            RESTART_TIMEOUT,
+        )
+        .map_err(|_| uncertain())?;
+    if receipt["id"] != id {
+        return Err(uncertain());
+    }
+    if receipt["restarted"] == true {
+        return Ok(json!({"resending": receipt["resending"]}));
+    }
+    if receipt["rejected"] != true {
+        return Err(uncertain());
+    }
+    let reason = receipt["reason"].as_str().unwrap_or_default();
+    // `busy:` asks the device to offer Force restart.
+    bail!("{}", if reason.is_empty() { UNDONE } else { reason })
+}
+
+/// A restart waits for the stop, a force stop after it, and the resume.
+const RESTART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// One read-only worker call; a lost reply drops the shared connection, and
 /// the error ends with `undone`, such as "Nothing was stopped.".
 pub(super) fn look(

@@ -379,6 +379,25 @@ fn app_chats_show_since_when_a_stop_has_not_ended_their_agent() {
 }
 
 #[test]
+fn app_chats_show_an_agent_on_an_older_build() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("stale_build").is_none());
+    harness.lock().agents[0]["stale_build"] = json!({"running": "2.1.330", "installed": "2.1.334"});
+    router.tick().unwrap();
+    assert_eq!(
+        app_topic(&hub)["stale_build"],
+        json!({"running": "2.1.330", "installed": "2.1.334"})
+    );
+    harness.lock().agents[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("stale_build");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("stale_build").is_none());
+}
+
+#[test]
 fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_pushes() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);

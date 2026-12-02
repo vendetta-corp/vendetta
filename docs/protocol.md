@@ -290,6 +290,29 @@ process alone and replies `{id, killed: true}` once it exited. It is refused, `{
 false, rejected: true, reason}`, for a process no Stop reached, a new run of the same
 conversation included; an exit it cannot confirm is an error, never retried.
 
+`restart_agent {id, force?}`, the owner's and the worker's, stops the agent's exact process
+and resumes its conversation in its project, as a resume does, on the harness build a launch
+starts now: chats, teams, mutes, its name, and a declared binding stay with the conversation.
+A declared agent is paused while it stops, so its project file starts none beside the resume.
+Without `force` it is refused mid-turn, or with a question or approval open. Prompts its
+bridge still held are withdrawn first and sent again, once, as their senders sent them, once
+the new run takes input. It replies `{id, restarted: true, target, conversation_key,
+resending}`, or `{id, restarted: false, rejected: true, reason}` with nothing stopped; the
+reason starts with `busy:`, `gone:`, `unsupported:`, or `master:`. A SIGTERM the agent
+outlives for 5 s is followed by SIGKILL. `vendetta agent restart KEY [--force]` calls it.
+
+A `list_agents` entry carries `stale_build {running?, installed?}` while its agent runs an
+older build of its harness than a launch starts now (the program it runs is a sibling
+version, or was replaced in place); surfaces show "Claude 2.1.330 · update available" with
+Restart. `auth_failed {login_renewed}` marks one whose last turn ended on its provider
+refusing the login (its detail reads "Login expired"), until another turn starts;
+`login_renewed` says the login the harness keeps was written after the process started.
+The worker restarts such an agent once, on its own, and sends again the prompt it read in
+the ten minutes before; a second refusal within 30 minutes is only noted. Each restart it
+makes adds a note to the agent's chat and a team update to its managers. With
+`[harnesses] restart_stale_when_idle`, it also restarts an agent idle for 10 minutes on an
+older build, once per build.
+
 ## Annotations and notes
 
 A supervised plugin marks agents with `annotate_agents {set: [{conversation_key, key,

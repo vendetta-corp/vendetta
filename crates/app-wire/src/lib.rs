@@ -2202,6 +2202,11 @@ pub struct Topic {
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<Millis>,
+    /// Its agent runs an older build of its harness than a launch starts now:
+    /// clients show "update available" with Restart (`agents restart`); live
+    /// state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_build: Option<StaleBuild>,
     /// When auto-delete will remove this stopped conversation; absent while
     /// it is live, kept, otherwise exempt, or auto-delete is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2685,6 +2690,17 @@ pub struct ProjectCheckout {
     pub name: String,
     /// Its folder is gone; kept while history points at it.
     pub gone: bool,
+}
+
+/// The build of its harness a chat's agent runs, and the one a restart moves
+/// it to, each where its file names a version.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaleBuild {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<String>,
 }
 
 /// The checkout a chat's agent works in: its project's chats are grouped

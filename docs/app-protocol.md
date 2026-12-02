@@ -94,7 +94,7 @@ Events (`type`):
   the last.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -165,6 +165,9 @@ Events (`type`):
   Clients show "Status stale for 3h" in quiet text on the chat's row and header.
   `stopping_ms`, live state, is when the owner's Stop reached the chat's agent, present
   only while that process runs on: see `stop`.
+  `stale_build` `{running?, installed?}`, live state, is present while the chat's agent runs
+  an older build of its harness than a launch starts now: clients show "Claude 2.1.330 ·
+  update available" (the kit's `update_label`) with Restart: see `restart`.
   `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](project-file.md) declares: it always runs, a stop pauses it,
   `idle_stopped` says its file let it stop while idle and a message starts it, and
@@ -1503,6 +1506,12 @@ show the control as "Stopping 0:07", counting from `stopping_ms`, and once
 `force_stop {topic}`: SIGKILL to that same process (`kill_agent`), even with a question
 or approval open. It replies `{}` once the process exited; `ok: false` when the chat's
 agent is not the process the Stop reached, such as a new run of its conversation.
+
+`restart {topic, force?}` stops the chat's agent and resumes its conversation in the same
+chat on the harness build a launch starts now (`restart_agent`); messages it still held are
+sent again once it takes input. It replies `{resending}`, how many. Refused, `ok: false`
+with a message starting `busy:`, while it works or a question or approval is open: clients
+ask (the kit's `force_restart_prompt`) and send `restart {topic, force: true}`.
 
 `interrupt {topic}` ends the agent's current turn, as Escape does in its
 terminal (`interrupt_agent`); the agent keeps running and waits for the next
