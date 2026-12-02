@@ -35,6 +35,8 @@ struct DashboardCardView: View {
     var perform: (CardAction) -> Void = { _ in }
     /// Now, ticking while its agent is stopping, so its menu's Stop counts.
     @State private var stopNow = Date()
+    /// A Restart the worker refused as busy, asking to force it.
+    @State private var restartAsking: String?
 
     private var ended: Bool { agent.state == .exited }
 
@@ -58,6 +60,7 @@ struct DashboardCardView: View {
         .onTapGesture { open(chat: chat) }
         .contextMenu { menu(chat: chat) }
         .modifier(StopTicker(stoppingMs: chat?.stoppingMs, now: $stopNow))
+        .modifier(RestartConfirmation(topic: $restartAsking))
         .accessibilityIdentifier("card-\(agent.cardKey)")
     }
 
@@ -81,6 +84,12 @@ struct DashboardCardView: View {
         if ended, let entry = model.endedEntry(agent) {
             Button { actions.resume(entry) } label: { Label("Resume", systemImage: "arrow.clockwise") }
         } else if let chat, chat.state != .exited {
+            if chat.access.manages && !chat.starting && model.unreachableWorker(chat) == nil {
+                Button { requestRestart(chat.id, asking: $restartAsking, model: model) } label: {
+                    Label(ChatAction.restart.title, systemImage: ChatAction.restart.symbol)
+                }
+                .disabled(model.restarting.contains(chat.id))
+            }
             let control = stopControl(chat, now: stopNow)
             Button(role: control.destructive || control.phase == "stop" ? .destructive : nil) { actions.stop(chat) } label: {
                 control.phase == "stop"

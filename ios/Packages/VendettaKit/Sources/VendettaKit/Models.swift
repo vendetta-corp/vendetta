@@ -244,6 +244,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// When the owner's Stop reached the agent, while that process runs on:
     /// `stopControl` words the control from it. Live state, never saved.
     public var stoppingMs: Int64?
+    /// While its agent runs an older build of its harness than a launch starts
+    /// now: `updateLabel` words it, beside Restart. Live state, never saved.
+    public var staleBuild: WireStaleBuild?
     /// When auto-delete will remove this stopped conversation, only while it
     /// is exited, not kept, and would be; or, for an ephemeral one, live or
     /// stopped, when it goes while it stays idle.
@@ -280,7 +283,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], subagents: [Subagent] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, limitResetsMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, stoppingMs: Int64? = nil, staleBuild: WireStaleBuild? = nil, limitResetsMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
         declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil,
         fleetKey: String? = nil
     ) {
@@ -304,6 +307,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.staleMs = staleMs
         self.limitResetsMs = state == .limited ? limitResetsMs : nil
         self.stoppingMs = stoppingMs
+        self.staleBuild = staleBuild
         self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
         self.machine = machine
         self.worker = worker
@@ -324,7 +328,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             subagents: (wire.subagents ?? []).map(Subagent.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, limitResetsMs: wire.limit_resets_ms, deletesMs: wire.deletes_ms, machine: wire.machine, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, stoppingMs: wire.stopping_ms, staleBuild: wire.stale_build, limitResetsMs: wire.limit_resets_ms, deletesMs: wire.deletes_ms, machine: wire.machine, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation, fleetKey: wire.fleet_key)
     }
 

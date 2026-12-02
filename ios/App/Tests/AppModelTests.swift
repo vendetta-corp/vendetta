@@ -1887,6 +1887,51 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.state.topics["t-running"]?.stoppingMs)
     }
 
+    func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {
+        defer { MockSocket.restarted = [:] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        _ = await model.refreshHistory()
+        // Checklist's Claude runs an older build: its chat says which, worded by the kit.
+        let stale = try XCTUnwrap(model.state.topics["t-checklist"])
+        XCTAssertEqual(stale.staleBuild?.running, "2.1.330")
+        XCTAssertEqual(model.updateLine(stale), "Claude 2.1.330 · update available")
+        XCTAssertNil(model.updateLine(model.state.topics["t-running"]))
+        // A live chat's menu offers Restart before Stop; an exited one neither.
+        let menu = ChatAction.menu(for: stale, interrupt: false, pinned: false).joined()
+        XCTAssertEqual(Array(menu.suffix(3)), [.restart, .stop, .delete])
+        XCTAssertFalse(ChatAction.menu(for: try XCTUnwrap(model.state.topics["t-docs"]), interrupt: false, pinned: false)
+            .joined().contains(.restart))
+        // Idle, it restarts at once; the older build's line goes with the chat's next topic.
+        let asks = await model.restart(topic: "t-checklist")
+        XCTAssertFalse(asks)
+        XCTAssertTrue(model.restarting.isEmpty)
+        XCTAssertEqual(model.toast?.isError, false)
+        XCTAssertEqual(MockSocket.restarted["t-checklist"], false)
+        let cleared = await wait { model.state.topics["t-checklist"]?.staleBuild == nil }
+        XCTAssertTrue(cleared)
+        XCTAssertNil(model.updateLine(model.state.topics["t-checklist"]))
+        model.toast = nil
+        // Working, it is refused as busy: no error shown, the caller asks, and forced it restarts.
+        let busy = await model.restart(topic: "t-running")
+        XCTAssertTrue(busy)
+        XCTAssertNil(model.toast)
+        XCTAssertNil(MockSocket.restarted["t-running"])
+        XCTAssertFalse(forceRestartPrompt().isEmpty)
+        let forcedAsks = await model.restart(topic: "t-running", force: true)
+        XCTAssertFalse(forcedAsks)
+        XCTAssertEqual(MockSocket.restarted["t-running"], true)
+        XCTAssertEqual(model.toast?.isError, false)
+        model.toast = nil
+        // Any other refusal shows its words, without a leading code.
+        _ = await model.restart(topic: "t-docs")
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.toast?.text, "It is no longer running. Nothing was restarted.")
+        XCTAssertEqual(AppModel.refusalWords("busy: It is in a turn."), "It is in a turn.")
+        XCTAssertEqual(AppModel.refusalWords("Offline. Nothing was sent."), "Offline. Nothing was sent.")
+    }
+
     func testTeamsNestAndChangeThroughTheWorker() async throws {
         let seeded = (MockSocket.teams, MockSocket.joined)
         defer {
