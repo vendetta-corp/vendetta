@@ -461,6 +461,20 @@ export function handleAgents(ws: any, frame: J) {
         ok({});
       }, 300);
     }
+    case "restart": {
+      // Stops the agent and resumes its conversation on the build a launch starts now; refused as busy while it works or asks.
+      const topic = topics[frame.args?.topic];
+      if (!topic) return fail("That chat has no agent to restart");
+      if (topic.start) return fail("It is still starting. Nothing was restarted.");
+      if (topic.state === "exited") return fail("No live agent has this conversation. Nothing was restarted.");
+      if (!frame.args?.force && (topic.state === "running" || topic.state === "question" || topic.state === "approval")) return fail("busy: It is working or waiting on a question. Nothing was restarted.");
+      return later(() => {
+        if (!topics[topic.id]) return;
+        delete topics[topic.id].stale_build;
+        setState(topic.id, "idle");
+        ok({ resending: 0 });
+      }, 300);
+    }
     case "interrupt": {
       // Escape in the agent's terminal: the turn ends and the agent waits for the next prompt, then the chat says so; nothing is added to it, its newest message is marked.
       const topic = topics[frame.args?.topic];

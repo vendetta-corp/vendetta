@@ -12,7 +12,7 @@ import { isResolvedMenu, questionCard } from "../../kit/question";
 import { isManager, managersOf, teamSize } from "../../kit/teams";
 import { type UiOn, lastReply, teamBadge, todoShare } from "../../kit/ui";
 import { store, useApp } from "../../model/store";
-import { forceStopConfirmation, resumeConfirmation, stopConfirmation, stopItem, useStopControl } from "../chatActions";
+import { forceStopConfirmation, restartItem, restartable, resumeConfirmation, stopConfirmation, stopItem, useStopControl } from "../chatActions";
 import { Button, type Confirmation, LimitedWords, Menu, type MenuItem, ProviderIcon, StateGlyph, colorStyle, colored, cx, useMenu, useProjectColor } from "../common";
 import { Age } from "./motion";
 import { UiIcon } from "./icons";
@@ -168,6 +168,7 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
   const live: Topic | undefined = topic && topic.state !== "exited" ? topic : undefined;
   const forcing = useApp((s) => !!live && s.forceStopping.has(live.id));
   const stopControl = useStopControl(live?.stoppingMs);
+  const restarting = useApp((s) => !!live && s.restarting.has(live.id));
   const tool = state === "running" && !!live?.tools?.some((t) => !t.done);
   useEffect(() => {
     if (focused && ref.current && !ref.current.contains(document.activeElement)) {
@@ -193,6 +194,7 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
     ...(live ? [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(live.id) }] : []),
     ...actions.map((a) => ({ label: a.label, icon: <UiIcon icon={a.icon} size={15} />, onSelect: () => onAction(a) })),
     ...(ended && agent.id && !resuming ? [{ label: "Resume", icon: <RotateCcw size={15} />, onSelect: resume }] : []),
+    ...(restartable(live, false) ? [restartItem(live.id, restarting, onConfirm)] : []),
     ...(live && !live.shared && !live.master ? [stopItem(live.id, stopControl, { label: live.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, onSelect: () => onConfirm(stopConfirmation(live)) }, forcing, onConfirm)] : []),
   ];
 
