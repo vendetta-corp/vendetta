@@ -3,6 +3,7 @@
 //! Vendetta's shortcuts bound there from its `keys` table, and with `tab_labels`
 //! titles tmux windows after their agents.
 mod labels;
+mod programs;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
@@ -55,6 +56,8 @@ struct Settings {
     tab_label_width: u16,
     /// Vendetta's shortcuts in tmux.
     keys: GlobalKeys,
+    /// Read the status programs report with OSC 7501 from each pane's output.
+    program_status: bool,
 }
 
 impl Default for Settings {
@@ -66,6 +69,7 @@ impl Default for Settings {
             tab_labels: false,
             tab_label_width: 42,
             keys: GlobalKeys::default(),
+            program_status: true,
         }
     }
 }
@@ -87,6 +91,17 @@ struct Plugins {
 }
 
 fn main() {
+    // tmux's pipe for a pane: no config, no worker, gone in a moment.
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, tap, socket, pane] = &args[..]
+        && tap == "tap"
+    {
+        if let Err(error) = programs::tap(socket, pane) {
+            eprintln!("vendetta-host-tmux tap: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     vendetta_protocol::run_main("Error", run);
 }
 
@@ -103,7 +118,18 @@ fn run() -> Result<()> {
     // The worker's server, so every Vendetta process agrees on it.
     let socket = client.welcome().tmux_socket.clone();
     let tmux = Tmux::new(Some(socket.clone()))?;
-    let path = vendetta_host::rpc::serve(Arc::new(tmux))?;
+    // Without it the host serves on, its panes carrying no program status.
+    let taps = settings
+        .program_status
+        .then(|| programs::start(Tmux::new(Some(socket.clone()))?))
+        .transpose()
+        .inspect_err(|error| eprintln!("vendetta-host-tmux: program status: {error:#}"))
+        .ok()
+        .flatten();
+    let programs = taps
+        .clone()
+        .map(|taps| taps as Arc<dyn vendetta_host::program::Programs>);
+    let path = vendetta_host::rpc::serve_with(Arc::new(tmux), programs)?;
     client.call("report_health", serde_json::json!({"state": "running"}))?;
     let shortcuts = Shortcuts::new(Tmux::new(Some(socket.clone()))?, cli.config)?;
     std::thread::Builder::new()
@@ -112,7 +138,7 @@ fn run() -> Result<()> {
     let result = if settings.tab_labels {
         let icons = IconSet::detect(config.icons.unwrap_or(Icons::Auto));
         labels::run(
-            &Tmux::new(Some(socket))?,
+            &Tmux::new(Some(socket.clone()))?,
             &icons,
             settings.tab_label_width.into(),
         )
@@ -123,6 +149,10 @@ fn run() -> Result<()> {
         Ok(())
     };
     let _ = fs::remove_file(path);
+    if let Some(taps) = taps {
+        taps.close(&Tmux::new(Some(socket))?);
+        let _ = fs::remove_file(programs::socket()?);
+    }
     result.context("Tab labels")
 }
 

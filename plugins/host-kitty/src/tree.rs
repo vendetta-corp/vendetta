@@ -5,7 +5,10 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashMap, path::Path};
-use vendetta_host::Pane;
+use vendetta_host::{
+    Pane, ProgramState, ProgramWait,
+    program::{Record, Reporters},
+};
 
 /// The user variable naming the project of a window Vendetta launched.
 pub const PROJECT_VAR: &str = "vendetta_project";
@@ -80,7 +83,45 @@ pub struct Window {
     pub cmdline: Vec<String>,
     #[serde(default)]
     pub foreground_processes: Vec<Value>,
+    /// Its OSC 7501 records (Kitty 0.50+), in the order they last changed.
+    #[serde(default)]
+    pub program_status: Vec<KittyRecord>,
 }
+
+/// A program status record as Kitty lists it.
+#[derive(Debug, Deserialize)]
+pub struct KittyRecord {
+    #[serde(default)]
+    pub id: String,
+    pub state: ProgramState,
+    #[serde(default)]
+    pub kind: Option<ProgramWait>,
+    #[serde(default)]
+    pub progress: Option<u8>,
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub msg: String,
+}
+
+impl KittyRecord {
+    fn record(&self) -> Record {
+        Record {
+            id: self.id.clone(),
+            state: self.state,
+            kind: self.kind,
+            progress: self.progress,
+            app: self.app.clone(),
+            title: self.title.clone(),
+            msg: self.msg.clone(),
+        }
+    }
+}
+
+/// Who reported each pane's records, kept between listings.
+static REPORTERS: std::sync::LazyLock<Reporters> = std::sync::LazyLock::new(Reporters::default);
 
 impl Window {
     /// The name of what runs in front: Kitty's list when it has one, which it
@@ -160,6 +201,13 @@ pub fn panes(server: &str, instance: u32, listing: &[OsWindow]) -> Vec<Pane> {
                     continue;
                 }
                 let project = window.project();
+                let id = pane_id(instance, window.id);
+                let records = window
+                    .program_status
+                    .iter()
+                    .map(KittyRecord::record)
+                    .collect();
+                let program = REPORTERS.status(&id, window.pid, records);
                 panes.push(Pane {
                     server: server.to_owned(),
                     session: session_id(&project),
@@ -174,7 +222,7 @@ pub fn panes(server: &str, instance: u32, listing: &[OsWindow]) -> Vec<Pane> {
                     window_index: tab_index as u32,
                     window_name: tab.title.clone(),
                     window_active: tab.is_active,
-                    id: pane_id(instance, window.id),
+                    id,
                     index: index as u32,
                     active: window.is_active,
                     pid: window.pid,
@@ -182,6 +230,7 @@ pub fn panes(server: &str, instance: u32, listing: &[OsWindow]) -> Vec<Pane> {
                     title: window.title.clone(),
                     cwd: window.cwd.clone(),
                     dead: false,
+                    program,
                     agents: Vec::new(),
                 });
             }
@@ -234,7 +283,13 @@ mod tests {
                     {"id": 8, "pid": 80, "title": "chooser", "cwd": "/tmp",
                      "user_vars": {"vendetta_chooser": "1"}, "cmdline": ["vendetta"]},
                     {"id": 9, "pid": 90, "title": "shell", "cwd": "/", "session_name": "work",
-                     "cmdline": ["/bin/fish"]}
+                     "cmdline": ["/bin/fish"],
+                     "program_status": [
+                        {"id": "", "state": "working", "kind": null, "progress": null,
+                         "app": "brew", "title": "", "msg": ""},
+                        {"id": "job", "state": "blocked", "kind": "question", "progress": 5,
+                         "app": "brew", "title": "Upgrade", "msg": "Continue?"}
+                     ]}
                 ]
             }]
         }]))
@@ -270,6 +325,14 @@ mod tests {
         assert_eq!(panes[1].project(), "work");
         assert_eq!(panes[1].managed_project, None);
         assert_eq!(panes[1].command, "fish");
+        assert_eq!(panes[0].program, None);
+        let program = panes[1].program.as_ref().unwrap();
+        assert_eq!(program.state, ProgramState::Blocked);
+        assert_eq!(program.kind, Some(ProgramWait::Question));
+        assert_eq!(
+            (program.app.as_str(), program.msg.as_str()),
+            ("brew", "Continue?")
+        );
         assert_eq!(
             panes[0].location().target,
             format!("{}:@k1_2.%k1_7", session_id("site"))

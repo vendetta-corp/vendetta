@@ -1,0 +1,471 @@
+//! OSC 7501 program status in tmux, which drops the sequence: each pane's
+//! output is piped (`pipe-pane -O`) to `vendetta-host-tmux tap`, which hands
+//! the pipe to this plugin over a socket and exits, so one process reads
+//! every pane. A pane already piped elsewhere is left alone; this plugin's
+//! pipes close with it.
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    collections::HashMap,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use vendetta_host::program::{Programs, Terminal};
+use vendetta_protocol::{Heartbeat, pane::ProgramStatus};
+use vendetta_tmux::Tmux;
+use vendetta_ui_common::plugin::terminating;
+
+/// How often new panes get a pipe.
+const PIPE_EVERY: Duration = Duration::from_millis(500);
+/// How long a pipe asked for may take to arrive before it is asked again.
+const PIPE_WAIT: Duration = Duration::from_secs(10);
+/// The most read from a pane at once.
+const CHUNK: usize = 16 * 1024;
+
+/// One piped pane.
+struct Tap {
+    pipe: OwnedFd,
+    pane_pid: u32,
+    terminal: Terminal,
+}
+
+/// Every piped pane's records, by pane ID.
+#[derive(Default)]
+pub struct Taps {
+    taps: Mutex<HashMap<String, Tap>>,
+    /// Panes asked to pipe and when, until their pipe arrives.
+    asked: Mutex<HashMap<String, Instant>>,
+    /// Each pane's first process, as last listed.
+    pane_pids: Mutex<HashMap<String, u32>>,
+}
+
+impl Programs for Taps {
+    fn status(&self, pane: &str, _pane_pid: u32) -> Option<ProgramStatus> {
+        self.taps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(pane)?
+            .terminal
+            .status()
+    }
+}
+
+/// Where taps hand their pipes to this plugin.
+pub fn socket() -> Result<PathBuf> {
+    vendetta_host::rpc::shared_socket("tmux-taps")
+}
+
+/// Read every pane of `tmux`'s server until the plugin ends.
+pub fn start(tmux: Tmux) -> Result<Arc<Taps>> {
+    let path = socket()?;
+    let directory = path.parent().context("Invalid taps socket")?;
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(directory)?;
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).context("Could not bind the taps socket")?;
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let taps = Arc::new(Taps::default());
+    let accepting = taps.clone();
+    std::thread::Builder::new()
+        .name("taps-accept".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if let Err(error) = accepting.accept(&stream) {
+                    eprintln!("vendetta-host-tmux: tap refused: {error:#}");
+                }
+            }
+        })?;
+    let reading = taps.clone();
+    std::thread::Builder::new()
+        .name("taps-read".into())
+        .spawn(move || reading.read())?;
+    let piping = taps.clone();
+    let program = std::env::current_exe()?;
+    std::thread::Builder::new()
+        .name("taps-pipe".into())
+        .spawn(move || piping.pipe(&tmux, &program, &path))?;
+    Ok(taps)
+}
+
+impl Taps {
+    /// A tap's pane ID and pipe.
+    fn accept(&self, stream: &UnixStream) -> Result<()> {
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let (pane, pipe) = receive(stream)?;
+        ensure!(
+            pane.strip_prefix('%')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+            "Invalid pane {pane:?}"
+        );
+        let pane_pid = self
+            .pane_pids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&pane)
+            .copied()
+            .unwrap_or(0);
+        set_nonblocking(&pipe)?;
+        self.asked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&pane);
+        self.taps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                pane,
+                Tap {
+                    pipe,
+                    pane_pid,
+                    terminal: Terminal::default(),
+                },
+            );
+        Ok(())
+    }
+
+    /// Read every pipe as output arrives; a closed one goes.
+    fn read(&self) {
+        let heartbeat = Heartbeat::new("Program taps", Duration::from_secs(120));
+        let mut buffer = vec![0_u8; CHUNK];
+        while !terminating() {
+            heartbeat.beat();
+            let mut polled: Vec<(String, libc::pollfd)> = self
+                .taps
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .map(|(pane, tap)| {
+                    let poll = libc::pollfd {
+                        fd: tap.pipe.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    (pane.clone(), poll)
+                })
+                .collect();
+            if polled.is_empty() {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let mut fds: Vec<libc::pollfd> = polled.iter().map(|(_, poll)| *poll).collect();
+            // SAFETY: `fds` is a valid array of `fds.len()` pollfds; the taps
+            // they name stay open until this thread removes them below.
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 100) };
+            if ready <= 0 {
+                continue;
+            }
+            for ((_, poll), fd) in polled.iter_mut().zip(&fds) {
+                poll.revents = fd.revents;
+            }
+            let mut taps = self
+                .taps
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (pane, poll) in polled.into_iter().filter(|(_, poll)| poll.revents != 0) {
+                let Some(tap) = taps.get_mut(&pane) else {
+                    continue;
+                };
+                if tap.pipe.as_raw_fd() != poll.fd {
+                    continue;
+                }
+                let mut closed = false;
+                loop {
+                    match read_some(&tap.pipe, &mut buffer) {
+                        Ok(0) => {
+                            closed = true;
+                            break;
+                        }
+                        Ok(read) => tap.terminal.feed(&buffer[..read], tap.pane_pid),
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => {
+                            closed = true;
+                            break;
+                        }
+                    }
+                }
+                if closed {
+                    taps.remove(&pane);
+                }
+            }
+        }
+    }
+
+    /// Pipe each pane not piped yet, every [`PIPE_EVERY`].
+    fn pipe(&self, tmux: &Tmux, program: &Path, socket: &Path) {
+        let heartbeat = Heartbeat::new("Program pipes", Duration::from_secs(120));
+        let mut reported = String::new();
+        while !terminating() {
+            heartbeat.beat();
+            let message = match self.pipe_new(tmux, program, socket) {
+                Ok(()) => String::new(),
+                Err(error) => format!("{error:#}"),
+            };
+            if !message.is_empty() && message != reported {
+                eprintln!("vendetta-host-tmux: program status: {message}");
+            }
+            reported = message;
+            std::thread::sleep(PIPE_EVERY);
+        }
+    }
+
+    fn pipe_new(&self, tmux: &Tmux, program: &Path, socket: &Path) -> Result<()> {
+        if !tmux.server_running()? {
+            return Ok(());
+        }
+        let listed = tmux.call(&[
+            "list-panes",
+            "-a",
+            "-F",
+            &format!("#{{pane_id}}\t#{{pane_pid}}\t#{{pane_pipe}}\t#{{pane_dead}}\t#{{{MARK}}}"),
+        ])?;
+        let ours = mark();
+        let mut panes = HashMap::new();
+        let mut unpiped = Vec::new();
+        let mut asked = self
+            .asked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        asked.retain(|_, at| at.elapsed() < PIPE_WAIT);
+        for line in listed.lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            let [pane, pid, piped, dead, marked] = fields[..] else {
+                continue;
+            };
+            panes.insert(pane.to_owned(), pid.parse::<u32>().unwrap_or(0));
+            if dead != "0" {
+                continue;
+            }
+            let held = self
+                .taps
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains_key(pane);
+            match (piped, marked) {
+                ("0", _) => unpiped.push(pane.to_owned()),
+                // An earlier host's pipe, which tmux keeps until the pane next writes.
+                (_, marked) if !marked.is_empty() && marked != ours => {
+                    let _ = tmux.call(&["pipe-pane", "-t", pane]);
+                    unpiped.push(pane.to_owned());
+                }
+                // Ours was replaced by the owner's own.
+                (_, marked) if marked == ours && !held && !asked.contains_key(pane) => {
+                    let _ = tmux.call(&["set-option", "-p", "-u", "-t", pane, MARK]);
+                }
+                _ => {}
+            }
+        }
+        {
+            let mut taps = self
+                .taps
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            taps.retain(|pane, _| panes.contains_key(pane));
+            for (pane, tap) in taps.iter_mut() {
+                tap.pane_pid = panes[pane];
+            }
+        }
+        asked.retain(|pane, _| panes.contains_key(pane));
+        let command = tap_command(program, socket)?;
+        for pane in unpiped {
+            if asked.contains_key(&pane) {
+                continue;
+            }
+            // Its pipe was ours and closed, or the owner's own pipe ended.
+            self.taps
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&pane);
+            asked.insert(pane.clone(), Instant::now());
+            // `-o`: only while the pane has no pipe, never replacing the owner's.
+            let _ = tmux.call(&[
+                "set-option",
+                "-p",
+                "-t",
+                &pane,
+                MARK,
+                &ours,
+                ";",
+                "pipe-pane",
+                "-O",
+                "-o",
+                "-t",
+                &pane,
+                &format!("{command} {pane}"),
+            ]);
+        }
+        *self
+            .pane_pids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = panes;
+        Ok(())
+    }
+
+    /// Close this host's pipes, as it ends.
+    pub fn close(&self, tmux: &Tmux) {
+        let panes: Vec<String> = self
+            .taps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .drain()
+            .map(|(pane, _)| pane)
+            .collect();
+        for pane in panes {
+            let _ = tmux.call(&[
+                "pipe-pane",
+                "-t",
+                &pane,
+                ";",
+                "set-option",
+                "-p",
+                "-u",
+                "-t",
+                &pane,
+                MARK,
+            ]);
+        }
+    }
+}
+
+/// The pane option naming the host whose pipe a pane has.
+const MARK: &str = "@vendetta-program-tap";
+
+/// This host, as [`MARK`] names it: its process and when it started.
+fn mark() -> String {
+    let pid = std::process::id();
+    format!("{pid}-{}", vendetta_protocol::process::process_start(pid))
+}
+
+/// The shell command tmux runs for a pane's pipe, its pane ID to follow.
+fn tap_command(program: &Path, socket: &Path) -> Result<String> {
+    let word = |path: &Path| -> Result<String> {
+        let text = path.to_str().context("Non-UTF8 path")?;
+        ensure!(
+            text.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._+-@".contains(&b)),
+            "A path tmux cannot run: {text}"
+        );
+        Ok(text.to_owned())
+    };
+    Ok(format!("exec {} tap {}", word(program)?, word(socket)?))
+}
+
+fn read_some(fd: &OwnedFd, buffer: &mut [u8]) -> std::io::Result<usize> {
+    // SAFETY: reads into a buffer this function borrows mutably.
+    let read = unsafe { libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
+    if read < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(read as usize)
+}
+
+fn set_nonblocking(fd: &OwnedFd) -> Result<()> {
+    // SAFETY: fcntl on a descriptor this process owns.
+    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+    ensure!(flags >= 0, "fcntl failed");
+    // SAFETY: as above.
+    let set = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    ensure!(set >= 0, "fcntl failed");
+    Ok(())
+}
+
+/// `vendetta-host-tmux tap SOCKET PANE`, tmux's pipe for a pane: hands its
+/// standard input, the pane's output, to the plugin, and ends.
+pub fn tap(socket: &str, pane: &str) -> Result<()> {
+    let stream = UnixStream::connect(socket).context("The tmux host is not running")?;
+    send(&stream, pane.as_bytes(), 0)
+}
+
+fn send(stream: &UnixStream, data: &[u8], fd: i32) -> Result<()> {
+    let mut space = vec![0_u8; unsafe { libc::CMSG_SPACE(size_of::<i32>() as u32) } as usize];
+    let mut iov = libc::iovec {
+        iov_base: data.as_ptr() as *mut _,
+        iov_len: data.len(),
+    };
+    // SAFETY: a zeroed msghdr is valid; every pointer set below outlives the call.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = &mut iov;
+    message.msg_iovlen = 1;
+    message.msg_control = space.as_mut_ptr().cast();
+    message.msg_controllen = space.len() as _;
+    // SAFETY: the control buffer holds one header with room for one descriptor.
+    unsafe {
+        let header = libc::CMSG_FIRSTHDR(&message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(size_of::<i32>() as u32) as _;
+        std::ptr::write_unaligned(libc::CMSG_DATA(header).cast::<i32>(), fd);
+    }
+    // SAFETY: `message` is fully initialised above.
+    let sent = unsafe { libc::sendmsg(stream.as_raw_fd(), &message, 0) };
+    ensure!(sent >= 0, "sendmsg: {}", std::io::Error::last_os_error());
+    Ok(())
+}
+
+/// A pane ID and the descriptor sent with it.
+fn receive(stream: &UnixStream) -> Result<(String, OwnedFd)> {
+    let mut data = [0_u8; 32];
+    let mut space = vec![0_u8; unsafe { libc::CMSG_SPACE(size_of::<i32>() as u32) } as usize];
+    let mut iov = libc::iovec {
+        iov_base: data.as_mut_ptr().cast(),
+        iov_len: data.len(),
+    };
+    // SAFETY: as in `send`.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = &mut iov;
+    message.msg_iovlen = 1;
+    message.msg_control = space.as_mut_ptr().cast();
+    message.msg_controllen = space.len() as _;
+    // SAFETY: `message` points at buffers that live through the call.
+    let read = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
+    ensure!(read >= 0, "recvmsg: {}", std::io::Error::last_os_error());
+    // SAFETY: the kernel filled the control buffer `message` describes.
+    let fd = unsafe {
+        let header = libc::CMSG_FIRSTHDR(&message);
+        if header.is_null()
+            || (*header).cmsg_level != libc::SOL_SOCKET
+            || (*header).cmsg_type != libc::SCM_RIGHTS
+        {
+            bail!("No descriptor sent");
+        }
+        std::ptr::read_unaligned(libc::CMSG_DATA(header).cast::<i32>())
+    };
+    // SAFETY: SCM_RIGHTS gave this process a new descriptor it alone owns.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let pane = String::from_utf8(data[..read as usize].to_vec())?;
+    Ok((pane, fd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_descriptor_and_its_pane_cross_the_socket() {
+        let (left, right) = UnixStream::pair().unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        send(&left, b"%7", reader.as_raw_fd()).unwrap();
+        let (pane, fd) = receive(&right).unwrap();
+        assert_eq!(pane, "%7");
+        drop(reader);
+        std::io::Write::write_all(&mut &writer, b"hi").unwrap();
+        let mut got = [0_u8; 2];
+        std::io::Read::read_exact(&mut std::fs::File::from(fd), &mut got).unwrap();
+        assert_eq!(&got, b"hi");
+    }
+
+    #[test]
+    fn the_tap_command_refuses_paths_a_shell_would_split() {
+        let socket = Path::new("/run/user/1/vendetta/hosts/x-tmux-taps.sock");
+        assert_eq!(
+            tap_command(Path::new("/usr/bin/vendetta-host-tmux"), socket).unwrap(),
+            "exec /usr/bin/vendetta-host-tmux tap /run/user/1/vendetta/hosts/x-tmux-taps.sock"
+        );
+        assert!(tap_command(Path::new("/tmp/a b/x"), socket).is_err());
+        assert!(tap_command(Path::new("/tmp/#{x}"), socket).is_err());
+    }
+}

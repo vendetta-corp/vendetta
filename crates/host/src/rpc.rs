@@ -4,7 +4,7 @@
 //! written is uncertain: the host may have acted, so nothing here retries.
 use crate::{
     Backend, Input, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen, Session,
-    TerminalRef, Viewport,
+    TerminalRef, Viewport, program::Programs,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -158,14 +158,27 @@ pub fn shared_socket(kind: &str) -> Result<PathBuf> {
 /// Serve `backend` on this user's socket for its kind until the process ends,
 /// where every Vendetta process of this user finds it.
 pub fn serve(backend: Arc<dyn Backend>) -> Result<PathBuf> {
+    serve_with(backend, None)
+}
+
+/// [`serve`], its panes carrying the program status `programs` reads of
+/// them, for a host whose terminal keeps none itself.
+pub fn serve_with(
+    backend: Arc<dyn Backend>,
+    programs: Option<Arc<dyn Programs>>,
+) -> Result<PathBuf> {
     let path = shared_socket(&backend.kind())?;
-    serve_at(&path, backend)?;
+    serve_at(&path, backend, programs)?;
     Ok(path)
 }
 
 /// Serve `backend` at `path`. Each connection runs on its own thread, so a slow
 /// popup holds up nothing.
-fn serve_at(path: &Path, backend: Arc<dyn Backend>) -> Result<()> {
+fn serve_at(
+    path: &Path,
+    backend: Arc<dyn Backend>,
+    programs: Option<Arc<dyn Programs>>,
+) -> Result<()> {
     let directory = path.parent().context("Invalid host socket")?;
     fs::DirBuilder::new()
         .recursive(true)
@@ -184,15 +197,20 @@ fn serve_at(path: &Path, backend: Arc<dyn Backend>) -> Result<()> {
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 let backend = backend.clone();
+                let programs = programs.clone();
                 let _ = std::thread::Builder::new()
                     .name("host-connection".into())
-                    .spawn(move || connection(stream, backend.as_ref()));
+                    .spawn(move || connection(stream, backend.as_ref(), programs.as_deref()));
             }
         })?;
     Ok(())
 }
 
-fn connection(stream: UnixStream, backend: &dyn Backend) -> Result<()> {
+fn connection(
+    stream: UnixStream,
+    backend: &dyn Backend,
+    programs: Option<&dyn Programs>,
+) -> Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream.take(MAX_LINE));
     let mut line = String::new();
@@ -202,6 +220,15 @@ fn connection(stream: UnixStream, backend: &dyn Backend) -> Result<()> {
         reader.read_line(&mut line)? > 0
     } {
         let answer = match serde_json::from_str::<Request>(&line) {
+            Ok(Request::Panes) if let Some(programs) = programs => match backend.panes() {
+                Ok(mut panes) => {
+                    for pane in panes.iter_mut().filter(|pane| pane.program.is_none()) {
+                        pane.program = programs.status(&pane.id, pane.pid);
+                    }
+                    serde_json::json!({"ok": panes})
+                }
+                Err(error) => serde_json::json!({"error": format!("{error:#}")}),
+            },
             Ok(request) => match answer(backend, request) {
                 Ok(value) => serde_json::json!({"ok": value}),
                 Err(error) => serde_json::json!({"error": format!("{error:#}")}),
