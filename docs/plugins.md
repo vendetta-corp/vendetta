@@ -15,8 +15,8 @@ plugin can ask but never decide.
 | `app` | The endpoint the iPhone and web apps connect to | `[plugins.app]` | [Apps](apps.md) |
 | `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Vendetta app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
 | `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `vendetta-hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
-| `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
-| `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
+| `terminal-tmux` | tmux as a terminal: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.terminal-tmux]` | [Terminals](terminals.md#tmux) |
+| `terminal-kitty` | Kitty as a terminal: chooser, panes, launches, shortcuts | `[plugins.terminal-kitty]` | [Terminals](terminals.md#kitty) |
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Vendetta and its plugins offer by name; brings windows forward for the worker (`focus_window`) | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
 | `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](voice.md) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
@@ -24,13 +24,13 @@ plugin can ask but never decide.
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |
 | `scopes` | Linux: each agent in its own systemd user scope with CPU, IO, task, and memory limits, stopped with whatever the agent left running once it exits | `[plugins.scopes]` | [Agent scopes](#agent-scopes) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
-| `claude-proxy` | Your Claude login for container projects, yours and people's, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
-| `tools` | The skills and MCP tools you share, with container projects, yours and people's: each gets one MCP server, its gateway, listing the tools you picked for it | `[plugins.tools]` | [Skills and MCP tools you share](#skills-and-mcp-tools-you-share) |
-| `git-proxy` | Your git login for the hosts you list, for container projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [machines](machines.md#your-git-login) |
-| `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
+| `claude-proxy` | Your Claude login for sandbox projects, yours and people's, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [sandboxes](sandboxes.md#your-claude-login) |
+| `tools` | The skills and MCP tools you share, with sandbox projects, yours and people's: each gets one MCP server, its gateway, listing the tools you picked for it | `[plugins.tools]` | [Skills and MCP tools you share](#skills-and-mcp-tools-you-share) |
+| `git-proxy` | Your git login for the hosts you list, for sandbox projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [sandboxes](sandboxes.md#your-git-login) |
+| `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your sandboxes from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](overview.md#in-the-apps) |
-| `resources` | The apps' Resources page: CPU, memory, disks, network, agents, and machines of this computer and every worker linked to your coordinator, with a live figure in the sidebar and a Hosts row and warnings on the Overview | `[plugins.resources]` | [Resources](#resources) |
+| `resources` | The apps' Resources page: CPU, memory, disks, network, agents, and sandboxes of this host and every worker linked to your coordinator, with a live figure in the sidebar and a Hosts row and warnings on the Overview | `[plugins.resources]` | [Resources](#resources) |
 | `apps` | The marketplace: apps agents use instead of writing a page, their sources, and the Apps screen | `[plugins.apps]` | [Marketplace](marketplace.md) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](#pages-in-the-apps) | `[plugins.diff]` | [Changes](changes.md) |
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
@@ -39,7 +39,7 @@ plugin can ask but never decide.
 | `harness-omp` | omp's agents: launched, resumed, and changed to another model live, their transcripts read, their questions, images, and reports answered through the extension `vendetta install omp` puts in `~/.omp/agent/extensions` | On when installed and `omp` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-omp]` table, whatever `PATH` holds; `[plugins.harness-omp] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-opencode` | OpenCode's agents: launched and resumed, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed and `opencode` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-opencode]` table, whatever `PATH` holds; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-gemini` | Gemini CLI's agents and their state, from the hooks `vendetta install gemini` adds to its settings | On when installed and `gemini` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-gemini]` table, whatever `PATH` holds; `[plugins.harness-gemini] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
-| `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary; in machines, it reloads sessions for what the admin shares (`claude-shared`) | On when installed and `claude` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-claude]` table, whatever `PATH` holds; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
+| `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary; in sandboxes, it reloads sessions for what the admin shares (`claude-shared`) | On when installed and `claude` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-claude]` table, whatever `PATH` holds; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-codex` | Codex's agents, their state from their rollouts and the hooks `vendetta install codex` adds, their conversations, usage, and launches | On when installed and `codex` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-codex]` table, whatever `PATH` holds; `[plugins.harness-codex] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 
 `./install.sh` puts them beside `vendetta`. On Linux, `hud` is built only when GTK 4
@@ -49,7 +49,7 @@ Two more programs in `plugins/` belong to dictation, and the worker does not sup
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
 session, and [the macOS app](../plugins/dictation-macos/README.md), which you start
 yourself. Nor does it supervise `vendetta-provision-docker`,
-`vendetta-provision-podman`, and `vendetta-provision-ssh`, which make [machines](machines.md) for `[machines]
+`vendetta-provision-podman`, and `vendetta-provision-ssh`, which make [sandboxes](sandboxes.md) for `[sandboxes]
 runtime` and which Vendetta runs once per call ([Writing a provisioner](#writing-a-provisioner)).
 
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
@@ -63,7 +63,7 @@ different thing: they run inside an agent to report its status. See
 # cpu_weight = 50       # 1–10000; the desktop's apps have 100
 # io_weight = 50
 # tasks_max = 4096      # processes and threads
-# memory_high = "20%"   # of the machine's memory, or bytes such as "8G", or "infinity"
+# memory_high = "20%"   # of the host's memory, or bytes such as "8G", or "infinity"
 # memory_max = "30%"    # the kernel kills inside the scope past this
 ```
 
@@ -72,7 +72,7 @@ Vendetta or by you, moves with what it has started so far into its own scope,
 `vendetta-agent-*.scope`, within a couple of seconds of starting, in the slice it ran in
 (`app.slice` when it ran in none). What
 it starts later stays there, so one runaway agent or test hits its own limits rather
-than the machine's. Once the agent exits its scope stops, ending whatever it left
+than the host's. Once the agent exits its scope stops, ending whatever it left
 running, `setsid` daemons included. The command an agent runs is unchanged. Without
 systemd's user manager, and on macOS, the plugin logs that once and does nothing.
 
@@ -83,16 +83,16 @@ systemd's user manager, and on macOS, the plugin logs that once and does nothing
 ```
 
 The apps get a **Resources** entry beside Overview (key `F` on the web) showing the
-busiest computer's CPU, in the warning colour while one needs attention. Its page has a
-row per computer: CPU, memory, and disk gauges, opening to memory and swap, each disk
+busiest host's CPU, in the warning colour while one needs attention. Its page has a
+row per host: CPU, memory, and disk gauges, opening to memory and swap, each disk
 (`/`, `/home`, and where Docker or Podman keep their storage), 15 minutes of CPU, memory,
-and network, each core, the busiest agents and processes, and its machines. Agents show
+and network, each core, the busiest agents and processes, and its sandboxes. Agents show
 by their [scopes](#agent-scopes), so turn those on too. With a
-[coordinator](coordinator.md), every linked worker's computer is listed; one without the
+[coordinator](coordinator.md), every linked worker's host is listed; one without the
 plugin reads "Resources off", and one that left the fleet "Unreachable since" the time it
-went. A computer warns when a disk has under 30 GiB free, memory is over 90% used, or the
+went. A host warns when a disk has under 30 GiB free, memory is over 90% used, or the
 5-minute load passes its core count; the Overview shows the warnings and a Hosts row.
-macOS computers list their machines only for now.
+macOS hosts list their sandboxes only for now.
 
 ### Claude proxy
 
@@ -103,14 +103,14 @@ macOS computers list their machines only for now.
 # upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
 ```
 
-Each container project with Claude on its [Sharing list](people.md#sharing) (your own
-always) gets `claude.sock` in a folder of its own ([machines](machines.md#your-claude-login)).
+Each sandbox project with Claude on its [Sharing list](people.md#sharing) (your own
+always) gets `claude.sock` in a folder of its own ([sandboxes](sandboxes.md#your-claude-login)).
 `vendetta claude-proxy status` shows the login and each target.
 
 ### Git proxy
 
 ```toml
-# Your git login for a host, for every container project with Git (your own always).
+# Your git login for a host, for every sandbox project with Git (your own always).
 [plugins.git-proxy.hosts."git.example.dev"]
 username = "you"
 token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }
@@ -128,8 +128,8 @@ seconds; git sees `502` and the plugin's log says the login is unavailable. A to
 refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until then.
 Change the command to change the token; the plugin restarts with it.
 
-Each target (a container project, yours or a person's) gets `git.sock` and a `gitconfig` in a
-folder of its own: the machine sees the `gitconfig` at `/run/vendetta-git`, and its link
+Each target (a sandbox project, yours or a person's) gets `git.sock` and a `gitconfig` in a
+folder of its own: the sandbox sees the `gitconfig` at `/run/vendetta-git`, and its link
 serves `git.sock` at `/run/vendetta-link/git`. The `gitconfig` sends each listed host's `https://`,
 `ssh://git@`, and `git@HOST:` remotes to `http://vendetta-git/HOST/` through `git.sock`
 as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
@@ -142,7 +142,7 @@ cookies and challenges from the client. Each target has at most 8 git connection
 person 24, and the plugin 64. Each request is logged with its target, host, repo, status,
 and size, never a header or body. `vendetta git-proxy status` shows the hosts and each
 target's requests. It runs without the Claude proxy, and the Claude proxy without it.
-See [machines](machines.md#your-git-login) and [people](people.md#git).
+See [sandboxes](sandboxes.md#your-git-login) and [people](people.md#git).
 
 ### Skills and MCP tools you share
 
@@ -153,7 +153,7 @@ person, or a project, in the apps or with `vendetta share TARGET --skill NAME` (
 for every tool of a server, `--tool SERVER/TOOL` for one). Nothing is shared until you pick
 it. It runs on each worker, and keeps running when a [coordinator](coordinator.md) runs your
 Claude login. `vendetta share host …` picks for the agents your worker starts on its own
-computer, which take them at their next start.
+host, which take them at their next start.
 
 ```toml
 [plugins.tools]                        # optional: these are the defaults
@@ -240,7 +240,7 @@ keeps what it did.
 [plugins.tailscale]
 # admin = "vendetta-arch"       # your name; default vendetta-HOST; "" serves you by port only
 # prefix = "vendetta-arch-"     # each person's: svc:vendetta-arch-ana; "" serves them by port only
-# coordinator = "vendetta-coordinator"  # serve this computer's coordinator too; "" by port only
+# coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
 # tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
 ```
@@ -251,10 +251,10 @@ The plugin serves your app endpoint (the port of whichever plugin serves
 [person](people.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator` set and a
-`coordinator.toml` on this computer, it serves the [coordinator](coordinator.md#set-up-a-coordinator)'s
+`coordinator.toml` on this host, it serves the [coordinator](coordinator.md#set-up-a-coordinator)'s
 `listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). Every 30 seconds it checks
-that each name answers with an HTTPS request from this machine. A Service name belongs to
-the whole tailnet, so the default names carry this machine's tailnet name (HOST in
+that each name answers with an HTTPS request from this host. A Service name belongs to
+the whole tailnet, so the default names carry this host's tailnet name (HOST in
 `HOST.tailnet.ts.net`): `vendetta-arch` and `vendetta-arch-ana` on `arch`.
 
 A new name answers only once a tailnet admin has defined its Service and approved this
@@ -287,7 +287,7 @@ exposes sends its own (`note`, `fix_steps`, [protocol](protocol.md#tailscale)).
 
 The host must be a tagged machine (`tailscale up --advertise-tags=…`): Services are
 hosted only by tagged nodes, and the plugin serves names only there. People who reach
-this machine through a node share, not as members of the tailnet, may not reach its
+this host through a node share, not as members of the tailnet, may not reach its
 Services: their devices keep the port address.
 
 Once a name answers, the worker makes it the address in use, kept in its state (yours in
@@ -303,7 +303,7 @@ directory), takes over an existing port entry that already proxies to the target
 never touches another entry. When a person goes, so do their port and their name. An
 untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
 ports work as before. Vendetta itself never runs `tailscale`: without the plugin,
-nothing serves a person's endpoint beyond this computer, and `people add` says so.
+nothing serves a person's endpoint beyond this host, and `people add` says so.
 
 ### GitHub
 
@@ -320,12 +320,12 @@ Flow**. `people add` and `update` give people the same `client_id` while the plu
 
 Connect from Settings → Connections, or `vendetta providers connect github`, which prints
 GitHub's code and address. The token, with scope `repo`, stays in your state folder
-(`github/account.json`, 0600) and the plugin's memory: never in a log, a machine, or anyone else's
+(`github/account.json`, 0600) and the plugin's memory: never in a log, a sandbox, or anyone else's
 Vendetta. While connected, `https://github.com/`, `ssh://git@github.com/`, and
-`git@github.com:` remotes go through your token for your git and your machines' (the
+`git@github.com:` remotes go through your token for your git and your sandboxes' (the
 worker includes the plugin's `gitconfig`), New project lists your repositories, the [forges](#forges)
 plugin lists your github.com issues and pull requests with it, and a new
-machine's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
+sandbox's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
 here; GitHub keeps the grant until you revoke it at github.com/settings/applications.
 With `host` set, the same holds for that server: its web and git at `https://HOST`, its API
 at `https://HOST/api/v3`, and the OAuth App made there.
@@ -425,7 +425,7 @@ chooser, and agents. It declares them with `set_services`, naming who may call e
 (`plugin`, `owner`, `master`, `any`; the worker always may), a deadline, and size bounds;
 the worker checks every caller and carries each call as a `service_call` event the plugin
 reads with `service_take` and answers with `service_reply`. A call is never resent. A
-method that declares `remote: ["host"]` or `["admin"]` also takes calls from a machine's
+method that declares `remote: ["host"]` or `["admin"]` also takes calls from a sandbox's
 host or the admin's worker (`service_call` with `at`, [protocol](protocol.md#calls-across-workers)). A
 plugin that serves something may also raise its change event (`raise_event`) and keep
 schedules of its own under its name (`schedule_upsert`, `schedule_remove`). See
@@ -463,7 +463,7 @@ protocol](protocol.md#plugin-ui) the methods; `tests/plugin_ui.py` runs a script
 Each plugin is a table in `~/.config/vendetta/config.toml`:
 
 ```toml
-[plugins.host-tmux]       # enough for a plugin that ships with Vendetta
+[plugins.terminal-tmux]   # enough for a plugin that ships with Vendetta
 
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log", "--verbose"]  # argv, not a shell line
@@ -478,7 +478,7 @@ More keys are the plugin's manifest, which the core reads before it runs it. Set
 only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 
 ```toml
-host_only = true          # works on this computer's terminals or desktop, or serves you alone:
+host_only = true          # works on this host's terminals or desktop, or serves you alone:
                           # a person's Vendetta (docs/people.md) refuses to run it
 delivers_alerts = true    # it calls deliver_notifications: `vendetta notify test` fails
                           # while it is enabled and not running
@@ -585,7 +585,7 @@ A plugin's stderr goes to the worker's log,
 `~/.local/state/vendetta/notifications/worker.log`, which each `notify start` empties,
 or to the journal under a service manager.
 
-Plugins run as you, with your permissions and no sandbox. Enable only programs you
+Plugins run on your host as you, unsandboxed, with your permissions. Enable only programs you
 trust. To install one someone published, see [Installing one](#installing-one).
 
 ## Installing one
@@ -603,7 +603,7 @@ It fetches the repository, reads its [manifest](#publishing-a-plugin), and shows
 the plugin asks for: the command it runs, its build or download, its roles, the services
 it serves, where it adds to the apps, the secrets it asks for, and the `vendetta` commands
 it adds. Once you confirm, it builds the plugin (or downloads the prebuilt file for this
-computer and checks its sha256) under `~/.local/share/vendetta/plugins/NAME/`, and adds
+host and checks its sha256) under `~/.local/share/vendetta/plugins/NAME/`, and adds
 `[plugins.NAME]` to your config, off. Turn it on with `vendetta plugin enable NAME`, or set
 `enabled = true` in its table, whose other keys are the plugin's settings.
 
@@ -619,7 +619,7 @@ for you. In the apps, Settings → Plugins (advanced mode) lists what you instal
 switch, Update, and Remove, and the index's plugins to review and install; each shows what it
 asks for before anything is built. Only you decide there: a plugin an agent adds can't.
 
-A plugin runs as you, with your permissions and no sandbox, and its build runs as you too.
+A plugin runs on your host as you, unsandboxed, with your permissions, and its build runs as you too.
 Install only those you trust.
 
 ## Do you need a plugin?
@@ -894,7 +894,7 @@ fn main() -> Result<()> {
 For other methods, `vendetta_protocol::Client` has `call`, `call_timeout`, `subscribe`,
 and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
 `vendetta_ui_common::plugin::load_config` parses the config file the worker named.
-[plugins/host-tmux](../plugins/host-tmux/src/main.rs) is the smallest real plugin to read.
+[plugins/terminal-tmux](../plugins/terminal-tmux/src/main.rs) is the smallest real plugin to read.
 
 ## Publishing a plugin
 
@@ -936,7 +936,7 @@ sha256 = "..."
 path = "target/release/alert-log"   # where it goes, as command names it
 ```
 
-A platform is `OS-ARCH`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`. A computer
+A platform is `OS-ARCH`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`. A host
 with no download of its own runs the build; a plugin with neither, such as a script, runs
 as it is. Unknown keys are refused, as is a `config` key the core reads.
 
@@ -967,7 +967,7 @@ add an entry to
 - Install the binary from `install.sh`.
 - Have its config reject unknown keys while accepting `command` and `enabled` (and, for
   one Vendetta does not ship, its manifest keys), as
-  [the tmux host's](../plugins/host-tmux/src/main.rs) does.
+  [the tmux plugin's](../plugins/terminal-tmux/src/main.rs) does.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
@@ -1031,14 +1031,14 @@ language implements the calls of `Harness` in
 Nothing else changes: the worker, the protocol, messaging, the chooser, and the apps
 read the harness from its declaration.
 
-## Writing a host
+## Writing a terminal plugin
 
-A host gives Vendetta a terminal or multiplexer: it lists panes, reads and types into
-them, launches in them, and shows them. Name the program `vendetta-host-NAME` and put it
+A terminal plugin gives Vendetta a terminal or multiplexer: it lists panes, reads and types into
+them, launches in them, and shows them. Name the program `vendetta-terminal-NAME` and put it
 beside `vendetta`.
 
-A host is a plugin that serves a Unix socket at
-`$XDG_RUNTIME_DIR/vendetta/hosts/<control socket's name>-NAME.sock`, mode 0600 in a 0700
+It is a plugin that serves a Unix socket at
+`$XDG_RUNTIME_DIR/vendetta/terminals/<control socket's name>-NAME.sock`, mode 0600 in a 0700
 directory, with one JSON line per request and per response:
 
 ```json
@@ -1047,9 +1047,9 @@ directory, with one JSON line per request and per response:
 {"error":"That terminal has closed"}
 ```
 
-[Host protocol](hosts.md) is the wire contract: identities, types, and every method.
-Rust hosts implement `Backend` in [crates/host](../crates/host/src/lib.rs) and call
-`vendetta_host::rpc::serve`.
+[Terminal protocol](terminal-protocol.md) is the wire contract: identities, types, and every method.
+Rust terminal plugins implement `Backend` in [crates/terminal](../crates/terminal/src/lib.rs) and call
+`vendetta_terminal::rpc::serve`.
 
 The rules:
 
@@ -1059,34 +1059,34 @@ The rules:
 - `input` types only if the pane's root process is still the pinned pid and start time,
   checked where nothing can replace it before the write.
 - `current_viewport` and `current_pane` find a process from its ancestry or environment. A
-  viewport's `pid` is what places it inside another host's window, so a host never needs to
+  viewport's `pid` is what places it inside another terminal's window, so a terminal plugin never needs to
   know any other.
 - `zoom` shows a pane with its tab zoomed on it, or with every pane laid out and it in
   focus; a viewport's `zoomed` says which its tab shows.
 - `shortcut` takes a desktop-wide key pressed while one of its windows has focus, as its
   own key there; `float` runs a command floating over whatever window has focus. Both say
   false when they cannot.
-- It binds Vendetta's shortcuts in its terminal from `[plugins.host-NAME.keys]`, and binds
-  them again when the table changes, without a restart; `vendetta_host::keys::Applied`
+- It binds Vendetta's shortcuts in its terminal from `[plugins.terminal-NAME.keys]`, and binds
+  them again when the table changes, without a restart; `vendetta_terminal::keys::Applied`
   notices the change and writes the terminal's file in Vendetta's state directory. Forward
-  a key only to a connection to another machine or to an open chooser.
+  a key only to a connection to another host or to an open chooser.
 
 ## Writing a provisioner
 
-A provisioner makes [machines](machines.md): it creates, starts, stops, and removes
+A provisioner makes [sandboxes](sandboxes.md): it creates, starts, stops, and removes
 them, says what each is doing, and gives Vendetta the commands that reach inside one.
-`[machines] runtime = "NAME"` picks `vendetta-provision-NAME`, found beside `vendetta`
+`[sandboxes] runtime = "NAME"` picks `vendetta-provision-NAME`, found beside `vendetta`
 or on `PATH`; `runtime_path` is passed to it as `program`. Vendetta ships `docker` and
-`podman`, and `ssh` for machines on a [box](machines.md#on-another-computer), each of
-whose calls carries the box's `[machines.boxes.NAME]` table as `settings`. With
-`vendetta = true` there, `ssh` answers through the box's own Vendetta
-(`vendetta machine attached …` over SSH): `containers`, `describe`, `stats`, `exec`, and
-`exec_command` for its machines, `start` and `stop` as `vendetta machine start|stop`,
+`podman`, and `ssh` for sandboxes on an [SSH host](sandboxes.md#on-another-host), each of
+whose calls carries the host's `[hosts.NAME]` table as `settings`. With
+`vendetta = true` there, `ssh` answers through the host's own Vendetta
+(`vendetta sandbox attached …` over SSH): `containers`, `describe`, `stats`, `exec`, and
+`exec_command` for its sandboxes, `start` and `stop` as `vendetta sandbox start|stop`,
 and every call that makes, changes, or removes something refused.
 
 A provisioner is a program the core runs once per call, never a supervised process,
-so `vendetta machine` works while the worker is stopped, and a person's machines are
-made before their worker exists. The core keeps everything else: the machine record,
+so `vendetta sandbox` works while the worker is stopped, and a person's sandboxes are
+made before their worker exists. The core keeps everything else: the sandbox record,
 ownership labels and their checks, mounts and limits, images' tags, the link and its
 channels, routing, secrets, and sharing.
 
@@ -1106,7 +1106,7 @@ goes to the caller's. Nothing is retried.
 |---|---|---|
 | `setup` | `person` | `null`: what the runtime needs once per project, such as Podman's restart unit (never for a person) |
 | `image_user` | | `{uid, gid}`, the image's user inside |
-| `describe` | | `{os, arch}`: what its machines run, in Go's names (`linux`, `amd64`, `arm64`); a box answers for itself |
+| `describe` | | `{os, arch}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself |
 | `containers` | `names` | `{NAME: {status, image, labels}}` for those that exist; `status` is `running`, `stopped`, or `busy` |
 | `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
 | `create` | `spec` | `null`: makes and starts the container `spec` describes |
@@ -1127,7 +1127,7 @@ goes to the caller's. Nothing is retried.
 | `save_command` | `reference` | `{argv}`: the image as a tar stream on stdout |
 | `load_command` | | `{argv}`: loads a tar stream from stdin |
 | `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
-| `endpoint` | | `{socket}`: the runtime's Engine API socket on this computer, or `null` |
+| `endpoint` | | `{socket}`: the runtime's Engine API socket on this host, or `null` |
 
 A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
 `volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`
@@ -1137,22 +1137,22 @@ names are the core's; a provisioner stores them and gives them back.
 
 A `*_command` answer is an argv the core runs itself, with its own stdio: a build's
 progress reaches the terminal, an `exec_command` with `terminal` is an attach pane or
-`vendetta machine shell`, and the link is `exec_command` of `vendetta machine-report`,
+`vendetta sandbox shell`, and the link is `exec_command` of `vendetta sandbox-report`,
 a binary-safe stdio pipe the core reads directly, so nothing sits between the worker
-and the machine. When `endpoint` names a socket, the core runs the link's command through
+and the sandbox. When `endpoint` names a socket, the core runs the link's command through
 it itself (an exec on the Docker Engine API, which Podman serves too) and needs no CLI
 process; with none, or if that fails, it runs `exec_command`'s argv. It reads its
-machines' containers' states through that socket the same way, each poll, and asks
+sandboxes' containers' states through that socket the same way, each poll, and asks
 `containers` only when there is none or it fails. The link also carries every connection to the proxies' sockets (Claude,
-git, providers, shared MCP servers), served inside at `/run/vendetta-link`: a machine
+git, providers, shared MCP servers), served inside at `/run/vendetta-link`: a sandbox
 needs no socket mounted, only that pipe. An attach pane's argv has `name` as one argument and ends one argument
 with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that
-show a machine. A provisioner keeps nothing of its own between calls.
+show a sandbox. A provisioner keeps nothing of its own between calls.
 
 Rust provisioners implement `Provisioner` in [crates/provision](../crates/provision/src/lib.rs)
 and make `main` call `vendetta_provision::run`. [plugins/provision-docker](../plugins/provision-docker/src/lib.rs)
 is Docker and Podman both, here or over SSH (`ssh.rs`); `provision-podman` is its rootless
-mode and `provision-ssh` a box's runtime. A box's machine gets no `binds`: the core copies
+mode and `provision-ssh` an SSH host's runtime. A sandbox on an SSH host gets no `binds`: the core copies
 in what a local one mounts (`exec_command` as root, a tar on stdin) and moves the image
-with `save_command` into the box's `load_command`, each layer the box's `images` already
+with `save_command` into the host's `load_command`, each layer the host's `images` already
 list sent as an empty file of its name, which both runtimes' `load` take from their own.

@@ -27,12 +27,12 @@ const steps = [
   },
   {
     title: "Open the chooser",
-    text: `Run it anywhere. Agents you start in any terminal are listed. In tmux, the worker binds the key you name under <code>[plugins.host-tmux.keys]</code> in the config, such as <code>chooser = "alt+s"</code>.`,
+    text: `Run it anywhere. Agents you start in any terminal are listed. In tmux, the worker binds the key you name under <code>[plugins.terminal-tmux.keys]</code> in the config, such as <code>chooser = "alt+s"</code>.`,
     code: "vendetta tui",
   },
   {
     title: "Publish the app port privately",
-    text: "The apps talk to one WebSocket on your machine. It listens on loopback until you publish it, for example on your tailnet. Set the address, restart the worker, and serve the port.",
+    text: "The apps talk to one WebSocket on your computer. It listens on loopback until you publish it, for example on your tailnet. Set the address, restart the worker, and serve the port.",
     code: `[plugins.app]\npublic_url = "wss://workstation.your-tailnet.ts.net:8743/v1"`,
     lang: "text" as const,
     file: "~/.config/vendetta/config.toml",

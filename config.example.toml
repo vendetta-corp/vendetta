@@ -16,16 +16,16 @@ icons = "auto"
 keep_finished = 20
 
 # [launch]
-# The terminal host for launches with no place to follow: schedules, messaging, and
-# the Master. "tmux" by default, or "kitty" with [plugins.host-kitty]. See docs/terminals.md.
+# The terminal (tmux or Kitty) for launches with no place to follow: schedules, messaging,
+# and the Master. "tmux" by default, or "kitty" with [plugins.terminal-kitty]. See docs/terminals.md.
 # terminal = "tmux"
-# Start agents outside every host in a new window of this terminal: the chooser's `n`
+# Start agents outside tmux and Kitty in a new window of this terminal: the chooser's `n`
 # when it runs outside them, and `vendetta agent create --placement terminal`. The
 # agent command is appended and {cwd} becomes its directory.
 # window = ["kitty", "--detach", "--directory", "{cwd}"]
 
 [plugins.terminal-tmux]
-# tmux as a terminal host, run by the `vendetta notify start` worker. Remove this table
+# tmux as a terminal, run by the `vendetta notify start` worker. Remove this table
 # or set enabled = false to run without tmux. See docs/terminals.md.
 # socket = "/tmp/tmux-1000/default" # the tmux server; default: tmux's own
 # tab_labels = false   # title tmux windows after the agents in them (integrations/tmux-tabs.conf)
@@ -33,7 +33,7 @@ keep_finished = 20
 # program_status = true # list programs that report OSC 7501 status, read from pane output
 # [plugins.terminal-tmux.keys]
 # Vendetta's shortcuts, bound in tmux and bound again when you change them. Only the
-# keys named here are bound; with none, the host leaves the server's options alone.
+# keys named here are bound; with none, the plugin leaves the server's options alone.
 # chooser = "alt+s"
 # history = "alt+d"
 # overview = "alt+w"
@@ -43,12 +43,12 @@ keep_finished = 20
 # layout = "alt+z"     # this project's Agents side by side, or the one in focus alone
 
 # [plugins.terminal-kitty]
-# Kitty as a terminal host. See docs/terminals.md.
+# Kitty as a terminal. See docs/terminals.md.
 # tab_labels = false   # title tabs after the agents in them
 # popup = "auto"       # the chooser as a floating "panel", or an "overlay"
 # sockets = []         # Kitty's sockets; empty finds them on Linux
 # [plugins.terminal-kitty.keys]
-# The same actions as [plugins.host-tmux.keys], mapped in Kitty.
+# The same actions as [plugins.terminal-tmux.keys], mapped in Kitty.
 # chooser = "alt+s"
 
 # [plugins.shortcuts]
@@ -92,13 +92,13 @@ restart_stale_when_idle = false
 # its team has its own (set at its creation, or later from the chooser and apps).
 # Efforts: claude low|medium|high|xhigh|max, codex minimal|low|medium|high|xhigh,
 # omp off|minimal|low|medium|high|xhigh|max; opencode takes none.
-# Agents Vendetta starts on this computer ask for approval as their provider does,
-# and Codex keeps its sandbox; agents in machines never ask. args and env are passed
-# literally. command: the program this computer runs for the harness, then leading
+# Agents Vendetta starts on this host ask for approval as their provider does,
+# and Codex keeps Codex's sandbox; agents in sandboxes never ask. args and env are passed
+# literally. command: the program this host runs for the harness, then leading
 # arguments, a name on PATH or an absolute path; unset, the harness's id on PATH.
 # Its agents are the harness's, and a harness whose program is not found is not
 # offered. To run a provider's agents without asking (YOLO: tools auto-approved,
-# Codex without its sandbox; only for projects you trust), uncomment its line:
+# Codex without Codex's sandbox; only for projects you trust), uncomment its line:
 [harnesses.codex]
 # args = ["--dangerously-bypass-approvals-and-sandbox"]
 # team = { model = "gpt-5.5", effort = "high" }
@@ -114,10 +114,10 @@ team = { effort = "high" }
 
 [notifications]
 # The worker: vendetta notify start. The chooser acts through it, and HUD alerts come from it.
-label = "" # Optional machine alias, shown below the conversation—not in the heading.
+label = "" # Optional host alias, shown below the conversation—not in the heading.
 include_title = false # Opt in to sending conversation titles, which may be private, to desktop and ntfy.
 include_reply = false # Opt in to the start of each final reply in desktop and ntfy alerts.
-# The HUD, on this machine only, always shows the title and all of the reply.
+# The HUD, on this host only, always shows the title and all of the reply.
 
 # Optional desktop notifications: notify-send and a notification daemon on Linux,
 # Notification Center on macOS. They cover the HUD's alerts card.
@@ -129,7 +129,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # cpu_weight = 50       # the desktop's apps have 100
 # io_weight = 50
 # tasks_max = 4096      # processes and threads
-# memory_high = "20%"   # of the machine's memory, or bytes such as "8G"
+# memory_high = "20%"   # of the host's memory, or bytes such as "8G"
 # memory_max = "30%"    # the kernel kills inside the scope past this
 
 # Optional phone alerts: the vendetta-ntfy plugin. Use a protected topic, not a public name.
@@ -145,8 +145,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
-# Optional: the apps' Resources page: CPU, memory, disks, network, agents, and machines
-# of this computer and every worker linked to your coordinator, with a card on the
+# Optional: the apps' Resources page: CPU, memory, disks, network, agents, and sandboxes
+# of this host and every worker linked to your coordinator, with a card on the
 # Overview. See docs/plugins.md#resources.
 # [plugins.resources]
 # [plugins.forges]
@@ -176,7 +176,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.discord], [plugins.app]. `command` (argv; default: the plugin's binary
 # beside vendetta) and `enabled` (default true when the table exists) are read by the
 # worker; the plugin parses everything else and rejects unknown keys. Plugins follow
-# the tmux server in [plugins.host-tmux] socket, or tmux's default. Restart notify
+# the tmux server in [plugins.terminal-tmux] socket, or tmux's default. Restart notify
 # after config edits. See docs/plugins.md, also for writing your own.
 # Each of the three takes its own idle_timeout, voice, and progress tables, shown
 # here for Telegram.
@@ -218,7 +218,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # ~/.local/share/vendetta/master; every agent started without a project is a chat
 # there, each in a folder of its own under ~/.local/share/vendetta/chats.
 # Without [master.start] there is no Master; Chats stays.
-# The Master is on the tmux server set in [plugins.host-tmux] socket.
+# The Master is on the tmux server set in [plugins.terminal-tmux] socket.
 # The Master is first in every list and sort, including reverse; Chats right below it.
 # Alt+Shift+A selects its running agent in the chooser; the tmux M-A binding opens
 # that agent's pane outside the chooser, without starting or restoring an agent.
@@ -432,8 +432,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # body = false # true passes the request body on, after the prompt, as untrusted data.
 # per_minute = 6 # Runs accepted a minute, 1–60.
 
-# Your Claude login for project machines and people's, never copied: one Unix socket
-# each (docs/machines.md#your-claude-login). `vendetta claude-proxy status` shows it.
+# Your Claude login for sandboxes and people's, never copied: one Unix socket
+# each (docs/sandboxes.md#your-claude-login). `vendetta claude-proxy status` shows it.
 # [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
 # claude = "~/.local/bin/claude" # Runs `claude auth status` near expiry; default: on PATH, else this.
@@ -451,7 +451,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # claude_json = "~/.claude.json"
 # reviewed = [] # "SKILL/PATH:SHA256" of a file the secret scan flagged that you checked.
 
-# Your git login for a git host, for project machines and people's, never copied: one
+# Your git login for a git host, for sandboxes and people's, never copied: one
 # socket each (docs/plugins.md#git-proxy). `vendetta git-proxy status` shows it.
 # [plugins.git-proxy.hosts."git.example.dev"]
 # username = "you"
@@ -467,9 +467,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # host = "github.com" # Or a GitHub Enterprise Server's host name.
 
 # [plugins.tailscale]
-# admin = "vendetta-arch" # Default vendetta-HOST, this machine's tailnet name; "" serves yours by port only.
+# admin = "vendetta-arch" # Default vendetta-HOST, this host's tailnet name; "" serves yours by port only.
 # prefix = "vendetta-arch-" # Default vendetta-HOST-; "" serves each person's by port only.
-# coordinator = "vendetta-coordinator" # Serves this computer's coordinator (coordinator.toml's listen); "" by port only.
+# coordinator = "vendetta-coordinator" # Serves this host's coordinator (coordinator.toml's listen); "" by port only.
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 # curl = "curl" # Checks that a name answers.
 
@@ -596,31 +596,31 @@ skip_projects = [] # regexes; a match is never auto-deleted, whatever projects s
 # is stopped and deleted once idle this long, even with enabled = false.
 ephemeral_after = "30m" # 1m to 6d
 
-# Project machines (docs/machines.md): a container project runs its agents in a
-# container on a private clone. `vendetta machine project add` and the apps make them.
-# [machines]
+# Sandboxes (docs/sandboxes.md): a sandbox project runs its agents in its
+# sandbox, a container on a private clone. `vendetta sandbox project add` and the apps make them.
+# [sandboxes]
 # runtime = "docker" # or "podman" (rootless): the provisioner vendetta-provision-NAME
-# memory = "2g"      # each machine's limit
-# image = "vendetta-machine"
-# registry = "registry.example.com/gngeorgiev/vendetta-machine" # CI's :latest; "" builds locally
+# memory = "2g"      # each sandbox's limit
+# image = "vendetta-sandbox"
+# registry = "git.example.com/gngeorgiev/vendetta-sandbox" # CI's :latest; "" builds locally
 # prefix = "vendetta-"
 # claude_proxy = "socket" # or "token" for a Claude whose socket mode broke
-# checkouts = "~/projects" # where new and cloned container projects go
-# cpus = 2.0         # each machine's CPUs, when limited
-# pids = 1024        # each machine's processes, when limited
-# instructions = """  # every container project's agents, people's too (their CLAUDE.md)
-# Each machine works on its own clone: git pull before you start, git push when done.
+# checkouts = "~/projects" # where new and cloned sandbox projects go
+# cpus = 2.0         # each sandbox's CPUs, when limited
+# pids = 1024        # each sandbox's processes, when limited
+# instructions = """  # every sandbox project's agents, people's too (their CLAUDE.md)
+# Each sandbox works on its own clone: git pull before you start, git push when done.
 # """
-# [machines.boxes.lab]  # another computer, over SSH: `machine project add --box lab`
+# [hosts.lab]  # an SSH host: `sandbox project add --host lab`
 # ssh = "me@lab.example"
 # runtime = "podman"
-# tags = ["gpu"]       # its machines' tags: 1 to 32 of a-z, 0-9, '.', '_', '-'
-# [machines.boxes.studio]  # one running its own Vendetta: `machine attach studio NAME`
+# tags = ["gpu"]       # its sandboxes' tags: 1 to 32 of a-z, 0-9, '.', '_', '-'
+# [hosts.studio]  # a host running its own Vendetta: `sandbox attach studio NAME`
 # ssh = "me@studio.example"
 # vendetta = true
-# vendetta_path = "/home/me/.local/bin/vendetta"  # on the box; else its PATH's
+# vendetta_path = "/home/me/.local/bin/vendetta"  # on the host; else its PATH's
 
-# This computer as a place agents run, and its tags.
+# This host as a place agents run, and its tags.
 # [worker]
 # tags = ["desk"]
 
@@ -636,21 +636,21 @@ ephemeral_after = "30m" # 1m to 6d
 # Telegram, Discord, forges, and the Personal Hub run only on the worker holding their
 # lease; your own plugin opts in with `lease = "chat"` (and its `owner_id`),
 # "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
-# Claude and git proxies, this worker's agents, machines, and people's machines use its
+# Claude and git proxies, this worker's agents, sandboxes, and people's sandboxes use its
 # logins, and [plugins.git-proxy] here waits unused until it leaves; [plugins.claude-proxy]
 # runs only for targets that take this worker's own login ([claude] login, People);
 # [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"
 
-# People on this computer (docs/people.md): each a Vendetta under your account, their
-# agents only in their container projects, in your rootless Podman.
+# People on this host (docs/people.md): each a Vendetta under your account, their
+# agents only in their sandbox projects, in your rootless Podman.
 # [people]
-# memory = "2g"  # each of their machines
-# cpus = 2.0     # each of their machines
-# pids = 1024    # each of their machines
-# machines = 5   # per person
-# master = true  # each person's Master, in their `master` container project
+# memory = "2g"  # each of their sandboxes
+# cpus = 2.0     # each of their sandboxes
+# pids = 1024    # each of their sandboxes
+# sandboxes = 5  # per person
+# master = true  # each person's Master, in their `master` sandbox project
 
 [tui.keys]
 # Omitted actions keep their defaults. [] unbinds an action.
@@ -743,7 +743,7 @@ previous_file = ["["] # the previous file of a diff
 # item = "pass://Agents/GitHub PAT"
 # projects = ["vendetta"]
 
-# Releases this computer installs with `vendetta update apply` (docs/install.md, "Releases"),
-# beside its own: other computers' `vendetta release key`.
+# Releases this host installs with `vendetta update apply` (docs/install.md, "Releases"),
+# beside its own: other hosts' `vendetta release key`.
 # [updates]
 # release_keys = ["BASE64 KEY"]

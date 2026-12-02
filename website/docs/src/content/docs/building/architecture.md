@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: The worker, its control socket, hosts, plugins, and clients, and which of them talks to which.
+description: The worker, its control socket, terminals, plugins, and clients, and which of them talks to which.
 ---
 
 This page maps Vendetta's processes and the sockets between them. Read it before you write a plugin, a client, or a change to the core.
@@ -17,11 +17,11 @@ This page maps Vendetta's processes and the sockets between them. Read it before
                              │ control socket (Unix, JSON lines)
        ┌──────────────┬──────┴────────┬──────────────────┐
        ▼              ▼               ▼                  ▼
-    Chooser        vendetta CLI    Host plugins       Other plugins
+    Chooser        vendetta CLI    Terminal plugins   Other plugins
     vendetta tui   agent, service  tmux, Kitty        hud, speech, webhooks,
        │           schedule, …        ▲               dashboard, diff, …
        │                              │
-       └──── host sockets ────────────┘               Chat plugins
+       └──── terminal sockets ────────┘               Chat plugins
              panes, screens, input                       │
                                                          ├── telegram, discord
                                                          └── app
@@ -68,17 +68,17 @@ What a caller may do depends on who it is, which the worker reads from the kerne
 
 Events say what changed, never the new data. A subscriber rereads through the same methods, so every read passes the same checks. [Plugin protocol](/building/protocol/) lists every method and event.
 
-## Hosts
+## Terminals
 
-A :term[host] gives Vendetta a terminal or multiplexer: it lists panes, reads and types into them, launches in them, and shows them. tmux and Kitty ship as the plugins `host-tmux` and `host-kitty`.
+A :term[terminal] plugin gives Vendetta a terminal or multiplexer: it lists panes, reads and types into them, launches in them, and shows them. tmux and Kitty ship as the plugins `terminal-tmux` and `terminal-kitty`.
 
-A host is a plugin that also serves a socket of its own:
+A terminal plugin also serves a socket of its own:
 
 ```text
-$XDG_RUNTIME_DIR/vendetta/hosts/<control socket's name>-NAME.sock
+$XDG_RUNTIME_DIR/vendetta/terminals/<control socket's name>-NAME.sock
 ```
 
-The worker and the chooser both connect to host sockets. The worker launches and types through them; the chooser draws the pane tree and navigates. Hosts are optional: agents in a plain terminal are still listed, and the worker reaches them through their provider's own channel and signals. [Host protocol](/running/hosts/) is the wire contract.
+The worker and the chooser both connect to terminal sockets. The worker launches and types through them; the chooser draws the pane tree and navigates. Terminals are optional: agents in a plain terminal are still listed, and the worker reaches them through their provider's own channel and signals. [Terminal protocol](/running/terminal-protocol/) is the wire contract.
 
 ## Plugins
 
@@ -98,7 +98,7 @@ Every client goes through the worker, so the terminal, the apps, and the bots fo
 
 | Client | Connects to |
 | --- | --- |
-| The chooser, `vendetta tui` | The control socket, and the hosts' sockets for panes |
+| The chooser, `vendetta tui` | The control socket, and the terminals' sockets for panes |
 | `vendetta agent`, `vendetta schedule`, `vendetta service` | The control socket |
 | A Master or manager agent | The control socket, through `vendetta agent` |
 | Telegram and Discord | The `telegram` and `discord` plugins, which call those services' bot APIs |
@@ -112,13 +112,13 @@ Nothing listens beyond loopback until you publish the port, with the Tailscale p
 
 The apps hold no logic of their own about agents. The app plugin turns the worker's state into chats, messages, and events, and both apps share one Rust library for what they do with them. [App protocol](/building/app-protocol/) is the contract; [Write a client](/building/write-a-client/) starts one.
 
-## People and machines
+## People and sandboxes
 
-A person you add gets a Vendetta of their own on your computer: their own worker, plugins, chats, and Master. A project machine is a container that runs a project's agents on a private clone. Both link back to a worker over sockets, and neither changes the picture above. A machine on another computer links back the same way, over SSH. See [People](/running/people/) and [Project machines](/running/machines/).
+A person you add gets a Vendetta of their own on your host: their own worker, plugins, chats, and Master. A sandbox is a container that runs a project's agents on a private clone. Both link back to a worker over sockets, and neither changes the picture above. A sandbox on an SSH host links back the same way, over SSH. See [People](/running/people/) and [Sandboxes](/running/sandboxes/).
 
-## Several computers
+## Several hosts
 
-Each computer runs its own worker. A coordinator, the same binary with its own config and state, links them: each worker keeps one connection to it, and it routes calls for another worker's agents, holds the state they share (projects, schedules, teams, leases for jobs that run on one worker), and serves the apps for all of them. A worker that loses it keeps serving its own agents. See [Coordinator](/running/coordinator/).
+Each host runs its own worker. A coordinator, the same binary with its own config and state, links them: each worker keeps one connection to it, and it routes calls for another worker's agents, holds the state they share (projects, schedules, teams, leases for jobs that run on one worker), and serves the apps for all of them. A worker that loses it keeps serving its own agents. See [Coordinator](/running/coordinator/).
 
 ## Where the code is
 
@@ -129,7 +129,7 @@ Each computer runs its own worker. A coordinator, the same binary with its own c
 | `crates/protocol` | Wire types and the blocking client |
 | `crates/provider`, `crates/provider-*` | The contract each agent provider implements, and one crate per provider |
 | `crates/secret-exec` | What `vendetta secret exec` runs: a value in a command's environment, stdin, or a private file, redacted from its output |
-| `crates/host`, `crates/tmux` | What a host provides, and tmux as one |
+| `crates/terminal`, `crates/tmux` | What a terminal plugin provides, and tmux as one |
 | `plugins/` | One binary per plugin |
 | `integrations/` | What runs inside providers, and the agent skills |
 | `web/`, `ios/` | The apps |

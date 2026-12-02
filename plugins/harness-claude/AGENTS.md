@@ -90,7 +90,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   workspace trust for the launch's git root (or directory) through Claude's
   documented `hasTrustDialogAccepted` entry, under Claude's config lock, making a
   missing `~/.claude.json` (0600), and mark first-run onboarding done
-  (`hasCompletedOnboarding`) only where it is absent: a computer whose login is the
+  (`hasCompletedOnboarding`) only where it is absent: a host whose login is the
   coordinator's never runs Claude by hand, and its theme picker would hold the
   launch (tests/fleet_vm.py). On any failure Claude asks as usual. Never answer trust dialogs. The owner, alone, may
   answer the main loop's permission dialog from an app device the app plugin
@@ -114,7 +114,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   or checkbox field, the box as the Mod read it) the owner, alone, may answer it
   from an app device the app plugin serves (`answer_agent_dialog`, supervised
   plugins and the chooser only). The worker types the keys into the agent's tmux pane through its pinned-pane guard,
-  only once its screen has shown that dialog past the 150 ms after drawing it in which Claude refuses keys, never in another host or outside tmux;
+  only once its screen has shown that dialog past the 150 ms after drawing it in which Claude refuses keys, never in another terminal or outside tmux;
   it counts once the Mod sees it closed. One still open after its keys is the
   terminal's, never typed into again. Never Escape, a cancel, or Claude's settings.
   The app's devices get it as the chat's question card; the chats are told of any

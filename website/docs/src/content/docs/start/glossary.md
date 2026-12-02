@@ -21,7 +21,7 @@ so the agent reports its state. Without one, an agent is listed with an unknown 
 can be restored.
 
 **Transcript.** The provider's own record of a conversation, kept in the provider's folder on
-your computer. The apps read a chat's history from it.
+the host. The apps read a chat's history from it.
 
 **Chat.** A conversation as the apps show it: messages, the agent's replies, its state, and
 what it asks.
@@ -42,8 +42,8 @@ Claude Code, omp, and OpenCode have such a tool.
 
 **Approval.** A provider's permission dialog for a tool call. Only you answer one: at the
 terminal, or for Claude Code in the iPhone and web apps with **Allow once** or
-**Deny**. Agents Vendetta starts on your computer ask before they run commands;
-agents in a container project don't ask.
+**Deny**. Agents Vendetta starts on your host ask before they run commands;
+agents in a sandbox project don't ask.
 
 **Secret.** A password, token, or key in your password manager, named by a reference such as `pass://Agents/GitHub PAT`. A reference holds no value. See [Secrets](/using/secrets/).
 
@@ -77,8 +77,8 @@ skills, the bots, and the protocol pages use this word.
 
 ## Places you look
 
-**Worker.** The background process everything talks to, one per user on each computer. Start it
-with `vendetta notify start`. With a coordinator, each computer's worker lists and controls the
+**Worker.** The background process everything talks to, one per user on each host. Start it
+with `vendetta notify start`. With a coordinator, each host's worker lists and controls the
 others' agents too.
 
 **Scheduler.** The process that runs schedules at their time. `install.sh` sets it to run at login.
@@ -95,7 +95,7 @@ into it.
 **Overview.** The dashboard of four lanes: Needs you, Working, Ready, and Ended today. Each agent
 is a card in one lane. It is in the chooser (:kbd[w]), the web client, and the iPhone app.
 
-**Web client.** The browser app, served by your own machine on the app port.
+**Web client.** The browser app, served by your own host on the app port.
 
 **App endpoint.** The private address your devices connect to. It listens on loopback until you
 publish it. The pages for developers also call it the app transport.
@@ -111,11 +111,11 @@ the keyboard.
 **Tab labels.** Agent states shown in the names of tmux tabs.
 
 **Project.** A git repository, known by its `origin` remote. Every checkout and worktree of it, on
-any computer or machine, is one project, and its agents are listed together. Agents outside every
+any host or sandbox, is one project, and its agents are listed together. Agents outside every
 repository are in Chats.
 
-**Place.** Where an agent of a project can run: this computer (`host`), one of the project's
-machines, or another worker. Each project has a default place, and a new agent can pick another.
+**Place.** Where an agent of a project can run: this host (`host`), the project's
+sandbox, or another worker. Each project has a default place, and a new agent can pick another.
 
 **Agents tab.** The pinned tmux window in each project where managed agents run.
 
@@ -223,39 +223,39 @@ pause, reads the reply aloud, and listens again.
 
 **Queue.** Messages you line up for after the agent's current turn.
 
-## People and containers
+## People and sandboxes
 
 **Admin.** The person who installed Vendetta and runs it. People are added under the admin's
 account.
 
-**Person.** Someone the admin adds. They get a Vendetta of their own on the same computer, with
+**Person.** Someone the admin adds. They get a Vendetta of their own on the same host, with
 their own chats and paired devices. The command line is `vendetta people`.
 
-**Machine.** One container that runs a project's agents on a private clone of the project. Also
-written project machine. It runs on this computer or on a box.
+**Sandbox.** A project's isolated environment: a Docker or Podman container that runs the
+project's agents on a private clone of it. It runs on this host or on an SSH host.
 
-**Box.** Another computer whose Docker or Podman your worker reaches over SSH, to run machines
-there. It needs no Vendetta of its own.
-
-**Coordinator.** A small service on one always-on computer that links your workers: it enrolls
+**Coordinator.** A small service on one always-on host that links your workers: it enrolls
 them, keeps the projects, schedules, and teams they share, and updates them together. Agents
 keep running on their own workers when it is down.
 
-**Container project.** A project whose agents run in a machine. Inside, Claude Code runs without asking for
-approvals, and the container is the boundary. Machines run Claude Code only, and a container project has no Master inside it.
+**Sandbox project.** A project whose agents run in its sandbox. Inside, Claude Code runs without asking for
+approvals, and the sandbox is the boundary. Sandboxes run Claude Code only, and a sandbox project has no Master inside it.
 
-**Share.** Giving another person on the same computer a whole container project. They prompt,
+**Share.** Giving another person on the same host a whole sandbox project. They prompt,
 answer, and start agents in it; stopping, deleting, and renaming its agents stay
 with the sharer.
 
-**Claude proxy.** The plugin that serves the admin's Claude login to machines through a socket, so no
-token is ever inside a container. Its git proxy does the same for git logins.
+**Claude proxy.** The plugin that serves the admin's Claude login to sandboxes through a socket, so no
+token is ever inside a sandbox. Its git proxy does the same for git logins.
 
 ## The pieces underneath
 
-**Host.** A terminal Vendetta can read, type into, and launch in: tmux or Kitty. Agents outside
-every host are still listed. "On the host" has a second, plain meaning in these pages:
-on your computer itself, outside any container.
+**Host.** A physical or virtual computer. This host is the one your worker runs on. An SSH host
+runs sandboxes for your worker over SSH and needs no Vendetta of its own; a host with its own
+worker joins yours through a coordinator.
+
+**Terminal.** Where Vendetta can read, type into, and launch agents: tmux or Kitty, each a
+terminal plugin. Agents outside every terminal are still listed.
 
 **Plugin.** A separate program the worker starts and supervises. Messaging, the HUD, dictation,
 tmux, and the overview are plugins, and you can write your own in any language.
@@ -269,4 +269,4 @@ reach the worker through it.
 menu.
 
 **Tailnet.** A private network between your own devices, made with Tailscale. It is the documented
-way to reach your machine from a phone.
+way to reach your host from a phone.

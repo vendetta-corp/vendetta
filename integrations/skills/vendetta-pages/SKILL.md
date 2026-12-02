@@ -43,7 +43,7 @@ page, link, how to read and write its state, and the app's notes. Do what the
 notes say: the state's shape, what the page sends, what to do when it arrives.
 Read and fill the state with `vendetta apps state PAGE` (prints it as JSON) and
 `vendetta apps state PAGE --set FILE` (`-` reads stdin), then link the page.
-These work the same in a container project, where the page's files are not
+These work the same in a sandbox project, where the page's files are not
 yours to open. `--set` keeps the keys the page writes (the notes name them) as
 the owner last saved them, so write your keys and leave theirs. The page is generic and the state is the content,
 so for the next session write new state; never edit an app's page. Run `use`

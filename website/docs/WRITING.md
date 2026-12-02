@@ -49,7 +49,7 @@ A paired phone of yours can add and remove people.
 
 ````md
 ```toml title="~/.config/vendetta/config.toml"
-[plugins.host-tmux.keys]
+[plugins.terminal-tmux.keys]
 chooser = "alt+s"
 ```
 ````

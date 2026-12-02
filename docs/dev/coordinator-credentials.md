@@ -38,7 +38,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   ignored and the new coordinator's version 1 taken; `sync list` counts this worker
   among the holders only once it keeps the current version. Its own provider `synced`
   (`synced://synced/NAME`, trusted as shipped) serves it through the policy, grants, and
-  approvals, which is how it reaches machines.
+  approvals, which is how it reaches sandboxes.
 
 ## Files
 

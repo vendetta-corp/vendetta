@@ -8,9 +8,9 @@ lists the settings. Use `--config PATH`, before any subcommand, for another file
 
 The worker applies the file about a second after you save it. A plugin turned on or
 off starts or stops; a plugin whose table changed restarts, except for a change to the
-`keys` of a host or `[plugins.shortcuts]`, which they bind again themselves, and a change to `[master]`
+`keys` of a terminal plugin or `[plugins.shortcuts]`, which they bind again themselves, and a change to `[master]`
 or `icons` restarts every plugin. Everything else applies without a restart, except a
-new `[plugins.host-tmux] socket` or `[person]`: the worker then restarts itself and
+new `[plugins.terminal-tmux] socket` or `[person]`: the worker then restarts itself and
 says so in its log. A file with an error changes nothing: the worker keeps the last
 good config, logs the error, and sends you an alert.
 
@@ -57,23 +57,23 @@ finished turn, question, or error it was told of in a team update and has not ac
 on since: no prompt, answer, rename, release, or deletion of that member from it, and
 no prompt from you. Each level of nested teams is reminded the same way. Use a
 duration such as `"15m"`, `"1h"`, or `"30s"`; `"off"` or `"0"` turns reminders off.
-`[machines]` runs listed projects' agents in containers, here or on the boxes
-`[machines.boxes.NAME]` names; see [Machines](machines.md). `[worker] tags` are this
-computer's tags as a [place](projects.md#places). `[coordinator] url`, which
+`[sandboxes]` runs listed projects' agents in sandboxes, here or on the SSH hosts
+`[hosts.NAME]` names; see [Sandboxes](sandboxes.md). `[worker] tags` are this
+host's tags as a [place](projects.md#places). `[coordinator] url`, which
 `vendetta coordinator join` writes, links this worker to a
 [coordinator](coordinator.md), and `[updates] release_keys` lists the keys of releases it
 installs besides its own.
 
 `icons = "auto"` checks the installed fonts per glyph. Use `nerd` or `text` when
-your terminal runs on another machine.
+your terminal runs on another host.
 
-`[harnesses.ID]` sets how this computer launches each harness: `command` is the
+`[harnesses.ID]` sets how this host launches each harness: `command` is the
 program it runs, then leading arguments (`command = ["claude1"]`; unset, the id on
 `PATH`), beside `args`, `env`, `models`, and `team`; see
 [Launch arguments](agents.md#launch-arguments). Each worker reads its own, so two
-computers may run the same harness through different programs.
+hosts may run the same harness through different programs.
 
-`[launch] host` chooses where agents go, and each host's `keys` table which keys open
+`[launch] terminal` chooses the terminal agents go to, and each terminal plugin's `keys` table which keys open
 things in your [terminals](terminals.md). `[plugins.<name>]` tables turn on [plugins](plugins.md), whose guides list their settings.
 
 ### Custom shortcuts

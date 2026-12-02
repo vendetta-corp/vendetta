@@ -1,15 +1,15 @@
 # People
 
-A person is a Vendetta of their own on this computer: their own worker, Master,
+A person is a Vendetta of their own on this host: their own worker, Master,
 schedules, address, and paired devices, running under your account. Their agents run
-only in their container projects, in your rootless Podman, never on the host. They own
+only in their sandbox projects' sandboxes, in your rootless Podman, never on the host itself. They own
 their Vendetta; it never sees your agents, and yours never see theirs.
 
 Three things to know:
 
 - **A person** has one address and a pairing code. They open the address, enter the
   code, and they are in.
-- **A project** belongs to whoever made it and runs in a container. Either of you can
+- **A project** belongs to whoever made it and runs in a sandbox. Either of you can
   share a whole project with the other.
 - **Sharing** is one list: Claude, Git, Voice, Skills, MCP servers, and Passwords. It goes
   on Everyone, on a person, or on a project. Your credentials never leave your account.
@@ -36,7 +36,7 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 
 - Rootless Podman. People's projects always run in it, on an image `people add` gets for
   them (`people/image.json`) and `people update` gets again after an install, as
-  `machine image build` does, whatever runtime your own projects use. Without a Master
+  `sandbox image build` does, whatever runtime your own projects use. Without a Master
   (`[people] master = false`), the image is got by the first `update` after they have a
   project.
 - `loginctl enable-linger`, so your user manager, and their Vendetta with it, keeps
@@ -48,19 +48,19 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 ## What `add` makes
 
 - `~/.local/state/vendetta/people/ana/` (0700): their state, their config, their
-  projects (`home/projects`), and the Claude and git folders of their containers.
+  projects (`home/projects`), and the Claude and git folders of their sandboxes.
 - Their workers: `vendetta-person-schedule@ana` and `vendetta-person-notify@ana`, your
   user units, which run `vendetta person ana …` in their folder. A person runs your
   installed Vendetta.
 - A config you own (`people/ana/config/vendetta/config.toml`): the next free app port
-  from 8744 (`--port`), their address on your tailnet host (this computer's, as the
+  from 8744 (`--port`), their address on your tailnet host (this host's, as the
   Tailscale plugin reports it, else your own app address's, or `--tailnet-host`), their
-  containers' names (`vendetta.ana.PROJECT`), limits, image, and your `[machines]
+  sandboxes' names (`vendetta.ana.PROJECT`), limits, image, and your `[sandboxes]
   instructions`. `update` writes these tables again; any other table you add (their
   `[plugins.ntfy]`, say) stays.
 - Their own [apps](marketplace.md): the official apps you installed, their own sources
   and installs, and apps their agents add, kept in their state, apart from yours.
-- Their Chats: a container project, `chats`, that holds their Master and every agent they
+- Their Chats: a sandbox project, `chats`, that holds their Master and every agent they
   start without a project, each in a folder of its own. Their apps show it as Chats, with
   the Master as its own row. It is never shared and does not count against their projects.
 - Claude, Git, and Voice on their Sharing list. Skills, MCP servers, and passwords are off
@@ -68,7 +68,7 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 
 Then `people connect ana` (Connect a device, in the apps) gives their address, a pairing
 code, a QR, and an invite to send them. Their phone needs tailnet access to this
-computer: invite them or share the computer. Messaging bots for them are not set up; add
+host: invite them or share the host. Messaging bots for them are not set up; add
 their own to their config.
 
 Their projects' limits are yours to set:
@@ -78,12 +78,12 @@ Their projects' limits are yours to set:
 memory = "2g"   # each project
 cpus = 2.0      # each project
 pids = 1024     # each project
-machines = 5    # projects per person
+sandboxes = 5   # projects per person
 master = true   # make each person's Master
 ```
 
 Your own agents run as you, so they can read people's folders. Their agents run in
-containers, which see only their own clone and their own sockets.
+sandboxes, which see only their own clone and their own sockets.
 
 ## Sharing
 
@@ -91,18 +91,18 @@ One list, set in three places. Each adds to the others; nothing takes away.
 
 | On | Reaches |
 |---|---|
-| Everyone | Every person, people added later too, and every container project, yours included. |
+| Everyone | Every person, people added later too, and every sandbox project, yours included. |
 | A person | Every project they made, and their Master. |
 | A project | That project, on top of the rest. |
 
-A container project's list is Everyone's, then its owner's (when the owner is a person),
-then its own. Your container projects get Everyone's and what you share on each. A
+A sandbox project's list is Everyone's, then its owner's (when the owner is a person),
+then its own. Your sandbox projects get Everyone's and what you share on each. A
 project shared with someone keeps its own list: Ana working in your `vendetta` gets what
 `vendetta` has, not what Ana has.
 
 | Item | On | Gives |
 |---|---|---|
-| Claude | Everyone, a person, a person's project | Your Claude login, through your [Claude proxy](machines.md#your-claude-login). Your own projects always have it. Joined to a coordinator, each can take this worker's login or the coordinator's ([where each login comes from](coordinator.md#where-each-claude-login-comes-from)). |
+| Claude | Everyone, a person, a person's project | Your Claude login, through your [Claude proxy](sandboxes.md#your-claude-login). Your own projects always have it. Joined to a coordinator, each can take this worker's login or the coordinator's ([where each login comes from](coordinator.md#where-each-claude-login-comes-from)). |
 | Git | Everyone, a person, a person's project | Your git login for your [git hosts](#git). Your own projects always have it. |
 | Voice | Everyone, a person | [Transcription and reading aloud](voice.md#for-people) for their apps, through your worker. |
 | Skills | anywhere | Your skills, one by one. |
@@ -116,7 +116,7 @@ vendetta share TARGET --claude --git --voice --skill NAME --mcp NAME --tool SERV
 vendetta share TARGET --claude-login own|coordinator|default   # whose Claude login it takes
 ```
 
-TARGET is `everyone`, `host` (the agents your worker starts on its own computer: skills and
+TARGET is `everyone`, `host` (the agents your worker starts on its own host: skills and
 MCP tools only), a person, one of your projects, or `PERSON/PROJECT`. A skill, server, or tool
 of another worker's is `NAME@WORKER` ([across workers](plugins.md#skills-and-mcp-tools-you-share)). When a name is
 both a person and a project, say `person:NAME` or `project:NAME`. Flags repeat and run in
@@ -125,7 +125,7 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
 
 - **Claude** on or off reaches a running project when it is next recreated; the list says
   "Applies when PROJECT restarts". A project without Claude uses its own login
-  (`vendetta machine login NAME`, or its terminal in the app). A consumer Claude
+  (`vendetta sandbox login NAME`, or its terminal in the app). A consumer Claude
   subscription is for one person: serving another person's Claude from yours is account
   sharing under Anthropic's terms. It is your call.
 - **Git**, **Voice**, skills, and passwords apply at once.
@@ -151,7 +151,7 @@ you change them: from the apps or your own terminal.
 On unless you turn it off (`people update ana --master off`, or "Their own Master" in the
 person's settings). Without it, they have no Master row, no To Master, and their Telegram
 or Discord General chat and Master schedules say there is none; they still start agents in
-their projects. Their Chats container stops; their other chats there can be resumed, and
+their projects. Their Chats sandbox stops; their other chats there can be resumed, and
 the old Master's chat shows only in their history. `--master on` starts a new Master in
 their Chats, as `add` does. `[people] master = false` gives no one a Master, or a Chats,
 whatever each person's setting says.
@@ -183,7 +183,7 @@ your proxy. They can read every repo your login can and, unless a host has
 ## Removing someone
 
 `remove` lists what goes and asks you to type the name (`--confirm NAME` without a
-terminal): their tailnet port, each project's container and volumes, their workers, their
+terminal): their tailnet port, each project's sandbox and volumes, their workers, their
 Sharing list, and their folder with their conversations, chats, paired devices, and
 clones. `--keep-state` keeps the folder as `people/.removed/NAME-DATE`, with each
 project's volumes exported beside it (`NAME-DATE.volumes/*.tar`).

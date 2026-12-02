@@ -37,7 +37,7 @@ export const CAPS = {
   // film-friends: Dessi's trail-maps project, shared with Tom and Rui.
   "share-project-web": { file: "media/share-project-web.mp4", w: 1170, h: 2532, seconds: 12.27, marks: { sheet: 3.0, chosen: 6.2, shared: 8.4 } },
   "share-project": { file: "media/share-project.mp4", w: 1206, h: 2622, seconds: 10, marks: { menu: 2.1, sheet: 3.5, picker: 5.3, chosen: 6.5 }, dissolves: [[60, 65], [102, 107], [157, 160], [192, 197]] },
-  "container-project-web": { file: "media/container-project-web-dark.png", w: 1170, h: 2532 },
+  "sandbox-project-web": { file: "media/sandbox-project-web-dark.png", w: 1170, h: 2532 },
   "settings-people": { file: "media/still-settings-people-focus-dark.png", w: 1838, h: 1280 },
   "beat-friends": { file: "media/beat-friends-dark.png", w: 1206, h: 2622 },
   "end-share": { file: "media/end-share-dark.png", w: 1206, h: 2622 },

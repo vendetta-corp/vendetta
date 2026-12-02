@@ -3,7 +3,7 @@ title: Review an agent's video from your phone
 description: Play an agent's cut in the chat, mark frames, segments, wording, and sounds, and send the notes back in one reply.
 ---
 
-This guide is for reviewing a video an agent made without sitting at the computer.
+This guide is for reviewing a video an agent made without sitting at your desk.
 You watch the cut in the chat, point at what is wrong with :term[marks]{id=mark}, and
 the agent gets numbered notes it can act on.
 
@@ -93,7 +93,7 @@ you saw it, so you can compare the two.
 
 ## What the agent needs
 
-- **To render:** whatever it uses on your computer, such as `ffmpeg`. Vendetta plays
+- **To render:** whatever it uses on your host, such as `ffmpeg`. Vendetta plays
   files; it doesn't make them.
 - **A video file:** MP4, MOV, WebM, MKV, or AVI, linked in its final reply. The app
   converts one that isn't H.264 or HEVC with AAC, with `ffmpeg` installed.
@@ -114,10 +114,10 @@ sends.
 A video you have played once is kept on the device, so it plays again without loading.
 
 :::note
-Videos and audio from an agent in a [container project](/running/machines/) are not
+Videos and audio from an agent in a [sandbox project](/running/sandboxes/) are not
 attached; the chat shows them as links. Run video work in a project outside a
-container.
+sandbox.
 :::
 
-Spoken notes need [transcription](/using/voice/) on the computer. Without it the
+Spoken notes need [transcription](/using/voice/) on the host. Without it the
 microphone is unavailable and you type the notes.

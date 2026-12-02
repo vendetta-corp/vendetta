@@ -22,9 +22,9 @@ Markers are from `plan/copy.md`.
 | `[VERIFY]` "Stop Vendetta and they keep running." | Landing, "Your agents stay where they are" | Left out |
 | `[VERIFY: live on a second device]` the checklist ticks on both phones | /families subhead and the "Tick it at the shop" beat | Settled by plan/gaps.md: a page's ticks are per person. The subhead stops at "The agent keeps the list." The beat says your ticks stay on your own phone and the agent updates the list |
 | `[VERIFY: true once the films are made]` "The films on this site were reviewed this way." | /video | Left out |
-| Approvals are required by default for agents Vendetta starts on the host; agents in containers don't ask | /security, "Approvals" | Written as decided in the repo README. The product README still says managed agents launch with tools auto-approved. Check the product default has changed before launch |
+| Approvals are required by default for agents Vendetta starts on the host; agents in a sandbox don't ask | /security, "Approvals" | Written as decided in the repo README. The product README still says managed agents launch with tools auto-approved. Check the product default has changed before launch |
 | "View terminal" is a snapshot, not live | Nowhere | No page says "live terminal on your phone" |
-| A shared project's agents run in a container, and containers run Claude Code only | /friends, /families note | From plan/features.md's findings. The same finding says machines have no Master, while the product's People doc gives each person a Master in a container; the landing copy ("their own Master") is kept as written in copy.md |
+| A shared project's agents run in a sandbox, and sandboxes run Claude Code only | /friends, /families note | From plan/features.md's findings. The same finding says sandboxes have no Master, while the product's People doc gives each person a Master in a sandbox; the landing copy ("their own Master") is kept as written in copy.md |
 
 ## Media
 
@@ -63,12 +63,12 @@ What the pages now say, and what to change back if the product changes first.
 
 | Gap | Pages say |
 | --- | --- |
-| No tmux key is bound on a new install | The chooser opens with `vendetta tui` or a key you bind under `[plugins.host-tmux.keys]` (/install, /developers, /features, landing) |
-| Alerts, timers, and Live Activities from a container agent never arrive | "An agent on your computer" sends them; /features says container agents can't |
-| A schedule in a container project always starts a new agent | /families "Get asked on Friday" and /features "Schedules" |
+| No tmux key is bound on a new install | The chooser opens with `vendetta tui` or a key you bind under `[plugins.terminal-tmux.keys]` (/install, /developers, /features, landing) |
+| Alerts, timers, and Live Activities from a sandboxed agent never arrive | "An agent on your computer" sends them; /features says agents in sandboxes can't |
+| A schedule in a sandbox project always starts a new agent | /families "Get asked on Friday" and /features "Schedules" |
 | A shared project's agents run on the sharer's Claude login | /friends, "A Claude account" |
 | A friend outside the tailnet needs Tailscale | /friends, /families, /invited |
-| Container video and audio stay links | Note on /video |
+| Sandbox video and audio stay links | Note on /video |
 | Leads without a declared member are plain members | The file on /founders declares one member under each lead |
 | Usage strip is web-only | /features "Usage": web client on a wide screen, and the iPhone lock screen |
 | iPhone push on a TestFlight build needs the publisher's APNs key | Not settled. /features "Notifications" and the /security table still list iPhone push |

@@ -22,7 +22,7 @@ The Overview, `plugins/dashboard`, as a [plugin page](plugin-ui.md).
 | `strip:resources` | `row` "Hosts": each host's name and "CPU 34% · RAM 61% · Disk 84%" (or its state), toned `ask` with a warning, `on {navigate: {plugin_page: {plugin: "resources", page: "resources"}}}`; read from the `resources` service's `summary` at most every 10 s (`resources.rs`) |
 | `notice:resources:HOST:KIND` | each host's warning, first among `notices`, opening Resources |
 
-A key longer than the worker's 200 bytes (machines' conversation keys are long, a team key holds two) is `PREFIX#` and a 16-digit FNV-1a hash of its name, as `team#…`: the worker refuses a page with a longer key, and the plugin would exit on every rebuild.
+A key longer than the worker's 200 bytes (sandboxes' conversation keys are long, a team key holds two) is `PREFIX#` and a 16-digit FNV-1a hash of its name, as `team#…`: the worker refuses a page with a longer key, and the plugin would exit on every rebuild.
 
 Top level shows, in each lane, the agents with no manager and those needing you; a
 top-level manager's card opens its team as a tree, sub-managers' teams within. A manager

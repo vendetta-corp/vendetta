@@ -6,9 +6,9 @@ description: Publish the app port on your tailnet, then pair a browser and an iP
 This tutorial puts your agents on a second screen: a browser first, then an iPhone.
 You publish one port privately and pair each device once.
 
-You need the [worker running](/start/first-agent/) and Tailscale on both the computer
+You need the [worker running](/start/first-agent/) and Tailscale on both the host
 and the device, in the same :term[tailnet]. The examples use
-`workstation.example.ts.net`; put your computer's tailnet name in its place. For a
+`workstation.example.ts.net`; put your host's tailnet name in its place. For a
 reverse proxy of your own, see [Publish the apps privately](/running/publish/).
 
 ::still{slug=still-chat-focus}
@@ -49,7 +49,7 @@ The `[plugins.tailscale]` plugin runs this for you and keeps it in place. See
 
 ### Pair a browser
 
-On the computer, ask for a pairing code. It prints a QR code (when `qrencode` is
+On the host, ask for a pairing code. It prints a QR code (when `qrencode` is
 installed), the server, and a code:
 
 ```console
@@ -96,7 +96,7 @@ with **Allow once** and **Deny**.
 
 ::still{slug=still-approval-focus}
 
-If the device can't reach the computer, a bar says **Reconnecting…** and then
+If the device can't reach the host, a bar says **Reconnecting…** and then
 **Offline · tap to retry**. A message you send then reads **Offline. Not sent.** with
 **Retry**; nothing is sent again by itself.
 

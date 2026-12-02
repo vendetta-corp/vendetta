@@ -28,12 +28,12 @@
 [![One conversation on three screens: an agent's question in the terminal, on an iPhone, and in the browser](docs/images/readme/one-conversation.jpg)](https://vendetta.sh/tour)
 
 Vendetta finds the Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions on
-your machine, whether they run in tmux or a plain terminal, and gives each one a chat on
+your host, whether they run in tmux or a plain terminal, and gives each one a chat on
 your phone. Answer its question, approve a command, or start new work from wherever you
 are. At your desk, one key shows which agents are working and which are waiting, and
 jumps to any of them.
 
-Your agents keep running on your machine, in their own terminals, with their own UIs.
+Your agents keep running on your host, in their own terminals, with their own UIs.
 Vendetta never replaces them. Add the people you live or work with, and share a project
 with them.
 
@@ -148,7 +148,7 @@ and answer their questions, through `vendetta agent`. It has no shell and never 
 an approval. It lives in Chats, the project Vendetta keeps for itself, where every agent
 you start without a project goes too, each in a folder of its own. A manager does the
 same for one project, with its team beneath it. A project is a repository, with its
-checkouts on this computer and your machines in one list; a new agent starts on the place
+checkouts on this host and in your sandboxes in one list; a new agent starts on the place
 you pick. A `vendetta.toml` on its default branch declares always-running agents, teams,
 and schedules, each on the place its `on` asks for, and nothing in it runs until you trust
 it.
@@ -159,8 +159,8 @@ it.
 
 ### People and shared projects
 
-Someone you live or work with can have a Vendetta of their own on your computer, with
-their own chats and Master, and their agents in containers: `vendetta people add NAME`.
+Someone you live or work with can have a Vendetta of their own on your host, with
+their own chats and Master, and their agents in sandboxes: `vendetta people add NAME`.
 Share a project and you both prompt its agents, each from your own phone. Every message
 says who sent it. Stopping and deleting stay with you. One Sharing list, on everyone, a
 person, or a project, says what goes with them: your Claude and git logins, voice, and
@@ -172,20 +172,20 @@ their chats by project, and one switch in Settings for the rest.
   <img src="docs/images/readme/iphone-simple-mode.png" width="240" alt="The chat list in Simple mode">
 </p>
 
-[People](https://docs.vendetta.sh/running/people/) · [Simple and Advanced](https://docs.vendetta.sh/using/simple-advanced/) · [Machines](https://docs.vendetta.sh/running/machines/)
+[People](https://docs.vendetta.sh/running/people/) · [Simple and Advanced](https://docs.vendetta.sh/using/simple-advanced/) · [Sandboxes](https://docs.vendetta.sh/running/sandboxes/)
 
-### Several computers
+### Several hosts
 
-A project's containers can run on another computer you reach over SSH, which needs only
-Docker or Podman. To link computers that each run Vendetta, set up a coordinator on one
+A project's sandbox can run on another host you reach over SSH, which needs only
+Docker or Podman. To link hosts that each run Vendetta, set up a coordinator on one
 that stays on and join the others with a one-time code: every worker, the apps, and the
-bots then list and control the agents of all of them, a new agent picks the computer it
+bots then list and control the agents of all of them, a new agent picks the host it
 runs on, and one `vendetta coordinator rollout` updates them together. Run the Claude
-and git proxies beside the coordinator, and no other computer needs a login of its own.
-When the coordinator is down, each computer keeps its agents and the apps connect to one
+and git proxies beside the coordinator, and no other host needs a login of its own.
+When the coordinator is down, each host keeps its agents and the apps connect to one
 directly.
 
-[Coordinator](https://docs.vendetta.sh/running/coordinator/) · [Machines on another computer](https://docs.vendetta.sh/running/machines/#on-another-computer)
+[Coordinator](https://docs.vendetta.sh/running/coordinator/) · [Sandboxes on another host](https://docs.vendetta.sh/running/sandboxes/#on-another-host)
 
 ### Schedules, webhooks, and changes
 
@@ -241,15 +241,16 @@ it asks for; [vendetta.sh/plugins](https://vendetta.sh/plugins) lists them.
 ## Is it for you?
 
 **Vendetta fits if** you run several coding agents at once, you want to answer them away
-from your desk, and you want it all on your own machine.
+from your desk, and you want it all on your own host.
 
 **It isn't:**
 
 - **A coding agent.** It brings none of its own. You bring the providers and their logins.
-- **A hosted service.** There is no account or cloud. What leaves your machine is what you
+- **A hosted service.** There is no account or cloud. What leaves your host is what you
   turn on: a messaging bot, a transcription provider, a push service. A hosted version is
   planned; today you run it yourself.
-- **A sandbox.** Agents run with your privileges. See [Safety](#safety).
+- **A sandbox for every agent.** Agents on your host run as you, unsandboxed; a sandbox
+  project's agents run in its sandbox. See [Safety](#safety).
 - **A replacement for your agents' UIs.** Their terminals stay as they are.
 
 ## Quickstart
@@ -329,8 +330,8 @@ and enter the server and code. The iPhone app is on TestFlight:
   as a question card. Telegram, Discord, agents, the Master, and schedules never
   answer either.
 - **Agents Vendetta starts ask for approval.** Each provider uses its own approval
-  mode, and Codex keeps its sandbox. Agents in a [machine](https://docs.vendetta.sh/running/machines/) run without
-  prompts, inside their container. To run host agents without asking (YOLO), set
+  mode, and Codex's sandbox stays on. Agents in a [sandbox](https://docs.vendetta.sh/running/sandboxes/) run without
+  prompts, inside it. To run host agents without asking (YOLO), set
   [their arguments](https://docs.vendetta.sh/using/agents/#launch-arguments). Agents you start by hand keep
   their own settings.
 - **Nothing uncertain is repeated.** If a prompt, launch, or deletion may or may not have
@@ -352,7 +353,7 @@ Everything is at [docs.vendetta.sh](https://docs.vendetta.sh).
 | [Start](https://docs.vendetta.sh/start/what-it-is/) | What it is, [install](https://docs.vendetta.sh/start/install/), [connect a phone](https://docs.vendetta.sh/start/connect/), [your first agent](https://docs.vendetta.sh/start/first-agent/) |
 | [Guides](https://docs.vendetta.sh/guides/several-agents/) | Several agents from your phone, leads and teams, sharing with a friend, a family list, reviewing a video |
 | [Using it](https://docs.vendetta.sh/using/chooser/) | The chooser, overview, apps, [marketplace](https://docs.vendetta.sh/using/marketplace/), voice, marks, schedules, changes, messaging, the HUD |
-| [Running it](https://docs.vendetta.sh/running/configuration/) | Configuration, [plugins](https://docs.vendetta.sh/running/plugins/), people, machines, [security](https://docs.vendetta.sh/running/security/), [troubleshooting](https://docs.vendetta.sh/running/troubleshooting/) |
+| [Running it](https://docs.vendetta.sh/running/configuration/) | Configuration, [plugins](https://docs.vendetta.sh/running/plugins/), people, sandboxes, [security](https://docs.vendetta.sh/running/security/), [troubleshooting](https://docs.vendetta.sh/running/troubleshooting/) |
 | [Building on it](https://docs.vendetta.sh/building/architecture/) | [Write a plugin](https://docs.vendetta.sh/building/write-a-plugin/), [plugin pages](https://docs.vendetta.sh/building/plugin-ui/), the [plugin](https://docs.vendetta.sh/building/protocol/) and [app](https://docs.vendetta.sh/building/app-protocol/) protocols |
 
 ## FAQ
@@ -361,12 +362,12 @@ Everything is at [docs.vendetta.sh](https://docs.vendetta.sh).
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and
 Claude Code, omp, and OpenCode take prompts natively. tmux adds pane navigation, live
 terminal previews, and managed agents, and Codex and Gemini need it for remote
-prompts. [Without a host](https://docs.vendetta.sh/using/chooser/#without-a-host)
+prompts. [Without a terminal](https://docs.vendetta.sh/using/chooser/#without-a-terminal)
 
-**What leaves my machine?**
+**What leaves my host?**
 Nothing, until you turn something on. Telegram and Discord see what those chats show, a
 transcription provider gets your voice notes, and ntfy and push get alert text. The apps
-connect to your own machine.
+connect to your own host.
 
 **An agent shows as unknown. Why?**
 Its integration isn't loaded. Install it, and restart the agent or trust its hooks.

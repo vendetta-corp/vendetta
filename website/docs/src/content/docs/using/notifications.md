@@ -2,7 +2,7 @@
 title: "Notifications"
 description: "The notification worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/notifications.md"
-lastUpdated: 2026-11-28
+lastUpdated: 2026-12-03
 lead: false
 ---
 
@@ -21,8 +21,8 @@ anything.
 [notifications]
 include_title = false # opt in for desktop and phone: titles may contain private text
 include_reply = false # opt in for desktop and phone: the start of the reply
-                      # (the HUD, on this machine only, always shows both)
-label = ""            # optional machine name shown in each alert
+                      # (the HUD, on this host only, always shows both)
+label = ""            # optional host name shown in each alert
 ```
 
 ```sh

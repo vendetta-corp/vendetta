@@ -2,7 +2,7 @@
 title: "Scheduling"
 description: "Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when you run it or a webhook does, without crontab or systemd timers."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/scheduling.md"
-lastUpdated: 2026-11-30
+lastUpdated: 2026-12-03
 lead: false
 ---
 
@@ -42,7 +42,7 @@ vendetta schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
 vendetta schedule add --id deploy-check --at 'tomorrow 09:00' \
   --prompt 'Check whether the deploy finished.'
 
-# In a project's checkout, wherever it is: here, or in its machine (the id is `git:` and its origin without the scheme).
+# In a project's checkout, wherever it is: here, or in its sandbox (the id is `git:` and its origin without the scheme).
 vendetta schedule add --id nightly --cron '0 2 * * *' --new --provider claude \
   --project git:git.example.dev/team/api --place lab --subdir services/api \
   --prompt 'Run the slow test suite and report failures.'
@@ -62,7 +62,7 @@ vendetta schedule disable --id review   # also: enable, remove
   ranges, and steps. Sunday is 0 or 7. When both day fields are restricted, either
   one matching is enough.
 - `--timezone` takes an IANA zone; without it, schedules use UTC. A new schedule in
-  the chooser starts in this machine's zone. A zoned schedule follows local clock
+  the chooser starts in this host's zone. A zoned schedule follows local clock
   time through daylight saving:
   - a local time that repeats when clocks go back runs once;
   - a time skipped when clocks go forward runs right after the jump.
@@ -87,8 +87,8 @@ vendetta schedule disable --id review   # also: enable, remove
 - `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
   the Agents tab of `--tmux-session`.
 - `--project ID` instead of `--cwd` and `--tmux-session` runs in that project's checkout
-  on `--place` (`host` or a machine; its default place when you give none), in
-  `--subdir`, under the project's name; `--box` names the box its own container place is
+  on `--place` (`host` or a sandbox; its default place when you give none), in
+  `--subdir`, under the project's name; `--host` names the SSH host its own sandbox is
   made on when a run makes it. Each run finds the checkout as it starts. With
   none there yet, the run clones one first, as a job, and waits up to four minutes; a
   clone still going leaves the run to the next one. A project it cannot place fails
@@ -121,7 +121,7 @@ submitted, not that the task is done.
 
 **With a [coordinator](/running/coordinator/#schedules):** every worker lists every worker's
 schedules, and each runs on one worker. A project schedule's `--place` may name
-another worker, `WORKER` or `WORKER/MACHINE`; `host` or a machine is this worker's, and
+another worker, `WORKER` or `WORKER/SANDBOX`; `host` or a sandbox is this worker's, and
 with none the Master's worker runs it on the project's default place. One by folder
 (`--cwd`) runs on the worker you made it on, where that folder is.
 Changes need the coordinator. While it is down, each schedule still runs where it

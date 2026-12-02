@@ -13,8 +13,8 @@ anything.
 [notifications]
 include_title = false # opt in for desktop and phone: titles may contain private text
 include_reply = false # opt in for desktop and phone: the start of the reply
-                      # (the HUD, on this machine only, always shows both)
-label = ""            # optional machine name shown in each alert
+                      # (the HUD, on this host only, always shows both)
+label = ""            # optional host name shown in each alert
 ```
 
 ```sh

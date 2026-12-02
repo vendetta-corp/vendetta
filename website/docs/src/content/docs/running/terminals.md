@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Vendetta works in three setups, with any supported terminal and multiplexer."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/terminals.md"
-lastUpdated: 2026-12-02
+lastUpdated: 2026-12-03
 lead: false
 ---
 
@@ -19,11 +19,11 @@ chooser, its keys, the overview, and the apps are the same in all of them.
 
 Agents you start by hand stay where you started them, in any terminal. With no
 supported terminal at all, Vendetta still lists them and controls them through their
-native channels; see [Without a host](/using/chooser/#without-a-host).
+native channels; see [Without a terminal](/using/chooser/#without-a-terminal).
 
 ## Shortcuts
 
-No key is bound until you name it in a host's `keys` table. The keys below are the
+No key is bound until you name it in a terminal plugin's `keys` table. The keys below are the
 suggested ones:
 
 | Key | Action |
@@ -41,11 +41,11 @@ you were on, and again shows the one in focus alone: that one, or the one you mo
 From another tab of the project it shows the Agents tab side by side. tmux zooms and
 unzooms the pane; Kitty switches the tab between its stack layout and the one before.
 
-Each host binds the keys its `keys` table names in its terminal, and binds them again
+Each terminal plugin binds the keys its `keys` table names in its terminal, and binds them again
 whenever you change it, with no restart:
 
 ```toml
-[plugins.host-tmux.keys]
+[plugins.terminal-tmux.keys]
 chooser = "alt+s"
 history = "alt+d"
 overview = "alt+w"
@@ -54,7 +54,7 @@ previous = "alt+shift+d"
 agents = ""         # empty leaves it unbound
 layout = "alt+z"
 
-[plugins.host-kitty.keys]
+[plugins.terminal-kitty.keys]
 chooser = "alt+s"   # and the same actions
 ```
 
@@ -65,20 +65,20 @@ Kitty passes a key it does not handle to the tmux in front of it.
 
 ```toml
 # ~/.config/vendetta/config.toml
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 # socket = "/tmp/tmux-1000/default"   # the tmux server; default: tmux's own
 # tab_labels = true                   # title windows after the agents in them
 # tab_label_width = 42                # longest title in a label, in columns
 # program_status = true               # read OSC 7501 program status from pane output
 ```
 
-The worker runs `vendetta-host-tmux`, so tmux works while the worker runs. Without the table, or with
+The worker runs `vendetta-terminal-tmux`, so tmux works while the worker runs. Without the table, or with
 `enabled = false`, Vendetta sees no tmux. It uses one tmux server, the one in `socket`.
 
-The host writes the bindings to `~/.local/state/vendetta/tmux/vendetta.conf` and has the
+The plugin writes the bindings to `~/.local/state/vendetta/tmux/vendetta.conf` and has the
 server read it, again whenever the keys change or the server restarts; your `tmux.conf`
 needs nothing. Leave Vendetta's keys out of it, or a reload of it brings back old ones.
-While a key is bound, the host also sets the server's `extended-keys` to `on` with the
+While a key is bound, the plugin also sets the server's `extended-keys` to `on` with the
 `csi-u` format, so apps can tell Shift+Enter from Enter, and hooks that record recently
 focused panes for the previous-agent key. With no key bound it changes nothing in the
 server.
@@ -98,8 +98,8 @@ shows its state only: Vendetta sends it no prompts or answers. A pane whose agen
 harness shows that harness's status instead.
 
 Kitty 0.50 or later keeps these records itself. tmux drops them, so with
-`program_status` the tmux host pipes each pane's output to itself (`pipe-pane -O`) and
-reads them there; a pane you already pipe keeps your pipe and is not read, and the host's
+`program_status` the tmux plugin pipes each pane's output to itself (`pipe-pane -O`) and
+reads them there; a pane you already pipe keeps your pipe and is not read, and the plugin's
 pipes close when it stops.
 
 ## Kitty
@@ -107,17 +107,17 @@ pipes close when it stops.
 ```toml
 # ~/.config/vendetta/config.toml
 [launch]
-host = "kitty"          # where agents go when nothing says otherwise
+terminal = "kitty"      # where agents go when nothing says otherwise
 
-# For Kitty alone, leave out [plugins.host-tmux].
+# For Kitty alone, leave out [plugins.terminal-tmux].
 
-[plugins.host-kitty]
+[plugins.terminal-kitty]
 # tab_labels = true     # title tabs after the agents in them, until the plugin stops
 # popup = "auto"        # "panel" or "overlay"
 # sockets = ["unix:/tmp/kitty.sock"]   # found automatically on Linux (not a Kitty of another state directory); required on macOS
 ```
 
-The host writes the bindings to
+The plugin writes the bindings to
 `~/.local/state/vendetta/kitty/vendetta.conf`, adds a line including it at the end of
 `kitty.conf` if none does, and has every running Kitty reload its config whenever the keys
 change. The file sets `allow_remote_control socket-only`. The plugin also needs a socket:
@@ -151,10 +151,10 @@ Enable both as above, and pick where agents go:
 
 ```toml
 [launch]
-host = "tmux"       # keeps unattended agents alive, and reachable over SSH
+terminal = "tmux"   # keeps unattended agents alive, and reachable over SSH
 
-[plugins.host-tmux]
-[plugins.host-kitty]
+[plugins.terminal-tmux]
+[plugins.terminal-kitty]
 ```
 
 Generate both sets of bindings. Then:
@@ -163,10 +163,10 @@ Generate both sets of bindings. Then:
   tmux. The chooser floats over it without switching tabs.
 - **Enter** shows the agent wherever it runs: through the tmux client in that window, else
   through another window's client, which comes forward, else in a new tab attached to tmux.
-- **In an SSH session,** Kitty passes the keys through to the remote machine.
+- **In an SSH session,** Kitty passes the keys through to the remote host.
 - **From a phone or any other terminal,** tmux handles the keys as usual.
-- **`n`** starts an agent in whichever host you opened the chooser through. Schedules,
-  messaging, and the Master use `[launch] host`.
+- **`n`** starts an agent in whichever terminal you opened the chooser through. Schedules,
+  messaging, and the Master use `[launch] terminal`.
 
 The tree groups by project, so one project can show tmux panes and Kitty windows together.
 
@@ -192,13 +192,13 @@ with their keys:
 | Actions | Offered by | What they do |
 |---|---|---|
 | `vendetta:chooser`, `history`, `overview`, `master`, `previous`, `agents`, `layout` | Vendetta | Act where you are |
-| `kitty:` and the same seven | The Kitty host | Always in Kitty |
+| `kitty:` and the same seven | The Kitty plugin | Always in Kitty |
 | `dictation:toggle`, `master`, `cancel`, `retry` | [Dictation](/using/voice/#dictation) | `cancel` only while recording, `retry` while a failed dictation is kept |
 | `hud-kitty:toggle`, `start`, `stop` | [Kitty HUD](/using/hud/#kitty-hud-hyprland) | Show or close the panel |
 
-A `vendetta:` key does what the focused window would do with it. In a Kitty with its host
+A `vendetta:` key does what the focused window would do with it. In a Kitty with its terminal
 plugin, it is Kitty's own key: the chooser opens over the terminal, and a connection to
-another machine or an open chooser gets the key. In another terminal running tmux, it
+another host or an open chooser gets the key. In another terminal running tmux, it
 opens tmux's popup on that client. Anywhere else, the chooser floats over the focused
 window, and the agent you open comes forward wherever it runs. A `kitty:` key acts in the
 focused Kitty, else floats the chooser through Kitty or opens in the Kitty you used last.
@@ -227,8 +227,8 @@ chooser floats through Kitty's panel, so a key outside a terminal needs Kitty ru
 | Terminal | Status |
 |---|---|
 | tmux, Kitty | Supported |
-| Zellij, WezTerm | Not yet; their command lines offer what a host needs |
-| Ghostty, Alacritty, foot, others | Run tmux inside them, or use [`[launch] terminal`](/using/chooser/#without-a-host) |
+| Zellij, WezTerm | Not yet; their command lines offer what a terminal plugin needs |
+| Ghostty, Alacritty, foot, others | Run tmux inside them, or use [`[launch] window`](/using/chooser/#without-a-terminal) |
 
-A new terminal or multiplexer is a program named `vendetta-host-NAME`. See
-[Writing a host](/running/plugins/#writing-a-host).
+A new terminal or multiplexer is a program named `vendetta-terminal-NAME`. See
+[Writing a terminal plugin](/running/plugins/#writing-a-terminal-plugin).

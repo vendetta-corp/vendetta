@@ -9,7 +9,7 @@ What has to be true before the repository is public and the site says "Install".
 | Domain | vendetta.sh | Register, point at Cloudflare Pages, mail address for security and licence contact |
 | Install | From source. The audience is the technical person who administers it. | None beyond keeping `install.sh` and the docs right on a clean machine |
 | iPhone app | Public TestFlight link at launch | Apple Developer account in the publishing name, beta review, a TestFlight description and screenshots, the push (APNs) setup a stranger's build needs |
-| Approvals | Agents Vendetta starts ask for approval by default | A change in the product: the launch arguments' default for each provider, the config key and example config, `docs/agents.md`, the README's Safety section, tests. Containers don't change: inside a machine Claude runs without approvals and the container is the boundary. The docs and the security page say so plainly. |
+| Approvals | Agents Vendetta starts ask for approval by default | A change in the product: the launch arguments' default for each provider, the config key and example config, `docs/agents.md`, the README's Safety section, tests. Sandboxes don't change: inside a sandbox Claude runs without approvals and the sandbox is the boundary. The docs and the security page say so plainly. |
 
 ## Open
 
@@ -30,7 +30,7 @@ What has to be true before the repository is public and the site says "Install".
 - History: the tree was rewritten on 2026-11-16. Before publishing, scan the whole
   history for secrets and for the owner's hostnames, tailnet name, email, and other
   people's names. Today the tree still names the owner's git host and tailnet in about
-  25 files (docs, CI, iOS bundle identifiers and entitlements, the machine image).
+  25 files (docs, CI, iOS bundle identifiers and entitlements, the sandbox image).
   Each is either replaced with a placeholder or kept on purpose (bundle identifiers).
 - `docs/dev/plans/` and `docs/superpowers/` reviewed for anything private.
 - Files to add: `CONTRIBUTING.md`, `SECURITY.md` (private reporting address, what
@@ -44,7 +44,7 @@ What has to be true before the repository is public and the site says "Install".
 
 - Linux: fmt, clippy, tests, the web client's checks, on every pull request.
 - macOS: build check. The iOS and macOS app workflows stay on the owner's runner.
-- Release workflow on a tag: the machine image to a public registry, release notes
+- Release workflow on a tag: the sandbox image to a public registry, release notes
   from the changelog.
 - The site's build is triggered by a product release tag, so docs and screenshots
   follow the release.

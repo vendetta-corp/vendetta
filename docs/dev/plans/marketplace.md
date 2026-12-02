@@ -198,25 +198,25 @@ node, as any unknown route.
   `sheet`.
 - **Live state** (after the web phase): an open page hears when its state file changes
   (`vendetta.state.onchange`), so a plan the agent rewrites shows without reopening.
-- Later: iOS and chooser route; machine and shared-person agents (a machine's `use`
+- Later: iOS and chooser route; sandbox and shared-person agents (a sandbox's `use`
   through its host's plugin); pinned pages that are no app listed under In use;
   an official source read from a URL.
 
-## Machines and people
+## Sandboxes and people
 
 A proposal; not built.
 
 ### What happens today
 
-- `vendetta apps` is not a command inside a machine: the plugin's manifest has no
+- `vendetta apps` is not a command inside a sandbox: the plugin's manifest has no
   `host_commands`, and the image carries no `vendetta-apps`.
-- A machine agent's page reaches the owner only as a copy: when its reply links
+- A sandbox agent's page reaches the owner only as a copy: when its reply links
   `page.html`, messaging reads it with `read_agent_page` and writes `NAME--page.html` into
   the host's pages folder. The app saves state beside that copy, as
-  `NAME--page.state.json` on the host. The machine's own `page.state.json` (in its state
+  `NAME--page.state.json` on the host. The sandbox's own `page.state.json` (in its state
   volume) never gets those saves, and what the agent writes there never reaches the host.
-  So a machine page's state is the owner's alone: the agent cannot read what the owner
-  entered, and cannot prefill the next session. A machine page is not live either: an
+  So a sandbox page's state is the owner's alone: the agent cannot read what the owner
+  entered, and cannot prefill the next session. A sandbox page is not live either: an
   edit reaches the owner only when a new reply links the page again.
 - A person's worker sets its own `XDG_STATE_HOME` and `XDG_CONFIG_HOME`, not
   `XDG_DATA_HOME`. An apps plugin run for a person would read the official apps from the
@@ -225,16 +225,16 @@ A proposal; not built.
   could add to them. A person's config has no `[plugins.apps]` yet, so nothing reaches
   this today.
 
-### Commands from a machine
+### Commands from a sandbox
 
-The diff plugin's path: `host_commands: true` registers `vendetta apps` inside a machine.
+The diff plugin's path: `host_commands: true` registers `vendetta apps` inside a sandbox.
 There, `plugin_call` waits for the host (`host_call`); the host's link asks the host's
-plugin with the caller's key wrapped as that machine's, `machine` its name, and `cwd` and
+plugin with the caller's key wrapped as that sandbox's, `sandbox` its name, and `cwd` and
 `top` only inside its clone. `list`, `show`, `use`, `active`, and `close` then act as they
 do for a host agent, with the wrapped key as the chat. `new`, `check`, and `index` run
-inside the machine on its own files. The image carries `vendetta-apps` beside
-`vendetta-diff` (`integrations/machine/Dockerfile`, `sources.sh`, the binaries
-`src/people/machines/cli.rs` copies). A machine picks it up at its next `vendetta machine
+inside the sandbox on its own files. The image carries `vendetta-apps` beside
+`vendetta-diff` (`integrations/sandbox/Dockerfile`, `sources.sh`, the binaries
+`src/people/sandboxes/cli.rs` copies). A sandbox picks it up at its next `vendetta sandbox
 update`.
 
 ### Where an instance lives
@@ -243,7 +243,7 @@ update`.
 host's pages folder, under the same `ID-CHATHASH` name. The owner's Apps screen, links,
 pins, the viewer, and live state work unchanged. The page saves to the host file.
 
-The agent in the machine cannot open that file. It reads and writes the state through
+The agent in the sandbox cannot open that file. It reads and writes the state through
 the host plugin, for its own chat's instances only:
 
 - `vendetta apps state PAGE` prints the state.
@@ -251,17 +251,17 @@ the host plugin, for its own chat's instances only:
   JSON of at most 256 KiB, and the file is written atomically as the app writes it. Live
   state then shows it on an open page.
 
-For a machine caller, `use` prints these two commands in place of the state file's path.
+For a sandbox caller, `use` prints these two commands in place of the state file's path.
 App notes describe the state's shape, not its location, so they hold as written. One
-line in the `vendetta-pages` skill: in a machine, use the commands.
+line in the `vendetta-pages` skill: in a sandbox, use the commands.
 
-### What a machine agent adds
+### What a sandbox agent adds
 
 `add DIR` reads DIR on the host only inside the caller's clone, which is mounted at the
-same path in the machine and on the host (built: `Caller::may_read`). Each file is read
-through no-follow handles and copied, never linked. A folder elsewhere in the machine
+same path in the sandbox and on the host (built: `Caller::may_read`). Each file is read
+through no-follow handles and copied, never linked. A folder elsewhere in the sandbox
 (its home or state volume) is refused with that reason. The app is recorded as added by
-the machine agent's chat.
+the sandbox agent's chat.
 
 ### People
 
@@ -271,34 +271,34 @@ reviews, instances, and Apps screen in their own state. The official apps come f
 admin's data folder, which `install.sh` fills once, so every person gets the same shipped
 apps with no copy. Their own apps move to their state (`<state>/plugins/apps/local`): a
 worker with `[person]` never reads or writes the admin's `marketplace/local`. A person's
-agents all run in machines, so they use apps through the machine path above, served by
+agents all run in sandboxes, so they use apps through the sandbox path above, served by
 their own worker.
 
 An agent another person shares with you keeps its instance on the sharer's worker. You
-see its page as the copy messaging already makes (`PERSON--MACHINE--page`), with state of
+see its page as the copy messaging already makes (`PERSON--SANDBOX--page`), with state of
 your own. This plan does not cover that.
 
 ### Cost
 
 | Part | Cost |
 |---|---|
-| `host_commands` for `apps`; machine callers through the existing `host_call` | Cheap: a manifest flag, and the caller's `machine` is already checked |
-| `vendetta-apps` in the machine image | Moderate: Dockerfile, sources, the binaries copied, and each machine's `update` |
-| `vendetta apps state` get and set, and `use`'s output for machines | Moderate: plugin, CLI, docs, and a skill line |
+| `host_commands` for `apps`; sandbox callers through the existing `host_call` | Cheap: a manifest flag, and the caller's `sandbox` is already checked |
+| `vendetta-apps` in the sandbox image | Moderate: Dockerfile, sources, the binaries copied, and each sandbox's `update` |
+| `vendetta apps state` get and set, and `use`'s output for sandboxes | Moderate: plugin, CLI, docs, and a skill line |
 | A person's own apps folder in their state | Cheap, and needed before any person runs the plugin |
 | `[plugins.apps]` in a person's config | Cheap |
-| Keeping a file in the machine and the host copy in step both ways | Not cheap, and not needed: the commands replace it |
+| Keeping a file in the sandbox and the host copy in step both ways | Not cheap, and not needed: the commands replace it |
 | Instances of shared agents shown to the people they are shared with | Not cheap: left out |
-| Tests | `tests/machines.py` (container, exclusive) gains one step: a machine agent runs `use vendetta/gym-log`, the owner's save reaches it through `state`, and its `--set` reaches the host file. Unit tests cover caller checks and the person's folder. |
+| Tests | `tests/sandboxes.py` (container, exclusive) gains one step: a sandbox agent runs `use vendetta/gym-log`, the owner's save reaches it through `state`, and its `--set` reaches the host file. Unit tests cover caller checks and the person's folder. |
 
 ### Smallest version
 
-For a machine trainer agent to use the gym log with its state round-tripping:
+For a sandbox trainer agent to use the gym log with its state round-tripping:
 
-1. `host_commands: true` for `apps`, and `vendetta-apps` in the machine image.
+1. `host_commands: true` for `apps`, and `vendetta-apps` in the sandbox image.
 2. `vendetta apps state PAGE [--set FILE]` for the caller's own instances, and `use`'s
-   output naming the commands for a machine caller.
-3. The machine test step above.
+   output naming the commands for a sandbox caller.
+3. The sandbox test step above.
 
 People come next, in two cheap changes: their own apps folder, then `[plugins.apps]` in
 their config.

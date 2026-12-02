@@ -36,7 +36,7 @@ Stop any other poller for the same bot.
 1. Choose **New chat** (a conversation in Chats, in a folder of its own), a project
    (Chats first, then recently active), or type a project name or path.
 2. Choose a provider the worker launches (`[harnesses]`), and for omp or Claude a
-   profile, then press **Start**. It starts on the worker's launch host (`[launch] host`).
+   profile, then press **Start**. It starts in the worker's launch terminal (`[launch] terminal`).
 3. Once the agent is identified, choose whether your first message becomes its
    prompt.
 
@@ -60,8 +60,8 @@ tools = ["Read", "Grep", "Glob"]
 
 `provider` is required. Omitted fields inherit native settings, and empty lists
 disable that capability.
-A profile is fixed for the conversation's lifetime. It selects launch options and
-is not a sandbox.
+A profile is fixed for the conversation's lifetime. It selects launch options only:
+an agent on your host runs as you, unsandboxed; a sandbox project's agents run in its sandbox.
 
 **Topic titles** start with the agent's state: `◌` starting, `▶` running, `✓` ready,
 `▷` team working (a manager done with its turn while its team still works; it takes
@@ -114,7 +114,7 @@ Discord layout and behavior:
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
-| `/photo <path>` | Send an image file from the agent's machine; a relative path starts at its directory |
+| `/photo <path>` | Send an image file from the agent's host or sandbox; a relative path starts at its directory |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. For Claude, use `/clear` locally. |
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
 | `/keep`, `/unkeep` | Keep the topic's conversation from auto-delete, or stop keeping it |

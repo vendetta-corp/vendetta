@@ -4,7 +4,7 @@ Rules for `plugins/tailscale` and `src/plugins/tailnet.rs`.
 
 ## Files
 
-- `plugins/tailscale`: the `vendetta-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/plugins/tailnet.rs` (the admin's, each person's) and this computer's coordinator (`coordinator`, while `[plugins.tailscale] coordinator` is set and `coordinator.toml` exists), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator, a waiting name with its note and fix steps, the tailnet policy among them (`wording.rs`: the Tailscale wording is the plugin's; the core checks and shows it); `src/plugins/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
+- `plugins/tailscale`: the `vendetta-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/plugins/tailnet.rs` (the admin's, each person's) and this host's coordinator (`coordinator`, while `[plugins.tailscale] coordinator` is set and `coordinator.toml` exists), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator, a waiting name with its note and fix steps, the tailnet policy among them (`wording.rs`: the Tailscale wording is the plugin's; the core checks and shows it); `src/plugins/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
 
 ## Behavior to preserve
 
@@ -14,7 +14,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   never run `tailscale`, and without the plugin nothing serves a person's port.
   It changes only entries it made or took over for a target (`tailscale/owned.json`),
   never another, and never changes the tailnet's policy or approves anything. A name
-  becomes the address in use only once it answers from this machine, and goes back to
+  becomes the address in use only once it answers from this host, and goes back to
   the port after three misses at least five seconds apart; only an address that is a target's own port or name
   address changes. The port entry stays while the target lives, so no paired device
   loses its address. A name waiting for approval says so, with the one-time step, in

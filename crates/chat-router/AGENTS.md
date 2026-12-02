@@ -62,9 +62,9 @@ awaiting approval; one SIGTERM once idle, confirmed exit, then that same path.
 Enabled `[auto_delete]`
 also authorizes deleting exited conversations' history entries, app chats,
 Telegram topics, and Discord channels, through that same path; it never ends a
-process or touches a file, and authorizes nothing else. Removing a container project, its
+process or touches a file, and authorizes nothing else. Removing a sandbox project, its
 plan listing each of its conversations (one that runs as stopping), authorizes deleting
-them through that same path once its machine is gone. Telegram /delete presents Yes/No
+them through that same path once its sandbox is gone. Telegram /delete presents Yes/No
 controls bound to the exact owner, destination, conversation, and process.
 Acknowledge the selection and disable resolved controls; a stale confirmation
 never affects a replacement agent. Pin the process with pidfd and revalidate

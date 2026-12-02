@@ -3,7 +3,7 @@ title: Troubleshooting
 description: What to check when an agent shows as unknown, pairing fails, pushes do not arrive, the worker will not start, and other symptoms, each with its cause.
 ---
 
-Symptoms and their causes, for whoever administers the computer. Start with these three commands; most answers below come from one of them.
+Symptoms and their causes, for whoever administers the host. Start with these three commands; most answers below come from one of them.
 
 ```sh
 vendetta notify status   # is the worker running, and each plugin's state
@@ -43,7 +43,7 @@ Gemini has no cancel or error hook. The state corrects itself at its next event.
 
 ### An agent is not listed
 
-- It runs inside a tmux server other than the one Vendetta serves. The worker serves one: tmux's default, or `[plugins.host-tmux] socket`.
+- It runs inside a tmux server other than the one Vendetta serves. The worker serves one: tmux's default, or `[plugins.terminal-tmux] socket`.
 - Its environment names another Vendetta state directory (`XDG_STATE_HOME` or `HOME`).
 
 ### An agent refuses a message
@@ -52,8 +52,8 @@ Gemini has no cancel or error hook. The state corrects itself at its next event.
 | --- | --- |
 | A question or an approval is open | Answer it first. While a permission dialog is open the agent takes no remote input. |
 | Its state is unknown | Load its integration, above |
-| Codex or Gemini CLI outside tmux and Kitty | Their prompts are typed into a terminal, so they need a host. See [Terminals](/running/terminals/). |
-| It runs in a project machine whose link is down | It shows as unreachable and refuses input until the link is back. Nothing is queued. |
+| Codex or Gemini CLI outside tmux and Kitty | Their prompts are typed into a terminal, so they need a terminal. See [Terminals](/running/terminals/). |
+| It runs in a sandbox whose link is down | It shows as unreachable and refuses input until the link is back. Nothing is queued. |
 
 A refused message is never sent again for you. In the apps, **Resend** sends it as a new message.
 
@@ -101,7 +101,7 @@ A file with an error changes nothing: the worker keeps the last good config, log
 | --- | --- |
 | "The pairing code expired" | A code lasts 10 minutes. Run `vendetta app pair` again. |
 | "Invalid pairing code" | A wrong code. Five wrong tries discard the pending code; make a new one. |
-| "No pairing is pending" | The code was already used, discarded, or never made on this computer. A code works once. |
+| "No pairing is pending" | The code was already used, discarded, or never made on this host. A code works once. |
 | "App device limit reached; revoke a device first" | 16 devices are paired. `vendetta app devices`, then `vendetta app revoke ID`. |
 | "That isn't a Vendetta pairing code." | What you pasted is not a code or a pairing link |
 | Nothing connects | The device cannot reach `public_url`. Check that the port is served and that the device is on your tailnet or behind your proxy. See [Publish](/running/publish/). |
@@ -125,7 +125,7 @@ Voice needs `[plugins.speech.transcription]`. Without it the apps hide voice mod
 ### No push on the iPhone
 
 - `[plugins.app.apns]` is not set up, or its key belongs to another team than the one that signed the app, as with the TestFlight build. See [The iPhone app](/running/iphone-app/#push-notifications).
-- `curl` on the computer has no HTTP/2.
+- `curl` on the host has no HTTP/2.
 - Notifications are off for the app in iOS. Settings in the app shows **Enable Notifications** or **Enable in Settings**.
 - The chat is muted. A muted chat pushes only its agent's alerts, and agents a manager starts begin muted.
 - The app is in the foreground on that device, which shows the message instead.
@@ -154,8 +154,8 @@ Desktop alerts are off until you add `[plugins.desktop-alerts]`. On Linux they a
 
 ### <kbd>Alt</kbd> <kbd>s</kbd> does nothing in tmux
 
-- No key is bound until `[plugins.host-tmux.keys]` names it. Check with `tmux list-keys -T root M-s`, and the worker's log for the keys table.
-- The config has no `[plugins.host-tmux]`.
+- No key is bound until `[plugins.terminal-tmux.keys]` names it. Check with `tmux list-keys -T root M-s`, and the worker's log for the keys table.
+- The config has no `[plugins.terminal-tmux]`.
 - You are in a tmux server other than the one the worker serves. A chooser started there says so.
 - With tmux inside Kitty under a non-Latin keyboard layout, add the mappings from `integrations/kitty.conf`.
 
@@ -183,15 +183,15 @@ vendetta schedule enable --id ID --acknowledge-uncertain
 - Cron times are UTC unless the schedule has `--timezone`.
 - Cron minutes missed while the scheduler was down are not caught up. A one-time schedule missed that way runs once when it returns.
 
-## Machines and people
+## Sandboxes and people
 
-### Claude in a machine says your login is unavailable
+### Claude in a sandbox says your login is unavailable
 
-The proxy could not refresh your login. Run `/login` in your own Claude on the host. `vendetta claude-proxy status` shows the login's expiry and each machine's state.
+The proxy could not refresh your login. Run `/login` in your own Claude on the host. `vendetta claude-proxy status` shows the login's expiry and each sandbox's state.
 
-### Vendetta says the machine image is another commit
+### Vendetta says the sandbox image is another commit
 
-The published image does not match your install. Wait and run `vendetta machine image refresh`, or build it with `vendetta machine image build --local`.
+The published image does not match your install. Wait and run `vendetta sandbox image refresh`, or build it with `vendetta sandbox image build --local`.
 
 ### A socket path is too long
 
@@ -201,8 +201,8 @@ Unix socket paths hold at most 107 bytes. Keep `XDG_STATE_HOME` short.
 
 A name works only once a tailnet admin has defined its Service and approved this machine as its host, and only on a tagged machine. `vendetta people list` says what each name waits for; the port address works meanwhile. See [Plugins](/running/plugins/#tailscale).
 
-### Machines are gone after a reboot with Podman
+### Sandboxes are gone after a reboot with Podman
 
 Podman restarts them only with linger and `podman-restart.service`: `loginctl enable-linger` and `systemctl --user enable podman-restart.service`.
-The unit starts only containers whose restart policy is `always`: a machine made with another needs
-`vendetta machine recreate NAME --stop` once (`podman inspect --format '{{.HostConfig.RestartPolicy.Name}}' CONTAINER` shows it).
+The unit starts only containers whose restart policy is `always`: a sandbox made with another needs
+`vendetta sandbox recreate NAME --stop` once (`podman inspect --format '{{.HostConfig.RestartPolicy.Name}}' CONTAINER` shows it).

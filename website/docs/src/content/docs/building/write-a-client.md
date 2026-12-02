@@ -15,7 +15,7 @@ The app plugin serves one WebSocket, `/v1`, on a loopback address: `127.0.0.1:87
 wss://workstation.example.ts.net:8743/v1
 ```
 
-On the computer itself, `ws://127.0.0.1:8743/v1` works without a proxy.
+On the host itself, `ws://127.0.0.1:8743/v1` works without a proxy.
 
 Every frame is a JSON text message. The server sends each frame of 2 KiB or more as a binary message instead: the same JSON, deflated (RFC 1951, no header). A client must handle both.
 
@@ -93,7 +93,7 @@ function prompt() {
 }
 ```
 
-Get a pairing code on the computer that runs Vendetta, then run the client with it:
+Get a pairing code on the host that runs Vendetta, then run the client with it:
 
 ```sh
 vendetta app pair
