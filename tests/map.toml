@@ -980,6 +980,11 @@ paths = ["plugins/shortcuts/**", "src/hosts/shortcut.rs", "src/hosts/desktop.rs"
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/program_status.py"
+paths = ["crates/host/src/program.rs", "crates/host/src/rpc.rs", "plugins/host-tmux/**", "src/agents/programs.rs", "src/agents/discovery.rs", "src/agents/harness/registry.rs"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/tmux_keys.py"
 paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/hosts/shortcut.rs"]
 before = ["itest"]
