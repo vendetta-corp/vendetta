@@ -617,6 +617,11 @@ settings = json.loads(path.read_text()) if path.exists() else {}
 settings.setdefault('permissions', {}).setdefault('allow', []).append('mcp__plugin_shared_vendetta')
 settings['permissions']['defaultMode'] = 'default'
 path.write_text(json.dumps(settings))
+# Claude asks once whether auto mode should be the default instead: answered no.
+state = pathlib.Path.home() / '.claude.json'
+config = json.loads(state.read_text())
+config['hasSeenAutoDefaultNudge'] = True
+state.write_text(json.dumps(config))
 EOF''')
         done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
                   timeout=180)
