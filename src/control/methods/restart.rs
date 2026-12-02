@@ -149,6 +149,29 @@ impl Control {
         } else {
             None
         };
+        // Its exit is seen before its parent reaps it, and a managed pane's root
+        // (a launch wrapper) ends just after it: a resume, whose fence counts a
+        // process until then, waits for both.
+        let deadline = std::time::Instant::now()
+            + crate::worker::timer("RESTART_REAPED", Duration::from_secs(5));
+        let mut roots = vec![(agent.pid, identity.start.clone())];
+        if pane
+            .as_ref()
+            .is_some_and(|pane| pane.managed_project.is_some())
+            && identity.pane_pid != 0
+            && identity.pane_pid != agent.pid
+        {
+            roots.push((identity.pane_pid, identity.pane_start.clone()));
+        }
+        while !roots
+            .iter()
+            .all(|(pid, start)| history::process_exited(*pid, start))
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Its exit is confirmed: the entry is the exited conversation's.
+        entry.exited = true;
         let receipt = self.host.restore(&entry);
         if let Some(claim) = &claim {
             let failed = receipt
