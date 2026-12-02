@@ -58,7 +58,7 @@ Keys act alone, with no leader key, whenever no text box has the caret. <kbd>Esc
 | <kbd>E</kbd> | Sharing | <kbd>M</kbd> | Master |
 | <kbd>S</kbd> | Settings | <kbd>/</kbd> | Search chats |
 
-A plugin's screen takes the first free letter of its name, or else the last free letter, and keeps it.
+A plugin's screen takes the letter its plugin asks for when it is free (Resources: F), else the first free letter of its name, or else the last free letter, and keeps it.
 
 | Key | Does |
 | --- | --- |

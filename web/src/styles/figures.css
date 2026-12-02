@@ -14,9 +14,11 @@
 }
 :is(.ui-meter, .ui-spark, .ui-table-wrap).is-ask {
   --fig-ink: var(--tone-ask);
+  --fig-bar: var(--tone-ask);
 }
 :is(.ui-meter, .ui-spark, .ui-table-wrap).is-alarm {
   --fig-ink: var(--tone-alarm);
+  --fig-bar: var(--tone-alarm);
 }
 :is(.ui-meter, .ui-spark, .ui-table-wrap).is-ok {
   --fig-ink: var(--tone-live);
@@ -54,7 +56,7 @@
   flex: none;
   margin-left: auto;
   color: var(--q-ink);
-  font: 400 var(--q-row-secondary) / 1.3 var(--font-mono);
+  font: 400 var(--q-meta) / 1.3 var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -136,9 +138,10 @@
   stroke-linecap: round;
 }
 .ui-spark__fill {
-  fill: var(--fig-ink);
-  opacity: 0.1;
   stroke: none;
+}
+.ui-spark__shade {
+  stop-color: var(--fig-ink);
 }
 /* Bars: one per point, side by side, each on its own faint track. */
 .ui-spark__bars {
@@ -156,16 +159,27 @@
   background: var(--q-paper-2);
   overflow: hidden;
 }
+/* Bars sit on the line's own width: as many as there are, never stretched across a wide page. */
+.ui-spark.is-bars {
+  align-self: flex-start;
+  width: max-content;
+  min-width: min(100%, 220px);
+  max-width: 100%;
+}
+.ui-spark.is-bars .ui-spark__line {
+  gap: var(--space-md);
+}
 .ui-spark__barfill {
   position: absolute;
   inset: auto 0 0;
   min-height: 1px;
-  background: var(--fig-ink);
+  background: var(--fig-bar, var(--q-muted));
   transition: height var(--dur-long) var(--ease-out);
 }
 
 /* A grid of figures: room between columns, as iOS's. */
-.ui-grid:has(> .ui-meter, > .ui-spark) {
+.ui-grid:has(> .ui-meter, > .ui-spark),
+.dash.is-phone .ui-grid:has(> .ui-meter, > .ui-spark) {
   column-gap: var(--space-lg);
   row-gap: var(--space-md);
 }
@@ -215,6 +229,7 @@
 }
 .ui-table td.is-end,
 .ui-table td.is-mono {
+  font-size: var(--q-meta);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
@@ -294,8 +309,10 @@
   outline-offset: -2px;
   border-radius: var(--q-chip-radius);
 }
-.ui-section.has-line .ui-section__head:has(button.ui-section__toggle):hover {
-  background: var(--color-hover);
+@media (hover: hover) {
+  .ui-section.has-line .ui-section__head:has(button.ui-section__toggle):hover {
+    background: var(--color-hover);
+  }
 }
 .ui-section__toggle.is-still {
   cursor: default;
@@ -305,8 +322,18 @@
   color: var(--q-faint);
 }
 .ui-section__chevron.is-space {
-  display: inline-block;
+  display: none;
+  flex: none;
   width: 14px;
+}
+.ui-section__dot.is-none {
+  display: none;
+}
+/* Among sibling lines, one that does not open keeps the chevron's place, and one without a tone the dot's, so titles line up. */
+:has(> .ui-section.is-collapsible) > .ui-section.has-line:not(.is-collapsible) .ui-section__chevron.is-space,
+:has(> .ui-section.has-line > .ui-section__head .ui-section__dot:not(.is-none)) > .ui-section.has-line .ui-section__dot.is-none {
+  display: inline-block;
+  visibility: hidden;
 }
 .ui-section__name {
   min-width: 0;
@@ -378,5 +405,14 @@
   margin-top: 6px;
 }
 .ui-section.has-line.is-narrow > .ui-section__body {
+  padding-left: 0;
+}
+
+/* Notices straight in a scrolling page sit in its gutter, not twice in. */
+.ui-scroll > .dash-notices {
+  margin-inline: 0;
+}
+/* A section that never folds has no chevron to sit under. */
+.ui-section.has-line:not(.is-collapsible) > .ui-section__body {
   padding-left: 0;
 }
