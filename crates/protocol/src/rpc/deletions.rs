@@ -42,13 +42,18 @@ impl<P: Serialize> Request for DeleteSelection<P> {
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteHistory<P = Value> {
+    /// The plan `plan_history_deletion` gave, as it gave it.
     pub plan: P,
 }
 
 impl<P: Serialize> Request for DeleteHistory<P> {
     const METHOD: &'static str = "delete_history";
-    type Reply = Value;
+    type Reply = HistoryDeleted;
 }
+
+/// [`DeleteHistory`] carried out.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HistoryDeleted {}
 
 /// The worker's plan for what the owner selected: the terminals to close,
 /// the conversations to delete with the topics and chats bound to each, and

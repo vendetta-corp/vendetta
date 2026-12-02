@@ -18,6 +18,7 @@ use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{Event, machine_identity, peer_identity, peer_key};
 
 /// What a handle for another person's agent or conversation names.
@@ -74,12 +75,18 @@ fn names_peer(args: &Value, fields: &[&str]) -> bool {
 /// Routes one call, or `None` for the rest of the worker to answer.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
     match name {
-        "people" => return people().map(Some),
-        "shares" => return list_shares().map(Some),
-        "share" => return share(args).map(Some),
-        "unshare" => return unshare(args).map(Some),
-        "leave_share" => return leave(args).map(Some),
-        "proxy_target" => return proxy_target(args).map(Some),
+        "people" => {
+            let wire::People {} = serde_json::from_value(args.clone())?;
+            return answer(people()).map(Some);
+        }
+        "shares" => {
+            let wire::Shares {} = serde_json::from_value(args.clone())?;
+            return answer(list_shares()).map(Some);
+        }
+        "share" => return share(serde_json::from_value(args.clone())?).map(Some),
+        "unshare" => return unshare(serde_json::from_value(args.clone())?).map(Some),
+        "leave_share" => return leave(serde_json::from_value(args.clone())?).map(Some),
+        "proxy_target" => return proxy_target(serde_json::from_value(args.clone())?).map(Some),
         "list_agents" => return listing(control, name, args, "agents", false).map(Some),
         "list_history" => return listing(control, name, args, "entries", true).map(Some),
         "overview" => return overview(control, args).map(Some),
@@ -159,16 +166,29 @@ fn person_notes(control: &mut Control, method: &str, args: &Value) -> Result<Val
         control.supervised_caller(),
         "{method} is for Vendetta's apps, not agents"
     );
-    let key = text(args, "conversation_key");
+    let (key, note) = match method {
+        "chat_people" => {
+            let wire::ChatPeople { conversation_key } = serde_json::from_value(args.clone())?;
+            (conversation_key, None)
+        }
+        "person_notes" => {
+            let wire::PersonNotes { conversation_key } = serde_json::from_value(args.clone())?;
+            (conversation_key, None)
+        }
+        _ => {
+            let note: wire::AddPersonNote = serde_json::from_value(args.clone())?;
+            (note.conversation_key.clone(), Some(note))
+        }
+    };
     ensure!(!key.is_empty(), "Missing conversation_key");
-    let Some((person, inner)) = peer_identity(key) else {
+    let Some((person, inner)) = peer_identity(&key) else {
         let me = super::peers()
             .map(|peers| peers.directory().me.name)
             .context("not_shared: only a shared chat has notes between people")?;
-        return match method {
-            "chat_people" => super::notes::people(key),
-            "person_notes" => super::notes::list(key),
-            _ => super::notes::add(key, &me, args),
+        return match note {
+            None if method == "chat_people" => answer(super::notes::people(&key)?),
+            None => answer(super::notes::list(&key)?),
+            Some(note) => answer(super::notes::add(&key, &me, &note.text, &note.mentions)?),
         };
     };
     let peers = super::peers().context("share_none: this is not shared with you, or no longer")?;
@@ -177,12 +197,34 @@ fn person_notes(control: &mut Control, method: &str, args: &Value) -> Result<Val
         "share_none: this is not shared with you, or no longer"
     );
     let link = link_of(&peers, person)?;
-    let mut forwarded = json!({"conversation_key": inner});
-    if method == "add_person_note" {
-        forwarded["text"] = args["text"].clone();
-        forwarded["mentions"] = args["mentions"].clone();
-    }
-    link.call(&peers, method, forwarded, timeout(method, args))
+    let result = match note {
+        None => {
+            let forwarded = json!({"conversation_key": inner});
+            let result = link.call(&peers, method, forwarded, timeout(method, args))?;
+            match method {
+                "chat_people" => answer(serde_json::from_value::<wire::ChatPeopleList>(result)?)?,
+                _ => answer(serde_json::from_value::<wire::NoteList>(result)?)?,
+            }
+        }
+        Some(note) => {
+            let forwarded = wire::AddPersonNote {
+                conversation_key: inner.to_owned(),
+                ..note
+            };
+            let result = link.call(
+                &peers,
+                method,
+                serde_json::to_value(forwarded)?,
+                timeout(method, args),
+            )?;
+            answer(serde_json::from_value::<wire::NoteAdded>(result)?)?
+        }
+    };
+    Ok(result)
+}
+
+fn answer(answer: impl serde::Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(answer)?)
 }
 
 fn link_of(peers: &Peers, person: &str) -> Result<Arc<Link>> {
@@ -582,16 +624,20 @@ fn mute(control: &mut Control, args: &Value) -> Result<Value> {
     Ok(json!({"agents": keys, "muted": muted}))
 }
 
-fn people() -> Result<Value> {
+fn people() -> wire::PeopleList {
     let Some(peers) = super::peers() else {
         let name = super::identity::own_name();
-        return Ok(
-            json!({"me": {"name": name, "display_name": name, "admin": false},
-            "people": []}),
-        );
+        return wire::PeopleList {
+            me: wire::Me {
+                display_name: name.clone(),
+                name,
+                admin: false,
+            },
+            people: Vec::new(),
+        };
     };
     let directory = peers.directory();
-    let people: Vec<Value> = directory
+    let people = directory
         .people
         .iter()
         .map(|person| {
@@ -599,17 +645,32 @@ fn people() -> Result<Value> {
                 .links
                 .get(&person.name)
                 .map_or(State::Unreachable, |link| link.state());
-            json!({"name": person.name, "display_name": person.display_name,
-                "admin": person.admin, "state": state})
+            wire::KnownPerson {
+                name: person.name.clone(),
+                display_name: person.display_name.clone(),
+                admin: person.admin,
+                state: shared_state(state),
+            }
         })
         .collect();
-    Ok(
-        json!({"me": {"name": directory.me.name, "display_name": directory.me.display_name,
-        "admin": directory.me.admin}, "people": people}),
-    )
+    wire::PeopleList {
+        me: wire::Me {
+            name: directory.me.name.clone(),
+            display_name: directory.me.display_name.clone(),
+            admin: directory.me.admin,
+        },
+        people,
+    }
 }
 
-fn given_json(share: &Share) -> Value {
+fn shared_state(state: State) -> vendetta_protocol::SharedState {
+    match state {
+        State::Linked => vendetta_protocol::SharedState::Linked,
+        _ => vendetta_protocol::SharedState::Unreachable,
+    }
+}
+
+fn given(share: &Share) -> wire::GivenShare {
     let name = super::peers()
         .and_then(|peers| {
             peers
@@ -618,28 +679,35 @@ fn given_json(share: &Share) -> Value {
                 .map(str::to_owned)
         })
         .unwrap_or_else(|| share.person.clone());
-    json!({"id": share.id, "project": share.project, "person": share.person, "name": name,
-        "created_ms": share.created_ms})
+    wire::GivenShare {
+        id: share.id.clone(),
+        project: share.project.clone(),
+        person: share.person.clone(),
+        name,
+        created_ms: share.created_ms,
+    }
 }
 
-pub(crate) fn list_shares() -> Result<Value> {
-    let given: Vec<Value> = shares::current().shares.iter().map(given_json).collect();
+pub(crate) fn list_shares() -> wire::ShareList {
+    let given = shares::current().shares.iter().map(given).collect();
     let mut received = Vec::new();
     if let Some(peers) = super::peers() {
         for link in peers.links.all() {
             let person = link.name();
             let snapshot = link.snapshot();
-            let state = match link.state() {
-                State::Linked => "linked",
-                _ => "unreachable",
-            };
+            let state = shared_state(link.state());
             for share in &snapshot.shares {
-                received.push(json!({"id": share["id"], "project": share["project"],
-                    "by": snapshot.by, "person": person, "state": state}));
+                received.push(wire::ReceivedShare {
+                    id: text(share, "id").to_owned(),
+                    project: text(share, "project").to_owned(),
+                    by: snapshot.by.clone(),
+                    person: person.clone(),
+                    state,
+                });
             }
         }
     }
-    Ok(json!({"given": given, "received": received}))
+    wire::ShareList { given, received }
 }
 
 fn published() {
@@ -650,20 +718,12 @@ fn published() {
     }
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ShareArgs {
-    project: String,
-    person: String,
-}
-
 /// Chats is never shared, whatever its case.
 fn refuses_share(project: &str) -> bool {
     project.eq_ignore_ascii_case(vendetta_protocol::CHATS)
 }
 
-fn share(args: &Value) -> Result<Value> {
-    let args: ShareArgs = serde_json::from_value(args.clone())?;
+fn share(args: wire::Share) -> Result<Value> {
     let peers = super::peers().context("peer_unsupported: this worker has no people")?;
     let directory = peers.directory();
     ensure!(
@@ -694,20 +754,21 @@ fn share(args: &Value) -> Result<Value> {
         })
     })?;
     published();
-    Ok(json!({ "share": given_json(&share) }))
+    answer(wire::Shared {
+        share: given(&share),
+    })
 }
 
-fn unshare(args: &Value) -> Result<Value> {
-    let id = text(args, "id").to_owned();
+fn unshare(args: wire::Unshare) -> Result<Value> {
+    let id = args.id;
     let removed = shares::update(|store| Ok(store.retain(|share| share.id != id)))?;
     ensure!(removed, "share_none: no such share");
     published();
-    Ok(json!({ "unshared": id }))
+    answer(wire::Unshared { unshared: id })
 }
 
-/// Leaves a share another person gave: their worker removes it.
 /// An instance's machine asks the admin's proxies for its folders.
-fn proxy_target(args: &Value) -> Result<Value> {
+fn proxy_target(args: wire::ProxyTarget) -> Result<Value> {
     let peers = super::peers().context("proxy_unavailable: this worker links to no admin")?;
     let admin = peers
         .links
@@ -716,16 +777,18 @@ fn proxy_target(args: &Value) -> Result<Value> {
         .find(|link| link.person.lock().unwrap().admin)
         .context("proxy_unavailable: this worker links to no admin")?;
     let link = link_of(&peers, &admin.name())?;
-    link.call(
+    let folders = link.call(
         &peers,
         "proxy_target",
-        json!({ "machine": text(args, "machine") }),
+        serde_json::to_value(args)?,
         timeout("", &Value::Null),
-    )
+    )?;
+    answer(serde_json::from_value::<wire::ProxyFolders>(folders)?)
 }
 
-fn leave(args: &Value) -> Result<Value> {
-    let id = text(args, "id");
+/// Leaves a share another person gave: their worker removes it.
+fn leave(args: wire::LeaveShare) -> Result<Value> {
+    let id = args.id.as_str();
     let peers = super::peers().context("share_none: no such share")?;
     let link = peers
         .links
@@ -738,11 +801,11 @@ fn leave(args: &Value) -> Result<Value> {
     let result = link.call(
         &peers,
         "leave_share",
-        json!({ "id": id }),
+        serde_json::to_value(&args)?,
         timeout("", &Value::Null),
     )?;
     link.wake_now();
-    Ok(result)
+    answer(serde_json::from_value::<wire::Left>(result)?)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use super::{
     provisioner::Status,
 };
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     process::Command as Process,
@@ -871,54 +871,67 @@ fn delete_folder_at(folder: &Path) -> Result<()> {
 }
 
 /// The container projects with what the apps show of each.
-pub fn listing(machines: &Value) -> Result<Value> {
+pub fn listing(
+    machines: &vendetta_protocol::rpc::people::MachineList,
+) -> Result<vendetta_protocol::rpc::people::ContainerProjectList> {
+    use vendetta_protocol::rpc::people as wire;
     let state = vendetta_protocol::state_directory();
     let shares = crate::people::peers::shares::current();
     let settings =
         super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
             .unwrap_or_default();
-    let projects: Vec<Value> = projects::read(&state)?
+    let projects: Vec<wire::ContainerProject> = projects::read(&state)?
         .into_iter()
         // An attached machine is its box's to manage; the apps list its agents.
         .filter(|(_, entry)| entry.origin != Origin::Attached)
         .map(|(name, entry)| {
-            let machine = machines["machines"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|machine| machine["name"] == name.as_str());
-            let given: Vec<Value> = shares
+            let machine = machines
+                .machines
+                .iter()
+                .find(|machine| machine.name == name);
+            let shares = shares
                 .shares
                 .iter()
                 .filter(|share| share.project == name)
-                .map(|share| json!({"id": share.id, "person": share.person}))
+                .map(|share| wire::ProjectShare {
+                    id: share.id.clone(),
+                    person: share.person.clone(),
+                })
                 .collect();
-            json!({
-                "name": name,
-                "state": machine.map_or(json!("absent"), |m| m["state"].clone()),
-                "repo": entry.repo,
-                "origin": entry.origin,
-                "image_current": machine.is_some_and(|m| m["image_current"] == true),
-                "memory": machine.map_or(json!(entry.memory), |m| m["memory"].clone()),
-                "agents": machine.map_or(json!(0), |m| m["agents"].clone()),
-                "error": machine.map_or(Value::Null, |m| m["error"].clone()),
-                "box": entry.on_box,
-                "unfetched": super::Machine::new(&settings, &name, &state)
+            wire::ContainerProject {
+                state: machine.map_or(wire::ContainerState::Absent, |m| m.state),
+                repo: entry.repo.to_string_lossy().into_owned(),
+                origin: match entry.origin {
+                    Origin::Existing => wire::ContainerOrigin::Existing,
+                    Origin::New => wire::ContainerOrigin::New,
+                    Origin::Clone => wire::ContainerOrigin::Clone,
+                    Origin::Attached => wire::ContainerOrigin::Attached,
+                },
+                image_current: machine.is_some_and(|m| m.image_current),
+                memory: machine.map_or(entry.memory.clone(), |m| Some(m.memory.clone())),
+                agents: machine.map_or(0, |m| m.agents),
+                error: machine.and_then(|m| m.error.clone()),
+                on_box: entry.on_box.clone(),
+                unfetched: super::Machine::new(&settings, &name, &state)
                     .ok()
                     .and_then(|machine| cli::unfetched(&machine).ok())
                     .unwrap_or_default(),
-                "shares": given,
-            })
+                shares,
+                name,
+            }
         })
         .collect();
     // The boxes a new project can run on, by name, with their tags.
-    let boxes: Vec<Value> = settings
+    let boxes = settings
         .boxes
         .iter()
         .filter(|(_, on)| !on.vendetta)
-        .map(|(name, on)| json!({"name": name, "tags": on.tags}))
+        .map(|(name, on)| wire::ContainerBox {
+            name: name.clone(),
+            tags: on.tags.clone(),
+        })
         .collect();
-    Ok(json!({ "projects": projects, "boxes": boxes }))
+    Ok(wire::ContainerProjectList { projects, boxes })
 }
 
 #[cfg(test)]
@@ -937,6 +950,7 @@ mod tests {
     }
 
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_projects_conversations_are_its_machines_copied_history_once_each() {
