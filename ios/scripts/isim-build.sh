@@ -2,7 +2,7 @@
 # Shims and builds this checkout's app and VendettaTests for isim, incrementally, into
 # target/ios-linux/isim-app (LINUX_CHECK_OUT names another folder for it), and prints that
 # folder. linux-check.sh --isim and the isim-*.sh scenarios share the build; isim checks run one
-# at a time per machine (tests/slot), so one never builds under another's running app.
+# at a time per host (tests/slot), so one never builds under another's running app.
 # Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md).
 set -uo pipefail
 ios=$(cd "$(dirname "$0")/.." && pwd)

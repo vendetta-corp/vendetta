@@ -64,7 +64,7 @@ final class AppModelTests: XCTestCase {
     /// the first time something draws it, those asked together in one batch,
     /// and kept on disk, where a later start finds it without asking; an id
     /// no harness has is named as itself and has no logo, so it draws the
-    /// generic icon; machines offer only harnesses with `machines`.
+    /// generic icon; sandboxes offer only harnesses with `sandboxes`.
     func testHarnessLogosAreFetchedWhenDrawnAndCachedAndAnUnknownHarnessIsItsId() async throws {
         MockSocket.logoFetches = 0
         let model = model()
@@ -97,9 +97,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(HarnessLogos.blob(model.harnesses.harness("pi-agent"), dark: false))
         XCTAssertNil(model.logos.menuImage(model.harnesses.harness("pi-agent")))
 
-        XCTAssertEqual(model.machineProvider(""), "claude")
-        XCTAssertEqual(model.machineProvider("codex"), "claude")
-        XCTAssertEqual(model.machineOnly, "Claude only")
+        XCTAssertEqual(model.sandboxProvider(""), "claude")
+        XCTAssertEqual(model.sandboxProvider("codex"), "claude")
+        XCTAssertEqual(model.sandboxOnly, "Claude only")
 
         // A later start reads them from the disk cache when the list arrives, asking for none.
         var asked: [String] = []
@@ -159,9 +159,9 @@ final class AppModelTests: XCTestCase {
         let tree = model.state.tree()
         XCTAssertEqual(tree.master?.id, "t-master")
         XCTAssertEqual(Set(tree.sections.map(\.title)), ["vendetta", "shop", "peak-coach", "groceries", "legacy"])
-        // An agent in a project machine names it; local agents have none.
-        XCTAssertEqual(model.state.topics["t-grocery"]?.machine, WireAgentMachine(name: "groceries", state: .running))
-        XCTAssertNil(model.state.topics["t-running"]?.machine)
+        // An agent in a sandbox names it; local agents have none.
+        XCTAssertEqual(model.state.topics["t-grocery"]?.sandbox, WireAgentSandbox(name: "groceries", state: .running))
+        XCTAssertNil(model.state.topics["t-running"]?.sandbox)
         // A running chat carries the tool calls in flight, newest current.
         let running = model.state.topics["t-running"]?.currentTool
         XCTAssertEqual(running?.call, ToolCall(name: "Bash", detail: "cargo test -p scheduler retry -- --test-threads=1"))
@@ -171,7 +171,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.state.topics["t-master"]?.currentTool)
     }
 
-    func testASendRefusedForAStoppedMachineSaysWhyAndIsNotSentAgain() async throws {
+    func testASendRefusedForAStoppedSandboxSaysWhyAndIsNotSentAgain() async throws {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
@@ -182,7 +182,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(refused)
         let message = try XCTUnwrap(model.state.messages["t-pantry"]?.last { $0.text == "Restock coffee" })
         XCTAssertEqual(message.refusal, .stopped)
-        XCTAssertEqual(message.error, MockSocket.machineStopped)
+        XCTAssertEqual(message.error, MockSocket.sandboxStopped)
         XCTAssertFalse(message.offersSendAgain)
         model.resend(message)
         XCTAssertEqual(model.state.messages["t-pantry"]?.filter { $0.text == "Restock coffee" }.count, 1)
@@ -854,7 +854,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(blob.hasPrefix("local-"))
         XCTAssertTrue(first.blobs.isKept(blob), "kept until accepted")
         first.send(text: "", topic: "t-running", attachments: [voiceNote()])
-        // Uploaded, sent, and transcribed in turn: on a busy machine that takes a while.
+        // Uploaded, sent, and transcribed in turn: on a busy host that takes a while.
         let accepted = await wait(15) {
             first.state.messages["t-running"]?.last { $0.kind == .voice && $0.from == .owner }?.transcript != nil
         }
@@ -2386,7 +2386,7 @@ final class NewChatProjectTests: XCTestCase {
         [
             ProjectSession(name: "vendetta", cwd: "/p/vendetta"),
             ProjectSession(name: "shkolo-calendar", cwd: "/p/shkolo-calendar"),
-        ], containers: [])
+        ], sandboxes: [])
 
     func testItStartsInTheProjectItWasOpenedFromElseInChats() {
         XCTAssertEqual(NewChatScreen.defaultProject(list, opened: "shkolo-calendar")?.name, "shkolo-calendar")

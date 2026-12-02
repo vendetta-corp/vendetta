@@ -43,10 +43,10 @@ final class RequestRetryTests: XCTestCase {
     }
 }
 
-/// A machine changing state reads the container projects again.
-final class MachinesEventTests: XCTestCase {
-    func testAMachinesEventAsksForTheProjectsAgain() {
+/// A sandbox changing state reads the sandbox projects again.
+final class SandboxesEventTests: XCTestCase {
+    func testASandboxesEventAsksForTheProjectsAgain() {
         var state = ChatState()
-        XCTAssertEqual(state.apply(["type": "machines", "seq": 1]), [.machinesChanged])
+        XCTAssertEqual(state.apply(["type": "sandboxes", "seq": 1]), [.sandboxesChanged])
     }
 }

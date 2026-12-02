@@ -4,7 +4,7 @@
 # on; a grant's Revoke asks first. Deploy's chat shows an open read with its reason and
 # command, whose Always asks first, an open save whose vault chips pick Work, and the settled cards, one opened.
 # A press settling a card is VendettaTests' (testASecretRequestIsACardAnsweredInPlace):
-# on a loaded machine isim redraws a chat's edit too late to wait for, the permission
+# on a loaded host isim redraws a chat's edit too late to wait for, the permission
 # card's as well. isim names a row's first control for the row, so those controls are
 # found by their words. One isim process per case, all at once, each capped at 6 GB. With
 # SHOTS set, the cases' screenshots are copied there.

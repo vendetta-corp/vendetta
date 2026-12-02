@@ -55,9 +55,9 @@ public struct SimpleSection: Equatable, Sendable, Identifiable {
     }
 }
 
-/// What a Simple project header says of a container project's machine: a
-/// container mark always, and its state's word only when it is not running.
-public struct SimpleMachineMark: Equatable, Sendable {
+/// What a Simple project header says of a sandbox project's sandbox: a
+/// sandbox mark always, and its state's word only when it is not running.
+public struct SimpleSandboxMark: Equatable, Sendable {
     /// Nil while it runs.
     public var word: String?
 
@@ -66,11 +66,11 @@ public struct SimpleMachineMark: Equatable, Sendable {
 
 /// Simple mode's home: one list of chats grouped by project.
 public enum SimpleHome {
-    /// A project's machine mark: from its listed status (a container project
-    /// with no chats yet), else its group's machine; nil for a project with none.
-    public static func machineMark(status: ProjectStatus?, machine: WireAgentMachine?) -> SimpleMachineMark? {
-        if let status { return SimpleMachineMark(word: status == .running ? nil : status.label) }
-        if let machine { return SimpleMachineMark(word: machine.state == .running ? nil : machine.state.rawValue) }
+    /// A project's sandbox mark: from its listed status (a sandbox project
+    /// with no chats yet), else its group's sandbox; nil for a project with none.
+    public static func sandboxMark(status: ProjectStatus?, sandbox: WireAgentSandbox?) -> SimpleSandboxMark? {
+        if let status { return SimpleSandboxMark(word: status == .running ? nil : status.label) }
+        if let sandbox { return SimpleSandboxMark(word: sandbox.state == .running ? nil : sandbox.state.rawValue) }
         return nil
     }
 
@@ -78,7 +78,7 @@ public enum SimpleHome {
     public static let limit = 6
 
     /// Each of the tree's sections, flattened: no team nesting, every chat
-    /// newest first by `activity`. Projects with no chats (container projects,
+    /// newest first by `activity`. Projects with no chats (sandbox projects,
     /// shared ones) stay, empty, as `withProjects` adds them.
     public static func sections(_ tree: Tree, activity: (Topic) -> Int64) -> [SimpleSection] {
         tree.sections.map { section in

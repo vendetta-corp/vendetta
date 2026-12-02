@@ -6,7 +6,7 @@ whole suite in one process outgrows any sane memory cap. This builds the shimmed
 test bundle once with `isim test` (isim-incremental.py), then starts the built host app once per
 test, as `isim test` does, each under `systemd-run --user --scope -p MemoryMax=8G` with fresh
 device data, ISIM_TEST_JOBS (default 6) at a time, the longest by their last run first, and
-ends with a summary. A test starts only while the machine has ISIM_TEST_MIN_FREE (default 8G)
+ends with a summary. A test starts only while the host has ISIM_TEST_MIN_FREE (default 8G)
 of memory available, or when it would run alone.
 
   isim-tests.py APP_DIR [--skip CLASS ...] [--build-only | --no-build] [SELECTOR ...]

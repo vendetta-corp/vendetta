@@ -788,7 +788,7 @@ struct ChatTitle: View {
                     ReloadMark(topic: info)
                     DeclaredMark(declared: info.declared, state: false)
                     // Its state, if not running, shows beside the chat's below.
-                    MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
+                    SandboxMark(sandbox: info.sandbox, state: typeSize.isAccessibilitySize)
                     // Its state, Unreachable, shows on the line below.
                     if let away = model.unreachableWorker(info) { WorkerMark(name: away.name, unreachable: true, state: typeSize.isAccessibilitySize) }
                     // Beside the name only at accessibility sizes, which have no line below.
@@ -818,7 +818,7 @@ struct ChatTitle: View {
         }
     }
 
-    /// Below the chat's name: its state, where it runs, team tags, machine,
+    /// Below the chat's name: its state, where it runs, team tags, sandbox,
     /// and when auto-delete removes it; the state's name only with `label`.
     private func stateLine(_ info: Topic, managerInline: Bool, label: Bool, meta: Bool) -> some View {
         let raw = model.shownState(info)
@@ -858,9 +858,9 @@ struct ChatTitle: View {
             }
             // A sub-manager names its own manager here too.
             if !info.managers.isEmpty { ManagerLink(topic: info, separated: true, part: .member) }
-            if let machine = info.machine, machine.dimmed, !model.simple {
+            if let sandbox = info.sandbox, sandbox.dimmed, !model.simple {
                 Text("·")
-                MachineMark(machine: machine, name: false)
+                SandboxMark(sandbox: sandbox, name: false)
             }
             if let shared = info.shared {
                 Text("·")

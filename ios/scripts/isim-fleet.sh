@@ -37,12 +37,12 @@ fleet() {
   to "openurl vendetta://mock-fleet/up"
   wait_for gone; until_has worker-mark-vm; look "$c-back"; to "shot $out/$c-back.png"
 }
-# A new chat in Chats offers the coordinator's workers that take one: desk, vm, and box on vm.
+# A new chat in Chats offers the coordinator's workers that take one: desk, vm, and build on vm.
 chats_place() {
   until_has project-new-Chats; to "tapid project-new-Chats"
   until_has new-chat-place; look chats-new; to "shot $out/chats-new.png; tapid new-chat-place"
-  until_has new-chat-place-vm/box; look chats-picker; to "shot $out/chats-picker.png; tapid new-chat-place-vm/box"
-  until_says "On box on vm"; look chats-box; to "shot $out/chats-box.png"
+  until_has new-chat-place-vm/build; look chats-picker; to "shot $out/chats-picker.png; tapid new-chat-place-vm/build"
+  until_says "On build on vm"; look chats-build; to "shot $out/chats-build.png"
 }
 # Its projects never read, the new chat says why in the place line and reads them again on Try Again.
 no_places() {
@@ -124,8 +124,8 @@ done
 check says chats-new "On desk"
 check has chats-picker new-chat-place-vm
 check not has chats-picker new-chat-place-mac
-check says chats-picker "box on vm"
-check says chats-box "On box on vm"
+check says chats-picker "build on vm"
+check says chats-build "On build on vm"
 
 check says noplaces-error "Places unavailable: Vendetta couldn't read the projects"
 check has noplaces-error new-chat-places-retry

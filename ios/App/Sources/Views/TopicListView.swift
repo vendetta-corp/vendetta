@@ -17,8 +17,8 @@ struct TopicListView: View {
     @State private var newAgent: NewAgentTarget?
     /// Simple mode: projects showing all their chats, not only the newest.
     @State private var expandedChats: Set<String> = []
-    /// Making a container project: an empty repository or a clone.
-    @State private var newContainer = false
+    /// Making a sandbox project: an empty repository or a clone.
+    @State private var newSandboxProject = false
     @State private var editingPins = false
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
@@ -120,7 +120,7 @@ struct TopicListView: View {
             .modifier(
                 TopicListChrome(
                     query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
-                    editPins: { editingPins = true }, newProject: { newContainer = true }))
+                    editPins: { editingPins = true }, newProject: { newSandboxProject = true }))
     }
 
     var body: some View {
@@ -157,7 +157,7 @@ struct TopicListView: View {
         .fullScreenCover(item: Binding(get: { newAgent.flatMap { $0.forTeam ? nil : $0 } }, set: { newAgent = $0 })) { target in
             NewChatScreen(project: target.project).environment(model)
         }
-        .sheet(isPresented: $newContainer) { NewContainerProjectSheet().environment(model) }
+        .sheet(isPresented: $newSandboxProject) { NewSandboxProjectSheet().environment(model) }
         .sheet(isPresented: $choosingManager) {
             ManagerPicker(members: chosen.map(\.id)) { withAnimation(.quietMotion) { selecting = false } }
         }
@@ -227,13 +227,13 @@ struct TopicListView: View {
         let received = Set((model.shares?.received ?? []).compactMap(\.group))
         // Every project, in the order the projects layout lists them too.
         let home = listing.home(
-            pins: model.pins, containers: model.containerProjects[""] ?? [], jobs: model.jobs, received: received,
+            pins: model.pins, sandboxes: model.sandboxProjects[""] ?? [], jobs: model.jobs, received: received,
             history: model.history, files: model.projectFiles, starting: model.resumingTopics)
         // Hiding exited agents hides their rows, never their project: it stays, its header alone.
         let tree = model.pins.arrange(
             listing.tree(filter: titles ? query : "", exited: showExited || searching, starting: model.resumingTopics))
             .withProjects(
-                model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
+                model.sandboxProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
                 received: received, filter: titles ? query : "", chatGroups: listing.chatGroups)
             .inHomeOrder(home, query: titles ? query : "")
         if searching && scope.findsMessages && !found.hits.isEmpty {
@@ -397,7 +397,7 @@ struct TopicListView: View {
         if titles && !searching && !selecting {
             Button {
                 Haptics.select()
-                newContainer = true
+                newSandboxProject = true
             } label: {
                 Label("New Project", systemImage: "shippingbox")
                     .font(.subheadline)
@@ -406,7 +406,7 @@ struct TopicListView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.tint)
             .listRowSeparator(.hidden)
-            .accessibilityIdentifier("new-container-project")
+            .accessibilityIdentifier("new-sandbox-project")
         }
         if searching {
             // Exited conversations without a chat are found here too, ready to
@@ -451,7 +451,7 @@ struct TopicListView: View {
         let filter = query.trimmingCharacters(in: .whitespaces)
         let tree = model.pins.arrange(listing.tree(filter: filter, exited: true, starting: model.resumingTopics))
             .withProjects(
-                model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
+                model.sandboxProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
                 received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: filter, chatGroups: listing.chatGroups)
         let sections = SimpleHome.sections(tree, activity: listing.lastActive)
         if let master = tree.master {
@@ -506,7 +506,7 @@ struct TopicListView: View {
         }
     }
 
-    /// A project's header in Simple mode: fold, its name and machine, and a new agent there.
+    /// A project's header in Simple mode: fold, its name and sandbox, and a new agent there.
     private func simpleHeader(_ section: TreeSection, folded: Bool) -> some View {
         VStack(spacing: Quiet.Metrics.sectionBelow) {
             HStack(spacing: 2) {
@@ -1833,7 +1833,7 @@ struct ProjectHeader: View {
                     ProjectCounts(summary: summary.waiting, exited: false)
                 }
             } else if section.status == nil || !section.topics.isEmpty {
-                // A container project with no agents yet shows its machine instead of a count of none.
+                // A sandbox project with no agents yet shows its sandbox instead of a count of none.
                 Text("\(section.topics.count)")
                     .font(Quiet.Fonts.count)
                     .monospacedDigit()
@@ -1863,7 +1863,7 @@ struct ProjectHeader: View {
 }
 
 /// A project's label in Simple mode: its name, whole (wrapping before it is
-/// cut), then a machine's state only when it is not running, and a small
+/// cut), then a sandbox's state only when it is not running, and a small
 /// mark when it is shared.
 struct SimpleProjectHeader: View {
     @Environment(AppModel.self) private var model
@@ -1880,8 +1880,8 @@ struct SimpleProjectHeader: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
                 .textCase(nil)
-            // A container project always wears its mark; its state only when not running.
-            if let mark = SimpleHome.machineMark(status: section.status, machine: group?.machine) {
+            // A sandbox project always wears its mark; its state only when not running.
+            if let mark = SimpleHome.sandboxMark(status: section.status, sandbox: group?.sandbox) {
                 HStack(spacing: 3) {
                     Image(systemName: "shippingbox")
                     if let word = mark.word { Text(word) }
@@ -1891,8 +1891,8 @@ struct SimpleProjectHeader: View {
                 .lineLimit(1)
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(mark.word.map { "Container \($0)" } ?? "Container running")
-                .accessibilityIdentifier("project-machine-\(section.title)")
+                .accessibilityLabel(mark.word.map { "Sandbox \($0)" } ?? "Sandbox running")
+                .accessibilityIdentifier("project-sandbox-\(section.title)")
             }
             // The workers its chats run on, as the full header names them.
             WorkerMark(names: model.workerNames(section.topics))
@@ -1997,7 +1997,7 @@ struct HeaderCount: View {
 struct TopicRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// On its project's own screen: its container shows only while down, unnamed.
+    /// On its project's own screen: its sandbox shows only while down, unnamed.
     @Environment(\.inProject) private var inProject
     var topic: Topic
     var title: String
@@ -2056,7 +2056,7 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
-                    MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
+                    SandboxMark(sandbox: inProject && topic.sandbox?.dimmed != true ? nil : topic.sandbox, name: !inProject)
                     WorkerMark(name: away?.name ?? model.workerName(topic), unreachable: away != nil)
                     SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
@@ -2108,7 +2108,7 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
-                    MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
+                    SandboxMark(sandbox: inProject && topic.sandbox?.dimmed != true ? nil : topic.sandbox, name: !inProject)
                     WorkerMark(name: away?.name ?? model.workerName(topic), unreachable: away != nil)
                     SharedMark(shared: topic.shared, name: false)
                     SharesMark(shares: topic.shares)
@@ -2201,7 +2201,7 @@ struct TopicRow: View {
             state: state,
             symbol: manager ? "person.2.fill" : icon.map { $0.replacingOccurrences(of: ".fill", with: "") },
             picture: topic.picture, size: size,
-            dimmed: (topic.machine?.dimmed == true && !model.simple) || !topic.access.reachable || away != nil, bare: true,
+            dimmed: (topic.sandbox?.dimmed == true && !model.simple) || !topic.access.reachable || away != nil, bare: true,
             tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
     }
 
@@ -2663,8 +2663,8 @@ struct FileNeedTag: View {
     }
 }
 
-/// How a container project with no agents yet is, beside its name: its
-/// machine being made, failed, or as it runs.
+/// How a sandbox project with no agents yet is, beside its name: its
+/// sandbox being made, failed, or as it runs.
 struct ProjectStatusTag: View {
     var status: ProjectStatus
 
@@ -2678,7 +2678,7 @@ struct ProjectStatusTag: View {
         .lineLimit(1)
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Container \(status.label)")
+        .accessibilityLabel("Sandbox \(status.label)")
         .accessibilityIdentifier("project-status")
     }
 }
@@ -2708,25 +2708,25 @@ struct KeptMark: View {
     }
 }
 
-/// The project machine an agent runs in: a box and its name, dimmed with its
-/// state when the machine is not running. Nothing for the computer's own agents.
-struct MachineMark: View {
+/// The sandbox an agent runs in: a shipping box and its name, dimmed with its
+/// state when the sandbox is not running. Nothing for the host's own agents.
+struct SandboxMark: View {
     @Environment(AppModel.self) private var model
-    var machine: WireAgentMachine?
+    var sandbox: WireAgentSandbox?
     var size: CGFloat? = nil
     /// Where a header shows the name and the state apart, each says one.
     var name = true
     var state = true
 
     var body: some View {
-        if let machine {
-            // A chat in Simple never says whether its agent sleeps: its machine shows as one, never stopped.
-            let dimmed = machine.dimmed && !model.simple
+        if let sandbox {
+            // A chat in Simple never says whether its agent sleeps: its sandbox shows as one, never stopped.
+            let dimmed = sandbox.dimmed && !model.simple
             HStack(spacing: 2) {
                 Image(systemName: dimmed ? "shippingbox" : "shippingbox.fill")
-                if name { Text(machine.name).lineLimit(1) }
+                if name { Text(sandbox.name).lineLimit(1) }
                 // The name gives way first: the state always shows.
-                if state, !model.simple, let label = machine.stateLabel { Text(name ? "· \(label)" : label).lineLimit(1).fixedSize() }
+                if state, !model.simple, let label = sandbox.stateLabel { Text(name ? "· \(label)" : label).lineLimit(1).fixedSize() }
             }
             .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption)
             .foregroundStyle(.secondary)
@@ -2734,8 +2734,8 @@ struct MachineMark: View {
             // The title keeps its room first.
             .layoutPriority(-1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(model.simple ? "Container \(machine.name)" : machine.accessibilityLabel)
-            .accessibilityIdentifier("machine-mark")
+            .accessibilityLabel(model.simple ? "Sandbox \(sandbox.name)" : sandbox.accessibilityLabel)
+            .accessibilityIdentifier("sandbox-mark")
         }
     }
 }
@@ -3068,7 +3068,7 @@ struct ProjectList: View {
 
     var body: some View {
         let tree = model.listing.home(
-            pins: model.pins, containers: model.containerProjects[""] ?? [], jobs: model.jobs,
+            pins: model.pins, sandboxes: model.sandboxProjects[""] ?? [], jobs: model.jobs,
             received: Set((model.shares?.received ?? []).compactMap(\.group)), history: model.history,
             files: model.projectFiles, starting: model.resumingTopics)
         let statuses = Dictionary(tree.sections.compactMap { s in s.status.map { (s.title, $0) } }, uniquingKeysWith: { first, _ in first })
@@ -3098,7 +3098,7 @@ struct ProjectRow: View {
     @Environment(AppModel.self) private var model
     var summary: ProjectSummary
     var pinned = false
-    /// A container project with no agents yet: how its machine is.
+    /// A sandbox project with no agents yet: how its sandbox is.
     var status: ProjectStatus? = nil
     var newAgent: () -> Void
 

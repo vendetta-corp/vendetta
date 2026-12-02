@@ -17,19 +17,19 @@ extension AppModel {
         return KnownHarnesses.name(id)
     }
 
-    /// The harness a launch in a project machine names: the chosen one when
-    /// machines run it, else the default when they do, else the first they
+    /// The harness a launch in a sandbox names: the chosen one when
+    /// sandboxes run it, else the default when they do, else the first they
     /// run; nil when they run none.
-    func machineProvider(_ chosen: String) -> String? {
-        let ids = harnesses.inMachines.map(\.id)
+    func sandboxProvider(_ chosen: String) -> String? {
+        let ids = harnesses.inSandboxes.map(\.id)
         if ids.contains(chosen) { return chosen }
         if let fallback = launchOptions?.defaultProvider, ids.contains(fallback) { return fallback }
         return ids.first
     }
 
-    /// What a machine's project says while a harness it does not run is picked.
-    var machineOnly: String {
-        let names = harnesses.inMachines.map(\.name)
+    /// What a sandbox's project says while a harness it does not run is picked.
+    var sandboxOnly: String {
+        let names = harnesses.inSandboxes.map(\.name)
         return names.isEmpty ? "No agents" : names.joined(separator: ", ") + " only"
     }
 

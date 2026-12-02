@@ -14,7 +14,7 @@ final class AgentCardTests: XCTestCase {
     func agent(_ state: WireTopicState, detail: String = "", peek: [WireOverviewMessage]? = nil) -> WireOverviewAgent {
         WireOverviewAgent(
             id: "h", title: "T", provider: "claude", project: "p", state: state, detail: detail, updated_ms: 0, topic: nil,
-            conversation_key: "c", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil, peek: peek,
+            conversation_key: "c", kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil, declared: nil, shared: nil, peek: peek,
             todo: nil, schedule: nil)
     }
 

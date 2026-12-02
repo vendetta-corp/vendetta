@@ -412,7 +412,7 @@ struct ProjectSharingView: View {
                 header(whose: "\(person.display_name)'s", sharedWithMe: project.shared_with_me == true)
                 theirs(project, person: person)
             } else if owner == nil, let project = overview?.me.projects.first(where: { $0.name == name }) {
-                header(whose: "Yours", sharedWithMe: false, container: project.container)
+                header(whose: "Yours", sharedWithMe: false, sandbox: project.sandbox)
                 mine(project)
             } else if overview != nil {
                 Text("\(name) is not shared.").peopleNote()
@@ -439,7 +439,7 @@ struct ProjectSharingView: View {
         .accessibilityIdentifier("project-sharing-view")
     }
 
-    private func header(whose: String, sharedWithMe: Bool, container: Bool = true) -> some View {
+    private func header(whose: String, sharedWithMe: Bool, sandbox: Bool = true) -> some View {
         HStack(spacing: Quiet.Metrics.markGap) {
             RowMark(state: nil, symbol: "folder", size: 56)
             VStack(alignment: .leading, spacing: 4) {
@@ -447,7 +447,7 @@ struct ProjectSharingView: View {
                 HStack(spacing: 6) {
                     Text(sharedWithMe ? "\(whose) · shared with you" : whose)
                         .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
-                    if container { Chip("Container", symbol: "shippingbox") }
+                    if sandbox { Chip("Sandbox", symbol: "shippingbox") }
                 }
             }
             Spacer(minLength: 0)
@@ -459,7 +459,7 @@ struct ProjectSharingView: View {
 
     @ViewBuilder
     private func mine(_ project: WireMyProject) -> some View {
-        if project.container {
+        if project.sandbox {
             SectionLabel(title: "Shared with").quietSettingsRow(separator: false)
             ForEach(project.shared_with, id: \.share) { shared in
                 PeopleRow(title: shared.display_name, subtitle: nil) {
@@ -485,7 +485,7 @@ struct ProjectSharingView: View {
                 target: .project(owner: nil, name: project.name), items: model.sharingList(.project(owner: nil, name: project.name)),
                 intro: "For agents in \(project.name), whoever starts them. Claude and Git are your own login.", owner: nil)
         } else {
-            Text("Only a project in a container can be shared.").peopleNote()
+            Text("Only a project in a sandbox can be shared.").peopleNote()
             MoveFirstRow(project: project.name, folder: project.folder)
         }
     }
@@ -645,7 +645,7 @@ struct WrapLayout: Layout {
 // MARK: - Share a project
 
 /// Person → Share a project: my projects not yet shared with them. One not in
-/// a container offers moving into one first.
+/// a sandbox offers moving into one first.
 struct ShareProjectSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -659,7 +659,7 @@ struct ShareProjectSheet: View {
             List {
                 Text("\(person.display_name) can open it and start agents in it. Their work there gets what the project has.").peopleNote()
                 ForEach(mine) { project in
-                    if project.container {
+                    if project.sandbox {
                         Button { share(project.name) } label: {
                             PeopleRow(
                                 title: project.name,
@@ -697,7 +697,7 @@ struct ShareProjectSheet: View {
     }
 }
 
-/// A host project: it moves into a container before it can be shared.
+/// A host project: it moves into a sandbox before it can be shared.
 struct MoveFirstRow: View {
     @Environment(AppModel.self) private var model
     var project: String
@@ -706,7 +706,7 @@ struct MoveFirstRow: View {
 
     var body: some View {
         Button { moving = true } label: {
-            PeopleRow(title: project, subtitle: "On this computer: move it into a container first") {
+            PeopleRow(title: project, subtitle: "On this host: move it into a sandbox first") {
                 RowMark(state: nil, symbol: "folder", size: Quiet.Metrics.markNested)
             } trailing: {
                 Text("Move").font(Quiet.Fonts.rowSecondary.weight(.medium)).foregroundStyle(Color.accentColor)
@@ -716,7 +716,7 @@ struct MoveFirstRow: View {
         .accessibilityIdentifier("share-project-move-\(project)")
         .quietSettingsRow()
         .sheet(isPresented: $moving) {
-            NewContainerProjectSheet(folder: folder ?? "~/projects/\(project)").environment(model)
+            NewSandboxProjectSheet(folder: folder ?? "~/projects/\(project)").environment(model)
         }
     }
 }

@@ -1,8 +1,8 @@
 #!/bin/bash
 # The resources plugin's page in isim, on the app's own mock with its fixtures (MUX_RESOURCES,
 # MockResources.swift): the hosts collapsed, each title line with its dot, subtitle, and gauges;
-# arch opened to its meters, history, cores, agents, processes, and machines; mac only its
-# machines; studio unreachable, a title line with nothing to open; one host, open; a host still
+# arch opened to its meters, history, cores, agents, processes, and sandboxes; mac only its
+# sandboxes; studio unreachable, a title line with nothing to open; one host, open; a host still
 # measuring; the home menu's Resources entry with its status in place of a count; the figures
 # moving every 2 s. Phone light and dark, and an iPad. One case at a time, each its own isim
 # process capped at 6 GB, driven from here and waiting on the screen. With SHOTS set, the
@@ -22,7 +22,7 @@ says() { grep -q "text=.*$2" "$out/$1.txt"; }
 page=vendetta://page/resources/resources
 up="drag 200 700 200 250 1; wait 2"
 # Each step waits for what it needs on the screen, as isim's frames and the in-app mock
-# share the main thread and take longer the busier the machine is.
+# share the main thread and take longer the busier the host is.
 open() { until_says Master; to "openurl $page"; until_has ui-section-studio; }
 
 list() {
@@ -120,15 +120,15 @@ check says list "Unreachable since 14:02"
 check says list "Not supported on macOS yet"
 check says list "27.2 GiB free on /"
 check not says list Processes
-# arch opened: its meters, history, cores, tables, and machines; a stopped machine listed.
+# arch opened: its meters, history, cores, tables, and sandboxes; a stopped sandbox listed.
 check says open "Swap"
 check says open "Download"
 check says open "15 of 16 busy"
 check says open-end "website"
-check says open-end "Machines"
+check says open-end "Sandboxes"
 # Its gauges on the title line, whether open or not.
 check says open "91%"
-# mac shows its machines; edge says it has no agent in a scope.
+# mac shows its sandboxes; edge says it has no agent in a scope.
 check says others "ios-build"
 check says others "No agent in a scope"
 # One host is open; one measuring is its title line alone.

@@ -102,7 +102,7 @@ extension AppModel {
                 id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
                 updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept,
                 ephemeral: chat?.ephemeral ?? agent.ephemeral, deletes_ms: kept ? nil : chat?.deletesMs ?? agent.deletes_ms,
-                machine: chat?.machine ?? agent.machine, declared: agent.declared, shared: agent.shared))
+                sandbox: chat?.sandbox ?? agent.sandbox, declared: agent.declared, shared: agent.shared))
     }
 
     // MARK: Colour that means a project or a manager

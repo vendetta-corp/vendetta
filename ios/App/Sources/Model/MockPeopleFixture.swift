@@ -92,7 +92,7 @@ enum MockPeopleFixture {
    "projects": [
     {
      "name": "vendetta",
-     "container": true,
+     "sandbox": true,
      "state": "running",
      "shared_with": [
       {
@@ -104,13 +104,13 @@ enum MockPeopleFixture {
     },
     {
      "name": "xdealer",
-     "container": true,
+     "sandbox": true,
      "state": "stopped",
      "shared_with": []
     },
     {
      "name": "dotfiles",
-     "container": false,
+     "sandbox": false,
      "folder": "~/projects/dotfiles",
      "shared_with": []
     }
@@ -1831,7 +1831,7 @@ enum MockPeopleFixture {
    "projects": [
     {
      "name": "pinebox",
-     "container": true,
+     "sandbox": true,
      "state": "running",
      "shared_with": [
       {
@@ -1843,7 +1843,7 @@ enum MockPeopleFixture {
     },
     {
      "name": "groceries",
-     "container": true,
+     "sandbox": true,
      "state": "stopped",
      "shared_with": []
     }

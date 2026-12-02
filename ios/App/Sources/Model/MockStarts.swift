@@ -213,7 +213,7 @@ extension MockSocket {
 // MARK: Project records, as `agents projects` lists them
 
 /// The mock's project records: Chats, then each project new agents start in,
-/// most recently used first. vendetta runs on this computer, where it has a
+/// most recently used first. vendetta runs on this host, where it has a
 /// worktree, and could clone onto gpu-box; shop starts on gpu-box by default;
 /// peak-coach's default, mac-mini, cannot reach its remote. `project_set`
 /// changes them and sends `projects` and the group's `group` again.
@@ -269,12 +269,12 @@ extension MockSocket {
             reason: "forge.example does not answer from mac-mini")
         let chatsFolder = "/home/me/.local/share/vendetta/chats"
         var list = [
-            // Through the mock coordinator (MUX_FLEET), Chats lists its workers and a machine on one.
+            // Through the mock coordinator (MUX_FLEET), Chats lists its workers and a sandbox on one.
             MockFleet.on
                 ? MockRecord(
                     id: "chats", name: Kit.constants.chats, color: 0, defaultPlace: "desk",
                     places: [
-                        MockPlace(place: "desk", checkout: chatsFolder), MockPlace(place: "vm"), MockPlace(place: "vm/box"),
+                        MockPlace(place: "desk", checkout: chatsFolder), MockPlace(place: "vm"), MockPlace(place: "vm/build"),
                         MockPlace(place: "mac", os: "macos", refused: "place_unknown"),
                     ], checkouts: [])
                 : MockRecord(

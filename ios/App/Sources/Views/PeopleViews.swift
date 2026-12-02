@@ -43,12 +43,12 @@ struct PeopleView: View {
                     }
                 }
                 if overview.people.isEmpty {
-                    Text("Add a person to give them their own Vendetta on this computer, with their own agents and chats.").peopleNote()
+                    Text("Add a person to give them their own Vendetta on this host, with their own agents and chats.").peopleNote()
                 }
                 // The admin's own agents: their Claude's source, while there is a choice.
                 if overview.admin == nil, let host = overview.host?.sharing, host.contains(where: { $0.kind == .claude }) {
                     SectionLabel(title: "Your agents here").quietSettingsRow(separator: false)
-                    Text("Agents this worker starts on its own computer.").peopleNote()
+                    Text("Agents this worker starts on its own host.").peopleNote()
                     ShareSwitchRow(target: .host, row: .claude, items: host, owner: nil)
                 }
                 passwords
@@ -465,13 +465,13 @@ struct PersonProjectRow: View {
 
 // MARK: - Everyone
 
-/// What every person gets, people added later too, and every container project, mine included.
+/// What every person gets, people added later too, and every sandbox project, mine included.
 struct EveryoneView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         List {
-            Text("Every person gets these, people you add later too, and so does every container project, yours included.")
+            Text("Every person gets these, people you add later too, and so does every sandbox project, yours included.")
                 .font(Quiet.Fonts.rowSecondary)
                 .foregroundStyle(Quiet.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -672,7 +672,7 @@ struct AddPersonSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var display = ""
-    /// The name on this computer, once Add was pressed.
+    /// The name on this host, once Add was pressed.
     @State private var started: String?
     @State private var startError: String?
     @State private var card: ConnectCard?
@@ -698,7 +698,7 @@ struct AddPersonSheet: View {
                             .padding(.vertical, 12)
                             .accessibilityIdentifier("add-person-name")
                         Hairline()
-                        Text(problem ?? startError ?? "They get their own Vendetta on this computer, with Claude, Git, and Voice, and what Everyone gets.")
+                        Text(problem ?? startError ?? "They get their own Vendetta on this host, with Claude, Git, and Voice, and what Everyone gets.")
                             .font(Quiet.Fonts.meta)
                             .foregroundStyle(problem == nil && startError == nil ? Quiet.muted : Quiet.alarm)
                             .fixedSize(horizontal: false, vertical: true)
@@ -758,7 +758,7 @@ struct AddPersonSheet: View {
         }
     }
 
-    /// The name on this computer the typed name becomes.
+    /// The name on this host the typed name becomes.
     static func suggest(_ display: String) -> String {
         let folded = display.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         let kept = folded.unicodeScalars.filter { CharacterSet.lowercaseLetters.contains($0) || CharacterSet.decimalDigits.contains($0) }

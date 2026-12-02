@@ -37,7 +37,7 @@ extension WireConnect {
 /// Who a share goes to, as the store names it.
 enum ShareTarget: Hashable, Sendable {
     case everyone
-    /// The agents this worker starts on its own computer.
+    /// The agents this worker starts on its own host.
     case host
     case person(String)
     /// A project, by its owner (nil: mine) and name.

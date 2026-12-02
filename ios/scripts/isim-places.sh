@@ -7,7 +7,7 @@
 # default place, its Default badge on one line on the narrowest iPhone; a file waiting for trust
 # names the project; a new manager for peak-coach's chat offers its places too, its refusing default
 # holding Start until another is picked; with the fleet's workers (MUX_FLEET_PLACES=1), shop's
-# picker lists computers, mac (macOS, no checkout, cloning there first) and edge (not linked,
+# picker lists hosts, mac (macOS, no checkout, cloning there first) and edge (not linked,
 # refused), then shop's own new sandbox, which reads as one.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
@@ -78,7 +78,7 @@ manager() {
   until_has new-agent-place
   look manager; to "shot $out/manager.png; tapid new-agent-place"
   until_has new-chat-place-host; to "tapid new-chat-place-host"
-  until_says "On This computer"
+  until_says "On This host"
   look manager-host; to "shot $out/manager-host.png"
 }
 drive manager manager
@@ -115,7 +115,7 @@ check says narrow-checkouts "…/.*chat-router/src · places"
 check says clone "gpu-box"
 check says clone "On gpu-box"
 check says clone "Clones shop there first"
-check says clone-picker "This computer"
+check says clone-picker "This host"
 check says clone-picker "forge.example does not answer from mac-mini"
 # peak-coach's default refuses: the note says why.
 check says refused "On mac-mini"
@@ -125,19 +125,19 @@ check says fleet-picker "macOS"
 check says fleet-picker "Clones it there first"
 check says fleet-picker "Not linked to the coordinator now"
 check says fleet-picker "New sandbox for shop"
-check says fleet-picker "On this computer · Linux"
+check says fleet-picker "On this host · Linux"
 check has fleet-picker new-chat-places-sandboxes
-check says fleet-sandbox "Makes a sandbox for shop on this computer first"
+check says fleet-sandbox "Makes a sandbox for shop on this host first"
 check says fleet "On mac"
 check says fleet "Clones shop there first"
 # The narrowest iPhone's picker shows the Default badge (that it keeps one line, its screenshot shows).
 check says narrow-picker "Default"
 # A file waiting for trust says the project's.
 check says trust "Nothing in it runs until you trust this project."
-# The manager sheet: peak-coach's default refuses, with why; This computer picked instead.
+# The manager sheet: peak-coach's default refuses, with why; This host picked instead.
 check says manager "On mac-mini"
 check says manager "Can.t start here: forge.example does not answer from mac-mini"
-check says manager-host "On This computer"
+check says manager-host "On This host"
 check says manager-host "In ~/projects/peak-coach"
 # Settings: name, colours, and places, the default checked.
 check has settings project-settings-color-0

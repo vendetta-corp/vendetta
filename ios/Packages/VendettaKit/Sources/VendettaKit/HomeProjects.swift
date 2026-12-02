@@ -1,6 +1,6 @@
 import Foundation
 
-/// A container project's machine as home shows it: being made, failed to be
+/// A sandbox project's sandbox as home shows it: being made, failed to be
 /// made, or as it runs.
 public enum ProjectStatus: String, Equatable, Sendable {
     case building, failed, running, stopped, unreachable, unavailable, updating
@@ -8,7 +8,7 @@ public enum ProjectStatus: String, Equatable, Sendable {
     /// As home shows it: one never finished says so.
     public var label: String { self == .failed ? "not finished" : rawValue }
 
-    public init(project: WireContainerProject, jobs: Jobs) {
+    public init(project: WireSandboxProject, jobs: Jobs) {
         let job = jobs.latest(.projectCreate, target: project.name).flatMap { $0.person == nil ? $0 : nil }
         // Made again on a new image: neither unfinished nor unavailable while it lasts.
         if project.updating(jobs: jobs, person: nil) {
@@ -16,7 +16,7 @@ public enum ProjectStatus: String, Equatable, Sendable {
             return
         }
         switch project.state {
-        // The job's own end is trusted over a list read before the machine linked:
+        // The job's own end is trusted over a list read before the sandbox linked:
         // done is running, not building, until the list catches up.
         // With no create running it was never finished: it failed, or a restart
         // cut it off (the worker finishes those itself); never building for good.
@@ -38,7 +38,7 @@ public enum ProjectStatus: String, Equatable, Sendable {
 
 extension Tree {
     /// Home with every project of this person's that has no agents: their own
-    /// container projects, with how each machine is, projects shared with them,
+    /// sandbox projects, with how each sandbox is, projects shared with them,
     /// and every other project the app knows whose chats are all gone. They
     /// follow the projects with agents, which keep their place. Chats is always
     /// listed, first: with only the Master in it, as an empty project.
@@ -47,7 +47,7 @@ extension Tree {
     /// `received` names the groups of shares this person still receives: a
     /// share that ended leaves its group behind.
     public func withProjects(
-        _ containers: [WireContainerProject], jobs: Jobs, groups: [String: ProjectGroup], received: Set<String> = [],
+        _ sandboxes: [WireSandboxProject], jobs: Jobs, groups: [String: ProjectGroup], received: Set<String> = [],
         filter: String = "", chatGroups: Set<String> = []
     ) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces)
@@ -70,8 +70,8 @@ extension Tree {
             shown.insert(chats)
             first.append(TreeSection(id: id, title: chats, rows: []))
         }
-        for project in containers where project.name != chats {
-            let id = groups.values.first { $0.sharedBy == nil && $0.name == project.name }?.id ?? "container:\(project.name)"
+        for project in sandboxes where project.name != chats {
+            let id = groups.values.first { $0.sharedBy == nil && $0.name == project.name }?.id ?? "sandbox:\(project.name)"
             add(TreeSection(id: id, title: project.name, rows: [], status: ProjectStatus(project: project, jobs: jobs)))
         }
         // A project of one's own whose chats are all gone, as auto-delete leaves
@@ -79,14 +79,14 @@ extension Tree {
         for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy == nil && !chatGroups.contains(group.id) {
             add(TreeSection(id: group.id, title: group.name, rows: []))
         }
-        // One with agents keeps its machine's label too: its group's state, live,
-        // else the container projects' list.
+        // One with agents keeps its sandbox's label too: its group's state, live,
+        // else the sandbox projects' list.
         let marked = sections.map { section -> TreeSection in
             guard section.status == nil else { return section }
             var section = section
-            if let group = groups[section.id], group.sharedBy == nil, let machine = group.machine {
-                section.status = ProjectStatus(rawValue: machine.state.rawValue)
-            } else if let project = containers.first(where: { $0.name == section.title }) {
+            if let group = groups[section.id], group.sharedBy == nil, let sandbox = group.sandbox {
+                section.status = ProjectStatus(rawValue: sandbox.state.rawValue)
+            } else if let project = sandboxes.first(where: { $0.name == section.title }) {
                 section.status = ProjectStatus(project: project, jobs: jobs)
             }
             return section
@@ -103,11 +103,11 @@ extension Listing {
     /// names. Each section holds every chat it has, exited ones included;
     /// those history or a file alone knows hold none.
     public func home(
-        pins: Pins, containers: [WireContainerProject], jobs: Jobs, received: Set<String> = [],
+        pins: Pins, sandboxes: [WireSandboxProject], jobs: Jobs, received: Set<String> = [],
         history: [HistoryEntry] = [], files: ProjectFiles = ProjectFiles(), starting: Set<String> = []
     ) -> Tree {
         pins.arrange(tree(exited: true, starting: starting))
-            .withProjects(containers, jobs: jobs, groups: groups, received: received, chatGroups: chatGroups)
+            .withProjects(sandboxes, jobs: jobs, groups: groups, received: received, chatGroups: chatGroups)
             .withKnown(history: history, files: files)
     }
 }
@@ -156,10 +156,10 @@ extension Tree {
 }
 
 extension Jobs {
-    /// Whose container projects to reread: each project job that started or
+    /// Whose sandbox projects to reread: each project job that started or
     /// ended since `before`, by its person (nil for one's own).
     public func changedProjects(since before: Jobs) -> [String?] {
-        let kinds: Set<WireJobKind> = [.projectCreate, .projectRemove, .machineRecreate, .machinesUpdate]
+        let kinds: Set<WireJobKind> = [.projectCreate, .projectRemove, .sandboxRecreate, .sandboxesUpdate]
         let was = Dictionary(before.all.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         var seen: [String?] = []
         for job in all where kinds.contains(job.kind) && was[job.id] != job.state && !seen.contains(job.person) {

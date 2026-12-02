@@ -22,8 +22,8 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     /// When auto-delete will remove this stopped conversation, only while it
     /// would; for an ephemeral one, live too, when it goes while idle.
     public var deletesMs: Int64?
-    /// The project machine the agent runs in; nil for the computer's own.
-    public var machine: WireAgentMachine?
+    /// The sandbox the agent runs in; nil for the host's own.
+    public var sandbox: WireAgentSandbox?
     /// The project file that declares the agent.
     public var declared: WireDeclared?
 
@@ -40,12 +40,12 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         kept = wire.kept
         ephemeral = wire.ephemeral && !wire.kept
         deletesMs = (exited || ephemeral) && !wire.kept ? wire.deletes_ms : nil
-        machine = wire.machine
+        sandbox = wire.sandbox
         declared = wire.declared
     }
 
     /// The entry as shown beside its chat: the chat's topic events are newer
-    /// than the history read, so keeping and its machine follow them, and a chat live again,
+    /// than the history read, so keeping and its sandbox follow them, and a chat live again,
     /// or one this device is resuming, is no longer deleted.
     public func following(_ chat: Topic?, resuming: Bool = false) -> HistoryEntry {
         var entry = self
@@ -53,7 +53,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
             entry.kept = chat.kept
             entry.ephemeral = chat.ephemeral
             entry.deletesMs = chat.deletesMs
-            entry.machine = chat.machine
+            entry.sandbox = chat.sandbox
             entry.declared = chat.declared
             if chat.state != .exited && !chat.ephemeral { entry.deletesMs = nil }
         }
@@ -126,12 +126,12 @@ public struct AgentDeletion: Equatable, Sendable, Identifiable {
 
 /// A project a new agent can start in: a project record, one repository
 /// wherever its checkouts are, with the places an agent of it can start on;
-/// another person's shared project, by its group; or a container project the
+/// another person's shared project, by its group; or a sandbox project the
 /// records do not list yet, by its folder.
 public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var name: String
     /// Its checkout on its default place, as lists and search show it; a
-    /// container project the records do not list yet starts in it.
+    /// sandbox project the records do not list yet starts in it.
     public var cwd: String
     /// A project another person shares: its group here, which starts an
     /// agent at their Vendetta, and who shares it.
@@ -139,7 +139,7 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var sharedBy: String?
     /// Its record's id, which `create` takes as `project_id` and
     /// `project_set` as `id`; nil for one another person shares and an
-    /// unlisted container project.
+    /// unlisted sandbox project.
     public var record: String?
     /// The record's colour, 0 to 11.
     public var color: UInt32?
@@ -231,18 +231,18 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     }
 
     /// The projects a new agent can start in: Chats first, then the server's,
-    /// then the person's own container projects it does not list yet, as a
+    /// then the person's own sandbox projects it does not list yet, as a
     /// fresh Vendetta has none of the first until an agent starts in one. One
     /// still being made is not ready to.
     /// One the list still reads absent is ready once its create job is done:
-    /// the list was read before the machine linked.
+    /// the list was read before the sandbox linked.
     public static func launchable(
-        _ projects: [ProjectSession], containers: [WireContainerProject], received: [WireReceivedShare] = [],
+        _ projects: [ProjectSession], sandboxes: [WireSandboxProject], received: [WireReceivedShare] = [],
         jobs: Jobs = Jobs()
     ) -> [ProjectSession] {
         let projects = [projects.first(where: \.isChats) ?? chats] + projects.filter { !$0.isChats }
         let listed = Set(projects.map(\.name))
-        let ready = containers.filter {
+        let ready = sandboxes.filter {
             ($0.state != .absent || ProjectStatus(project: $0, jobs: jobs) == .running)
                 && !$0.repo.isEmpty && !listed.contains($0.name)
         }
@@ -358,8 +358,8 @@ extension Array where Element == WireHarness {
     /// The ones a new agent can run, in the server's order.
     public var launchable: [WireHarness] { filter(\.launchable) }
 
-    /// The launchable ones a project machine runs.
-    public var inMachines: [WireHarness] { filter { $0.launchable && $0.capabilities.contains("machines") } }
+    /// The launchable ones a sandbox runs.
+    public var inSandboxes: [WireHarness] { filter { $0.launchable && $0.capabilities.contains("sandboxes") } }
 }
 
 /// What a new agent can run with, as `agents options` lists it.
@@ -452,10 +452,10 @@ public struct LaunchPick: Equatable, Sendable {
 /// A running agent moved to another model, effort, or both: `agents set_choice`.
 public enum AgentChoice {
     /// Whether the chat's agent takes a change: it runs here, not on a
-    /// machine or another person's share, and its provider changes model and
+    /// sandbox or another person's share, and its provider changes model and
     /// effort live.
     public static func offered(_ topic: Topic?, _ choices: LaunchChoices?) -> Bool {
-        guard let topic, topic.state != .exited, topic.shared == nil, topic.machine == nil else { return false }
+        guard let topic, topic.state != .exited, topic.shared == nil, topic.sandbox == nil else { return false }
         return choices?.live == true
     }
 
@@ -586,7 +586,7 @@ public struct Pins: Codable, Equatable, Sendable {
         let (kit, topics, managers) = tree.kit()
         var arranged = Tree(
             kit: treeArrange(tree: kit, ids: topics.map(\.id), projects: projects, chats: chats), topics: topics, managers: managers)
-        // A container project with no agents keeps how its machine is.
+        // A sandbox project with no agents keeps how its sandbox is.
         let status = Dictionary(tree.sections.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
         for index in arranged.sections.indices { arranged.sections[index].status = status[arranged.sections[index].id] ?? nil }
         return arranged

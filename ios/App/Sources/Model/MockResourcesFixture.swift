@@ -212,7 +212,7 @@ enum MockResourcesFixture {
         "cores:arch",
         "agents:arch",
         "procs:arch",
-        "machines:arch"
+        "sandboxes:arch"
       ],
       "collapsed": true,
       "kind": "section",
@@ -245,7 +245,7 @@ enum MockResourcesFixture {
     },
     "host:mac": {
       "children": [
-        "machines:mac"
+        "sandboxes:mac"
       ],
       "collapsed": true,
       "kind": "section",
@@ -331,19 +331,19 @@ enum MockResourcesFixture {
       "title": "Swap",
       "value": 0.0
     },
-    "machines:arch": {
+    "sandboxes:arch": {
       "children": [
         "mt:arch"
       ],
       "kind": "section",
-      "title": "Machines"
+      "title": "Sandboxes"
     },
-    "machines:mac": {
+    "sandboxes:mac": {
       "children": [
         "mt:mac"
       ],
       "kind": "section",
-      "title": "Machines"
+      "title": "Sandboxes"
     },
     "meters:arch": {
       "children": [
@@ -369,7 +369,7 @@ enum MockResourcesFixture {
     "mt:arch": {
       "columns": [
         {
-          "label": "Machine"
+          "label": "Sandbox"
         },
         {
           "label": "State"
@@ -423,7 +423,7 @@ enum MockResourcesFixture {
     "mt:mac": {
       "columns": [
         {
-          "label": "Machine"
+          "label": "Sandbox"
         },
         {
           "label": "State"

@@ -35,12 +35,12 @@ public enum Effect: Equatable, Sendable {
     /// A chat another person shared is gone here: the share ended, its role
     /// no longer covers it, or its sharer deleted it.
     case unshared(topic: String, project: String, by: String)
-    /// A project machine changed state: the container projects shown are read again.
-    case machinesChanged
+    /// A sandbox changed state: the sandbox projects shown are read again.
+    case sandboxesChanged
     /// A project record changed (its name, colour, default place, or
     /// checkouts): the projects are read again.
     case projectsChanged
-    /// The people on this computer, the shares, or the jobs, each pushed whole:
+    /// The people on this host, the shares, or the jobs, each pushed whole:
     /// kept by the app apart from the chats, so they redraw only what shows them.
     case people(People)
     /// `people_overview` as the app plugin pushes it: People, a person, and each project's sharing.
@@ -57,8 +57,8 @@ public struct RequestResult: Equatable, Sendable {
     public var message: String?
     /// The request reached Vendetta but nobody knows whether it took effect.
     public var uncertain = false
-    /// Why the worker refused it for a project machine; `message` says so for
-    /// people. Nothing reached the machine, so it is never uncertain.
+    /// Why the worker refused it for a sandbox; `message` says so for
+    /// people. Nothing reached the sandbox, so it is never uncertain.
     public var refusal: WireRefusal?
     /// Refused because too many requests already wait: it ran nothing, and a
     /// read may be asked again ([`RequestRetry`]).
@@ -112,7 +112,7 @@ public struct TreeSection: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
     public var rows: [TreeRow]
-    /// A container project listed with no agents yet: how its machine is.
+    /// A sandbox project listed with no agents yet: how its sandbox is.
     public var status: ProjectStatus?
 
     public init(id: String, title: String, rows: [TreeRow], status: ProjectStatus? = nil) {

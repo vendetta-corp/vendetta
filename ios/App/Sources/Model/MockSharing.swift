@@ -4,7 +4,7 @@ import VendettaKit
 #if DEBUG
 
 /// The mock's sharing world, as web/mock/sharing.ts has it: this device's person
-/// is the admin, Georgi; Ana shares her container project recipes and Boris
+/// is the admin, Georgi; Ana shares her sandbox project recipes and Boris
 /// his trip, his Vendetta out of reach; Georgi shares groceries with Ana and
 /// garden with Boris. Shares are whole projects, in full.
 /// Off unless `-UITestSharing` (or MUX_SHARING) is given, so the other fixtures
@@ -27,12 +27,12 @@ final class MockSharing: @unchecked Sendable {
         testing || ProcessInfo.processInfo.arguments.contains("-UITestSharing") || ProcessInfo.processInfo.environment["MUX_SHARING"] != nil
     }
 
-    // The worker's own steps (src/people/members, src/people/machines/container.rs).
+    // The worker's own steps (src/people/members, src/people/sandboxes/container.rs).
     static let addSteps = ["record", "units", "folder", "worker", "serve", "ready", "image", "master"]
-    static let updateSteps = ["image", "units", "folder", "restart", "machines"]
-    static let removeSteps = ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]
+    static let updateSteps = ["image", "units", "folder", "restart", "sandboxes"]
+    static let removeSteps = ["removing", "serve", "sandboxes", "worker", "targets", "folder", "forget"]
     static let projectSteps = ["config", "image", "clone", "claude", "create", "restart", "ready"]
-    static let projectRemoveSteps = ["shares", "container", "forget"]
+    static let projectRemoveSteps = ["shares", "sandbox", "forget"]
     static let stepSeconds = 0.6
 
     let base = (Date().timeIntervalSince1970 * 1000).rounded()
@@ -53,12 +53,12 @@ final class MockSharing: @unchecked Sendable {
     var receivedTopics: [(id: String, title: String, state: String, group: String)] = []
     var receivedGroups: [JSON] = []
     var scheduled = false
-    /// Container projects removed: their conversations went with them.
+    /// Sandbox projects removed: their conversations went with them.
     var removedProjects: Set<String> = []
     /// The garden project of Georgi's: its group and chat exist only in this world.
-    var gardenGroup: JSON { ["id": "g-garden", "name": "garden", "machine": gardenMachine] }
-    /// Garden's machine as its chat and group carry it: stopped, or updating while it is made again.
-    var gardenMachine: JSON {
+    var gardenGroup: JSON { ["id": "g-garden", "name": "garden", "sandbox": gardenSandbox] }
+    /// Garden's sandbox as its chat and group carry it: stopped, or updating while it is made again.
+    var gardenSandbox: JSON {
         let updating = projects["georgi"]?.first { $0["name"]?.string == "garden" }?["state"]?.string == "updating"
         return ["name": "garden", "state": .string(updating ? "updating" : "stopped")]
     }
@@ -96,13 +96,13 @@ final class MockSharing: @unchecked Sendable {
                     "image_current": true, "memory": "4g", "agents": 1,
                     "shares": [["id": "s-groceries", "name": "Ana"]],
                 ],
-                // On the box lab, over SSH.
+                // On the SSH host lab.
                 [
                     "name": "garden", "state": "stopped", "repo": "/home/georgi/projects/garden", "origin": "new",
                     "image_current": false, "memory": "4g", "agents": 0, "unfetched": ["watering-v2"],
-                    "shares": [["id": "s-garden", "name": "Boris"]], "box": "lab",
+                    "shares": [["id": "s-garden", "name": "Boris"]], "host": "lab",
                 ],
-                // A create a restart cut off, or that failed: recorded, with no machine and no job.
+                // A create a restart cut off, or that failed: recorded, with no sandbox and no job.
                 [
                     "name": "half-made", "state": "absent", "repo": "/home/georgi/projects/half-made", "origin": "new",
                     "image_current": false, "memory": "4g", "agents": 0,
@@ -117,21 +117,21 @@ final class MockSharing: @unchecked Sendable {
             "boris": [],
         ]
         // `-UITestUpdating NAME` (MUX_UPDATING): that project of Georgi's is being made again on a
-        // new image, as the update of every machine does, the job on its middle step.
+        // new image, as the update of every sandbox does, the job on its middle step.
         if let updating = MockSharing.option("-UITestUpdating", "MUX_UPDATING") {
             for at in projects["georgi", default: []].indices where projects["georgi"]![at]["name"]?.string == updating {
                 projects["georgi"]![at]["state"] = "updating"
                 projects["georgi"]![at]["error"] = "podman container: timed out"
             }
             jobs = [[
-                "id": "job-update", "kind": "machines_update", "person": .null, "target": "all", "step": "machines",
-                "steps": ["image", "machines", "cleanup"], "state": "running",
+                "id": "job-update", "kind": "sandboxes_update", "person": .null, "target": "all", "step": "sandboxes",
+                "steps": ["image", "sandboxes", "cleanup"], "state": "running",
                 "started_ms": .number(base - 2 * minute),
             ]]
         }
         receivedGroups = [
-            ["id": "g-peer-ana-recipes", "name": "recipes", "shared_by": "Ana", "machine": ["name": "recipes", "state": "running"]],
-            ["id": "g-peer-boris-trip", "name": "trip", "shared_by": "Boris", "machine": ["name": "trip", "state": "running"]],
+            ["id": "g-peer-ana-recipes", "name": "recipes", "shared_by": "Ana", "sandbox": ["name": "recipes", "state": "running"]],
+            ["id": "g-peer-boris-trip", "name": "trip", "shared_by": "Boris", "sandbox": ["name": "trip", "state": "running"]],
             ["id": "g-peer-ana-qa-hello", "name": "qa-hello", "shared_by": "Ana"],
         ]
         receivedTopics = [
@@ -166,8 +166,8 @@ final class MockSharing: @unchecked Sendable {
         return [gardenGroup] + receivedGroups.filter { live.contains($0["id"].string ?? "") }
     }
 
-    /// The machine Georgi's chats of groceries run in, as the group carries it.
-    func groupMachine(_ id: String) -> JSON? {
+    /// The sandbox Georgi's chats of groceries run in, as the group carries it.
+    func groupSandbox(_ id: String) -> JSON? {
         Self.on && id == "g-groceries" ? ["name": "groceries", "state": "running"] : nil
     }
 
@@ -178,16 +178,16 @@ final class MockSharing: @unchecked Sendable {
         return all
     }
 
-    /// What a chat's topic carries for sharing: `shared` and its machine for a
+    /// What a chat's topic carries for sharing: `shared` and its sandbox for a
     /// received one, `shares` for a given one.
     func fields(_ id: String, group: String) -> [String: JSON] {
         guard Self.on else { return [:] }
         if let share = receivedShare(topic: id), let person = share["person"]?.string {
-            let machine = receivedGroups.first { $0["id"].string == group }?["machine"] ?? nil
-            return ["shared": ["by": share["by"] ?? "", "state": .string(stateOf(person))], "machine": machine]
+            let sandbox = receivedGroups.first { $0["id"].string == group }?["sandbox"] ?? nil
+            return ["shared": ["by": share["by"] ?? "", "state": .string(stateOf(person))], "sandbox": sandbox]
         }
         var fields: [String: JSON] = [:]
-        if id == "t-garden" { fields["machine"] = gardenMachine }
+        if id == "t-garden" { fields["sandbox"] = gardenSandbox }
         let project = id == "t-garden" ? "garden" : group == "g-groceries" ? "groceries" : nil
         guard let project else { return fields }
         let to = given.filter { $0["project"]?.string == project }.map { share -> JSON in ["id": share["id"] ?? "", "name": share["name"] ?? ""] }
@@ -302,15 +302,15 @@ final class MockSharing: @unchecked Sendable {
         let removing = kind == "people_remove" || kind == "project_remove"
         let person = kind == "people_add" || kind == "people_update" || kind == "people_remove"
         switch step {
-        case "image" where kind == "machines_update": return "Get the new image"
-        case "machines" where kind == "machines_update": return "Update each machine when it is idle"
+        case "image" where kind == "sandboxes_update": return "Get the new image"
+        case "sandboxes" where kind == "sandboxes_update": return "Update each sandbox when it is idle"
         case "cleanup": return "Remove old images"
         case "config": return "Write the configuration"
         case "image": return "Build the image"
         case "clone": return "Clone the repository"
         case "claude": return "Connect Claude"
-        case "create": return "Create the machine"
-        case "recreate": return "Recreate the machine"
+        case "create": return "Create the sandbox"
+        case "recreate": return "Recreate the sandbox"
         case "restart": return person ? "Restart their Vendetta" : "Start it after a reboot"
         case "ready": return kind == "people_add" ? "Mark them ready" : "Ready"
         case "record": return "Record them"
@@ -320,10 +320,10 @@ final class MockSharing: @unchecked Sendable {
         case "worker": return removing ? "Stop their Vendetta" : "Start their Vendetta"
         case "serve": return removing ? "Take back their address" : "Give them their address"
         case "master": return "Make their Master"
-        case "machines": return removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image"
+        case "sandboxes": return removing ? "Remove their containers and volumes" : "Move their stopped sandboxes to the new image"
         case "targets": return "Remove their Claude and git access"
         case "shares": return "End the shares"
-        case "container": return "Remove the container"
+        case "sandbox": return "Remove the sandbox"
         case "volumes": return "Delete the volumes"
         case "forget": return kind == "project_remove" ? "Forget the project" : "Forget them"
         default:
@@ -364,7 +364,7 @@ final class MockSharing: @unchecked Sendable {
     }
 
     /// Starts a job whose steps each take `stepSeconds`; `-UITestJobFail` fails the first at a step.
-    /// As the worker's: no `person` on the admin's own machine, a null `step` before the first,
+    /// As the worker's: no `person` on the admin's own host, a null `step` before the first,
     /// and a `title` when its starter gave one.
     func startJob(
         _ socket: MockSocket, kind: String, person: String?, target: String, steps: [String], title: String? = nil,
@@ -419,7 +419,7 @@ final class MockSharing: @unchecked Sendable {
                 self.endReceived(MockSocket.live ?? socket, "r-ana-recipes")
             }
         }
-        // `-UITestNewProject NAME` (MUX_NEW_PROJECT): a container project made elsewhere 3 s after launch, as from another device.
+        // `-UITestNewProject NAME` (MUX_NEW_PROJECT): a sandbox project made elsewhere 3 s after launch, as from another device.
         if let name = MockSharing.option("-UITestNewProject", "MUX_NEW_PROJECT") {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -477,7 +477,7 @@ final class MockSharing: @unchecked Sendable {
         // The admin's people and sharing, from the shared fixture.
         if admin, MockPeople.shared.handle(type, action, args, ok, fail, socket) { return true }
         guard Self.on else {
-            // A worker without sharing: nobody else on this computer.
+            // A worker without sharing: nobody else on this host.
             if type == "people" && action == "list" {
                 ok(["people": [["name": "georgi", "display_name": "Georgi", "admin": false, "me": true, "state": "linked"]]])
             } else if type == "shares" && action == "list" {
@@ -572,16 +572,16 @@ final class MockSharing: @unchecked Sendable {
         let list = projects[owner, default: []]
         let name = args["name"].string
         let index = list.firstIndex { $0["name"]?.string == name }
-        func machine(_ change: (inout [String: JSON]) -> Void) {
-            guard let index else { return fail("unknown", "No such container project.") }
+        func sandbox(_ change: (inout [String: JSON]) -> Void) {
+            guard let index else { return fail("unknown", "No such sandbox project.") }
             change(&projects[owner]![index])
-            ok(["machine": .object(projects[owner]![index])])
+            ok(["sandbox": .object(projects[owner]![index])])
         }
         switch action {
         case "list":
-            // The boxes a new one can run on: the admin's own, none for a person.
-            let boxes: JSON = admin && owner == "georgi" ? [["name": "lab", "tags": ["gpu"]], ["name": "studio"]] : []
-            ok(["projects": .array(list.map(JSON.object)), "boxes": boxes])
+            // The hosts a new one can run on: the admin's own, none for a person.
+            let hosts: JSON = admin && owner == "georgi" ? [["name": "lab", "tags": ["gpu"]], ["name": "studio"]] : []
+            ok(["projects": .array(list.map(JSON.object)), "hosts": hosts])
         case "create":
             let from = args["from"]
             var project: String
@@ -603,7 +603,7 @@ final class MockSharing: @unchecked Sendable {
                 return fail("invalid", "Say what to make it from: existing, new, or clone.")
             }
             // As the worker does: the typed name folds; only nothing left is refused.
-            guard let folded = ProjectSource.machineName(project) else {
+            guard let folded = ProjectSource.sandboxName(project) else {
                 return fail("invalid", "“\(project.trimmingCharacters(in: .whitespaces))” has no letters or digits a project name can use")
             }
             let typed = project.trimmingCharacters(in: .whitespaces)
@@ -614,18 +614,18 @@ final class MockSharing: @unchecked Sendable {
                 return fail(
                     "exists",
                     typed == project
-                        ? "\(project) is already a container project"
-                        : "“\(typed)” becomes \(project), which is already a container project")
+                        ? "\(project) is already a sandbox project"
+                        : "“\(typed)” becomes \(project), which is already a sandbox project")
             }
-            if let box = args["box"].string, !(admin && owner == "georgi" && ["lab", "studio"].contains(box)) {
-                return fail("invalid", "No box \(box) in [machines.boxes]")
+            if let host = args["host"].string, !(admin && owner == "georgi" && ["lab", "studio"].contains(host)) {
+                return fail("invalid", "No host \(host) in [hosts]")
             }
             if !unfinished {
                 var made: [String: JSON] = [
                     "name": .string(project), "state": "absent", "repo": .string("/home/\(owner)/projects/\(project)"),
                     "origin": .string(origin), "image_current": true, "memory": "4g", "agents": 0,
                 ]
-                if let box = args["box"].string { made["box"] = .string(box) }
+                if let host = args["host"].string { made["host"] = .string(host) }
                 projects[owner, default: []].append(made)
             }
             let steps = Self.projectSteps.filter { $0 != "clone" || origin == "clone" }
@@ -635,11 +635,11 @@ final class MockSharing: @unchecked Sendable {
                 }
             }
             ok(["job": .string(job)])
-        // As the worker's: a start reads stopped until the machine links, a stop reads
+        // As the worker's: a start reads stopped until the sandbox links, a stop reads
         // its link ended first; each settles a few seconds later.
         case "finish":
-            guard let index, let name else { return fail("unknown", "No such container project.") }
-            guard list[index]["state"]?.string == "absent" else { return fail("exists", "\(name) is already a container project") }
+            guard let index, let name else { return fail("unknown", "No such sandbox project.") }
+            guard list[index]["state"]?.string == "absent" else { return fail("exists", "\(name) is already a sandbox project") }
             let job = startJob(socket, kind: "project_create", person: owner, target: name, steps: Self.projectSteps) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
                     self.projects[owner]![at]["state"] = "running"
@@ -648,11 +648,11 @@ final class MockSharing: @unchecked Sendable {
             }
             ok(["job": .string(job)])
         case "start", "stop":
-            guard let index else { return fail("unknown", "No such container project.") }
+            guard let index else { return fail("unknown", "No such sandbox project.") }
             let target = action == "start" ? "running" : "stopped"
             if action == "stop" {
                 projects[owner]![index]["state"] = "unreachable"
-                projects[owner]![index]["error"] = "The machine's event channel closed"
+                projects[owner]![index]["error"] = "The sandbox's event channel closed"
             }
             ok(["name": .string(name ?? ""), "said": .string(action == "start" ? "Started \(name ?? "")" : "Stopped \(name ?? "")")])
             let settled = name
@@ -664,20 +664,20 @@ final class MockSharing: @unchecked Sendable {
                 }
             }
         case "fetch":
-            guard let index else { return fail("unknown", "No such container project.") }
+            guard let index else { return fail("unknown", "No such sandbox project.") }
             let count = projects[owner]![index]["unfetched"]?.array?.count ?? 0
             projects[owner]![index]["unfetched"] = []
-            ok(["name": .string(name ?? ""), "said": .string("Fetched \(count) branches into the machine/ remote")])
-        case "update": machine { $0["image_current"] = true }
+            ok(["name": .string(name ?? ""), "said": .string("Fetched \(count) branches into the sandbox/ remote")])
+        case "update": sandbox { $0["image_current"] = true }
         case "recreate":
-            guard let index, let name else { return fail("unknown", "No such container project.") }
-            // As the worker: a running machine is recreated only when the person said to stop it.
+            guard let index, let name else { return fail("unknown", "No such sandbox project.") }
+            // As the worker: a running sandbox is recreated only when the person said to stop it.
             if list[index]["state"]?.string == "running" && args["stop"] != true {
-                return fail("machine_busy", "\(name) is running. Recreating it stops it first, which ends its agents.")
+                return fail("sandbox_busy", "\(name) is running. Recreating it stops it first, which ends its agents.")
             }
             // As the worker's: updating while it is made again.
             projects[owner]![index]["state"] = "updating"
-            let job = startJob(socket, kind: "machine_recreate", person: owner, target: name, steps: ["recreate"]) {
+            let job = startJob(socket, kind: "sandbox_recreate", person: owner, target: name, steps: ["recreate"]) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
                     self.projects[owner]![at]["state"] = "running"
                     self.projects[owner]![at]["image_current"] = true
@@ -685,7 +685,7 @@ final class MockSharing: @unchecked Sendable {
             }
             ok(["job": .string(job)])
         case "remove_plan":
-            guard let index else { return fail("unknown", "No such container project.") }
+            guard let index else { return fail("unknown", "No such sandbox project.") }
             let project = list[index]
             let repo = project["repo"]?.string ?? ""
             // As the worker's: its volumes and clone always go; the folder Vendetta made goes too,
@@ -711,7 +711,7 @@ final class MockSharing: @unchecked Sendable {
             let unfetched = (project["unfetched"]?.array ?? []).compactMap(\.string)
             if !unfetched.isEmpty {
                 warnings.append(
-                    "In the machine, \(unfetched.count) \(unfetched.count == 1 ? "branch" : "branches") not fetched (\(unfetched.joined(separator: ", "))) \(unfetched.count == 1 ? "isn't" : "aren't") pushed anywhere and will be lost")
+                    "In the sandbox, \(unfetched.count) \(unfetched.count == 1 ? "branch" : "branches") not fetched (\(unfetched.joined(separator: ", "))) \(unfetched.count == 1 ? "isn't" : "aren't") pushed anywhere and will be lost")
             }
             lines += warnings
             ok([
@@ -757,7 +757,7 @@ final class MockSharing: @unchecked Sendable {
             guard let person = person(args["person"].string ?? "") else { return fail("unknown", "No such person.") }
             if person["me"] == true { return fail("invalid", "You cannot share with yourself.") }
             guard let project = args["project"].string, projects["georgi", default: []].contains(where: { $0["name"]?.string == project })
-            else { return fail("not_container", "Only container projects can be shared.") }
+            else { return fail("not_sandbox", "Only sandbox projects can be shared.") }
             let name = person["name"]?.string
             if let same = given.first(where: { $0["person"]?.string == name && $0["project"]?.string == project }) {
                 return ok(["share": .object(same)])
@@ -876,7 +876,7 @@ final class MockPeople: @unchecked Sendable {
     static func isClaude(_ what: String) -> Bool { what == "claude" || what.hasPrefix("claude@") }
     static func claudeSource(_ what: String) -> String? { what.hasPrefix("claude@") ? String(what.dropFirst("claude@".count)) : nil }
 
-    /// The host's agents and my own container projects always have my Claude: only its source is listed.
+    /// The host's agents and my own sandbox projects always have my Claude: only its source is listed.
     static func alwaysClaude(_ to: String) -> Bool { to == "host" || (to.hasPrefix("project:") && !to.contains("/")) }
 
     /// A target's list: Everyone's, then its person's, then its own, each item with its sources.
@@ -978,7 +978,7 @@ final class MockPeople: @unchecked Sendable {
             return .object(person)
         })
         var lists: [String: JSON] = [:]
-        for project in myProjects where project["container"]?.bool == true {
+        for project in myProjects where project["sandbox"]?.bool == true {
             if let name = project["name"]?.string { lists[name] = .array(list("project:\(name)")) }
         }
         overview["projects"] = .object(lists)
@@ -1032,7 +1032,7 @@ final class MockPeople: @unchecked Sendable {
             guard let found = person(name) else { fail("unknown", "No such person."); break }
             let display = found["display_name"]?.string ?? name
             ok(["plan": .string("plan-\(name)"), "lines": [
-                .string("\(display)'s folder goes: their chats, paired devices, and their container projects."),
+                .string("\(display)'s folder goes: their chats, paired devices, and their sandbox projects."),
                 .string("Their Vendetta and the services that run it"),
                 .string("Shares to and from \(display), and what you share with them"),
             ]])
@@ -1080,8 +1080,8 @@ final class MockPeople: @unchecked Sendable {
         case ("shares", "share"):
             let project = args["project"].string ?? "", to = args["person"].string ?? ""
             guard myProjects.contains(where: { $0["name"]?.string == project }), let found = person(to) else { return false }
-            guard myProjects.first(where: { $0["name"]?.string == project })?["container"]?.bool == true else {
-                fail("not_container", "Only a container project can be shared."); break
+            guard myProjects.first(where: { $0["name"]?.string == project })?["sandbox"]?.bool == true else {
+                fail("not_sandbox", "Only a sandbox project can be shared."); break
             }
             let id = "s-\(project)-\(to)"
             updateMine { projects in

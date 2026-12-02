@@ -40,20 +40,20 @@ extension MockSocket {
              "updated_ms": .number(now - 2 * 86_400_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false, "ephemeral": false],
             ["id": "h-7", "title": "Grocery list", "provider": "claude", "project": "groceries", "state": "idle",
              "updated_ms": .number(now - 120_000), "topic": "t-grocery", "conversation_key": "conv-t-grocery", "kept": false, "ephemeral": false,
-             "machine": machines["t-grocery"]!],
+             "sandbox": sandboxes["t-grocery"]!],
             ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited",
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
-             "machine": machines["t-pantry"]!],
+             "sandbox": sandboxes["t-pantry"]!],
         ]
         return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep)
     }
 
-    /// Agents in the groceries project machine: Grocery list's machine runs,
+    /// Agents in the groceries sandbox: Grocery list's sandbox runs,
     /// Pantry check's stopped, so it is exited and a prompt to it is refused.
-    static let machines: [String: JSON] = [
+    static let sandboxes: [String: JSON] = [
         "t-grocery": ["name": "groceries", "state": "running"], "t-pantry": ["name": "groceries", "state": "stopped"],
     ]
-    static let machineStopped = "groceries is stopped. Start it, or resume the conversation, which starts it."
+    static let sandboxStopped = "groceries is stopped. Start it, or resume the conversation, which starts it."
     static let projects = [
         "g-mux": "vendetta", "g-shop": "shop", "g-master": "Chats", "g-coach": "peak-coach", "g-groceries": "groceries",
     ]
@@ -144,7 +144,7 @@ extension MockSocket {
             if running, let schedule = Self.started[id] ?? extra.flatMap({ $0.index % 7 == 2 ? "nightly-\($0.project)" : nil }) {
                 value["schedule"] = .string(schedule)
             }
-            value["machine"] = Self.machines[id]
+            value["sandbox"] = Self.sandboxes[id]
             return Self.withKeep(.object(value))
         }
         let attention = topics.filter { ["question", "approval"].contains($0["state"].string ?? "") }.map(agent)
@@ -166,7 +166,7 @@ extension MockSocket {
              "updated_ms": .number(now - 5 * 3_600_000), "topic": "t-docs", "conversation_key": "conv-docs", "kept": false, "ephemeral": false],
             ["id": "h-8", "title": "Pantry check", "provider": "claude", "project": "groceries", "state": "exited", "detail": "",
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
-             "machine": Self.machines["t-pantry"]!],
+             "sandbox": Self.sandboxes["t-pantry"]!],
         ].filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(Self.withKeep) + endedExtras
         let names = Set(topics.map(project).filter { !$0.isEmpty })
         return [
