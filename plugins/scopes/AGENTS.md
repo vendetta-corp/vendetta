@@ -16,7 +16,7 @@
 ## Files
 
 - `src/control/server.rs`: `Hub::lifecycle` publishes `agent_started`/`agent_exited` on each
-  changed listing, only for processes of this machine whose pid and start time still match;
+  changed listing, only for processes of this host whose pid and start time still match;
   one missing from a listing while it runs is not told as exited. `subscribe_events` replays
   `agent_started` for each running agent, and refuses the topic to all but supervised plugins.
 - `plugins/scopes/src/main.rs`: on `agent_started` moves the agent and its descendants into

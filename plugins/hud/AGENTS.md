@@ -16,7 +16,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   meaning the same on each, and `platform` an override, never required. On
   Hyprland, started without a live Wayland display, as by a worker that started
   before the desktop, it connects to the live Hyprland desktop's. It is a view: an agent click opens it through the worker's
-  `focus_agent` and never sends it input; it asks no host or desktop itself; the to-do section never edits
+  `focus_agent` and never sends it input; it asks no terminal or desktop itself; the to-do section never edits
   tasks and shows nothing from an incomplete hub snapshot. Command sections are
   drawn as literal text, never markup; a row's click runs its argv without a
   shell, and section programs end with the HUD. The cards are one column in
