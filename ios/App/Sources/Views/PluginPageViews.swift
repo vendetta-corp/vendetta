@@ -773,10 +773,11 @@ struct UiGrid: View {
                     .environment(\.uiNarrowCards, gallery && narrow)
                     .padding(.vertical, 4)
                 } else {
-                    // One column, as on a phone: the tiles join into a ruled list.
+                    // One column, as on a phone: the tiles join into a ruled list; figures, whose bars rule them, stack.
+                    let figures = keys.allSatisfy { ["meter", "sparkline"].contains(scope.node($0)["kind"].string ?? "") }
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(keys.enumerated()), id: \.element) { index, key in
-                            if index > 0 { Hairline() }
+                            if index > 0, !figures { Hairline() }
                             UiNodeView(key: key, scope: scope)
                         }
                     }
@@ -869,7 +870,8 @@ struct UiSections: View {
                 if let title, rich {
                     // Its dot, subtitle, and gauges on the title line, whether open or not.
                     let head = UiSectionHead(
-                        node: node, scope: scope, depth: depth, open: collapsible ? open : nil, dotColumn: scope.dotColumn(key))
+                        node: node, scope: scope, depth: depth, open: collapsible ? open : nil, dotColumn: scope.dotColumn(key),
+                        chevronColumn: scope.chevronColumn(key))
                     Group {
                         if collapsible {
                             Button {

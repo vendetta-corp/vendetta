@@ -15,6 +15,7 @@
 		5C674E71BCAE0C2633EFA90D /* HomePins in Frameworks */ = {isa = PBXBuildFile; productRef = 617ECDE8616BBECB6E9A3C9C /* HomePins */; };
 		0117E4957035ABA7C473CBAE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 804387DE2E6BC41C101A4BE8 /* Assets.xcassets */; };
 		030FDE7CB84575DCF284663B /* PluginPageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7F72D25AFCB859D5F7DB43 /* PluginPageViews.swift */; };
+		7632CFD65055B4DED2BF0587 /* PluginFigureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69F6DE83092A1FDE4E145235 /* PluginFigureViews.swift */; };
 		03D6CB2E5D4532FA8B46CF83 /* count.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 77DFBD4447C464AE7B8B7C46 /* count.mp4 */; };
 		057561B7B339A8EB8D857AD0 /* MarkedReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = 993C5C83323B796E4C3EC3E0 /* MarkedReply.swift */; };
 		06B2BAFC174700CEB3730FBA /* MockProjectFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7214FC4E6001CAF749F77DB9 /* MockProjectFiles.swift */; };
@@ -38,6 +39,8 @@
 		1D4E1DB2C236E9CD03AB792F /* MockApprovals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8065A118F1C95EE9371E93CB /* MockApprovals.swift */; };
 		2C152C993CA3832279FB214A /* MockSecrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E91B9C6BA1DCD972246FE44 /* MockSecrets.swift */; };
 		883BDFDB7A74D07AFA3CEF4E /* MockTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDEFE43557123020003BC97D /* MockTools.swift */; };
+		4BE826E52E3A414B9CE6FDB9 /* MockResourcesFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = F664186F2280737F037780DC /* MockResourcesFixture.swift */; };
+		80F27731AC261DE1A16A0268 /* MockResources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4112ADF3310C9D8207516E94 /* MockResources.swift */; };
 		1F401E7A54BA318D6EDB8387 /* StyledText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636E75A7A687EC1208E328F5 /* StyledText.swift */; };
 		236CEE8341F583336C0ACF4A /* ProjectColorsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD315BD5944B51C6C12ABBB1 /* ProjectColorsModel.swift */; };
 		265E789F377AFA10B201426F /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E51705F9DE86B6C1FFCC0E /* Composer.swift */; };
@@ -282,6 +285,7 @@
 		4A566A524EE098B576B92B41 /* PhotoEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoEditor.swift; sourceTree = "<group>"; };
 		4C9789382DB641C8B9FDE75C /* TestFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFiles.swift; sourceTree = "<group>"; };
 		4D7F72D25AFCB859D5F7DB43 /* PluginPageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginPageViews.swift; sourceTree = "<group>"; };
+		69F6DE83092A1FDE4E145235 /* PluginFigureViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginFigureViews.swift; sourceTree = "<group>"; };
 		501EA88741B3CE4CC419D329 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		51261EEAA3B2CD42DE8CCE23 /* DraftAttachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftAttachments.swift; sourceTree = "<group>"; };
 		544EEC830E34FD45ED804B1B /* tiny.mp4 */ = {isa = PBXFileReference; path = tiny.mp4; sourceTree = "<group>"; };
@@ -309,6 +313,8 @@
 		8065A118F1C95EE9371E93CB /* MockApprovals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockApprovals.swift; sourceTree = "<group>"; };
 		3E91B9C6BA1DCD972246FE44 /* MockSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockSecrets.swift; sourceTree = "<group>"; };
 		CDEFE43557123020003BC97D /* MockTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockTools.swift; sourceTree = "<group>"; };
+		F664186F2280737F037780DC /* MockResourcesFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockResourcesFixture.swift; sourceTree = "<group>"; };
+		4112ADF3310C9D8207516E94 /* MockResources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockResources.swift; sourceTree = "<group>"; };
 		8194F20C8D23C36179D80A02 /* MockSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockSharing.swift; sourceTree = "<group>"; };
 		EECA352B3F61A482EF569F97 /* MockPeopleFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockPeopleFixture.swift; sourceTree = "<group>"; };
 		8496B48A8A24B1F5ACF591F5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -528,6 +534,7 @@
 				4A566A524EE098B576B92B41 /* PhotoEditor.swift */,
 				46EE59086ED1CC3104401589 /* PinnedPages.swift */,
 				4D7F72D25AFCB859D5F7DB43 /* PluginPageViews.swift */,
+				69F6DE83092A1FDE4E145235 /* PluginFigureViews.swift */,
 				B296681346AA7BA5A7560838 /* ProjectView.swift */,
 				003B44510433B9A676D766C5 /* ProviderViews.swift */,
 				A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */,
@@ -666,6 +673,8 @@
 				8065A118F1C95EE9371E93CB /* MockApprovals.swift */,
 				3E91B9C6BA1DCD972246FE44 /* MockSecrets.swift */,
 				CDEFE43557123020003BC97D /* MockTools.swift */,
+				F664186F2280737F037780DC /* MockResourcesFixture.swift */,
+				4112ADF3310C9D8207516E94 /* MockResources.swift */,
 				F639C442DABD35DF838CFC09 /* MockDashboard.swift */,
 				97010294FB7E4D8EDACD8FF1 /* MockDiff.swift */,
 				D13440D8301955814429A5B7 /* MockForges.swift */,
@@ -955,6 +964,8 @@
 				1D4E1DB2C236E9CD03AB792F /* MockApprovals.swift in Sources */,
 				2C152C993CA3832279FB214A /* MockSecrets.swift in Sources */,
 				883BDFDB7A74D07AFA3CEF4E /* MockTools.swift in Sources */,
+				4BE826E52E3A414B9CE6FDB9 /* MockResourcesFixture.swift in Sources */,
+				80F27731AC261DE1A16A0268 /* MockResources.swift in Sources */,
 				9100BA1B314222DE1F77A75B /* MockDashboard.swift in Sources */,
 				895F0B3541B47C478CCB76B7 /* MockDiff.swift in Sources */,
 				0A6F3410AA44C5EC14683BDE /* MockForges.swift in Sources */,
@@ -987,6 +998,7 @@
 				2E12CD30CFEDEE485B60950A /* PhotoEditor.swift in Sources */,
 				459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */,
 				030FDE7CB84575DCF284663B /* PluginPageViews.swift in Sources */,
+				7632CFD65055B4DED2BF0587 /* PluginFigureViews.swift in Sources */,
 				5CF33737CDE9C9B03BB11871 /* PluginUIModel.swift in Sources */,
 				236CEE8341F583336C0ACF4A /* ProjectColorsModel.swift in Sources */,
 				3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */,

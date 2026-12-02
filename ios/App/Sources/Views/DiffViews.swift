@@ -312,7 +312,8 @@ struct UiDocumentView: View {
                                 .padding(.horizontal, gutter).padding(.top, 20).padding(.bottom, 8)
                         case .head(let key):
                             VStack(spacing: 0) {
-                                UiSectionHead(node: scope.node(key), scope: scope, dotColumn: scope.dotColumn(key))
+                                UiSectionHead(
+                                    node: scope.node(key), scope: scope, dotColumn: scope.dotColumn(key), chevronColumn: scope.chevronColumn(key))
                                     .accessibilityElement(children: .combine)
                                     .accessibilityAddTraits(.isHeader)
                                     .accessibilityIdentifier("ui-section-\(scope.node(key)["title"].string ?? "")")
@@ -443,7 +444,7 @@ private func figures(_ node: JSON, _ scope: UiScope) -> Bool {
 }
 
 /// A document's notices, such as a host's warnings: one line each, its kicker
-/// in its tone, under a rule of that tone; nothing when there are none.
+/// in its tone, beside a rule of the first's tone; nothing when there are none.
 private struct DocNotices: View {
     @Environment(AppModel.self) private var model
     var node: JSON
@@ -457,8 +458,6 @@ private struct DocNotices: View {
                 ForEach(keys, id: \.self) { key in
                     let notice = scope.node(key)
                     let line = HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Rectangle().fill(UiTone.color(notice["tone"].string) ?? Quiet.ask).frame(width: 2, height: 14)
-                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                         Text(notice["kicker"].string ?? "").font(Quiet.Fonts.meta.weight(.semibold))
                             .foregroundStyle(UiTone.color(notice["tone"].string) ?? Quiet.ask)
                         Text(notice["text"].string ?? "").font(Quiet.Fonts.meta).monospacedDigit().foregroundStyle(Quiet.ink2)
@@ -478,8 +477,13 @@ private struct DocNotices: View {
                     }
                 }
             }
+            .padding(.vertical, 2)
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(UiTone.color(scope.node(keys[0])["tone"].string) ?? Quiet.ask).frame(width: 2)
+            }
             .padding(.horizontal, gutter)
-            .padding(.top, 12)
+            .padding(.top, 4)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("ui-notices")
         }

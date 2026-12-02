@@ -23,7 +23,8 @@ kit's `UiMeter`, `UiSparkline`, `UiTable` in `PluginFigures.swift`): a `meter` i
 figure over a 4-point bar (the track a rule, the fill its tone, else ink), its caption under it; `compact`
 76 points wide over a 3-point bar. A `sparkline` is a 40-point line, 1.5 points, with a fill at a tenth of
 its colour, gaps where points are `null`; `bars` a 28-point bar per point on its track, at most 24 points
-each. A `table` is a `Grid`: labels in small muted sans, start cells sans, end cells footnote mono,
+each. A `table` lines its columns up by each one's widest cell as drawn, never narrower after, so a
+changing figure moves nothing: labels in small muted sans, start cells sans, end cells footnote mono,
 hairlines between rows, the first column taking what is left and cutting its words, `narrow: false`
 columns hidden in a compact size class, a `muted` row grey, `empty` under a rule. A section with a
 `subtitle`, `tone`, or `trailing` has a title line of its own (`UiSectionHead`): a chevron when it opens,
