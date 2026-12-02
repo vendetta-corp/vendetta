@@ -20,10 +20,13 @@ final class ChatScrollTests: XCTestCase {
                 willChangeValue(for: \.contentOffset)
                 super.contentOffset = CGPoint(x: newValue.x, y: pixels ? (newValue.y * 3).rounded() / 3 : newValue.y)
                 didChangeValue(for: \.contentOffset)
+                moved?()
             }
         }
         /// How many times the offset was set.
         var sets = 0
+        /// After each set.
+        var moved: (() -> Void)?
         /// Off, it keeps offsets exact, as isim does.
         var pixels = true
         /// An animated scroll's target, reached a frame at a time (`LazyChat.animate`).
@@ -259,11 +262,37 @@ final class ChatScrollTests: XCTestCase {
         /// stack keeps the sizes of rows near what shows; nil keeps them all.
         var forgets: CGFloat?
 
-        init(rows count: Int, estimate: CGFloat = 100, forgets: CGFloat? = nil, pixels: Bool = true) {
+        /// Like a phone's SwiftUI, the stack misses an offset set while it lays
+        /// out the content (the tracker's size and row callbacks) and lays out the
+        /// rows around the offset it last heard of (`seen`).
+        var stale = false
+        var seen: CGFloat = 0
+        private var laying = false
+
+        init(
+            rows count: Int, estimate: CGFloat = 100, forgets: CGFloat? = nil, pixels: Bool = true,
+            heights: ((Int) -> CGFloat)? = nil, stale: Bool = false
+        ) {
             self.estimate = estimate
             self.forgets = forgets
+            self.stale = stale
             scroll.pixels = pixels
-            rows = (0..<count).map { ("m\($0)", 90.4 + CGFloat($0 % 7) * 61.25) }
+            rows = (0..<count).map { ("m\($0)", heights?($0) ?? 90.4 + CGFloat($0 % 7) * 61.25) }
+            scroll.moved = { [unowned self] in
+                if !laying { seen = scroll.contentOffset.y }
+            }
+            // ChatView's ScrollViewProxy: SwiftUI scrolls there and knows where it is.
+            tracker.reveal = { [unowned self] id in
+                // It lays out the rows there, then puts the row where asked as they settle.
+                for _ in 0..<5 {
+                    if let id, let index = rows.firstIndex(where: { $0.id == id }) {
+                        scroll.contentOffset.y = rows[..<index].reduce(8) { $0 + height($1) + 2 }
+                    } else {
+                        scroll.contentOffset.y = end
+                    }
+                    layOut()
+                }
+            }
             tracker.attach(scroll)
             settle()
             tracker.follow(settling: 0)
@@ -277,10 +306,13 @@ final class ChatScrollTests: XCTestCase {
         /// One layout pass: the rows near what shows are laid out at their real
         /// height, the content's size follows, and the rows laid out report.
         func layOut(sizeFirst: Bool = true) {
+            laying = true
+            defer { laying = false }
             var y: CGFloat = 8
             var frames: [String: CGRect] = [:]
-            let top = scroll.contentOffset.y - Self.margin
-            let bottom = scroll.contentOffset.y + scroll.bounds.height + Self.margin
+            let origin = stale ? seen : scroll.contentOffset.y
+            let top = origin - Self.margin
+            let bottom = origin + scroll.bounds.height + Self.margin
             for row in rows {
                 let h = height(row)
                 if y + h > top && y < bottom {
@@ -336,6 +368,35 @@ final class ChatScrollTests: XCTestCase {
             guard let last = rows.last, let frame = reported[last.id] else { return false }
             let bottom = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
             return abs(scroll.contentOffset.y - end) < 1 && abs(frame.maxY + 10 - bottom) < 1
+        }
+
+        /// Rows laid out fill the screen, but for the padding and spacing between them.
+        var showsRows: Bool {
+            let top = max(scroll.contentOffset.y + scroll.adjustedContentInset.top, 8)
+            let bottom = min(
+                scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom,
+                scroll.contentSize.height - 8)
+            var y = top
+            for frame in reported.values.sorted(by: { $0.minY < $1.minY }) where frame.maxY > y && frame.minY < bottom {
+                if frame.minY > y + 2 { return false }
+                y = frame.maxY
+            }
+            return y >= bottom - 2
+        }
+
+        /// SwiftUI opens the chat at its end itself (`defaultScrollAnchor`), knowing where it is.
+        func opened() {
+            for _ in 0..<10 where seen != scroll.contentOffset.y {
+                seen = scroll.contentOffset.y
+                settle()
+            }
+        }
+
+        /// At rest: the tracker's check for a blank screen, then the layout that follows.
+        func rest() {
+            settle()
+            tracker.verify()
+            settle()
         }
 
         /// Layout passes until nothing new is laid out, and any animated scroll
@@ -536,5 +597,96 @@ final class ChatScrollTests: XCTestCase {
                 XCTAssertEqual(actual, expected, accuracy: 1, "\(id) moved while older rows settled")
             }
         }
+    }
+
+    /// The newest rows of a chat of long replies, as it opens on two screens of text.
+    static func tall(_ n: Int) -> CGFloat { 640.3 + CGFloat(n % 3) * 410.6 }
+
+    /// A chat opens on its newest messages and lays out more above while it
+    /// stays at its end, as it does reopened and after it grew while closed.
+    /// A phone's lazy stack misses the end set while it lays them out and lays
+    /// out rows where the chat was: once at rest the chat shows its newest
+    /// message, never a blank screen.
+    func testAnOpeningChatShowsItsNewestMessageAsRowsGrowAbove() {
+        for opening in [2, 6] {
+            for sizeFirst in [true, false] {
+                for pixels in [true, false] {
+                    let label = "opening \(opening), size first \(sizeFirst), pixels \(pixels)"
+                    let chat = LazyChat(rows: opening, estimate: 300, pixels: pixels, heights: Self.tall, stale: true)
+                    chat.opened()
+                    XCTAssertTrue(chat.atEnd, label)
+                    chat.tracker.growingAbove = true
+                    var blank = false
+                    for batch in 0..<4 {
+                        chat.rows.insert(
+                            contentsOf: (0..<5).map { ("b\(batch)-\($0)", Self.tall($0 + batch)) }, at: 0)
+                        chat.layOut(sizeFirst: sizeFirst)
+                        chat.settle()
+                        blank = blank || chat.tracker.blank()
+                    }
+                    chat.tracker.growingAbove = false
+                    XCTAssertTrue(blank, "\(label): the stand-in stack leaves the chat blank")
+                    chat.rest()
+                    XCTAssertTrue(chat.showsRows, "\(label): blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+                    XCTAssertTrue(chat.atEnd, "\(label): offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+                    XCTAssertTrue(chat.tracker.following, label)
+                }
+            }
+        }
+    }
+
+    /// Back from the background, the screen and the bars change size and the chat's
+    /// rows are read again; at rest it shows its newest message.
+    func testAChatBackFromTheBackgroundShowsItsNewestMessage() {
+        let chat = LazyChat(rows: 40, estimate: 300, heights: Self.tall, stale: true)
+        chat.opened()
+        XCTAssertTrue(chat.atEnd)
+        chat.scroll.bounds = CGRect(origin: chat.scroll.bounds.origin, size: CGSize(width: 390, height: 640))
+        chat.settle()
+        chat.scroll.contentInset.bottom = 48.3
+        chat.settle()
+        chat.scroll.bounds = CGRect(origin: chat.scroll.bounds.origin, size: CGSize(width: 390, height: 700))
+        // The newest messages again, and older ones than before above them.
+        chat.rows.removeFirst(10)
+        chat.rows.append(("new", Self.tall(1)))
+        chat.layOut()
+        chat.settle()
+        chat.rows.insert(contentsOf: (0..<30).map { ("older\($0)", Self.tall($0)) }, at: 0)
+        chat.layOut(sizeFirst: false)
+        chat.settle()
+        chat.rest()
+        XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+        XCTAssertTrue(chat.atEnd, "offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+    }
+
+    /// Scrolled up to the top, older messages lay out above and the stack misses
+    /// the offset that keeps what shows: at rest the chat shows that row again.
+    func testOlderMessagesAboveNeverLeaveAScrolledUpChatBlank() {
+        let chat = LazyChat(rows: 30, estimate: 300, heights: Self.tall, stale: true)
+        chat.opened()
+        chat.drag(up: 1_000_000) { _, _, _ in }
+        XCTAssertFalse(chat.tracker.following)
+        let id = chat.tracker.anchor!.id
+        chat.tracker.growingAbove = true
+        chat.rows.insert(contentsOf: (0..<40).map { ("older\($0)", Self.tall($0)) }, at: 0)
+        chat.layOut()
+        chat.settle()
+        chat.tracker.growingAbove = false
+        XCTAssertTrue(chat.tracker.blank(), "the stand-in stack leaves the chat blank")
+        chat.rest()
+        XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y)")
+        XCTAssertNotNil(chat.reported[id], "the row read before")
+        XCTAssertFalse(chat.tracker.following)
+    }
+
+    /// A chat that shows its rows is left alone.
+    func testAChatThatShowsItsRowsIsNotMoved() {
+        let chat = LazyChat(rows: 300)
+        chat.drag(up: 5000) { _, _, _ in }
+        let offset = chat.scroll.contentOffset.y
+        XCTAssertFalse(chat.tracker.blank())
+        chat.rest()
+        XCTAssertEqual(chat.scroll.contentOffset.y, offset, accuracy: 0.5)
+        XCTAssertFalse(chat.tracker.following)
     }
 }

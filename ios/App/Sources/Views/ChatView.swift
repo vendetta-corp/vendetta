@@ -250,6 +250,9 @@ struct ChatView: View {
             .background { Quiet.paper.ignoresSafeArea() }
             .environment(\.chatScroll, puller)
             .onAppear {
+                puller.reveal = { id in
+                    if let id { proxy.scrollTo(id, anchor: .top) } else { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
                 if growing { puller.growingAbove = true }
                 settle(proxy)
                 grow()
@@ -1345,6 +1348,14 @@ final class PullTracker {
     @ObservationIgnored private var movingUntil = Date.distantPast
     /// Setting the offset to hold the anchor reports an offset too.
     @ObservationIgnored private var anchoring = false
+    /// Scrolls through SwiftUI to the end (nil) or to a row, which lays out
+    /// the lazy rows there (ChatView's `ScrollViewProxy`).
+    @ObservationIgnored var reveal: ((String?) -> Void)?
+    /// When the content, its offset, or a row last changed; a chat at rest
+    /// this long is checked for a blank screen (`verify`).
+    @ObservationIgnored private var changed = Date.distantPast
+    @ObservationIgnored private var verifying: Task<Void, Never>?
+    static let rest: TimeInterval = 0.25
 
     func attach(_ scroll: UIScrollView) {
         guard scroll !== scrollView else { return }
@@ -1386,6 +1397,7 @@ final class PullTracker {
     func placed(_ id: String, _ frame: CGRect) {
         rows[id] = frame
         layingOutUntil = .now.addingTimeInterval(0.3)
+        settled()
         guard let scroll = scrollView else { return }
         // Rows above settling from their estimated heights move the anchor while the
         // reader scrolls too: what they read stays under their finger.
@@ -1395,6 +1407,7 @@ final class PullTracker {
     /// A row no longer laid out; if it was the anchor, the next top row is.
     func removed(_ id: String) {
         rows[id] = nil
+        settled()
         // Older rows laid out above, at the offset they had, push it out of the
         // lazy stack's reach: it is still what the reader reads.
         if anchor?.id == id, growingAbove { return }
@@ -1554,7 +1567,68 @@ final class PullTracker {
         update(scroll)
     }
 
+    /// Something moved or laid out: once the chat rests, it is checked for a blank screen.
+    private func settled() {
+        changed = .now
+        guard verifying == nil, scrollView != nil else { return }
+        verifying = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                let left = self.changed.addingTimeInterval(Self.rest).timeIntervalSinceNow
+                if left <= 0 { break }
+                try? await Task.sleep(nanoseconds: UInt64(left * 1e9) + 1_000_000)
+            }
+            self?.verifying = nil
+            self?.verify()
+        }
+    }
+
+    /// Whether part of the screen, at rest, shows none of the rows laid out:
+    /// SwiftUI's lazy stack laid them out around an offset it was not told of,
+    /// such as one set while it laid out the content, and leaves the rest blank.
+    func blank() -> Bool {
+        guard let scroll = scrollView, !scroll.isDragging, !scroll.isDecelerating, !rows.isEmpty else { return false }
+        if let animating, Date.now < animating.until { return false }
+        let inset = scroll.adjustedContentInset
+        // The stack's padding and the button and spinner above its oldest row.
+        var y = max(scroll.contentOffset.y + inset.top, 0)
+        let bottom = min(scroll.contentOffset.y + scroll.bounds.height - inset.bottom, scroll.contentSize.height)
+        guard bottom > y else { return false }
+        for frame in rows.values.sorted(by: { $0.minY < $1.minY }) where frame.height > 0 && frame.maxY > y && frame.minY < bottom {
+            // Day headers and interrupt marks lie between rows.
+            if frame.minY > y + Self.gap { return true }
+            y = frame.maxY
+        }
+        return y < bottom - Self.gap
+    }
+
+    /// The most that shows between rows, or at an end of the content, with no row: day
+    /// headers, the button and spinner above the oldest row, and the stack's padding.
+    static let gap: CGFloat = 160
+
+    /// A blank chat at rest shows its newest messages again, or the row the
+    /// reader was reading, through SwiftUI, which lays out the rows there.
+    func verify() {
+        guard blank() else { return }
+        if !following, let id = anchor?.id {
+            release()
+            reveal?(id)
+            return
+        }
+        anchor = nil
+        following = true
+        settlingUntil = max(settlingUntil, .now.addingTimeInterval(0.5))
+        // Already at the end as UIKit has it: a move the stack hears of first.
+        if let scroll = scrollView {
+            placing = true
+            scroll.contentOffset.y -= 1
+            placing = false
+        }
+        reveal?(nil)
+        keepEnd()
+    }
+
     private func update(_ scroll: UIScrollView) {
+        settled()
         // Moving it there reported its own update. Following, nothing rests past
         // the end, as a scroll to an end that has since moved up would leave it.
         let past = scroll.contentOffset.y > Self.end(of: scroll) + 1 && !scroll.isDragging && !scroll.isDecelerating
