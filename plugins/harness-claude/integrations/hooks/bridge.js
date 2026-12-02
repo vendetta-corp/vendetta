@@ -8,6 +8,9 @@ const MAX_HELD = 16;
 // dialog it opened in Claude's terminal while it has not finished.
 const COMMAND_LOOK_MS = 700;
 const COMMAND_LOOKS = 10;
+// A command still running this long with no dialog (/compact compacting) is
+// Claude's: accepted, well before the helper's deadline (SLASH_TIME, 8 s).
+const COMMAND_RUNNING_MS = 4500;
 // Characters the band above the prompt shows of each held prompt.
 const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
@@ -397,6 +400,8 @@ export class NativeBridge {
     // dialog waits for an answer in Claude's terminal.
     this.switching = null;
     this.terminalPrompt = null;
+    // A command Vendetta ran that Claude still runs, past its acceptance.
+    this.commandRun = null;
     // A dialog open in Claude's terminal that the Mod did not raise and
     // cannot answer: Claude's own confirmations, an MCP server's request.
     this.dialog = null;
@@ -1009,6 +1014,9 @@ export class NativeBridge {
     if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
     // Conversation reset is local-only; never turn reset commands into model text.
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
+    // A command Vendetta ran still runs (/compact compacting): prompts and
+    // commands wait held, in order, and go once it has run.
+    if (this.commandRun) return this.hold(api, command, socket, false);
     const slash = slashCommand(command.text);
     if (slash) return this.runCommand(api, command, socket, slash.name, slash.args);
     // A manager's brief or team update never names it; the owner's request
@@ -1164,6 +1172,19 @@ export class NativeBridge {
         if (name === 'model') this.switching = { command: command.id, model: args.trim().toLowerCase() };
         run = api.command.run({ command: name, args }).then(result => !!result && typeof result === 'object', () => false);
         status = await this.awaitCommand(api, run, command);
+        if (status === 'running') {
+          // Claude runs it: accepted. What Vendetta sends meanwhile is held
+          // and goes once it has run, so nothing waits on Claude's queue.
+          status = 'accepted';
+          const running = run;
+          this.commandRun = running;
+          void running.then(() => {
+            if (this.commandRun !== running) return;
+            this.commandRun = null;
+            if (this.currentTurn === null) void this.flushHeld(api).catch(() => {});
+            void this.publish(api);
+          });
+        }
       }
     } catch { /* A failed run is never retried. */ }
     if (status === 'terminal') {
@@ -1183,10 +1204,12 @@ export class NativeBridge {
     if (status !== 'terminal') await this.settle(api, command, status, socket);
     void this.publish(api);
   }
-  // A command's run, or 'terminal' once a dialog it opened holds Claude's
-  // keys: one that runs this long without one is only slow, and the helper's
-  // deadline decides it.
+  // A command's run, 'terminal' once a dialog it opened holds Claude's keys,
+  // or 'running' once it has run COMMAND_RUNNING_MS without one: Claude took it.
+  // With no clock, the run alone decides past its looks.
   async awaitCommand(api, run, command) {
+    let start = null;
+    try { start = await api.clock.now(); } catch { /* No clock: the looks alone. */ }
     for (let look = 0; ; look++) {
       let timer = null;
       const tick = new Promise(resolve => {
@@ -1202,6 +1225,9 @@ export class NativeBridge {
       // holds the keys.
       try { probe = await api.prompt.fill({ text: '', mode: 'append' }); } catch { /* Unknown is no dialog. */ }
       if (probe?.refusal === 'dialog') return 'terminal';
+      let now = null;
+      try { if (start !== null) now = await api.clock.now(); } catch { /* Unknown: keep looking. */ }
+      if (typeof now === 'number' && typeof start === 'number' && now - start >= COMMAND_RUNNING_MS) return 'running';
     }
   }
   // A dialog Claude opened that the Mod did not raise, keyed by what raised
