@@ -24,7 +24,7 @@ final class PeopleFixturesTests: XCTestCase {
         let fixture = try JSON.parse(String(contentsOf: url, encoding: .utf8))
         let input: JSON = [
             "jobs": .array((fixture["jobs"].array ?? []).map { $0["job"] }),
-            "containers": .array((fixture["containers"].array ?? []).map { $0["project"] }),
+            "sandboxes": .array((fixture["sandboxes"].array ?? []).map { $0["project"] }),
             "failures": .array((fixture["failures"].array ?? []).map { [$0["kind"], $0["error"]] }),
             "names": .array((fixture["taken"].array ?? []).map { $0["typed"] }),
             "tokens": .array((fixture["tokens"].array ?? []).map { $0["count"] }),
@@ -38,7 +38,7 @@ final class PeopleFixturesTests: XCTestCase {
                 "progress": .array(job.progress.map { ["title": .string($0.title), "status": .string("\($0.status)")] })]
         })
         var sandboxes: [JSON] = []
-        for c in input["containers"].array! {
+        for c in input["sandboxes"].array! {
             let p = try c.decode(WireSandboxProject.self)
             var changes: [String: JSON] = [:]
             for (name, change) in [("none", SandboxChange?.none), ("starting", .starting), ("stopping", .stopping)] {
@@ -46,7 +46,7 @@ final class PeopleFixturesTests: XCTestCase {
             }
             sandboxes.append(["project": c, "label": .string(p.state.label), "origin": .string(p.originLabel), "start": .bool(p.canStart), "stop": .bool(p.canStop), "fetch": .bool(p.canFetch), "changes": .object(changes)])
         }
-        out["containers"] = .array(sandboxes)
+        out["sandboxes"] = .array(sandboxes)
         out["failures"] = .array(input["failures"].array!.map { f in
             let kind = WireJobKind(rawValue: f[0].string!)!
             return ["kind": f[0], "error": f[1], "plain": .string(plainJobFailure(kind: kind, error: f[1].string))]
