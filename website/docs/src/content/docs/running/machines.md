@@ -2,7 +2,7 @@
 title: "Project machines"
 description: "A project can run its agents in a machine: one container per project, on a private clone of the project, never your checkout."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/machines.md"
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-02
 lead: false
 ---
 
@@ -254,7 +254,9 @@ Anthropic, streamed. Everything else is refused.
   running, the proxy runs your `claude auth status`, which refreshes it. If that fails,
   machines' Claude says your login is unavailable: run `/login` in your own Claude.
 - `vendetta claude-proxy status` shows the login's expiry and each machine's state, last
-  use, requests, and tokens. The apps show the same in Settings, Claude Login.
+  use, requests, tokens, and whose login it takes (this worker's or, joined, the
+  [coordinator's](/running/coordinator/#where-each-claude-login-comes-from)). The apps show the
+  same in Settings, Claude Login.
 - A machine made before the proxy keeps its old `/login` until you run
   `vendetta machine recreate NAME --stop`, which also deletes that copy.
 - `machine image build` checks that the image's Claude still works with the proxy: its

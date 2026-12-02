@@ -243,6 +243,7 @@ mod tests {
             granted: None,
             scope: None,
             program: None,
+            origin: None,
             reason: None,
             person: None,
             outcome: "ok".into(),

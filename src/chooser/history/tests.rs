@@ -17,6 +17,7 @@ fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
         cwd: dir.path().to_string_lossy().into_owned(),
         bridge_stale_ms: None,
         limit_resets_ms: None,
+        background: None,
     });
     let now = chrono::Utc::now().timestamp_millis();
     assert!(refresh_from(dir.path(), &[], &[found], 10, now).is_empty());
@@ -65,6 +66,7 @@ fn agents_outside_tmux_are_live_history_entries() {
         cwd: dir.path().to_string_lossy().into_owned(),
         bridge_stale_ms: None,
         limit_resets_ms: None,
+        background: None,
     });
     let entries = refresh_from(dir.path(), &[], &[found], 10, 2);
     assert_eq!(entries.len(), 1);
@@ -295,6 +297,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
             cwd: String::new(),
             bridge_stale_ms: None,
             limit_resets_ms: None,
+            background: None,
         }],
     };
     assert!(
@@ -404,6 +407,7 @@ fn entry() -> Entry {
         title: "Task".into(),
         project: "project".into(),
         tab: "1: agent".into(),
+        background: Vec::new(),
     }
 }
 
@@ -769,6 +773,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
             cwd: String::new(),
             bridge_stale_ms: None,
             limit_resets_ms: None,
+            background: None,
         }],
     };
     let observed = live_entries(std::slice::from_ref(&pane), &[]);
@@ -980,6 +985,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
             cwd: String::new(),
             bridge_stale_ms: None,
             limit_resets_ms: None,
+            background: None,
         }],
     };
     let mut resumed = live_entries(&[pane], &[]).remove(0);
@@ -1015,6 +1021,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         stale: false,
         background: Vec::new(),
         limit_resets_ms: None,
+        background_since_ms: None,
     };
     let entries = || -> usize {
         let raw = fs::read(dir.join(format!("hook-gemini-{}-8.json", u32::MAX - 1))).unwrap();
@@ -1065,6 +1072,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         stale: false,
         background: Vec::new(),
         limit_resets_ms: None,
+        background_since_ms: None,
     };
     record_hook_in(&dir, &record).unwrap();
     let raw = fs::read(dir.join(format!("hook-gemini-{}-9.json", u32::MAX - 2))).unwrap();

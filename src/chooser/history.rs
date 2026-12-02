@@ -367,6 +367,7 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
         updated_ms: signal.updated_ms,
         title: String::new(),
         tab: String::new(),
+        background: Vec::new(),
     };
     // A delayed hook may belong to a previous process or conversation in its
     // pane. Take the pane's project, tab, and ownership, never its OSC title.
@@ -1198,6 +1199,7 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             tab: pane
                 .map(|pane| format!("{}: {}", pane.window_index, pane.window_name))
                 .unwrap_or_default(),
+            background: Vec::new(),
         })
     };
     let mut entries: Vec<_> = ranked_agents(panes, usize::MAX)

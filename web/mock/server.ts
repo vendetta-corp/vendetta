@@ -477,11 +477,14 @@ Bun.serve({
     }
     if (url.pathname === "/state") {
       // An agent changes state on its own: its chat's devices get its topic event. A limited one's
-      // limit resets `resets` ms from now, when given.
+      // limit resets `resets` ms from now, when given; a running one runs only for `jobs` background
+      // jobs its turn left, which ended `ended` ms ago, when given.
       const topic = url.searchParams.get("topic") ?? "";
       if (!topics[topic]) return new Response("no such topic", { status: 404 });
       const resets = url.searchParams.get("resets");
-      setState(topic, url.searchParams.get("state") ?? "idle", resets === null ? undefined : Date.now() + Number(resets));
+      const jobs = url.searchParams.get("jobs");
+      const background = jobs === null ? undefined : { jobs: Number(jobs), since_ms: Date.now() - Number(url.searchParams.get("ended") ?? 0) };
+      setState(topic, url.searchParams.get("state") ?? "idle", resets === null ? undefined : Date.now() + Number(resets), background);
       return new Response("changed");
     }
     if (url.pathname === "/todo") {

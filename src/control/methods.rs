@@ -2487,6 +2487,9 @@ impl Control {
         if let Some(at) = agent.limit_resets_ms {
             described["limit_resets_ms"] = json!(at);
         }
+        if let Some(work) = agent.background {
+            described["background"] = json!(work);
+        }
         if let Some(at) = crate::agents::stopping::since(&process_key) {
             described["stopping_ms"] = json!(at);
         }

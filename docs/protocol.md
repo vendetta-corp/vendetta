@@ -248,8 +248,10 @@ Chats in the Master's folder, titled "Master"), its presentation (`title`,
 provider has reported nothing since its process started, at most five minutes
 ago; `list_history` marks live entries the same way; `bridge_stale_ms`, when
 a Claude's Mod last reported, present only while it reports no more and its `state`
-reads `unknown`; and `limit_resets_ms`, when its provider's usage limit resets, present
-only while its `state` is `limited` and its harness knows), and its place in tmux:
+reads `unknown`; `limit_resets_ms`, when its provider's usage limit resets, present
+only while its `state` is `limited` and its harness knows; and `background`,
+`{jobs, since_ms}`, present only while it reads `running` for background work its ended
+turn left: how many jobs, servers not counted, and when the turn ended), and its place in tmux:
 `pane`, `pane_index`, `window`, `window_index`, `window_name`, `project`,
 `tmux_session_id`, `managed`, and `sessions`. A window linked into several
 sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
@@ -1156,8 +1158,9 @@ these. None needs root.
 
 | Method | Notes |
 |---|---|
-| `people_overview {}` | `{me, everyone, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT]}`. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
-| `sharing_set {to, what, on}` | `to` `everyone`, `host` (the worker's own agents: skills and tools only), `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL` (another gateway's `NAME@PROVIDER`), `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `people_overview {}` | `{me, everyone, host, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT], always?, login?}`; a Claude item's `login` `{uses, here?, default, choose}` (`own` or `coordinator`: the source it uses, the one named on this list's own target, the worker's default; `choose` while joined to a coordinator or a source is named); `host` `{sharing: [item]}`, this worker's own agents; `host` and each of the admin's `projects` start with an `always` Claude item (no switch, only its source) while `choose` would be true. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `host` (the worker's own agents: skills, tools, and Claude's source only), `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude` (`claude@own`, `claude@coordinator`: from that source; `claude` alone, the worker's `[claude] login`), `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL` (another gateway's `NAME@PROVIDER`), `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `sharing_set {to, what: "claude", login}` | owner callers | Where `to`'s Claude login comes from: `own`, `coordinator`, or `default`, named on `to`'s own entry (one that took Claude from a wider entry gets one of its own; `host` and the admin's projects, which always have Claude, keep only the source). `{entry, login}`. |
 | `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
 | `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
 | `people_add {name, display_name?}` | A job (`people_add`): `vendetta people add`'s steps, Claude, Git, and Voice written for them first. `exists` when they are one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, connect}`, `connect` as `people_connect` gives it, or `null` when their Vendetta did not link in time. |
@@ -1550,6 +1553,7 @@ A plugin serving scheme `S` serves the service `secrets-S`, every method declare
 | `describe {reference}` | `{item, field}`: the item a reference names and the field it reads. A provider may leave checking the field to `reveal`, which answers `secrets_no_field`. |
 | `reveal {vault, item, field, reason}` | `{value}`, by the ids `describe` gave. `reason` is the provider's audit context, such as Proton Pass's `PROTON_PASS_AGENT_REASON`. |
 | `save {vault, title, username?, urls?, fields: {NAME: value}, note?, reason}` | `{item}`: a new item in vault id `vault`; never changes an existing one. `note` is non-secret provenance. |
+| `urls {vault, item, reason}` | `{urls}`: the login URLs the item lists, by the ids `describe` gave, for `secret_fill`'s origin check. A provider without them answers `secrets_failed`, and nothing is filled. |
 
 An item: `{id, vault: {id, name}, title, kind, fields: [NAME], username?, urls?}`,
 metadata alone: never a value or a note's text. Errors start with a code:
@@ -1578,6 +1582,8 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_policy {}` | the owner, `approves_secrets` plugins | `{effective, config, app, config_pending?}`: policies (below). |
 | `secret_policy_set {policy}` | the owner, the app plugin | Replaces the apps' part: `{}`. |
 | `secret_policy_confirm {hash}` | the owner, the app plugin | Applies config's `[secrets]`, its `{ secret }` references with their tables' `command`, and new providers, as `config_pending` showed them; `changed` when they differ. |
+| `secret_caller {}` | agents | `{token}`: names the calling agent's process (its key, signed with the worker's `secrets/caller.key`), so it ends with that process. A filler hands it back in `secret_fill`; brave-mcp's header helper gets it with `vendetta secret caller`. |
+| `secret_fill {caller, reference, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names, run by no agent | `{value, granted}`: one value for the live agent `caller` names, to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
 | `secret_config {reference, wait_ms?}` | supervised plugins | `{value}`: a `{ secret = REF }` that the caller's own `[plugins.NAME]` table names, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. `TokenSource` calls it for a plugin. Waits for the provider to declare its service (30 s by default, at most 60 s). |
 
 "Agents" are callers with an agent of this worker among them and their ancestors, the
@@ -1604,12 +1610,12 @@ ends at its call. A conversation grant follows its conversation as teams do: fro
 process key to the conversation key once the provider names one, and across resumes; a new
 conversation in the same process (Claude's `/clear`) has none.
 
-An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, reason?, person?,
+An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, origin?, reason?, person?,
 outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `revoke`, or
 `policy`; `actor` a requester, `{kind: plugin, name, path}` (a config reference), or
 `{kind: owner}`; `person` the person whose call used a vault the admin shares;
 `program` the file name `exec` ran,
-never its arguments; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
+never its arguments, or `type_secret` for a fill, with `origin` its page; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
 the newest 10,000.
 
 A policy, config's `[secrets]` or the apps' part, which add up:
@@ -1620,6 +1626,7 @@ yolo = false                                  # grant every request; still audit
 approvals = { telegram = true, discord = true }  # approval cards per platform
 agent_vaults = ["pass://Agents"]              # vaults agents see; "pass://*" for all
 save_vaults = ["pass://Agents"]               # saves there need no approval
+fillers = ["brave-mcp.service"]               # systemd user units that may call secret_fill
 
 [[secrets.allow]]                             # read without asking
 item = "pass://Agents/GitHub PAT"             # every field, or the one named
@@ -1629,7 +1636,7 @@ projects = ["vendetta"]                       # every project when absent
 Config's `[secrets]` and its `{ secret }` references apply once the owner confirms them.
 Until then config's part in force is, field by field, what both the confirmed and the
 current config allow, so tightening applies at once and loosening (YOLO on, a vault, `*`, an
-allow entry for more projects or every field) waits in `config_pending` and alerts the
+allow entry for more projects or every field, a filler) waits in `config_pending` and alerts the
 owner, as does a new or changed reference or a changed `command` of a table holding one.
 Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`) or Settings.
 
@@ -1651,7 +1658,8 @@ command?}`) until the owner confirms it; until then calls for its scheme are
 `secrets_unavailable` and it is never sent a reference or a value.
 
 Errors besides the provider's: `secrets_unavailable` (no plugin serves the scheme),
-`secrets_denied` (the owner said no), `secrets_pending`, and `secrets_expired`. An agent's
+`secrets_denied` (the owner said no), `secrets_pending`, `secrets_expired`, and
+`secrets_origin` (a fill's page is not on the item's site). An agent's
 reference outside its visible vaults is `secrets_not_found`, with no card.
 
 When the owner decides an agent's request and none of its calls is waiting, the worker sends
@@ -1712,11 +1720,11 @@ These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, shared, bridge}]}`: each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a machine, whose link serves them there), whether it gets the Claude login (`claude`), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's machines (`claude` always), and each person's machines (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/machines/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that machine alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, login, shared, bridge}]}`, the targets whose login is this worker's own (`login: "own"`; the coordinator's proxy asks for the rest, `"coordinator"`): each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a machine, whose link serves them there), whether it gets the Claude login (`claude`), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's machines (`claude` always), and each person's machines (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/machines/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that machine alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta machine` calls it before a machine starts. `{}`. |
 | `proxy_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served}`, each folder, and whether the admin's git proxy serves (without it, no git folder comes). `proxy_unavailable` without a link to the admin. |
-| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. The plugin's Settings page, Claude Login, shows it to the apps. |
-| `claude_login {}` | any (`vendetta claude-proxy status`) | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
+| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. |
+| `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's, else the coordinator's); every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. The worker's Settings page, Claude Login, shows it. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. While a report is kept, people may take the admin's Claude

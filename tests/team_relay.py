@@ -12,7 +12,9 @@ switches an owned tmux client to the agent. Nested: a muted sub-manager's member
 reaches the sub-manager only; the sub-manager's quiet turn reaches nobody, and
 its flagged turn reaches the manager above it. With a short `[teams] remind_after`
 applied by a config reload, a manager that does not act on a member's finished
-turn is reminded of it once, and one that acts is not. Every agent is a harmless
+turn is reminded of it once, and one that acts is not. A member's turn that ends with
+background work still running reaches its manager at once, saying so, and only once.
+Every agent is a harmless
 fixture that logs its input."""
 import fcntl
 import hashlib
@@ -621,6 +623,44 @@ def main():
             assert f'[reply]({link(key["approver"], "RELAY_NOT_ACTED_ON")})' in listed, listed
             assert link(key['finisher']) not in listed and 'RELAY_NOT_ACTED_ON' not in listed, listed
             print('PASS a later team update lists the idle member whose news the manager has not acted on')
+
+            # A member whose turn ends with background work still running reads running, yet its
+            # manager hears the turn finished at once, with what still runs; not again once it ends.
+            set_state('finisher', state='running', detail='Working', background=[])
+            wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
+            time.sleep(SEEN)
+            reply('finisher', 'RELAY_WITH_BACKGROUND')
+            before = typed(manager_pane)
+            set_state('finisher', state='idle', detail='Done',
+                      background=[{'id': 'b1', 'kind': 'shell'}, {'id': 'a1', 'kind': 'subagent'}])
+            told = wait_for(lambda: 'RELAY_WITH_BACKGROUND' in typed(manager_pane)[len(before):]
+                            and typed(manager_pane)[len(before):],
+                            'The manager did not hear of a turn that ended with background work', timeout=40)
+            assert 'finished its turn; 2 background jobs still running: ' \
+                   f'[reply]({link(key["finisher"], "RELAY_WITH_BACKGROUND")})' in told, told
+            assert state_of('finisher') == 'running', agents()[fixtures['finisher'][1]]
+            background = agents()[fixtures['finisher'][1]].get('background')
+            assert background and background['jobs'] == 2, background
+            # Its work ends.
+            told_at = len(typed(manager_pane))
+            set_state('finisher', state='idle', detail='Done', background=[])
+            wait_for(lambda: state_of('finisher') == 'idle', 'The finisher\'s background work did not end')
+            # A later turn's update comes after any the work's end would have sent.
+            set_state('approver', state='running', detail='Working')
+            wait_for(lambda: state_of('approver') == 'running', 'The approver did not run')
+            time.sleep(SEEN)
+            reply('approver', 'RELAY_AFTER_BACKGROUND')
+            set_state('approver', state='idle', detail='Done')
+            later = wait_for(lambda: 'RELAY_AFTER_BACKGROUND' in typed(manager_pane)[told_at:]
+                             and ENDS in typed(manager_pane)[told_at:].split('RELAY_AFTER_BACKGROUND', 1)[1]
+                             and typed(manager_pane)[told_at:],
+                             'The manager got no later notice', timeout=40)
+            # A reminder may repeat it; no team update tells it again.
+            updates = [part for part in later.split(NOTICE) if 'Reminder:' not in part]
+            assert not any('RELAY_WITH_BACKGROUND' in part for part in updates), \
+                f'Told the same turn again:\n{later}'
+            print('PASS a member\'s turn that ends with background work reaches its manager at once, '
+                  'saying what still runs, and is not told again once that work ends')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)

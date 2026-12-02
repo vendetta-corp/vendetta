@@ -641,6 +641,7 @@ fn messages_into_a_muted_agents_topic_arrive_without_a_sound() {
         master: false,
         limit_resets_ms: None,
         stopping_ms: None,
+        background: None,
     }]);
     bot.send(&destination(), &text).unwrap();
     bot.request_reply(&destination(), "Which one?").unwrap();
@@ -694,6 +695,7 @@ fn an_approval_into_a_muted_agents_topic_sounds_unless_its_turn_is_quiet() {
         master: false,
         limit_resets_ms: None,
         stopping_ms: None,
+        background: None,
     }]);
     bot.set_alerting(true);
     bot.send(&destination(), &text).unwrap();

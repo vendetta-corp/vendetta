@@ -12,7 +12,7 @@ enum MockPeopleFixture {
   },
   {
    "to": "person:ana",
-   "what": "claude"
+   "what": "claude@own"
   },
   {
    "to": "person:ana",
@@ -77,6 +77,10 @@ enum MockPeopleFixture {
   {
    "to": "person:dana",
    "what": "voice"
+  },
+  {
+   "to": "host",
+   "what": "claude@own"
   }
  ],
  "overview": {
@@ -129,6 +133,27 @@ enum MockPeopleFixture {
    ],
    "line": "writing-plans"
   },
+  "host": {
+   "sharing": [
+    {
+     "what": "claude",
+     "kind": "claude",
+     "title": "Claude",
+     "detail": "Your login, from this worker",
+     "sources": [],
+     "here": false,
+     "always": true,
+     "state": "ok",
+     "restart": [],
+     "login": {
+      "uses": "own",
+      "default": "coordinator",
+      "choose": true,
+      "here": "own"
+     }
+    }
+   ]
+  },
   "people": [
    {
     "name": "ana",
@@ -169,16 +194,21 @@ enum MockPeopleFixture {
     "project_sharing": {
      "pinebox": [
       {
-       "what": "claude",
+       "what": "claude@own",
        "kind": "claude",
        "title": "Claude",
-       "detail": "Your login, through you",
+       "detail": "Your login, from this worker",
        "sources": [
         "person"
        ],
        "here": false,
        "state": "ok",
-       "restart": []
+       "restart": [],
+       "login": {
+        "uses": "own",
+        "default": "coordinator",
+        "choose": true
+       }
       },
       {
        "what": "git",
@@ -255,16 +285,21 @@ enum MockPeopleFixture {
      ],
      "groceries": [
       {
-       "what": "claude",
+       "what": "claude@own",
        "kind": "claude",
        "title": "Claude",
-       "detail": "Your login, through you",
+       "detail": "Your login, from this worker",
        "sources": [
         "person"
        ],
        "here": false,
        "state": "ok",
-       "restart": []
+       "restart": [],
+       "login": {
+        "uses": "own",
+        "default": "coordinator",
+        "choose": true
+       }
       },
       {
        "what": "git",
@@ -330,16 +365,22 @@ enum MockPeopleFixture {
     },
     "sharing": [
      {
-      "what": "claude",
+      "what": "claude@own",
       "kind": "claude",
       "title": "Claude",
-      "detail": "Your login, through you",
+      "detail": "Your login, from this worker",
       "sources": [
        "person"
       ],
       "here": true,
       "state": "ok",
-      "restart": []
+      "restart": [],
+      "login": {
+       "uses": "own",
+       "here": "own",
+       "default": "coordinator",
+       "choose": true
+      }
      },
      {
       "what": "git",
@@ -463,13 +504,18 @@ enum MockPeopleFixture {
        "what": "claude",
        "kind": "claude",
        "title": "Claude",
-       "detail": "Your login, through you",
+       "detail": "Your login, from the coordinator",
        "sources": [
         "person"
        ],
        "here": false,
        "state": "ok",
-       "restart": []
+       "restart": [],
+       "login": {
+        "uses": "coordinator",
+        "default": "coordinator",
+        "choose": true
+       }
       },
       {
        "what": "git",
@@ -502,13 +548,18 @@ enum MockPeopleFixture {
       "what": "claude",
       "kind": "claude",
       "title": "Claude",
-      "detail": "Your login, through you",
+      "detail": "Your login, from the coordinator",
       "sources": [
        "person"
       ],
       "here": true,
       "state": "ok",
-      "restart": []
+      "restart": [],
+      "login": {
+       "uses": "coordinator",
+       "default": "coordinator",
+       "choose": true
+      }
      },
      {
       "what": "git",
@@ -570,13 +621,18 @@ enum MockPeopleFixture {
       "what": "claude",
       "kind": "claude",
       "title": "Claude",
-      "detail": "Your login, through you",
+      "detail": "Your login, from the coordinator",
       "sources": [
        "person"
       ],
       "here": true,
       "state": "ok",
-      "restart": []
+      "restart": [],
+      "login": {
+       "uses": "coordinator",
+       "default": "coordinator",
+       "choose": true
+      }
      },
      {
       "what": "git",
@@ -630,13 +686,18 @@ enum MockPeopleFixture {
       "what": "claude",
       "kind": "claude",
       "title": "Claude",
-      "detail": "Your login, through you",
+      "detail": "Your login, from the coordinator",
       "sources": [
        "person"
       ],
       "here": true,
       "state": "ok",
-      "restart": []
+      "restart": [],
+      "login": {
+       "uses": "coordinator",
+       "default": "coordinator",
+       "choose": true
+      }
      },
      {
       "what": "git",
@@ -680,6 +741,22 @@ enum MockPeopleFixture {
   "projects": {
    "vendetta": [
     {
+     "what": "claude",
+     "kind": "claude",
+     "title": "Claude",
+     "detail": "Your login, from the coordinator",
+     "sources": [],
+     "here": false,
+     "always": true,
+     "state": "ok",
+     "restart": [],
+     "login": {
+      "uses": "coordinator",
+      "default": "coordinator",
+      "choose": true
+     }
+    },
+    {
      "what": "skill:writing-plans",
      "kind": "skill",
      "title": "writing-plans",
@@ -717,6 +794,22 @@ enum MockPeopleFixture {
     }
    ],
    "xdealer": [
+    {
+     "what": "claude",
+     "kind": "claude",
+     "title": "Claude",
+     "detail": "Your login, from the coordinator",
+     "sources": [],
+     "here": false,
+     "always": true,
+     "state": "ok",
+     "restart": [],
+     "login": {
+      "uses": "coordinator",
+      "default": "coordinator",
+      "choose": true
+     }
+    },
     {
      "what": "skill:writing-plans",
      "kind": "skill",

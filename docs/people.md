@@ -102,7 +102,7 @@ project shared with someone keeps its own list: Ana working in your `vendetta` g
 
 | Item | On | Gives |
 |---|---|---|
-| Claude | Everyone, a person, a person's project | Your Claude login, through your [Claude proxy](machines.md#your-claude-login). Your own projects always have it. |
+| Claude | Everyone, a person, a person's project | Your Claude login, through your [Claude proxy](machines.md#your-claude-login). Your own projects always have it. Joined to a coordinator, each can take this worker's login or the coordinator's ([where each login comes from](coordinator.md#where-each-claude-login-comes-from)). |
 | Git | Everyone, a person, a person's project | Your git login for your [git hosts](#git). Your own projects always have it. |
 | Voice | Everyone, a person | [Transcription and reading aloud](voice.md#for-people) for their apps, through your worker. |
 | Skills | anywhere | Your skills, one by one. |
@@ -113,6 +113,7 @@ project shared with someone keeps its own list: Ana working in your `vendetta` g
 vendetta share TARGET                     # its list, with where each item comes from
 vendetta share TARGET --claude --git --voice --skill NAME --mcp NAME --tool SERVER/TOOL \
                       --vault pass://Team --item "pass://Team/GitHub PAT" [--off]
+vendetta share TARGET --claude-login own|coordinator|default   # whose Claude login it takes
 ```
 
 TARGET is `everyone`, `host` (the agents your worker starts on its own computer: skills and

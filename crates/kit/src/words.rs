@@ -130,6 +130,25 @@ pub fn limit_resets(resets_ms: Option<i64>, now_ms: i64) -> String {
     }
 }
 
+/// Background work keeping an agent's ended turn running, as its chat says
+/// it in place of a turn's timer: "Background · 2 jobs · 12m", the time since
+/// the turn ended ("just now" under a minute); "Background" when unknown.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_background"))]
+pub fn background(jobs: u32, since_ms: Option<i64>, now_ms: i64) -> String {
+    let mut words = "Background".to_owned();
+    match jobs {
+        0 => {}
+        1 => words.push_str(" · 1 job"),
+        n => words.push_str(&format!(" · {n} jobs")),
+    }
+    match since_ms.map(|since| ago(since, now_ms)).as_deref() {
+        None | Some("") => {}
+        Some("now") => words.push_str(" · just now"),
+        Some(span) => words.push_str(&format!(" · {span}")),
+    }
+    words
+}
+
 /// A harness's name as it declares it; an id it does not know as itself, and
 /// "Agent" for none.
 pub fn provider_name(harnesses: &[Harness], provider: &str) -> String {

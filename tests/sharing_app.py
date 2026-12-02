@@ -246,12 +246,12 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert listed['ok'], listed
         project = next(p for p in listed['value']['projects'] if p['name'] == name)
         assert project['shares'] == [{'id': share_id, 'name': 'Ana'}], project
-        # The Claude login is the proxy's Settings page, Claude Login.
+        # The Claude login is the worker's Settings page, Claude Login.
         georgi.until(lambda: next((c for f in georgi.frames if f['type'] == 'ui'
                                    for c in f['contributions']
-                                   if c['plugin'] == 'claude-proxy' and c['slot'] == 'settings'), None),
+                                   if c['plugin'] == 'vendetta' and c.get('id') == 'claude-login'), None),
                      'the Claude Login settings row', timeout=60)
-        georgi.client.send({'type': 'ui_open', 'request': 'login-page', 'plugin': 'claude-proxy',
+        georgi.client.send({'type': 'ui_open', 'request': 'login-page', 'plugin': 'vendetta',
                             'page': 'claude-login'})
         login = georgi.until(lambda: next((f for f in georgi.frames if f['type'] == 'ui_page'
                                            and f.get('request') == 'login-page'), None),

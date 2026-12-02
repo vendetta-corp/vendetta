@@ -55,7 +55,7 @@ pub(crate) struct Available {
 
 pub(crate) fn available() -> Available {
     Available {
-        claude: crate::claude_proxy::status()["plugin"] == "running",
+        claude: crate::claude_proxy::running(),
         git: crate::git_proxy::status()["plugin"] == "running",
         voice: crate::people::shared_services::gives(&vendetta_plugins::services::shared()),
         skills: crate::tools::shared::reported("skills").is_some(),
@@ -79,15 +79,22 @@ fn own_key(to: &To) -> Option<String> {
 /// `what` as `to` shows it now.
 pub(crate) fn shown(what: &What, to: &To) -> Shown {
     match what {
-        What::Claude => Shown {
-            title: "Claude".into(),
-            detail: "Your login, through you".into(),
-            state: if crate::claude_proxy::status()["plugin"] == "running" {
-                State::Ok
-            } else {
-                State::Unavailable
-            },
-        },
+        What::Claude(source) => {
+            let login = source.unwrap_or_else(crate::claude_proxy::default_login);
+            Shown {
+                title: "Claude".into(),
+                detail: match login {
+                    crate::claude_proxy::Login::Own => "Your login, from this worker",
+                    crate::claude_proxy::Login::Coordinator => "Your login, from the coordinator",
+                }
+                .into(),
+                state: if crate::claude_proxy::available(login) {
+                    State::Ok
+                } else {
+                    State::Unavailable
+                },
+            }
+        }
         What::Git => {
             let status = crate::git_proxy::status();
             let hosts: Vec<&str> = status["source"]["hosts"]

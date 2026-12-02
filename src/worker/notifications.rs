@@ -501,6 +501,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             crate::worker::serving();
             // The sharing store, whoever wrote it: `sharing` when it changed.
             crate::people::sharing::watch(server.publisher());
+            // Which targets take the coordinator's Claude login: their sockets here.
+            crate::worker::proxies::watch();
             Some(server)
         }
         Err(error) if plugins_enabled => {
@@ -681,8 +683,16 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                         detail: &entry.detail,
                         updated_ms: entry.updated_ms,
                         expiry: remaining,
+                        background: entry
+                            .background
+                            .iter()
+                            .filter(|work| work["serving"] != true)
+                            .count(),
                     };
-                    if router.route(happened, &mut awaiting) {
+                    // A turn told its managers while background work runs holds back
+                    // nothing: the owner hears of it once that work ends.
+                    let early = happened.background > 0;
+                    if router.route(happened, &mut awaiting) && !early {
                         transitions.alerted(Some(chat_link(&key)), Instant::now());
                     }
                 },
@@ -728,6 +738,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     detail: &alert.detail,
                     updated_ms: alert.updated_ms,
                     expiry: EXPIRY,
+                    background: alert.background,
                 },
                 &mut awaiting,
             );
@@ -802,6 +813,7 @@ fn reload(
     }
     // Cheap, and read as each reminder is set or due.
     crate::agents::relay::configure(&new.config.teams);
+    crate::claude_proxy::configure(&new.config.claude);
     if plan.launch {
         crate::agents::terminal::configure(&new.config.launch);
     }
@@ -1029,6 +1041,10 @@ impl Scanner {
     }
 }
 
+/// The state transitions give an agent running only for the background work its
+/// ended turn left.
+const BACKGROUND: &str = "background";
+
 /// The processes whose turn the last listing saw running, kept so a worker that
 /// restarts, as a deploy does, tells of a turn that ended while it was down.
 const RUNNING_FILE: &str = "running.json";
@@ -1079,6 +1095,8 @@ struct Observed {
     updated_ms: i64,
     /// A manager's turn a team update started, which alerts nobody.
     quiet: bool,
+    /// A finished turn's background work still running.
+    background: usize,
 }
 
 /// Due alerts held until a plugin that shows agents' replies, the app, shows
@@ -1187,7 +1205,13 @@ impl Transitions {
             if !crate::agents::harness::capabilities(provider).launchable {
                 continue;
             }
-            let state = agent["state"].as_str().unwrap_or("").to_owned();
+            // Running only for background work its ended turn left: its own state,
+            // whose start is the turn's end.
+            let jobs = agent["background"]["jobs"].as_u64();
+            let state = match agent["state"].as_str().unwrap_or("") {
+                "running" if jobs.is_some() => BACKGROUND.to_owned(),
+                state => state.to_owned(),
+            };
             let question = agent["question_pending"].as_bool().unwrap_or(false);
             let previous = self.states.as_ref().and_then(|states| states.get(process));
             // Unknown, as while a helper or the worker restarts, is no change:
@@ -1202,7 +1226,10 @@ impl Transitions {
                     "approval" if was != "approval" => Some(Activity::Approval),
                     "limited" if was != "limited" => Some(Activity::Limited),
                     "input" if question && !(was == "input" && *asked) => Some(Activity::Input),
-                    "idle" | "input" if was == "running" && detail != "Interrupted" => {
+                    BACKGROUND if was == "running" => Some(Activity::Completed),
+                    "idle" | "input"
+                        if (was == "running" || was == BACKGROUND) && detail != "Interrupted" =>
+                    {
                         Some(if detail.starts_with("Agent error") {
                             Activity::Error
                         } else {
@@ -1227,6 +1254,11 @@ impl Transitions {
                             pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                             updated_ms: agent["updated_ms"].as_i64().unwrap_or(0),
                             quiet: agent["quiet"] == true,
+                            background: if state == BACKGROUND {
+                                jobs.unwrap_or(1).max(1) as usize
+                            } else {
+                                0
+                            },
                         },
                     ));
                 }
@@ -1249,6 +1281,7 @@ impl Transitions {
                     pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                     updated_ms: 0,
                     quiet: false,
+                    background: 0,
                 },
             );
         }
@@ -1307,7 +1340,10 @@ impl Transitions {
             {
                 continue;
             }
-            self.recent.insert(chat, now);
+            // Its managers' early word holds back nobody's alert once the work ends.
+            if observed.background == 0 {
+                self.recent.insert(chat, now);
+            }
             alerts.push(observed);
         }
         alerts
@@ -1588,6 +1624,9 @@ struct Happened<'a> {
     updated_ms: i64,
     /// How long its alert stays worth sending.
     expiry: Duration,
+    /// A finished turn's background work still running, servers aside: only
+    /// its managers hear of it now; the owner when that work ends.
+    background: usize,
 }
 
 /// An alert for the owner: what the HUD shows and what is held for the
@@ -1643,6 +1682,12 @@ impl Router<'_> {
             Vec::new()
         };
         let manager = (!managers.is_empty()).then_some(());
+        // A turn that ended with background work still running: its managers hear
+        // it finished now; everyone else once that work ends.
+        let early = kind == relay::Kind::Finished && happened.background > 0;
+        if early && (manager.is_none() || self.relay.is_none()) {
+            return false;
+        }
         let master = happened.master;
         let activity = self.control.filter(|control| control.activity_wanted());
         let devices = crate::agents::command_feed::devices() > 0;
@@ -1657,7 +1702,7 @@ impl Router<'_> {
             }
         });
         // While a device is in command mode, the Master hears of it too.
-        let feed = self.feed.filter(|_| devices).filter(|_| {
+        let feed = self.feed.filter(|_| devices && !early).filter(|_| {
             scope.is_some_and(|scope| crate::agents::command_feed::covered(kind, scope))
         });
         // A manager's reply to a team update alerts nobody unless it flagged it.
@@ -1748,6 +1793,9 @@ impl Router<'_> {
                 // Only the owner answers an approval: it alerts them as well as the managers.
                 let (alert, owner) = if kind == relay::Kind::Approval {
                     (None, alert)
+                } else if early {
+                    // No manager took it: the owner hears once the work ends.
+                    (None, None)
                 } else {
                     (alert, None)
                 };
@@ -1755,24 +1803,31 @@ impl Router<'_> {
                     self.alert_owner(owner, awaiting);
                     owner_alerted = true;
                 }
-                relayed.clone_from(&managers);
-                let event = relay::Event {
-                    managers,
-                    member: happened.key.clone(),
-                    process: happened.process.clone(),
-                    title: if master { "Master" } else { happened.title }.to_owned(),
-                    provider: happened.provider.to_owned(),
-                    project: happened.project.to_owned(),
-                    kind,
-                    text,
-                    anchor,
-                    at_ms: happened.updated_ms,
-                    change: None,
-                    fallback: alert,
-                };
-                if let Some(alert) = relay.relay(event) {
-                    self.alert_owner(alert, awaiting);
-                    owner_alerted = true;
+                // A turn its managers heard of while its background work ran is
+                // not told again when that work ends.
+                let told = kind != relay::Kind::Finished
+                    || relay::first_telling(&happened.key, &anchor, &text);
+                if told {
+                    relayed.clone_from(&managers);
+                    let event = relay::Event {
+                        managers,
+                        member: happened.key.clone(),
+                        process: happened.process.clone(),
+                        title: if master { "Master" } else { happened.title }.to_owned(),
+                        provider: happened.provider.to_owned(),
+                        project: happened.project.to_owned(),
+                        kind,
+                        text,
+                        anchor,
+                        at_ms: happened.updated_ms,
+                        change: None,
+                        background: happened.background,
+                        fallback: alert,
+                    };
+                    if let Some(alert) = relay.relay(event) {
+                        self.alert_owner(alert, awaiting);
+                        owner_alerted = true;
+                    }
                 }
             }
             _ => {
@@ -1810,6 +1865,7 @@ impl Router<'_> {
             anchor,
             at_ms: happened.updated_ms,
             change: None,
+            background: happened.background,
             fallback: None,
         }
     }

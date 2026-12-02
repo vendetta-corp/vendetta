@@ -325,6 +325,12 @@ def serve(directory, scheme, plugin, open_callers):
             if len(text.encode()) > MAX_VALUE:
                 raise Refused('secrets_too_large')
             return {'value': text}
+        if method == 'urls':
+            item = next((item for item in items
+                         if item['vault'] == args['vault'] and item['id'] == args['item']), None)
+            if item is None:
+                raise Refused('secrets_not_found')
+            return {'urls': item.get('urls', [])}
         if method == 'save':
             vault = next((vault for vault in vaults if vault['id'] == args['vault']), None)
             if vault is None:
@@ -379,7 +385,7 @@ def serve(directory, scheme, plugin, open_callers):
     while (directory / 'hold').exists():
         time.sleep(0.05)
     callers = ['any'] if open_callers else []
-    names = ('status', 'search', 'describe', 'reveal', 'save')
+    names = ('status', 'search', 'describe', 'reveal', 'urls', 'save')
     service = {'name': f'secrets-{scheme}', 'methods': [
         {'name': name, 'callers': callers, **({'max_args': 256 * 1024} if name == 'save' else {})}
         for name in names]}
