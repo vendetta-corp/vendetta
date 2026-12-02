@@ -650,11 +650,12 @@ fn uncertain_voice_echo_never_resubmits_or_persists_the_transcript() {
 }
 
 #[test]
-fn uncertain_voice_input_preserves_checkpoint_without_audio_text_or_replay() {
+fn unconfirmed_voice_input_keeps_no_audio_or_text_and_is_never_replayed() {
     let (directory, harness, mut router) = voice_fixture("idle", "private transcript sentinel");
     queue_voice(&router, &harness, 1);
     harness.lock().fail_input = true;
-    assert!(tick_voice(&mut router).is_err());
+    tick_voice(&mut router).unwrap();
+    assert!(router.state.topics[0].pending.is_none());
     assert!(!harness.lock().sent.iter().any(|message| {
         message["text"]
             .as_str()
@@ -678,8 +679,5 @@ fn uncertain_voice_input_preserves_checkpoint_without_audio_text_or_replay() {
     let _ = tick_voice(&mut resumed);
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(harness.lock().transcriptions, 1);
-    assert!(matches!(
-        resumed.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
+    assert!(resumed.state.topics[0].pending.is_none());
 }

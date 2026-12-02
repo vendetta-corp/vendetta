@@ -424,7 +424,7 @@ fn idle_timeout_held_prompts_lost_on_restart_are_explained_not_replayed() {
 }
 
 #[test]
-fn idle_timeout_uncertain_held_submission_blocks_later_queued_input() {
+fn idle_timeout_unconfirmed_held_submission_never_blocks_later_queued_input() {
     let (_directory, harness, mut router) = idle_fixture();
     prepare_dead_resume(&harness);
     harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
@@ -437,17 +437,21 @@ fn idle_timeout_uncertain_held_submission_blocks_later_queued_input() {
     harness.lock().fail_input = false;
     let _ = router.tick();
     let _ = router.tick();
+    // The unconfirmed one is never resent; the held one after it goes.
     assert_eq!(
         mutations(&harness),
-        [(
-            "send_message".into(),
-            json!({"id":"resumed","text":"uncertain first"})
-        )]
+        [
+            (
+                "send_message".into(),
+                json!({"id":"resumed","text":"uncertain first"})
+            ),
+            (
+                "send_message".into(),
+                json!({"id":"resumed","text":"must stay held"})
+            )
+        ]
     );
-    assert!(matches!(
-        router.state.topics[0].pending,
-        Some(Pending::Input { sequence: 1 })
-    ));
+    assert!(router.state.topics[0].pending.is_none());
 }
 
 #[test]

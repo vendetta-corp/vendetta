@@ -46,7 +46,11 @@ and use the existing durable interrupt path; never terminate or approve.
 
 Text, voice, and photo prompts use normal submission while idle, ready, or
 running, never a separate automatic interrupt. Preserve question, approval,
-identity, ambiguity, and uncertain-delivery guards through final submission.
+identity, and ambiguity guards through final submission.
+A prompt or answer whose delivery can't be confirmed (any harness, any chat) is
+never resent: its own message is marked and the owner told it may not have
+arrived; it never blocks the chat's next message, which goes to the live agent
+(owner, 2026-12-02). One a restart left unconfirmed settles at the next look.
 Refusals for an open question show its card; state changes sync at once.
 A refusal before sending is settled; it never stops the router.
 

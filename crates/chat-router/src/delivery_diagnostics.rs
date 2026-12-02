@@ -122,6 +122,8 @@ pub(super) enum Event {
     Accepted,
     Rejected,
     PreflightFailed,
+    /// Sent, but its delivery could not be confirmed: marked, never resent.
+    Unconfirmed,
     HandlerFailed,
     ReactionFailed,
 }
