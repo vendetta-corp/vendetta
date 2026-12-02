@@ -4685,6 +4685,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-resources"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "vendetta-app-wire",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-schedule"
 version = "0.1.0"
 dependencies = [

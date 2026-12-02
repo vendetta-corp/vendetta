@@ -251,6 +251,7 @@ pub const ROUTES: &[&str] = &[
     "settings",
     "home",
     "page_view",
+    "plugin_page",
 ];
 
 /// `{page_view: {page, preview?}}`: a pages-folder page by name, opened in

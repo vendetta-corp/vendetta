@@ -305,6 +305,9 @@ fn check_ask(ask: &Value) -> Result<()> {
     Ok(())
 }
 
+/// The tones a contribution's status may take.
+const TONES: &[&str] = &["ask", "alarm", "ok", "accent", "muted"];
+
 /// A contribution with its known fields only.
 fn contribution(value: &Value) -> Result<Value> {
     ensure!(value.is_object(), "A contribution is an object");
@@ -330,6 +333,25 @@ fn contribution(value: &Value) -> Result<Value> {
     if !value["badge"].is_null() {
         let badge = value["badge"].as_u64().context("badge is a count")?;
         out.insert("badge".into(), json!(badge.min(9999)));
+    }
+    if !value["status"].is_null() {
+        ensure!(slot == "nav", "Only a nav contribution has a status");
+        let status = &value["status"];
+        let text = text(status, "text", 12)?.context("status has text")?;
+        let mut kept = json!({"text": text});
+        if let Some(tone) = status["tone"].as_str() {
+            ensure!(TONES.contains(&tone), "status.tone is a tone");
+            kept["tone"] = json!(tone);
+        }
+        out.insert("status".into(), kept);
+    }
+    if !value["key"].is_null() {
+        ensure!(slot == "nav", "Only a nav contribution has a key");
+        let key = value["key"]
+            .as_str()
+            .filter(|key| key.len() == 1 && key.bytes().all(|b| b.is_ascii_lowercase()))
+            .context("key is one lowercase letter")?;
+        out.insert("key".into(), json!(key));
     }
     if value["home"] == true {
         ensure!(slot == "nav", "Only a nav contribution is a home");
@@ -1131,6 +1153,30 @@ mod tests {
         assert!(begin_command(&json!({"plugin": "p-gone", "action": "open"}), json!({})).is_err());
         forget(903);
         assert!(!wanted("p-three", "change-a1"));
+    }
+
+    #[test]
+    fn a_nav_entry_keeps_its_status_and_key_within_bounds() {
+        let kept = contribution(&json!({"id": "resources", "slot": "nav", "label": "Resources",
+            "status": {"text": "34%", "tone": "ask", "extra": 1}, "key": "f", "on": {"page": "resources"}}))
+        .unwrap();
+        assert_eq!(kept["status"], json!({"text": "34%", "tone": "ask"}));
+        assert_eq!(kept["key"], "f");
+        for bad in [
+            json!({"status": {"text": "thirteen char"}}),
+            json!({"status": {"text": "1%", "tone": "loud"}}),
+            json!({"status": {}}),
+            json!({"key": "F"}),
+            json!({"key": "fg"}),
+            json!({"key": "1"}),
+        ] {
+            let mut entry = json!({"id": "r", "slot": "nav", "label": "R", "on": {"page": "r"}});
+            for (field, value) in bad.as_object().unwrap() {
+                entry[field] = value.clone();
+            }
+            assert!(contribution(&entry).is_err(), "{bad}");
+        }
+        assert!(contribution(&json!({"id": "r", "slot": "chat_menu", "label": "R", "key": "r", "on": {"page": "r"}})).is_err());
     }
 
     #[test]
