@@ -55,6 +55,12 @@ These rules are the owner's: change them only when asked, and add new ones here.
   On `host`, a folder the owner did not type that is outside its checkout here (a machine's
   pane's) gives way to that checkout. A
   refused place never reaches the confirmation.
+- The Folder pre-filled from a selection in another checkout here of its record (a
+  worktree an agent runs in) is the host place's `checkout`, the one the worker starts
+  in: the main checkout, else the worktree seen last (owner, 2026-12-02), at the same
+  folder within it when it has one; a manager's still starts where its first member
+  runs. A folder the owner types in such a worktree launches by `cwd` alone, never
+  `project_id`, which would take the main checkout.
 - **Y** (`EditProject`, `apps/tui/src/project_ui.rs`) on a record's header edits its name,
   colour, and default place through `project_set`, sending only what changed (owner,
   2026-11-28). **R** and **x** on a header still act on the session it opens.
@@ -67,4 +73,4 @@ sessions outside every repository: a session in this checkout would join its rec
 (`VENDETTA_TEST_CHOOSER_READ_MS` holds it back), the agent opened from selected, Ctrl+K's
 entries and order, and jumping to an agent and to a project. The kit's ranking has unit
 tests in `crates/kit/src/switcher.rs`. Records and checkouts: `headers_are_records_*`
-(`ui/tests.rs`); the Place field: `the_place_defaults_*` (`launch_ui/tests.rs`).
+(`ui/tests.rs`); the Place field: `the_place_defaults_*`, and the Folder: `a_worktree_folder_*` (`launch_ui/tests.rs`).

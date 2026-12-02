@@ -151,6 +151,18 @@ pub struct ListedProject {
     pub places: Vec<PlaceChoice>,
 }
 
+impl ListedProject {
+    /// Its checkout on this worker that a start here takes, as the worker
+    /// picks it: the main checkout over a linked worktree.
+    pub fn checkout_here(&self) -> Option<&str> {
+        self.places
+            .iter()
+            .find(|choice| choice.place == HOST)?
+            .checkout
+            .as_deref()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Projects {
     pub projects: Vec<ListedProject>,
