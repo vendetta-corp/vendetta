@@ -4,7 +4,7 @@
 //! that fold, hunks unified with their numbers, threads under their lines, and
 //! the owner's mark drafts beside the lines they mark. Any other node draws as
 //! it would on a page with lanes, and its rows join the document.
-use super::{Act, Height, Look, On, View, on, render, strings, text, tone};
+use super::{Act, Height, Look, On, View, figures, on, render, strings, text, tone};
 use crate::dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW};
 use ratatui::layout::Position;
 use ratatui::{prelude::*, widgets::Paragraph};
@@ -21,6 +21,12 @@ const PICKED_BG: Color = Color::Rgb(54, 64, 98);
 const MOST_ROWS: usize = 200_000;
 /// How tall a node that fills draws in a document.
 const FILL_ROWS: u16 = 12;
+/// How far a heading section's children sit in from its title line.
+const INDENT: u16 = 5;
+/// A heading's title column, so most hosts' subtitles line up.
+const TITLE_COLUMN: usize = 8;
+/// Between a heading's title, subtitle, and meters, and a grid's cells.
+const GAP: usize = 3;
 
 /// A place that takes the focus in a document: a node, and for some an
 /// item within it (a hunk's line, a tree's file, a control's option).
@@ -112,6 +118,19 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
         lines.push(line);
     }
     lines
+}
+
+/// A row moved `by` columns right, with what takes the focus in it.
+fn indented(mut row: Row, by: u16) -> Row {
+    if row.line.width() > 0 {
+        row.line
+            .spans
+            .insert(0, Span::raw(" ".repeat(usize::from(by))));
+    }
+    for target in &mut row.targets {
+        target.x += by;
+    }
+    row
 }
 
 /// A row of plain text in one style.
@@ -233,6 +252,8 @@ impl View {
             return self.built.borrow().rows.clone();
         }
         self.building.set(true);
+        self.heading_end.set(None);
+        self.section_depth.set(0);
         let mut rows = Vec::new();
         self.node_rows(&self.page.root.clone(), width, look, &mut rows, 0);
         self.building.set(false);
@@ -262,6 +283,7 @@ impl View {
                 }
             }
             "stack" if node["axis"] == "row" => self.row_of(node, width, look, out, depth),
+            "grid" if self.figure_grid(node, look) => self.grid_rows(node, width, look, out),
             // Tiles are a list here: one under another, each with its text.
             "grid" => self.list_rows(node, width, look, out, depth),
             "stack" | "tab" | "sections" => {
@@ -269,37 +291,18 @@ impl View {
                     self.node_rows(&child, width, look, out, depth + 1);
                 }
             }
-            "section" => {
-                // A blank line sets it apart from what comes before.
-                if out.last().is_some_and(|row| row.line.width() > 0) {
+            "section" => self.section_rows(key, node, width, look, out, depth),
+            "meter" | "sparkline" | "table" => {
+                let usable = usize::from(width.saturating_sub(1));
+                for line in figures::lines(node, usable, self.narrow.get()) {
+                    out.push(Row {
+                        line,
+                        ..Row::default()
+                    });
+                }
+                // A figure stands apart from what follows; a compact meter is a line.
+                if node["style"] != "compact" {
                     out.push(Row::default());
-                }
-                // One that folds: its title takes the focus and opens or closes it.
-                if Self::folds(node) {
-                    let open = self.section_open(key, node);
-                    let focused = self.focused(key);
-                    let line = Line::from(vec![
-                        Span::styled(if focused { "▌" } else { " " }, Style::default().fg(BLUE)),
-                        Span::styled(if open { "▾ " } else { "▸ " }, Style::default().fg(MUTED)),
-                        Span::styled(
-                            text(&node["title"]).to_owned(),
-                            Style::default().fg(FG).bold(),
-                        ),
-                    ]);
-                    let line = if focused {
-                        padded(line, width, Style::default().bg(SURFACE))
-                    } else {
-                        line
-                    };
-                    out.push(focusable(line, key, None, width));
-                    if !open {
-                        return;
-                    }
-                } else {
-                    out.push(plain(text(&node["title"]), Style::default().fg(FG).bold()));
-                }
-                for child in self.children(node, "children", look) {
-                    self.node_rows(&child, width, look, out, depth + 1);
                 }
             }
             "tabs" => self.tabs_rows(key, node, width, look, out, depth),
@@ -421,6 +424,290 @@ impl View {
             "usage" => {}
             "filter_bar" if self.narrow.get() => {}
             _ => self.drawn_rows(key, width, look, out),
+        }
+    }
+
+    /// A section: its title line, then its children while open. A section
+    /// with a subtitle, tone, or trailing meters is a heading: a tone dot,
+    /// the subtitle beside the title (under it when there is no room), the
+    /// compact meters at the end of the line (under it when narrow), and its
+    /// children indented beneath; with nothing beneath it, it opens to nothing
+    /// and takes no focus. A section in a section is a quieter label.
+    fn section_rows(
+        &self,
+        key: &str,
+        node: &Value,
+        width: u16,
+        look: &Look,
+        out: &mut Vec<Row>,
+        depth: usize,
+    ) {
+        let children = self.children(node, "children", look);
+        let subtitle = dialog::one_line(text(&node["subtitle"])).into_owned();
+        if children.is_empty() && subtitle.is_empty() {
+            return;
+        }
+        let heading = !subtitle.is_empty()
+            || tone(&node["tone"]).is_some()
+            || node["trailing"]
+                .as_array()
+                .is_some_and(|keys| !keys.is_empty());
+        // A blank line sets it apart from what comes before, but for a
+        // heading of one line under another.
+        if out.last().is_some_and(|row| row.line.width() > 0)
+            && self.heading_end.get() != Some(out.len())
+        {
+            out.push(Row::default());
+        }
+        let openable = Self::folds(node) && !children.is_empty();
+        let open = !Self::folds(node) || self.section_open(key, node);
+        let nested = self.section_depth.get() > 0;
+        let lines = if heading {
+            self.heading_lines(node, &subtitle, openable, open, width, look)
+        } else if openable {
+            vec![Line::from(vec![
+                Span::raw(" "),
+                Span::styled(if open { "▾ " } else { "▸ " }, Style::default().fg(MUTED)),
+                Span::styled(
+                    text(&node["title"]).to_owned(),
+                    Style::default().fg(FG).bold(),
+                ),
+            ])]
+        } else if nested {
+            vec![Line::styled(
+                text(&node["title"]).to_owned(),
+                Style::default().fg(MUTED),
+            )]
+        } else {
+            vec![Line::styled(
+                text(&node["title"]).to_owned(),
+                Style::default().fg(FG).bold(),
+            )]
+        };
+        let count = lines.len();
+        for (index, line) in lines.into_iter().enumerate() {
+            if index == 0 && openable {
+                let mut row = focusable(line, key, None, width);
+                row.targets[0].height = count as u16;
+                out.push(row);
+            } else {
+                out.push(Row {
+                    line,
+                    ..Row::default()
+                });
+            }
+        }
+        if !open || children.is_empty() {
+            if count == 1 {
+                self.heading_end.set(Some(out.len()));
+            }
+            return;
+        }
+        self.section_depth.set(self.section_depth.get() + 1);
+        if heading {
+            // An open heading stands apart from what it holds.
+            out.push(Row::default());
+            let mut inner = Vec::new();
+            for child in &children {
+                self.node_rows(
+                    child,
+                    width.saturating_sub(INDENT),
+                    look,
+                    &mut inner,
+                    depth + 1,
+                );
+            }
+            out.extend(inner.into_iter().map(|row| indented(row, INDENT)));
+        } else {
+            for child in &children {
+                self.node_rows(child, width, look, out, depth + 1);
+            }
+        }
+        self.section_depth.set(self.section_depth.get() - 1);
+    }
+
+    /// A heading section's title line, and the lines under it when its
+    /// subtitle or meters do not fit beside the title.
+    fn heading_lines(
+        &self,
+        node: &Value,
+        subtitle: &str,
+        openable: bool,
+        open: bool,
+        width: u16,
+        look: &Look,
+    ) -> Vec<Line<'static>> {
+        // The last column is the scroll bar's.
+        let usable = usize::from(width.saturating_sub(1));
+        let muted = node["tone"] == "muted";
+        let dot = match tone(&node["tone"]) {
+            Some(color) => Span::styled("● ", Style::default().fg(color)),
+            None => Span::raw("  "),
+        };
+        let chevron = match (openable, open) {
+            (false, _) => "  ",
+            (true, true) => "▾ ",
+            (true, false) => "▸ ",
+        };
+        let lead = 1 + 2 + 2;
+        let title = dialog::head(
+            &dialog::one_line(text(&node["title"])),
+            usable.saturating_sub(lead).max(1),
+        );
+        let mut first = vec![
+            Span::raw(" "),
+            Span::styled(chevron, Style::default().fg(MUTED)),
+            dot,
+            Span::styled(
+                title.clone(),
+                Style::default().fg(if muted { MUTED } else { FG }).bold(),
+            ),
+        ];
+        let title_width = lead + dialog::width(&title);
+        let meters: Vec<Vec<Span<'static>>> = self
+            .children(node, "trailing", look)
+            .iter()
+            .filter_map(|key| self.page.nodes.get(key))
+            .filter(|meter| meter["kind"] == "meter")
+            .map(figures::compact)
+            .collect();
+        let meters_width = if meters.is_empty() {
+            0
+        } else {
+            meters.len() * figures::COMPACT + (meters.len() - 1) * figures::COMPACT_GAP
+        };
+        let beside = |used: usize| meters_width == 0 || used + GAP + meters_width <= usable;
+        let subtitle_width = dialog::width(subtitle);
+        let with_subtitle = title_width + GAP + subtitle_width;
+        let subtitle_span = |room: usize| {
+            Span::styled(
+                dialog::head(subtitle, room.max(1)),
+                Style::default().fg(MUTED),
+            )
+        };
+        let trailing = |first: &mut Vec<Span<'static>>, used: usize| {
+            first.push(Span::raw(
+                " ".repeat(usable.saturating_sub(used + meters_width)),
+            ));
+            for (index, meter) in meters.iter().enumerate() {
+                if index > 0 {
+                    first.push(Span::raw(" ".repeat(figures::COMPACT_GAP)));
+                }
+                first.extend(meter.iter().cloned());
+            }
+        };
+        let wide = !self.narrow.get();
+        let under = " ".repeat(lead);
+        let mut lines = Vec::new();
+        if wide && (subtitle.is_empty() || with_subtitle <= usable) && beside(with_subtitle) {
+            // All on one line.
+            let mut used = title_width;
+            if !subtitle.is_empty() {
+                // Short titles take the same room, so subtitles line up.
+                let room = (lead + TITLE_COLUMN).saturating_sub(title_width);
+                let room = if with_subtitle + room <= usable && beside(with_subtitle + room) {
+                    room
+                } else {
+                    0
+                };
+                first.push(Span::raw(" ".repeat(GAP + room)));
+                first.push(subtitle_span(subtitle_width));
+                used = with_subtitle + room;
+            }
+            if !meters.is_empty() {
+                trailing(&mut first, used);
+            }
+            lines.push(Line::from(first));
+            return lines;
+        }
+        if wide && !meters.is_empty() && beside(title_width) {
+            // The meters beside the title, the subtitle under it.
+            trailing(&mut first, title_width);
+            lines.push(Line::from(first));
+            lines.push(Line::from(vec![
+                Span::raw(under.clone()),
+                subtitle_span(usable.saturating_sub(lead)),
+            ]));
+            return lines;
+        }
+        lines.push(Line::from(first));
+        if !subtitle.is_empty() {
+            lines.push(Line::from(vec![
+                Span::raw(under.clone()),
+                subtitle_span(usable.saturating_sub(lead)),
+            ]));
+        }
+        // The meters under the title, as many to a line as fit.
+        let room = usable.saturating_sub(lead);
+        let mut line = vec![Span::raw(under.clone())];
+        let mut used = 0;
+        for meter in meters {
+            let needs = figures::COMPACT + if used > 0 { figures::COMPACT_GAP } else { 0 };
+            if used > 0 && used + needs > room {
+                lines.push(Line::from(std::mem::replace(
+                    &mut line,
+                    vec![Span::raw(under.clone())],
+                )));
+                used = 0;
+            }
+            if used > 0 {
+                line.push(Span::raw(" ".repeat(figures::COMPACT_GAP)));
+            }
+            used += figures::COMPACT + if used > 0 { figures::COMPACT_GAP } else { 0 };
+            line.extend(meter);
+        }
+        if used > 0 {
+            lines.push(Line::from(line));
+        }
+        lines
+    }
+
+    /// Whether a grid holds only figures, which stand side by side.
+    fn figure_grid(&self, node: &Value, look: &Look) -> bool {
+        let children = self.children(node, "children", look);
+        !children.is_empty()
+            && children.iter().all(|child| {
+                self.page
+                    .nodes
+                    .get(child)
+                    .is_some_and(|child| figures::is_figure(child) && child["style"] != "compact")
+            })
+    }
+
+    /// A grid of figures: as many columns as `min_width` allows, each row
+    /// of cells as tall as its tallest, a blank line under each.
+    fn grid_rows(&self, node: &Value, width: u16, look: &Look, out: &mut Vec<Row>) {
+        let usable = usize::from(width.saturating_sub(1));
+        let children = self.children(node, "children", look);
+        let least = node["min_width"].as_u64().unwrap_or(30).clamp(10, 200) as usize;
+        let columns = ((usable + GAP) / (least + GAP)).clamp(1, children.len().max(1));
+        let cell = (usable.saturating_sub(GAP * (columns - 1)) / columns).max(1);
+        let narrow = self.narrow.get();
+        for chunk in children.chunks(columns) {
+            let cells: Vec<Vec<Line<'static>>> = chunk
+                .iter()
+                .map(|child| figures::lines(&self.page.nodes[child], cell, narrow))
+                .collect();
+            let height = cells.iter().map(Vec::len).max().unwrap_or(0);
+            for index in 0..height {
+                let mut spans: Vec<Span<'static>> = Vec::new();
+                for (at, lines) in cells.iter().enumerate() {
+                    if at > 0 {
+                        spans.push(Span::raw(" ".repeat(GAP)));
+                    }
+                    let line = lines.get(index).cloned().unwrap_or_default();
+                    let used = line.width();
+                    spans.extend(line.spans);
+                    if at + 1 < cells.len() && used < cell {
+                        spans.push(Span::raw(" ".repeat(cell - used)));
+                    }
+                }
+                out.push(Row {
+                    line: Line::from(spans),
+                    ..Row::default()
+                });
+            }
+            out.push(Row::default());
         }
     }
 
