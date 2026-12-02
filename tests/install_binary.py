@@ -98,6 +98,32 @@ def listed_binaries():
     print("PASS: install_binaries places a list in order, runs harness installs first, skips optional ones")
 
 
+def release_folder():
+    """install.sh installs from the folder cargo builds in, which CARGO_TARGET_DIR moves."""
+    def release(**env):
+        result = subprocess.run(["bash", "-c", 'source "$1"; release_dir', "release-dir", str(ROOT / "install.sh")],
+                                cwd=ROOT, capture_output=True, text=True,
+                                env={k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"} | env)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+    with tempfile.TemporaryDirectory(prefix="vendetta-install-target-") as temporary:
+        root = Path(temporary)
+        assert release() == str(ROOT / "target/release"), release()
+        assert release(CARGO_TARGET_DIR=str(root / "elsewhere")) == str(root / "elsewhere/release")
+        # install_binaries takes that folder.
+        (root / "elsewhere/release").mkdir(parents=True)
+        (root / "elsewhere/release/vendetta").write_text("#!/bin/sh\n")
+        (root / "list.txt").write_text("bin vendetta\n")
+        (root / "bin").mkdir()
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; install_binaries "$2" "$3" "$4"', "install-binaries",
+             str(ROOT / "install.sh"), "list.txt", str(root / "bin"), str(root / "elsewhere/release")],
+            cwd=root, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert (root / "bin/vendetta").read_text() == "#!/bin/sh\n"
+    print("PASS: install.sh installs from cargo's target folder, CARGO_TARGET_DIR's when set")
+
+
 def listed_units():
     """install_units places each `unit` line for its platform, enabling and starting none:
     a stand-in systemctl logs every call, and `uname` is stood in for macOS."""
@@ -165,5 +191,6 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=ROOT / "target/itest/vendetta")
     shell_checks()
     listed_binaries()
+    release_folder()
     listed_units()
     integration_commands(parser.parse_args().binary)
