@@ -523,6 +523,51 @@ extension AppModel {
         }
     }
 
+    /// Restarts a chat's agent: it stops, and its conversation resumes in the
+    /// same chat on the harness build a launch starts now. True when the
+    /// worker refused it as busy (working, or a question or approval open):
+    /// the caller asks with `forceRestartPrompt()`, then sends it with `force`.
+    @discardableResult
+    func restart(topic: String, force: Bool = false) async -> Bool {
+        guard restarting.insert(topic).inserted else { return false }
+        defer { restarting.remove(topic) }
+        var args: [String: JSON] = ["topic": .string(topic)]
+        if force { args["force"] = .bool(true) }
+        switch await request("agents", "restart", .object(args)) {
+        case .done:
+            Haptics.success()
+            toast = Toast(text: "Restarted \(state.displayName(topic))")
+            return false
+        case .failed(let message):
+            if !force && restartOffersForce(message: message) { return true }
+            Haptics.error()
+            toast = Toast(text: Self.refusalWords(message), isError: true)
+            return false
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: Self.refusalWords(message), isError: true)
+            return false
+        }
+    }
+
+    /// A refusal's words without the leading code the server gives some, as
+    /// in "busy: It is in a turn".
+    static func refusalWords(_ message: String) -> String {
+        guard let colon = message.firstIndex(of: ":"), colon > message.startIndex,
+            message[..<colon].allSatisfy({ $0 == "_" || ("a"..."z").contains($0) }),
+            message[message.index(after: colon)...].first == " "
+        else { return message }
+        return String(message[message.index(colon, offsetBy: 2)...])
+    }
+
+    /// What a chat whose agent runs an older build of its harness says, such
+    /// as "Claude 2.1.330 · update available"; nil while it runs the newest.
+    func updateLine(_ topic: Topic?) -> String? {
+        guard let topic, let stale = topic.staleBuild, topic.state != .exited else { return nil }
+        let provider = history.first { $0.topic == topic.id }?.provider ?? ""
+        return VendettaKit.updateLabel(provider: provider.isEmpty ? "Agent" : harnessName(provider), running: stale.running)
+    }
+
     /// Ends a chat's agent's current turn, as Escape does in its terminal; the
     /// agent keeps running and nothing is added to the chat. Its topic event
     /// then shows it ready. One request at a time per chat.
