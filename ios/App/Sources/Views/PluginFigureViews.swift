@@ -11,12 +11,19 @@ extension UiScope {
     /// Whether a section's title line keeps room for a state dot: it has a
     /// tone, or a section beside it does, so the titles of a list line up.
     func dotColumn(_ key: String) -> Bool {
-        let toned: (String) -> Bool = { UiSectionHead.tones.contains(page.nodes[$0]?["tone"].string ?? "") }
-        if toned(key) { return true }
-        for parent in page.nodes.values where page.keys(parent).contains(key) {
-            if page.keys(parent).contains(where: { page.nodes[$0]?["kind"] == "section" && toned($0) }) { return true }
-        }
-        return false
+        siblingSections(key).contains { UiSectionHead.tones.contains(node($0)["tone"].string ?? "") }
+    }
+
+    /// Whether a section's title line keeps room for a chevron: a section beside it opens,
+    /// so one with nothing to open (a host that only says it is unreachable) lines up with it.
+    func chevronColumn(_ key: String) -> Bool {
+        siblingSections(key).contains { node($0)["collapsed"] == true && !page.keys(node($0)).isEmpty }
+    }
+
+    /// A section and the sections beside it in the layout that holds it.
+    private func siblingSections(_ key: String) -> [String] {
+        let parent = page.nodes.values.first { page.keys($0).contains(key) }
+        return [key] + (parent.map { page.keys($0).filter { node($0)["kind"] == "section" } } ?? [])
     }
 }
 
@@ -31,6 +38,8 @@ struct UiSectionHead: View {
     /// Open or closed, for one that opens; nil when it has nothing to open.
     var open: Bool?
     var dotColumn = false
+    /// Room for a chevron when it has none, so its title lines up with those that open.
+    var chevronColumn = false
 
     static let tones: Set<String> = ["ask", "alarm", "ok", "accent", "muted"]
 
@@ -44,7 +53,7 @@ struct UiSectionHead: View {
         let tone = node["tone"].string
         let subtitle = node["subtitle"].string.flatMap { $0.isEmpty ? nil : $0 }
         let gauges = scope.shown(node, "trailing").filter { scope.node($0)["kind"] == "meter" }
-        let lead: CGFloat = (open != nil ? 18 : 0) + (dotColumn ? 13 : 0)
+        let lead: CGFloat = (open != nil || chevronColumn ? 18 : 0) + (dotColumn ? 13 : 0)
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .center, spacing: 6) {
                 if let open {
@@ -53,6 +62,8 @@ struct UiSectionHead: View {
                         .foregroundStyle(Quiet.muted)
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .frame(width: 12)
+                } else if chevronColumn {
+                    Color.clear.frame(width: 12, height: 1)
                 }
                 if dotColumn {
                     Circle().fill(UiTone.color(tone) ?? .clear).frame(width: 7, height: 7)
@@ -147,7 +158,7 @@ struct UiMeterView: View {
                         Text(meter.title).font(Quiet.Fonts.label).foregroundStyle(Quiet.ink2).lineLimit(1)
                         Spacer(minLength: 8)
                         if let text = meter.text {
-                            Text(text).font(Quiet.Fonts.figure).monospacedDigit().foregroundStyle(figure).lineLimit(1)
+                            Text(text).font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(figure).lineLimit(1)
                                 .contentTransition(.numericText())
                         }
                     }
@@ -171,7 +182,7 @@ struct UiMeterView: View {
 struct UiSparklineView: View {
     var line: UiSparkline
 
-    /// The most room a bar takes, so a few cores are not slabs.
+    /// The most room a bar takes with the gap after it, so a few cores are not slabs.
     static let barPitch: CGFloat = 27
 
     var body: some View {
@@ -187,7 +198,7 @@ struct UiSparklineView: View {
                     }
                     Spacer(minLength: 8)
                     if let text = line.text {
-                        Text(text).font(Quiet.Fonts.figure).monospacedDigit()
+                        Text(text).font(Quiet.Fonts.time).monospacedDigit()
                             .foregroundStyle(line.tone == "muted" ? Quiet.muted : (UiTone.color(line.tone) ?? Quiet.ink)).lineLimit(1)
                             .contentTransition(.numericText())
                     }
@@ -195,9 +206,10 @@ struct UiSparklineView: View {
             }
             if line.bars {
                 UiSparkBars(heights: line.heights, color: color).frame(height: 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ZStack {
-                    UiSparkPath(runs: line.runs, count: line.points.count, closed: true).fill(color.opacity(0.1))
+                    UiSparkPath(runs: line.runs, count: line.points.count, closed: true).fill(color.opacity(0.07))
                     UiSparkPath(runs: line.runs, count: line.points.count, closed: false)
                         .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                 }
@@ -205,7 +217,7 @@ struct UiSparklineView: View {
             }
         }
         .padding(.vertical, 10)
-        .frame(maxWidth: line.bars ? max(240, CGFloat(line.points.count) * Self.barPitch) : .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([line.title, line.text].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue(line.caption ?? "")
@@ -279,9 +291,16 @@ struct UiSparkBars: View {
 
 /// A `table`: a ruled grid, its labels sans, its figures end-aligned in mono;
 /// columns not for a phone hidden on one; a muted row dimmed; `empty` with no rows.
+/// Every column but the first is as wide as its widest cell, measured as drawn
+/// and never narrower after, so a figure that changes moves nothing; the first
+/// takes what is left and cuts its words.
 struct UiTableView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     var table: UiTable
+    /// Each column's widest cell so far, by its place.
+    @State private var widths: [Int: CGFloat] = [:]
+
+    static let spacing: CGFloat = 14
 
     var body: some View {
         let columns = table.shown(narrow: sizeClass == .compact)
@@ -297,27 +316,16 @@ struct UiTableView: View {
                     Text(empty).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.faint).padding(.vertical, 10)
                 }
             } else {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 0) {
-                    GridRow(alignment: .firstTextBaseline) {
-                        ForEach(columns, id: \.self) { index in
-                            let column = table.columns[index]
-                            Text(column.label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1)
-                                .modifier(UiTableCell(first: index == columns.first, end: column.end))
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    Hairline().gridCellUnsizedAxes(.horizontal)
-                    ForEach(Array(table.rows.enumerated()), id: \.offset) { at, row in
-                        GridRow(alignment: .firstTextBaseline) {
-                            ForEach(columns, id: \.self) { index in
-                                cell(row.cells[index], row: row, column: table.columns[index])
-                                    .modifier(UiTableCell(first: index == columns.first, end: table.columns[index].end))
-                            }
-                        }
+                line(columns) { index in
+                    Text(table.columns[index].label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1)
+                }
+                .padding(.vertical, 6)
+                Hairline()
+                ForEach(Array(table.rows.enumerated()), id: \.offset) { at, row in
+                    line(columns) { index in cell(row.cells[index], row: row, column: table.columns[index]) }
                         .padding(.vertical, 8)
                         .accessibilityElement(children: .combine)
-                        if at < table.rows.count - 1 { Hairline().gridCellUnsizedAxes(.horizontal) }
-                    }
+                    if at < table.rows.count - 1 { Hairline() }
                 }
             }
         }
@@ -326,30 +334,32 @@ struct UiTableView: View {
         .accessibilityLabel(table.title ?? "")
     }
 
+    /// One line of the grid: the first column's cell takes what is left, each other its column's width.
+    private func line<Cell: View>(_ columns: [Int], @ViewBuilder _ cell: @escaping (Int) -> Cell) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
+            ForEach(columns, id: \.self) { index in
+                let end = table.columns[index].end
+                if index == columns.first {
+                    cell(index).frame(maxWidth: .infinity, alignment: end ? .trailing : .leading)
+                } else {
+                    cell(index)
+                        .fixedSize()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                            if width > widths[index] ?? 0 { widths[index] = width }
+                        }
+                        .frame(width: widths[index], alignment: end ? .trailing : .leading)
+                }
+            }
+        }
+    }
+
     private func cell(_ cell: UiTable.Cell, row: UiTable.Row, column: UiTable.Column) -> some View {
         let mono = column.end || cell.mono
-        let color: Color =
-            cell.faint ? Quiet.faint : row.muted ? Quiet.muted : (UiTone.color(cell.tone) ?? (column.end ? Quiet.ink : Quiet.ink))
+        let color: Color = cell.faint ? Quiet.faint : row.muted ? Quiet.muted : (UiTone.color(cell.tone) ?? Quiet.ink)
         return Text(cell.text)
             .font(mono ? Quiet.Fonts.time : Quiet.Fonts.rowSecondary)
             .monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
-    }
-}
-
-/// A table cell's room: the first column takes what is left and cuts its
-/// words; the others keep theirs whole; figures end-aligned.
-private struct UiTableCell: ViewModifier {
-    var first: Bool
-    var end: Bool
-
-    func body(content: Content) -> some View {
-        if first {
-            content.frame(maxWidth: .infinity, alignment: end ? .trailing : .leading)
-                .gridColumnAlignment(end ? .trailing : .leading)
-        } else {
-            content.fixedSize().gridColumnAlignment(end ? .trailing : .leading)
-        }
     }
 }

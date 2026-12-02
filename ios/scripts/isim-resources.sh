@@ -31,11 +31,16 @@ list() {
 }
 opened() {
   open
-  to "tapid ui-section-arch"
+  # isim gives the page's first control (arch's title line) the page's identifier: tapped by its subtitle.
+  to "taptext 16 cores · up 3 d 4 h · load 18.20"
   until_says Processes
-  look open; to "shot $out/open-top.png; $up"
-  look open-more; to "shot $out/open-more.png; $up"
-  look open-end; to "shot $out/open-end.png"
+  # The open case, dark, and wide share these steps: each keeps its own files.
+  local c=$case_name drag=$up
+  # On an iPad the page is right of the chats.
+  [[ $c == wide* ]] && drag="drag 900 1100 900 400 1; wait 2"
+  look $c; to "shot $out/$c-top.png; $drag"
+  look $c-more; to "shot $out/$c-more.png; $drag"
+  look $c-end; to "shot $out/$c-end.png"
 }
 others() {
   open
@@ -45,13 +50,13 @@ others() {
   look others-more; to "shot $out/others-more.png"
 }
 single() {
-  until_says Master; to "openurl $page"; until_has ui-section-arch
+  until_says Master; to "openurl $page"; until_says "16 cores"
   until_says Processes
   look single; to "shot $out/single.png; $up"
   look single-more; to "shot $out/single-more.png"
 }
 measuring() {
-  until_says Master; to "openurl $page"; until_has ui-section-arch
+  until_says Master; to "openurl $page"; until_says Measuring
   look measuring; to "shot $out/measuring.png"
 }
 menu() {
@@ -90,7 +95,7 @@ fi
 
 # The hosts collapsed: each title line, arch's warnings above them, nothing of a host's details.
 check has list plugin-page-resources-resources
-check has list ui-section-arch
+check says list "16 cores"
 check has list ui-section-edge
 check has list ui-section-mac
 check says list "Unreachable since 14:02"
@@ -104,7 +109,7 @@ check says open "15 of 16 busy"
 check says open-end "website"
 check says open-end "Machines"
 # Its gauges on the title line, whether open or not.
-check says open "CPU, 91%"
+check says open "91%"
 # mac shows its machines; edge says it has no agent in a scope.
 check says others "ios-build"
 check says others "No agent in a scope"
