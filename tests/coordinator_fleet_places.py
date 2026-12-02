@@ -3,7 +3,8 @@
 workers, A with a checkout of one fixture repository and `mac` (a stand-in for the owner's Mac)
 with none, each with its own tmux server and fixture agents (never a real provider). A's
 `list_projects` offers `mac` for the project, clonable, with its system; a launch from A on place
-`mac` clones the origin there as a job and then starts there; with `mac` stopped, A still offers
+`mac` clones the origin there as a job and then starts there, and a second one starts in the session
+the first made (its environment read from that session); with `mac` stopped, A still offers
 it, refused `worker_unreachable` with its checkout, and the Resources fleet lists it unreachable."""
 import contextlib
 import json
@@ -102,7 +103,7 @@ def main():
             running = contextlib.ExitStack()
             stack.callback(running.close)
             running.enter_context(owned_worker.worker(BINARY, socket, config, env, temp / f'{name}.log'))
-            workers[name] = dict(env=env, config=config, running=running, fixtures=fixtures,
+            workers[name] = dict(env=env, config=config, running=running, fixtures=fixtures, tmux=tmux,
                                  control=owned_worker.Control(env, f'fleet-places-{name}'))
         for name in ('a', 'mac'):
             invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
@@ -161,6 +162,21 @@ def main():
         waiting.wait(lambda: (place('mac') or {}).get('checkout') == str(into),
                      lambda: f'A does not show mac\'s checkout: {place("mac")}', 60)
         print('PASS a launch from A on mac clones the origin there as a job, then starts in the clone')
+
+        # A second launch there goes into the session the first made: its environment is read from
+        # mac's tmux, as a Mac worker must, never by a job piping through GNU tools.
+        sessions = subprocess.run([*mac['tmux'], 'list-sessions', '-F', '#{session_name}'], env=mac['env'],
+                                  capture_output=True, text=True, check=True).stdout.split()
+        before = len(agents(mac))
+        again = a['control'].call('create_agent', {'provider': 'omp', 'project_id': ID, 'place': 'mac'},
+                                  timeout=120)
+        assert again.get('pane') and again['pane'] != launched['pane'], again
+        waiting.wait(lambda: len(agents(mac)) == before + 1,
+                     lambda: f'The second launch on mac did not start: {agents(mac)}', 60)
+        after = subprocess.run([*mac['tmux'], 'list-sessions', '-F', '#{session_name}'], env=mac['env'],
+                               capture_output=True, text=True, check=True).stdout.split()
+        assert after == sessions, (sessions, after)
+        print('PASS a second launch from A on mac starts in the session the first made there')
 
         # A's record holds mac's checkout, as the coordinator syncs it.
         waiting.wait(lambda: any(c.get('worker') == mac['id'] and c['path'] == str(into)

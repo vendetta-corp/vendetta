@@ -200,9 +200,9 @@ note = "An owned coordinator and two owned workers with checkouts of one fixture
 
 [[test]]
 run = "python3 tests/coordinator_fleet_places.py"
-paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/control/methods/resources.rs", "src/projects/registry.rs", "src/projects/placing.rs", "crates/protocol/src/rpc/projects.rs", "tests/coordinator_fleet_places.py"]
+paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/control/methods/resources.rs", "src/projects/registry.rs", "src/projects/placing.rs", "crates/protocol/src/rpc/projects.rs", "crates/tmux/src/managed.rs", "tests/coordinator_fleet_places.py"]
 before = ["itest"]
-note = "An owned coordinator, worker A with a checkout and worker mac with none: A offers mac as a place that clones first, a launch there clones and starts on mac, and with mac stopped A still offers it refused worker_unreachable and fleet_resources lists it unreachable."
+note = "An owned coordinator, worker A with a checkout and worker mac with none: A offers mac as a place that clones first, a launch there clones and starts on mac, a second starts in the session the first made, and with mac stopped A still offers it refused worker_unreachable and fleet_resources lists it unreachable."
 
 [[test]]
 run = "python3 tests/coordinator_claude.py"
