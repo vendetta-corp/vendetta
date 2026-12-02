@@ -2,6 +2,7 @@
 //! every wire type, the frames a client sends, each with the type it is read
 //! as, and the frames the server answers with. `vendetta api schema --app` prints it, and
 //! `docs/schema/app.schema.json` is it; `schema_file_is_current` keeps it so.
+//! Rules and checks: docs/dev/schema.md.
 
 use crate::*;
 use schemars::{JsonSchema, SchemaGenerator, generate::SchemaSettings};
