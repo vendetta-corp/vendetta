@@ -246,6 +246,11 @@ class Vm:
         waiting.wait(self.up, 'the VM did not come back', timeout=BOOT_S, every=2)
 
     def kill(self):
+        # The cache disk outlives the VM: flushed and unmounted first, so the next run reads it whole.
+        with contextlib.suppress(Exception):
+            self.ssh('sync; sudo umount -l /cache; sudo systemctl poweroff', user='admin', check=False, timeout=30)
+            waiting.wait(lambda: not Path(f'/proc/{int((self.root / "qemu.pid").read_text())}').exists(),
+                         'the VM did not power off', timeout=60)
         try:
             pid = int((self.root / 'qemu.pid').read_text())
         except (OSError, ValueError):
@@ -426,6 +431,7 @@ credentials = "{home / 'no-credentials.json'}"
                '&& ln -sfn /cache/owner/cargo ~/.cargo && ln -sfn /cache/owner/rustup ~/.rustup')
         vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
                timeout=900)
+        vm.ssh('sync')
         # Claude Code's binary alone: never a login.
         vm.copy(Path(claude).resolve(), '.local/bin/claude')
         vm.ssh('chmod 755 ~/.local/bin/claude && ~/.local/bin/claude --version')
