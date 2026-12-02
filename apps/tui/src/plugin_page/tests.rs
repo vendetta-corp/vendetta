@@ -1689,3 +1689,37 @@ fn figures_that_update_leave_everything_beside_them_in_place() {
         "{after}"
     );
 }
+
+#[test]
+fn up_and_down_in_a_document_keep_the_column() {
+    let nodes = json!({
+        "top": {"kind": "stack", "children": ["head", "buttons", "files"]},
+        "head": {"kind": "header", "title": "Tracker"},
+        "buttons": {"kind": "stack", "axis": "row", "children": ["allow", "preview"]},
+        "allow": {"kind": "button", "label": "Allow", "confirm": "Allow it?",
+            "on": {"action": "allow"}},
+        "preview": {"kind": "button", "label": "Preview", "on": {"action": "preview"}},
+        "files": {"kind": "section", "title": "Files", "collapsed": true, "children": ["list"]},
+        "list": {"kind": "list", "children": ["f"]},
+        "f": {"kind": "row", "title": "app.js"},
+    });
+    let page = Page {
+        rev: 1,
+        title: "Tracker".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(nodes).unwrap(),
+    };
+    let mut view = View::new(page, Filter::default());
+    screen(&view, 120, 30);
+    view.settle();
+    assert_eq!(view.focus.as_deref(), Some("files"));
+    // From the full-width section, Up reaches the row's first button.
+    step(&mut view, Direction::Up);
+    assert_eq!(view.focus.as_deref(), Some("allow"));
+    step(&mut view, Direction::Right);
+    assert_eq!(view.focus.as_deref(), Some("preview"));
+    step(&mut view, Direction::Down);
+    assert_eq!(view.focus.as_deref(), Some("files"));
+    step(&mut view, Direction::Up);
+    assert_eq!(view.focus.as_deref(), Some("allow"));
+}
