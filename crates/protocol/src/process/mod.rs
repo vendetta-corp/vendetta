@@ -21,6 +21,17 @@ pub fn process_start(pid: u32) -> String {
     imp::start(pid).unwrap_or_default()
 }
 
+/// This boot and each pid's [`process_start`], as `{boot, starts: {PID: START}}`:
+/// what `vendetta process-identity` prints for a harness extension that cannot
+/// read the kernel's process data itself, as on macOS.
+pub fn identity(pids: &[u32]) -> serde_json::Value {
+    let starts: serde_json::Map<String, serde_json::Value> = pids
+        .iter()
+        .map(|pid| (pid.to_string(), process_start(*pid).into()))
+        .collect();
+    serde_json::json!({"boot": boot_id(), "starts": starts})
+}
+
 /// When a process with this [`process_start`] started, in milliseconds since
 /// the Unix epoch; `None` when the kernel's clock cannot place it.
 pub fn started_ms(start: &str) -> Option<i64> {
@@ -310,6 +321,31 @@ pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
 mod tests {
     use super::*;
     use std::{os::unix::net::UnixListener, process::Command};
+
+    /// What `vendetta process-identity` prints: this boot, and each pid's start,
+    /// empty for one gone.
+    #[test]
+    fn identity_names_the_boot_and_each_start() {
+        let me = std::process::id();
+        let mut child = Command::new("true").spawn().unwrap();
+        let gone = child.id();
+        child.wait().unwrap();
+        let identity = identity(&[me, gone]);
+        assert_eq!(identity["boot"], boot_id());
+        assert!(!boot_id().is_empty());
+        assert_eq!(identity["starts"][me.to_string()], process_start(me));
+        assert!(!process_start(me).is_empty());
+        assert_eq!(identity["starts"][gone.to_string()], "");
+        #[cfg(target_os = "linux")]
+        {
+            let stat = std::fs::read_to_string(format!("/proc/{me}/stat")).unwrap();
+            let start = stat[stat.rfind(')').unwrap() + 1..]
+                .split_whitespace()
+                .nth(19)
+                .unwrap();
+            assert_eq!(identity["starts"][me.to_string()], start);
+        }
+    }
 
     /// A child on a pseudo-terminal this test holds the master of, as its
     /// controlling terminal; one with none.

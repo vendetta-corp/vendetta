@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
-import { createInteractiveBridge, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
+import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
 import extension from "../plugins/harness-omp/integrations/omp";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -118,8 +118,25 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
   }
 });
 
-test("omp journals only validated managed provenance and preserves physical identity", async () => {
+// Where there is no /proc, as on macOS, the worker's `vendetta process-identity` says.
+test.each(["/proc", "vendetta"])("omp journals only validated managed provenance and preserves physical identity (%s)", async (source) => {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-provenance-"));
+  const asked = join(dir, "asked");
+  const oldKernel = { ...kernel };
+  if (source === "vendetta") {
+    writeFileSync(join(dir, "process-identity"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(asked)}, process.argv.slice(2).join(" ") + "\\n");
+const starts = {};
+for (const pid of process.argv.slice(2)) {
+  try { const stat = fs.readFileSync("/proc/" + pid + "/stat", "utf8"); starts[pid] = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\\s+/)[19]; }
+  catch { starts[pid] = ""; }
+}
+console.log(JSON.stringify({ boot: fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(), starts }));
+`, { mode: 0o700 });
+    kernel.proc = join(dir, "no-proc");
+    kernel.argv = [join(dir, "process-identity")];
+  }
   const old = { PATH: process.env.PATH, XDG_STATE_HOME: process.env.XDG_STATE_HOME,
     TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
   const response = join(dir, "location");
@@ -177,8 +194,18 @@ exec /bin/cat '${response}'
     const historyDir = join(dir, "vendetta", "history");
     const entries = JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
     expect(entries.at(-1)).toMatchObject({ project: "", tmux_session: "$0", pane: "%99", activity: "completed" });
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    expect(entries.every((entry: { boot: string; server: string; process_start: string }) => entry.boot === boot
+      && entry.process_start === start && entry.server === `/tmp/test-socket,${process.pid},${start},${boot}`)).toBe(true);
+    if (source === "vendetta") {
+      const lines = readFileSync(asked, "utf8").trim().split("\n");
+      // The boot and the tmux server's start are asked once.
+      expect(lines.filter(line => line === String(process.pid)).length).toBeGreaterThan(0);
+      expect(lines.length).toBeLessThan(cases.length * 3);
+    }
   } finally {
     await emit("session_shutdown");
+    Object.assign(kernel, oldKernel);
     for (const [key, value] of Object.entries(old)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
