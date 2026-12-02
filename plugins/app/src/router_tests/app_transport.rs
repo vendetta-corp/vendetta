@@ -2348,7 +2348,7 @@ Video 1 intro.mp4
 - Mark 2 from 0:00.100 to 0:00.900 (100-900 ms). Note: \"note 2\"
 
 Photo 2 plot.png
-- Sent from: not recorded (a tool result or your project machine)
+- Sent from: not recorded (a tool result or your project sandbox)
 - Pinned copy: {} (what the owner saw)
 - 4x2
 - Mark 3 highlight over x 0.1500-0.6500, y 0.1000-0.5000 (pixels 1,0 to 3,1); image 2. Note: \"note 3\"

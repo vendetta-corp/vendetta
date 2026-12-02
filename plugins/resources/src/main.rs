@@ -1,5 +1,5 @@
 //! The Resources page (docs/dev/plugin-ui-resources.md): this host's CPU,
-//! memory, disks, network, agents, and processes, its machines, and every
+//! memory, disks, network, agents, and processes, its sandboxes, and every
 //! linked worker's host through the coordinator. Samples every 2 s and
 //! publishes the page, its nav entry, and the `resources` service: `snapshot`
 //! (this host, for the fleet) and `summary` (every host, for the Overview).
@@ -23,11 +23,11 @@ mod sample;
 mod snapshot;
 
 use page::{HostView, State};
-use snapshot::{MachineUsage, Snapshot};
+use snapshot::{SandboxUsage, Snapshot};
 
 /// The fast sample and the page's publication.
 const SAMPLE: Duration = Duration::from_secs(2);
-/// Disks, agents, processes, a history point; machines and the fleet. An
+/// Disks, agents, processes, a history point; sandboxes and the fleet. An
 /// owned test worker shortens it with `VENDETTA_TEST_RESOURCES_SLOW_MS`.
 fn slow_pass() -> Duration {
     std::env::var("VENDETTA_TEST_RESOURCES_SLOW_MS")
@@ -35,8 +35,8 @@ fn slow_pass() -> Duration {
         .and_then(|ms| ms.parse().ok())
         .map_or(Duration::from_secs(10), Duration::from_millis)
 }
-/// A machine's disk, which the runtime is slow to size.
-const MACHINE_DISK: Duration = Duration::from_secs(600);
+/// A sandbox's disk, which the runtime is slow to size.
+const SANDBOX_DISK: Duration = Duration::from_secs(600);
 const CALL_TIME: Duration = Duration::from_secs(8);
 
 #[derive(Parser)]
@@ -71,7 +71,7 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// This computer's name, as the page titles its host.
+/// This host's name, as the page titles its host.
 fn hostname() -> String {
     let mut buffer = [0u8; 256];
     // SAFETY: the buffer is writable for its length.
@@ -82,7 +82,7 @@ fn hostname() -> String {
     if ok && !name.is_empty() {
         name
     } else {
-        "This computer".into()
+        "This host".into()
     }
 }
 
@@ -90,7 +90,7 @@ fn hostname() -> String {
 #[derive(Default)]
 struct Remote {
     agents: Option<Vec<host::Agent>>,
-    machines: Vec<MachineUsage>,
+    sandboxes: Vec<SandboxUsage>,
     /// Other workers by id: their name and what they last said.
     fleet: BTreeMap<String, Fleet>,
 }
@@ -103,14 +103,14 @@ struct Fleet {
     gone_since: Option<i64>,
 }
 
-/// This worker's own agents: running here, not in a machine or elsewhere.
+/// This worker's own agents: running here, not in a sandbox or elsewhere.
 fn agents(client: &Client) -> Result<Vec<host::Agent>> {
     let listed = client.call_timeout("list_agents", json!({"local": true}), CALL_TIME)?;
     Ok(listed["agents"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|a| a["machine"].is_null() && a["worker"].is_null() && a["shared"].is_null())
+        .filter(|a| a["sandbox"].is_null() && a["worker"].is_null() && a["shared"].is_null())
         .filter_map(|a| {
             let pid = a["pid"].as_u64().filter(|pid| *pid > 0)? as u32;
             let title =
@@ -135,7 +135,7 @@ fn agents(client: &Client) -> Result<Vec<host::Agent>> {
         .collect())
 }
 
-/// Reads agents, machines, and the fleet every [`slow_pass`], on its own
+/// Reads agents, sandboxes, and the fleet every [`slow_pass`], on its own
 /// connection, so a slow answer never holds up the page or a service call.
 fn remote_loop(client: Client, remote: Arc<Mutex<Remote>>) {
     let heartbeat = Heartbeat::new("resources: worker reads", Duration::from_secs(120));
@@ -148,28 +148,28 @@ fn remote_loop(client: Client, remote: Arc<Mutex<Remote>>) {
             Ok(list) => remote.lock().unwrap().agents = Some(list),
             Err(error) => eprintln!("vendetta-resources: agents: {error:#}"),
         }
-        let with_disk = disk_at.is_none_or(|at| at.elapsed() >= MACHINE_DISK);
+        let with_disk = disk_at.is_none_or(|at| at.elapsed() >= SANDBOX_DISK);
         match client.call_timeout(
-            "machine_stats",
+            "sandbox_stats",
             json!({"disk": with_disk}),
             Duration::from_secs(30),
         ) {
             Ok(answer) => {
-                let mut machines: Vec<MachineUsage> =
-                    serde_json::from_value(answer["machines"].clone()).unwrap_or_default();
+                let mut sandboxes: Vec<SandboxUsage> =
+                    serde_json::from_value(answer["sandboxes"].clone()).unwrap_or_default();
                 if with_disk {
                     disk_at = Some(Instant::now());
-                    disks = machines
+                    disks = sandboxes
                         .iter()
                         .filter_map(|m| Some((m.name.clone(), m.disk?)))
                         .collect();
                 }
-                for machine in &mut machines {
-                    machine.disk = machine.disk.or_else(|| disks.get(&machine.name).copied());
+                for sandbox in &mut sandboxes {
+                    sandbox.disk = sandbox.disk.or_else(|| disks.get(&sandbox.name).copied());
                 }
-                remote.lock().unwrap().machines = machines;
+                remote.lock().unwrap().sandboxes = sandboxes;
             }
-            Err(error) => eprintln!("vendetta-resources: machines: {error:#}"),
+            Err(error) => eprintln!("vendetta-resources: sandboxes: {error:#}"),
         }
         match client.call_timeout("fleet_resources", json!({}), Duration::from_secs(30)) {
             Ok(answer) => fleet_answer(&mut remote.lock().unwrap().fleet, &answer, now_ms()),
@@ -233,7 +233,7 @@ fn fleet_answer(fleet: &mut BTreeMap<String, Fleet>, answer: &Value, now: i64) {
 /// Every host as the page shows it: this one first, then the others by name.
 fn views(this: &Snapshot, remote: &Remote) -> Vec<HostView> {
     let mut own = this.clone();
-    own.machines = remote.machines.clone();
+    own.sandboxes = remote.sandboxes.clone();
     let mut others: Vec<HostView> = remote
         .fleet
         .values()
@@ -280,7 +280,7 @@ fn answer(call: &ServiceCall, this: &Snapshot, remote: &Remote) -> Result<Value>
     match call.method.as_str() {
         "snapshot" => {
             let mut own = this.clone();
-            own.machines = remote.machines.clone();
+            own.sandboxes = remote.sandboxes.clone();
             Ok(serde_json::to_value(own)?)
         }
         "summary" => Ok(

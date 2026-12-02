@@ -13,7 +13,7 @@ pub const HISTORY: usize = 90;
 pub struct Snapshot {
     /// The host's name.
     pub name: String,
-    /// The host's figures can be read here (Linux); machines show either way.
+    /// The host's figures can be read here (Linux); sandboxes show either way.
     pub supported: bool,
     /// `linux`, `macos`.
     pub os: String,
@@ -35,7 +35,7 @@ pub struct Snapshot {
     /// The busiest agents, by their scopes; none read yet is `None`.
     pub agents: Option<Vec<Usage>>,
     pub processes: Vec<Usage>,
-    pub machines: Vec<MachineUsage>,
+    pub sandboxes: Vec<SandboxUsage>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -78,10 +78,10 @@ pub struct Usage {
     pub memory: u64,
 }
 
-/// A machine as the worker's `machine_stats` reads it.
+/// A sandbox as the worker's `sandbox_stats` reads it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct MachineUsage {
+pub struct SandboxUsage {
     pub name: String,
     /// `running`, `stopped`, `updating`, `unavailable`, ...
     pub state: String,

@@ -5,7 +5,7 @@
 //!
 //! The bridge names the agent it runs under with a caller token
 //! ([`CALLER`]); once the worker confirms it names a live agent of this very
-//! target, calls to a server on this computer carry it (`bridge::CALLER_HEADER`),
+//! target, calls to a server on this host carry it (`bridge::CALLER_HEADER`),
 //! so a filler such as brave-mcp types a secret for that agent alone.
 use super::{Gate, Gateway, fleet, upstream::Upstream};
 use crate::share::bridge::MAX_LINE;

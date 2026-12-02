@@ -188,23 +188,23 @@ fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
 }
 
 #[test]
-fn the_coordinators_link_is_no_machines_link() {
+fn the_coordinators_link_is_no_sandboxes_link() {
     let dir = crate::test_support::tempdir().unwrap();
     let host = crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut control = Control::new(host).coordinator_link(true);
-    assert!(control.coordinator_link && !control.machine_link);
-    // Only a machine's host tells it which of its agents a project file declares.
+    assert!(control.coordinator_link && !control.sandbox_link);
+    // Only a sandbox's host tells it which of its agents a project file declares.
     let refused = control
         .call("set_declared", json!({"keys": []}))
         .unwrap_err();
     assert!(
-        refused.to_string().contains("only for this machine's host"),
+        refused.to_string().contains("only for this sandbox's host"),
         "{refused}"
     );
 }
 
 #[test]
-fn a_prompt_to_a_machine_carries_the_origin_the_host_decided() {
+fn a_prompt_to_a_sandbox_carries_the_origin_the_host_decided() {
     let (_dir, mut control) = plugin_control(false);
     for claim in [
         json!({"kind": "agent", "conversation_key": "someone"}),
@@ -212,15 +212,15 @@ fn a_prompt_to_a_machine_carries_the_origin_the_host_decided() {
         json!({"kind": "worker"}),
     ] {
         assert!(
-            control.origin_for_machine(Some(claim.clone())).is_err(),
+            control.origin_for_sandbox(Some(claim.clone())).is_err(),
             "{claim}"
         );
     }
     let schedule = control
-        .origin_for_machine(Some(json!({"kind": "schedule", "name": "daily"})))
+        .origin_for_sandbox(Some(json!({"kind": "schedule", "name": "daily"})))
         .unwrap();
     assert_eq!(schedule["kind"], "schedule");
-    assert_eq!(control.origin_for_machine(None).unwrap()["kind"], "owner");
+    assert_eq!(control.origin_for_sandbox(None).unwrap()["kind"], "owner");
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
         Some("Changes".into()),
     ));
     assert_eq!(
-        control.origin_for_machine(None).unwrap(),
+        control.origin_for_sandbox(None).unwrap(),
         json!({"kind": "plugin", "name": "Changes"})
     );
 }
@@ -424,7 +424,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
             .call("process_replaced", json!({"previous":"only"}))
             .is_err()
     );
-    // Proven gone: a process of another boot, or a machine's whose project
+    // Proven gone: a process of another boot, or a sandbox's whose project
     // is no longer recorded; never a key it cannot read.
     let earlier =
         vendetta_protocol::process_key("00000000-0000-0000-0000-000000000000", "claude", 1, "1");
@@ -446,10 +446,10 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
             .unwrap(),
         json!({"gone": false, "project_removed": false})
     );
-    let machine = vendetta_protocol::machine_key("vendetta-test-removed", &earlier).unwrap();
+    let sandbox = vendetta_protocol::sandbox_key("vendetta-test-removed", &earlier).unwrap();
     assert_eq!(
         control
-            .call("process_gone", json!({"process_key": machine}))
+            .call("process_gone", json!({"process_key": sandbox}))
             .unwrap(),
         json!({"gone": true, "project_removed": true})
     );
@@ -698,7 +698,7 @@ fn each_method_has_one_handler() {
 fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods() {
     let (_dir, mut control) = plugin_control(true);
     // Off, holding nothing; which worker runs the Master is the enrollment's,
-    // which a computer that joined a coordinator keeps whatever its link says.
+    // which a host that joined a coordinator keeps whatever its link says.
     let status = control.call("coordinator_status", json!({})).unwrap();
     assert_eq!(
         (&status["state"], &status["leases"]),

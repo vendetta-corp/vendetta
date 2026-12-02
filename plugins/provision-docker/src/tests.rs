@@ -36,7 +36,7 @@ fn spec() -> Spec {
                 read_only: true,
             },
         ],
-        env: vec![("VENDETTA_MACHINE".into(), "groceries".into())],
+        env: vec![("VENDETTA_SANDBOX".into(), "groceries".into())],
         workdir: "/s/clone".into(),
     }
 }
@@ -61,7 +61,7 @@ fn run_arguments_differ_only_in_the_user_namespace_and_restart() {
             "--volume=/s/clone:/s/clone",
             "--volume=/s/git:/run/vendetta-git:ro",
             "--workdir=/s/clone",
-            "--env=VENDETTA_MACHINE=groceries",
+            "--env=VENDETTA_SANDBOX=groceries",
             "--pids-limit=64",
             "img:1",
         ]
@@ -179,7 +179,7 @@ fn terminals_reach_ctrl_p_and_pipes_have_none() {
         None,
         None,
         None,
-        &strings(&["/usr/local/bin/vendetta", "machine-report"]),
+        &strings(&["/usr/local/bin/vendetta", "sandbox-report"]),
     );
     assert_eq!(
         reporter,
@@ -188,7 +188,7 @@ fn terminals_reach_ctrl_p_and_pipes_have_none() {
             "--interactive",
             "c",
             "/usr/local/bin/vendetta",
-            "machine-report"
+            "sandbox-report"
         ]
     );
     let answer = runtime(Kind::Docker)
@@ -334,7 +334,7 @@ fn images_are_read_with_their_tags_and_layers() {
 }
 
 #[test]
-fn a_boxs_podman_runs_machines_in_its_own_user_mapping() {
+fn a_boxs_podman_runs_sandboxes_in_its_own_user_mapping() {
     let boxed = Runtime {
         kind: Kind::Podman,
         program: "podman".into(),

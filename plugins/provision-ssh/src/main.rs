@@ -1,6 +1,6 @@
-//! `vendetta-provision-ssh`: machines on a box reached over SSH, in the box's
-//! Docker or Podman, through the same CLI subset as on this computer. The
-//! box is a call's `settings` (`[machines.boxes.NAME]`). A box that runs its
+//! `vendetta-provision-ssh`: sandboxes on a host reached over SSH, in the host's
+//! Docker or Podman, through the same CLI subset as on this host. The
+//! host is a call's `settings` (`[hosts.NAME]`). A host that runs its
 //! own Vendetta is attached to instead (`attached.rs`).
 
 mod attached;
@@ -11,16 +11,16 @@ use std::path::PathBuf;
 use vendetta_provision::{Call, Provisioner, Request};
 use vendetta_provision_docker::{Kind, Runtime, ssh};
 
-struct Boxes;
+struct Hosts;
 
-impl Provisioner for Boxes {
+impl Provisioner for Hosts {
     fn call(&self, call: Call) -> Result<Value> {
         let settings: ssh::Settings = serde_json::from_value(
             call.settings
                 .clone()
-                .context("A box's call carries its settings")?,
+                .context("A host's call carries its settings")?,
         )
-        .context("A box's settings")?;
+        .context("A host's settings")?;
         if settings.vendetta {
             let deadline = call.deadline();
             return attached::Attached::new(&settings)?.call(call.request, deadline);
@@ -28,7 +28,7 @@ impl Provisioner for Boxes {
         let kind = match settings.runtime.as_str() {
             "docker" => Kind::Docker,
             "podman" => Kind::Podman,
-            other => bail!("A box runs docker or podman, not {other}"),
+            other => bail!("A host runs docker or podman, not {other}"),
         };
         let runtime = Runtime {
             kind,
@@ -40,7 +40,7 @@ impl Provisioner for Boxes {
         };
         let deadline = call.deadline();
         match call.request {
-            // A box's restart unit is its own owner's to enable.
+            // A host's restart unit is its own owner's to enable.
             Request::Setup { .. } => Ok(Value::Null),
             request => runtime.call(request, deadline),
         }
@@ -48,5 +48,5 @@ impl Provisioner for Boxes {
 }
 
 fn main() {
-    vendetta_provision::run(&Boxes)
+    vendetta_provision::run(&Hosts)
 }

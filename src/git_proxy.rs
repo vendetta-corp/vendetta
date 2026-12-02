@@ -1,6 +1,6 @@
 //! The worker's half of the git proxy (plugins/git-proxy/AGENTS.md): which
 //! targets the `git-proxy` plugin serves the admin's git login to (each of the
-//! admin's machines, and each machine of a person who takes it), and the
+//! admin's sandboxes, and each sandbox of a person who takes it), and the
 //! status it reports, read by `vendetta git-proxy status` and the sharing
 //! catalogue. Never a token: the plugin alone holds the login.
 
@@ -10,11 +10,11 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use vendetta_protocol::rpc::ui::{GitReport, GitStatus, GitTarget, GitTargetList, PluginState};
 
-/// Where a machine sees its git proxy folder: the `gitconfig` the image's
+/// Where a sandbox sees its git proxy folder: the `gitconfig` the image's
 /// `/etc/gitconfig` includes.
 pub const MOUNT: &str = "/run/vendetta-git";
-/// Where a machine reaches its `git.sock`: its link serves it there
-/// (`people::machines::sockets`).
+/// Where a sandbox reaches its `git.sock`: its link serves it there
+/// (`people::sandboxes::sockets`).
 pub const LINK: &str = "/run/vendetta-link/git";
 pub const CONFIG: &str = "gitconfig";
 
@@ -23,60 +23,60 @@ pub struct Target {
     pub id: String,
     pub kind: &'static str,
     pub instance: Option<String>,
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     pub dir: PathBuf,
     /// Where the target's processes reach the sockets in `dir`: [`LINK`]
-    /// in a machine, whose link serves them there.
+    /// in a sandbox, whose link serves them there.
     pub inside: PathBuf,
 }
 
-/// An admin machine's git target folder: `<state>/machines/NAME/git`.
-pub fn machine_dir(machine_directory: &Path) -> PathBuf {
-    machine_directory.join("git")
+/// An admin sandbox's git target folder: `<state>/sandboxes/NAME/git`.
+pub fn sandbox_dir(sandbox_directory: &Path) -> PathBuf {
+    sandbox_directory.join("git")
 }
 
-/// A person's machine's git target folder, in the admin's state directory.
-pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
+/// A person's sandbox's git target folder, in the admin's state directory.
+pub fn person_sandbox_dir(person: &str, sandbox: &str) -> PathBuf {
     crate::people::person::git_target(
         &crate::people::person::root(&vendetta_protocol::state_directory(), person),
-        machine,
+        sandbox,
     )
 }
 
-/// A machine's git target folder on this side: the admin's under its machine
+/// A sandbox's git target folder on this side: the admin's under its sandbox
 /// folder; a person's in their folder, always, served while the admin's
 /// resolver gives it Git.
-pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
+pub fn sandbox_target_dir(sandbox_directory: &Path, sandbox: &str) -> Option<PathBuf> {
     match crate::people::person::current() {
-        Some(person) => Some(person.git_target(machine)),
-        None => Some(machine_dir(machine_directory)),
+        Some(person) => Some(person.git_target(sandbox)),
+        None => Some(sandbox_dir(sandbox_directory)),
     }
 }
 
-/// Every target: the admin's machines, and each person's reported machine
+/// Every target: the admin's sandboxes, and each person's reported sandbox
 /// the resolver gives Git.
 pub fn targets(
-    machines: &[(String, PathBuf)],
+    sandboxes: &[(String, PathBuf)],
     people: &[String],
     reported: &crate::proxies::Reported,
     store: &crate::people::sharing::Store,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
-    for (name, directory) in machines {
+    for (name, directory) in sandboxes {
         targets.push(Target {
-            id: format!("machine:{name}"),
-            kind: "machine",
+            id: format!("sandbox:{name}"),
+            kind: "sandbox",
             instance: None,
-            machine: Some(name.clone()),
-            dir: machine_dir(directory),
+            sandbox: Some(name.clone()),
+            dir: sandbox_dir(directory),
             inside: LINK.into(),
         });
     }
     for person in people {
-        for machine in reported.get(person).into_iter().flatten() {
+        for sandbox in reported.get(person).into_iter().flatten() {
             let project = crate::people::sharing::To::Project {
                 owner: Some(person.clone()),
-                name: machine.clone(),
+                name: sandbox.clone(),
             };
             let given = crate::people::sharing::resolve::resolve_in(store, &project)
                 .iter()
@@ -85,11 +85,11 @@ pub fn targets(
                 continue;
             }
             targets.push(Target {
-                id: format!("instance:{person}/machine:{machine}"),
-                kind: "machine",
+                id: format!("instance:{person}/sandbox:{sandbox}"),
+                kind: "sandbox",
                 instance: Some(person.clone()),
-                machine: Some(machine.clone()),
-                dir: person_machine_dir(person, machine),
+                sandbox: Some(sandbox.clone()),
+                dir: person_sandbox_dir(person, sandbox),
                 inside: LINK.into(),
             });
         }
@@ -104,9 +104,9 @@ pub fn current_targets() -> Result<Vec<Target>> {
     }
     let state = vendetta_protocol::state_directory();
     let mut targets = targets(
-        &crate::people::connections::machines(),
+        &crate::people::connections::sandboxes(),
         &crate::claude_proxy::served_people(&state)?,
-        &crate::proxies::reported_machines(),
+        &crate::proxies::reported_sandboxes(),
         &crate::people::sharing::store::read(&state)?,
     );
     // A joined worker's coordinator runs the proxy for all of them, and for
@@ -117,7 +117,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
             id: crate::coordinator::proxies::HOST.into(),
             kind: "worker",
             instance: None,
-            machine: None,
+            sandbox: None,
             inside: dir.clone(),
             dir,
         });
@@ -132,7 +132,7 @@ pub fn targets_value() -> Result<GitTargetList> {
             id: target.id,
             kind: target.kind.to_owned(),
             instance: target.instance,
-            machine: target.machine,
+            sandbox: target.sandbox,
             dir: target.dir,
             inside: target.inside,
         })
@@ -168,7 +168,7 @@ fn valid(report: &Value) -> bool {
                             key.as_str(),
                             "id" | "kind"
                                 | "instance"
-                                | "machine"
+                                | "sandbox"
                                 | "state"
                                 | "last_used_ms"
                                 | "requests"
@@ -229,10 +229,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn targets_cover_machines_and_the_machines_of_people_who_take_it() {
-        let machines = vec![(
+    fn targets_cover_sandboxes_and_the_sandboxes_of_people_who_take_it() {
+        let sandboxes = vec![(
             "groceries".to_owned(),
-            PathBuf::from("/s/machines/groceries"),
+            PathBuf::from("/s/sandboxes/groceries"),
         )];
         let mut reported = BTreeMap::new();
         reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
@@ -241,10 +241,10 @@ mod tests {
         let mut store = crate::people::sharing::Store::default();
         store.add(crate::people::sharing::Entry::parse("person:ana", "git").unwrap());
         let people = ["ana".to_owned(), "bo".to_owned()];
-        let targets = targets(&machines, &people, &reported, &store);
+        let targets = targets(&sandboxes, &people, &reported, &store);
         let ids: Vec<_> = targets.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["machine:groceries", "instance:ana/machine:shop"]);
-        assert_eq!(targets[0].dir, Path::new("/s/machines/groceries/git"));
+        assert_eq!(ids, ["sandbox:groceries", "instance:ana/sandbox:shop"]);
+        assert_eq!(targets[0].dir, Path::new("/s/sandboxes/groceries/git"));
         assert!(
             targets[1]
                 .dir
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn reports_are_kept_only_in_their_shape_and_never_carry_more() {
         let good = json!({"source": {"hosts": ["git.example.dev"]},
-                          "targets": [{"id": "machine:m", "kind": "machine", "instance": null, "machine": "m",
+                          "targets": [{"id": "sandbox:m", "kind": "sandbox", "instance": null, "sandbox": "m",
                                        "state": "ready", "last_used_ms": null, "requests": 0,
                                        "refused": 0, "error": null}]});
         assert!(valid(&good));

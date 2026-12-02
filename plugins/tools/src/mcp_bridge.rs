@@ -1,5 +1,5 @@
 //! `vendetta mcp-bridge SOCKET` (its code here, run by the `vendetta` binary
-//! every machine carries): the MCP server Claude starts for a server
+//! every sandbox carries): the MCP server Claude starts for a server
 //! the admin shares. It relays JSON-RPC lines between Claude (stdio) and the
 //! admin's proxy (`SOCKET`), which runs the server as the admin.
 //!
@@ -14,7 +14,7 @@
 //!
 //! It names the agent it runs under to the gateway on each connection with
 //! that agent's caller token (`secret_caller` from its own worker; in a
-//! machine the host signs it), which the gateway has the worker check before
+//! sandbox the host signs it), which the gateway has the worker check before
 //! a call carries it (`gateway::session::CALLER`).
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -37,7 +37,7 @@ const REPLAY: &str = "vendetta-bridge-initialize";
 use vendetta_protocol::MCP_START_FAILED as START_FAILED;
 /// How long a server that would not start waits before the next try.
 const START_AGAIN: Duration = Duration::from_secs(30);
-/// How long the worker has to give the caller token: in a machine, its host signs it.
+/// How long the worker has to give the caller token: in a sandbox, its host signs it.
 const CALLER_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Default)]

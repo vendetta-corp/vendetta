@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 /// speaks this one: a rollout updates the coordinator and all its workers
 /// together, so there is never a second. 2: the coordinator's proxies, as
 /// pipes (`connect`) and the welcome's `proxies`. 3: one proxy target per
-/// machine and host, each pipe naming its `target`, and `proxy_folders`.
-pub const LINK_PROTOCOL: u32 = 4;
+/// sandbox and host, each pipe naming its `target`, and `proxy_folders`.
+/// 5: a worker's `sandboxes`, and targets named `sandbox:`.
+pub const LINK_PROTOCOL: u32 = 5;
 
 /// A worker method that needs a coordinator, called on a worker with none.
 pub const COORDINATOR_OFF: &str = "coordinator_off";
@@ -45,13 +46,13 @@ pub enum WorkerState {
     Unreachable,
 }
 
-/// A machine one worker hosts, as `list_workers` shows it.
+/// A sandbox one worker hosts, as `list_workers` shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct WorkerMachine {
+pub struct WorkerSandbox {
     pub name: String,
     #[serde(default)]
     pub state: String,
-    /// What the machine's link said it runs; absent until it linked.
+    /// What the sandbox's link said it runs; absent until it linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     /// It runs another build than its worker: recreate it to update.
@@ -85,7 +86,7 @@ pub struct Worker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
     #[serde(default)]
-    pub machines: Vec<WorkerMachine>,
+    pub sandboxes: Vec<WorkerSandbox>,
     #[serde(default)]
     pub leases: Vec<Lease>,
 }
@@ -328,8 +329,8 @@ request!(LeaseRelease = "lease_release");
 // Projects held by the coordinator.
 
 /// A place a worker can run agents on, as it reports it: `host` or one of
-/// its machines; in a reply, another worker's as `WORKER` or
-/// `WORKER/MACHINE` by that worker's name, with its id.
+/// its sandboxes; in a reply, another worker's as `WORKER` or
+/// `WORKER/SANDBOX` by that worker's name, with its id.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkerPlace {
     pub place: String,
@@ -540,13 +541,13 @@ pub struct RolloutWorker {
     pub state: UpdateState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// What its machines' update did once the worker was healthy: `started`,
+    /// What its sandboxes' update did once the worker was healthy: `started`,
     /// `running`, `done`, `failed`, or `unreachable`. Its own outcome: it
     /// never rolls anything back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machines: Option<String>,
+    pub sandboxes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machines_error: Option<String>,
+    pub sandboxes_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -607,7 +608,7 @@ mod tests {
                 build: build(),
                 outdated: false,
                 app_url: Some("wss://arch.example.ts.net/v1".into()),
-                machines: vec![WorkerMachine {
+                sandboxes: vec![WorkerSandbox {
                     name: "groceries".into(),
                     state: "running".into(),
                     version: Some("0.8.0".into()),
@@ -760,15 +761,15 @@ mod tests {
                         id: "00112233aabbccdd".into(),
                         state: UpdateState::Healthy,
                         error: None,
-                        machines: Some("done".into()),
-                        machines_error: None,
+                        sandboxes: Some("done".into()),
+                        sandboxes_error: None,
                     },
                     RolloutWorker {
                         id: "ffeeddccbbaa9988".into(),
                         state: UpdateState::Failed,
                         error: Some("no relink in 60 s".into()),
-                        machines: None,
-                        machines_error: None,
+                        sandboxes: None,
+                        sandboxes_error: None,
                     },
                 ],
             }),

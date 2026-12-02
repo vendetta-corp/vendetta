@@ -1,4 +1,4 @@
-//! The admin's skills and MCP gateway for every machine and person: each
+//! The admin's skills and MCP gateway for every sandbox and person: each
 //! target the worker names gets its picked skills copied into its folder and
 //! one MCP server, the gateway, on its own socket, listing the tools picked
 //! for it and calling each on its server, run as the admin here. Nothing of
@@ -31,7 +31,7 @@ const REPORT: Duration = Duration::from_secs(2);
     name = "vendetta-tools",
     bin_name = "vendetta tools",
     version,
-    about = "The admin's skills and MCP gateway for machines and people; started by the notification worker"
+    about = "The admin's skills and MCP gateway for sandboxes and people; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
@@ -73,9 +73,9 @@ struct Target {
     id: String,
     kind: String,
     instance: Option<String>,
-    machine: Option<String>,
+    sandbox: Option<String>,
     dir: PathBuf,
-    /// `dir` as the target's own processes see it: the mount in a machine.
+    /// `dir` as the target's own processes see it: the mount in a sandbox.
     inside: PathBuf,
     #[serde(default)]
     shared: Picked,
@@ -126,7 +126,7 @@ fn report(targets: &BTreeMap<String, Live>) -> Value {
             "id": live.target.id,
             "kind": live.target.kind,
             "instance": live.target.instance,
-            "machine": live.target.machine,
+            "sandbox": live.target.sandbox,
             "state": if live.share.error.is_some() { "error" } else { "ready" },
             "error": live.share.error,
             // Each upstream's sessions using it now; counts only.
@@ -211,7 +211,7 @@ fn run() -> Result<()> {
     {
         eprintln!("vendetta-tools: offering to the fleet: {error:#}");
     }
-    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
+    client.subscribe(&[Topic::Proxy, Topic::Sandboxes, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let reloads = share::reload::Reloads::start(client.clone())?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();

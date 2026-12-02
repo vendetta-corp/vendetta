@@ -7,11 +7,11 @@
 //! so a worker that is no longer the target is refused `lease_stale`.
 //!
 //! The target: a project schedule's place names it (`WORKER` or
-//! `WORKER/MACHINE`; `host` or `MACHINE` is the place of the worker that made
+//! `WORKER/SANDBOX`; `host` or `SANDBOX` is the place of the worker that made
 //! it), and on that worker the place is its own again (`Target::place`); a
 //! plugin's schedule, its plugin's lease holder, else the worker whose
 //! plugin last kept it; a project file's, the worker that has the file; one
-//! by folder (`cwd`, a folder on one computer), the worker that made it; a
+//! by folder (`cwd`, a folder on one host), the worker that made it; a
 //! project schedule with no place, the Master's worker, on the project's
 //! default place there.
 
@@ -186,7 +186,7 @@ impl Schedules {
                 None => {
                     ensure!(entries.len() < MAX_ENTRIES, "Schedule limit reached");
                     entries.push(Entry {
-                        // A folder is on the computer it was made on.
+                        // A folder is on the host it was made on.
                         here: by_folder(&after),
                         record: Record {
                             target: None,
@@ -274,9 +274,9 @@ fn by_folder(record: &Record) -> bool {
 }
 
 /// `place` as the fleet names it: the worker it is on, if `WORKER` or
-/// `WORKER/MACHINE` names an enrolled one, and the place as that worker
-/// names it (`host`, or its machine). `host` and `MACHINE` name no worker.
-/// A worker's name wins over a machine of the same name.
+/// `WORKER/SANDBOX` names an enrolled one, and the place as that worker
+/// names it (`host`, or its sandbox). `host` and `SANDBOX` name no worker.
+/// A worker's name wins over a sandbox of the same name.
 pub fn fleet_place<'a>(
     place: &'a str,
     names: &'a HashMap<String, String>,

@@ -622,8 +622,8 @@ impl Plugin {
 
     /// Reads the change's work tree again.
     pub(crate) fn read_work(&mut self, change: &Change) -> Option<Rc<work::Snapshot>> {
-        // A machine's clone is its container's: nothing of the host reads its work tree.
-        if change.repo.machine.is_some() || !change.repo.top.is_dir() {
+        // A sandbox's clone is its container's: nothing of the host reads its work tree.
+        if change.repo.sandbox.is_some() || !change.repo.top.is_dir() {
             self.snapshots.remove(&change.id);
             return None;
         }
@@ -659,10 +659,10 @@ impl Plugin {
         let commits = change.latest().map_or(0, |r| r.commits.len());
         let segmented = self.segmented(change, None, View::Uncommitted, commits);
         let Some(snapshot) = snapshot else {
-            let notice = json!({"kind": "notice", "kicker": "Not on this computer", "tone": "muted",
-            "text": match &change.repo.machine {
-                Some(machine) => format!("This change's work tree is in the machine {machine}: Uncommitted shows only work trees on this computer."),
-                None => "This change's work tree is not on this computer: Uncommitted shows only work trees on this computer.".to_owned(),
+            let notice = json!({"kind": "notice", "kicker": "Not on this host", "tone": "muted",
+            "text": match &change.repo.sandbox {
+                Some(sandbox) => format!("This change's work tree is in the sandbox {sandbox}: Uncommitted shows only work trees on this host."),
+                None => "This change's work tree is not on this host: Uncommitted shows only work trees on this host.".to_owned(),
             }});
             let built = views::page(
                 views::Page {

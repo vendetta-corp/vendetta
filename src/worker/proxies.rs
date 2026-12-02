@@ -3,7 +3,7 @@
 //! each of this worker's proxy targets mirrored from the coordinator's
 //! folder for it into the one it would give its own proxies: the host's,
 //! `coordinator/proxies/` (`claude.sock`, `git.sock`, and the `gitconfig`
-//! naming it), each machine's, and each of its people's machines'. Their
+//! naming it), each sandbox's, and each of its people's sandboxes'. Their
 //! files are copied, and each connection to one of their sockets is a pipe
 //! on the coordinator link, joined there to the coordinator's proxy for that
 //! target. While the link is down a connection ends at once, and the next
@@ -11,8 +11,8 @@
 //!
 //! The coordinator asks what this worker's own proxies would ask
 //! ([`proxy_call`]), answered by the same code, and this worker runs no
-//! proxy it runs ([`elsewhere`]). Machines reach the mirrored sockets
-//! through their links as their own proxies' (`people::machines::sockets`),
+//! proxy it runs ([`elsewhere`]). Sandboxes reach the mirrored sockets
+//! through their links as their own proxies' (`people::sandboxes::sockets`),
 //! and the agents it starts on its host through their launch environment
 //! ([`launch_environment`]). A worker joined to no coordinator, or one
 //! whose coordinator runs no proxy, mirrors nothing and keeps its own
@@ -47,7 +47,7 @@ pub const CLAUDE_PLUGIN: &str = "claude-proxy";
 pub const GIT_PLUGIN: &str = "git-proxy";
 /// The plugins a coordinator may run for this worker.
 pub const PLUGINS: &[&str] = &[CLAUDE_PLUGIN, GIT_PLUGIN];
-/// Connections one socket takes a second, at most, as a machine's link does.
+/// Connections one socket takes a second, at most, as a sandbox's link does.
 const ACCEPTS_PER_SECOND: u32 = 256;
 /// The most sockets mirrored, every target's together.
 const MAX_SOCKETS: usize = 1024;
@@ -159,7 +159,7 @@ pub fn remember(proxies: &Proxies) {
 /// What an agent this worker starts on its host runs with: `provider`'s
 /// Claude in socket mode on the coordinator's proxy, and git to its hosts
 /// through the coordinator's, by an include of this worker's `gitconfig`.
-/// Empty with no coordinator proxy. Machines take theirs from the image.
+/// Empty with no coordinator proxy. Sandboxes take theirs from the image.
 pub fn launch_environment(provider: &str) -> Vec<String> {
     let mut environment = Vec::new();
     // The skills and tools the owner picked for this worker's own agents.

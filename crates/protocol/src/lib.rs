@@ -40,8 +40,8 @@ mod watchdog;
 mod wire;
 
 pub use agent::{
-    AgentInfo, AgentWorker, AuthFailed, Declared, FORCE_STOP_AFTER_MS, Machine, MachineState,
-    Placement, RELOAD_PENDING, ShareGiven, Shared, SharedState, StaleBuild, State,
+    AgentInfo, AgentWorker, AuthFailed, Declared, FORCE_STOP_AFTER_MS, Placement, RELOAD_PENDING,
+    Sandbox, SandboxState, ShareGiven, Shared, SharedState, StaleBuild, State,
 };
 
 /// Marks a provider process Vendetta itself runs for a utility task, such as
@@ -64,9 +64,9 @@ pub use harness::{
 };
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
-    conversation_identity, conversation_key, key_provider, machine_identity, machine_key,
-    machine_name, peer_identity, peer_key, process_identity, process_key, serialized_key,
-    valid_machine_name, valid_person_name, worker_identity, worker_key,
+    conversation_identity, conversation_key, key_provider, peer_identity, peer_key,
+    process_identity, process_key, sandbox_identity, sandbox_key, sandbox_name, serialized_key,
+    valid_person_name, valid_sandbox_name, worker_identity, worker_key,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{
@@ -105,7 +105,7 @@ pub use wire::{
 /// only tests set; `real` otherwise.
 /// A monotonic clock of a few milliseconds' resolution that costs no system
 /// call: on Linux `CLOCK_MONOTONIC_COARSE`, read from memory the kernel
-/// shares, where `Instant::now()` is a system call whenever the machine's
+/// shares, where `Instant::now()` is a system call whenever the sandbox's
 /// clock source is not the TSC (an HPET, about a microsecond each). For
 /// checks run on every item of a pass, such as a cache entry's age.
 pub fn coarse_now() -> std::time::Duration {
@@ -147,8 +147,8 @@ pub fn plain(text: &str) -> bool {
         .any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
-/// Set in a machine's container: the Vendetta there runs as a machine's.
-pub const MACHINE_ENV: &str = "VENDETTA_MACHINE";
+/// Set in a sandbox's container: the Vendetta there runs as a sandbox's.
+pub const SANDBOX_ENV: &str = "VENDETTA_SANDBOX";
 
 /// Exits on any panic, including one in a background thread, so the supervisor
 /// restarts the process instead of leaving it half-dead and reporting healthy.

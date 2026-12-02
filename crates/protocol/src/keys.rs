@@ -9,7 +9,7 @@ pub fn serialized_key(kind: &str, values: &[&str]) -> String {
     key
 }
 
-/// A process is unique by machine boot, PID, and start time, whatever terminal shows it.
+/// A process is unique by sandbox boot, PID, and start time, whatever terminal shows it.
 pub fn process_key(boot: &str, provider: &str, pid: u32, start: &str) -> String {
     let pid = pid.to_string();
     serialized_key("process", &[boot, provider, &pid, start])
@@ -34,7 +34,7 @@ fn serialized_parts<'a, const N: usize>(key: &'a str, kind: &str) -> Option<[&'a
     rest.is_empty().then_some(parts)
 }
 
-/// A host process key: never a machine's, whose processes `/proc` here does
+/// A host process key: never a sandbox's, whose processes `/proc` here does
 /// not describe.
 pub fn process_identity(key: &str) -> Option<(&str, &str, u32, &str)> {
     let parts = serialized_parts::<4>(key, "process")?;
@@ -65,28 +65,28 @@ pub fn conversation_key(
 }
 
 /// The provider and session a host conversation key names: never a
-/// process key's, a machine's, a peer's, or a worker's.
+/// process key's, a sandbox's, a peer's, or a worker's.
 pub fn conversation_identity(key: &str) -> Option<(&str, &str)> {
     let [provider, session] = serialized_parts::<2>(key, "conversation")?;
     (!provider.is_empty() && !session.is_empty()).then_some((provider, session))
 }
 
-/// A typed project name folded to a machine name, as clients preview it;
-/// the shared kit holds the rules (`fixtures/machine-names.json`).
-pub use vendetta_kit::names::{machine_name, valid_machine_name, valid_person_name};
+/// A typed project name folded to a sandbox name, as clients preview it;
+/// the shared kit holds the rules (`fixtures/sandbox-names.json`).
+pub use vendetta_kit::names::{sandbox_name, valid_person_name, valid_sandbox_name};
 
-/// A key naming one of a machine's own process or conversation keys, which
-/// the host wraps around every key that machine reports. `None` for an
+/// A key naming one of a sandbox's own process or conversation keys, which
+/// the host wraps around every key that sandbox reports. `None` for an
 /// invalid name or anything but a process or conversation key inside.
-pub fn machine_key(name: &str, inner: &str) -> Option<String> {
-    (valid_machine_name(name) && inner_key(inner))
+pub fn sandbox_key(name: &str, inner: &str) -> Option<String> {
+    (valid_sandbox_name(name) && inner_key(inner))
         .then(|| serialized_key("machine", &[name, inner]))
 }
 
-/// The machine and its own key, for a [`machine_key`].
-pub fn machine_identity(key: &str) -> Option<(&str, &str)> {
+/// The sandbox and its own key, for a [`sandbox_key`].
+pub fn sandbox_identity(key: &str) -> Option<(&str, &str)> {
     let [name, inner] = serialized_parts::<2>(key, "machine")?;
-    (valid_machine_name(name) && inner_key(inner)).then_some((name, inner))
+    (valid_sandbox_name(name) && inner_key(inner)).then_some((name, inner))
 }
 
 fn inner_key(key: &str) -> bool {
@@ -95,26 +95,26 @@ fn inner_key(key: &str) -> bool {
 
 /// A key naming one of another person's keys, which a worker wraps around
 /// every key a peer reports. The inner key is the sharer's own: a process,
-/// conversation, or machine key. `None` for anything else.
+/// conversation, or sandbox key. `None` for anything else.
 pub fn peer_key(person: &str, inner: &str) -> Option<String> {
-    (valid_person_name(person) && (inner_key(inner) || machine_identity(inner).is_some()))
+    (valid_person_name(person) && (inner_key(inner) || sandbox_identity(inner).is_some()))
         .then(|| serialized_key("peer", &[person, inner]))
 }
 
 /// The person and their own key, for a [`peer_key`].
 pub fn peer_identity(key: &str) -> Option<(&str, &str)> {
     let [person, inner] = serialized_parts::<2>(key, "peer")?;
-    (valid_person_name(person) && (inner_key(inner) || machine_identity(inner).is_some()))
+    (valid_person_name(person) && (inner_key(inner) || sandbox_identity(inner).is_some()))
         .then_some((person, inner))
 }
 
 /// A key naming one of an enrolled worker's keys, which a coordinator wraps
 /// around every key that worker reports, and each linked worker around those
 /// the coordinator passes on. The inner key is the worker's own: a process,
-/// conversation, or machine key. `None` for an invalid id or anything else.
+/// conversation, or sandbox key. `None` for an invalid id or anything else.
 pub fn worker_key(id: &str, inner: &str) -> Option<String> {
     (crate::rpc::coordinator::valid_worker_id(id)
-        && (inner_key(inner) || machine_identity(inner).is_some()))
+        && (inner_key(inner) || sandbox_identity(inner).is_some()))
     .then(|| serialized_key("worker", &[id, inner]))
 }
 
@@ -122,15 +122,15 @@ pub fn worker_key(id: &str, inner: &str) -> Option<String> {
 pub fn worker_identity(key: &str) -> Option<(&str, &str)> {
     let [id, inner] = serialized_parts::<2>(key, "worker")?;
     (crate::rpc::coordinator::valid_worker_id(id)
-        && (inner_key(inner) || machine_identity(inner).is_some()))
+        && (inner_key(inner) || sandbox_identity(inner).is_some()))
     .then_some((id, inner))
 }
 
-/// The provider a process, conversation, machine, peer, or worker key names.
+/// The provider a process, conversation, sandbox, peer, or worker key names.
 pub fn key_provider(key: &str) -> Option<&str> {
     let key = worker_identity(key).map_or(key, |(_, inner)| inner);
     let key = peer_identity(key).map_or(key, |(_, inner)| inner);
-    let key = machine_identity(key).map_or(key, |(_, inner)| inner);
+    let key = sandbox_identity(key).map_or(key, |(_, inner)| inner);
     let provider = match process_identity(key) {
         Some((_, provider, _, _)) => provider,
         None => serialized_parts::<2>(key, "conversation")?[0],
@@ -143,12 +143,12 @@ mod tests {
     #[test]
     fn typed_names_fold_as_the_clients_preview_them() {
         let cases: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../../../fixtures/machine-names.json")).unwrap();
+            serde_json::from_str(include_str!("../../../fixtures/sandbox-names.json")).unwrap();
         assert!(cases.len() > 10);
         for case in cases {
             let typed = case["typed"].as_str().unwrap();
             assert_eq!(
-                super::machine_name(typed).as_deref(),
+                super::sandbox_name(typed).as_deref(),
                 case["name"].as_str(),
                 "{typed:?}"
             );
@@ -160,10 +160,10 @@ mod tests {
     #[test]
     fn worker_keys_wrap_a_workers_own_keys_only() {
         let conversation = serialized_key("conversation", &["claude", "abc"]);
-        let machine = machine_key("groceries", &conversation).unwrap();
+        let sandbox = sandbox_key("groceries", &conversation).unwrap();
         let id = "00112233aabbccdd";
-        let key = worker_key(id, &machine).unwrap();
-        assert_eq!(worker_identity(&key), Some((id, machine.as_str())));
+        let key = worker_key(id, &sandbox).unwrap();
+        assert_eq!(worker_identity(&key), Some((id, sandbox.as_str())));
         assert_eq!(key_provider(&key), Some("claude"));
         let direct = worker_key(id, &conversation).unwrap();
         assert_eq!(worker_identity(&direct), Some((id, conversation.as_str())));
@@ -173,21 +173,21 @@ mod tests {
             worker_key(id, &peer_key("ana", &conversation).unwrap()),
             None
         );
-        assert_eq!(worker_identity(&machine), None);
+        assert_eq!(worker_identity(&sandbox), None);
     }
 
     #[test]
-    fn peer_keys_wrap_host_and_machine_keys_only() {
+    fn peer_keys_wrap_host_and_sandbox_keys_only() {
         let conversation = serialized_key("conversation", &["claude", "abc"]);
-        let machine = machine_key("groceries", &conversation).unwrap();
-        let key = peer_key("ana", &machine).unwrap();
-        assert_eq!(peer_identity(&key), Some(("ana", machine.as_str())));
+        let sandbox = sandbox_key("groceries", &conversation).unwrap();
+        let key = peer_key("ana", &sandbox).unwrap();
+        assert_eq!(peer_identity(&key), Some(("ana", sandbox.as_str())));
         assert_eq!(key_provider(&key), Some("claude"));
         assert_eq!(process_identity(&key), None);
-        assert_eq!(machine_identity(&key), None);
+        assert_eq!(sandbox_identity(&key), None);
         assert!(peer_key("ana", &key).is_none(), "never nested");
-        assert!(peer_key("Ana", &machine).is_none());
-        assert!(peer_key("1ana", &machine).is_none());
+        assert!(peer_key("Ana", &sandbox).is_none());
+        assert!(peer_key("1ana", &sandbox).is_none());
         assert!(peer_key("ana", "other").is_none());
         assert!(valid_person_name("ana_b-2"));
         assert!(!valid_person_name(&"a".repeat(33)));
@@ -223,17 +223,17 @@ mod tests {
     }
 
     #[test]
-    fn machine_keys_wrap_a_machines_own_keys_and_never_read_as_host_processes() {
+    fn sandbox_keys_wrap_a_sandboxes_own_keys_and_never_read_as_host_processes() {
         let process = process_key("boot", "claude", 170, "100");
         let conversation = conversation_key("boot", "claude", 170, "100", "s-1");
         for inner in [&process, &conversation] {
-            let key = machine_key("groceries", inner).unwrap();
+            let key = sandbox_key("groceries", inner).unwrap();
             assert!(key.starts_with("vendetta:machine:v1/9:groceries/"));
-            assert_eq!(machine_identity(&key), Some(("groceries", inner.as_str())));
+            assert_eq!(sandbox_identity(&key), Some(("groceries", inner.as_str())));
             assert_eq!(process_identity(&key), None);
             assert_eq!(key_provider(&key), Some("claude"));
-            // No nesting: a machine's key is never another machine's inner key.
-            assert_eq!(machine_key("other", &key), None);
+            // No nesting: a sandbox's key is never another sandbox's inner key.
+            assert_eq!(sandbox_key("other", &key), None);
         }
         assert_eq!(key_provider(&process), Some("claude"));
         assert_eq!(key_provider(&conversation), Some("claude"));
@@ -243,9 +243,9 @@ mod tests {
         );
         assert_eq!(key_provider("vendetta:conversation:v1/4:No P/1:s"), None);
         for name in ["", "Groceries", "-x", "a b", "a/b", &"a".repeat(64)] {
-            assert_eq!(machine_key(name, &process), None, "{name:?}");
+            assert_eq!(sandbox_key(name, &process), None, "{name:?}");
         }
-        assert_eq!(machine_key("groceries", "not a key"), None);
+        assert_eq!(sandbox_key("groceries", "not a key"), None);
         for bad in [
             format!(
                 "vendetta:machine:v1/9:groceries/{}:{process}x",
@@ -262,7 +262,7 @@ mod tests {
             "vendetta:machine:v1/9:groceries/6:abcdef".to_owned(),
             "vendetta:machine:v2/9:groceries/1:x".to_owned(),
         ] {
-            assert_eq!(machine_identity(&bad), None, "{bad}");
+            assert_eq!(sandbox_identity(&bad), None, "{bad}");
         }
     }
 }

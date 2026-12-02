@@ -14,7 +14,7 @@ const SLOW: Duration = Duration::from_secs(75);
 #[derive(clap::Args, Debug, Default)]
 pub struct Share {
     /// `everyone`, `host` (the agents this worker starts on its own
-    /// computer), a person, one of your projects, or PERSON/PROJECT;
+    /// host), a person, one of your projects, or PERSON/PROJECT;
     /// `person:NAME` and `project:NAME` when a word names both.
     pub target: Option<String>,
     #[arg(long)]

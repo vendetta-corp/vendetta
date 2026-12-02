@@ -117,7 +117,7 @@ fn session(
     // A frontend reports focus as it starts.
     messages.send(Message::Focus(4242)).unwrap();
     // A toggle once the recorder has cut that many segments, however long
-    // keeping each (with fsync) or a busy machine takes.
+    // keeping each (with fsync) or a busy host takes.
     if let Some((cut, count)) = toggle_at {
         let messages = messages.clone();
         thread::spawn(move || {

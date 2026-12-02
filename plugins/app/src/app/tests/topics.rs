@@ -220,25 +220,25 @@ fn a_chat_carries_its_checkout_and_devices_hear_it_change() {
 }
 
 #[test]
-fn a_machine_agents_chat_shows_its_machine_and_devices_hear_its_state_change() {
+fn a_sandbox_agents_chat_shows_its_sandbox_and_devices_hear_its_state_change() {
     let (_directory, hub, mut app) = hub();
     let chat = topic(&mut app).thread.unwrap();
     let mut state = hub.lock();
-    let machines = |state: &State, from: u64| -> Vec<Value> {
+    let sandboxes = |state: &State, from: u64| -> Vec<Value> {
         state
             .events_after(&state.epoch, from)
             .unwrap()
             .iter()
             .map(|event| serde_json::from_str::<Value>(event).unwrap())
             .filter(|event| event["type"] == "topic")
-            .map(|event| event["topic"]["machine"].clone())
+            .map(|event| event["topic"]["sandbox"].clone())
             .collect()
     };
-    let report = |machine: Option<wire::MachineState>| {
+    let report = |sandbox: Option<wire::SandboxState>| {
         vec![crate::app::BoundChat {
             topic: chat.clone(),
             conversation_key: "vendetta:machine:v1/9:groceries/4:abcd".to_owned(),
-            machine: machine.map(|state| wire::AgentMachine {
+            sandbox: sandbox.map(|state| wire::AgentSandbox {
                 name: "groceries".into(),
                 state,
             }),
@@ -246,19 +246,19 @@ fn a_machine_agents_chat_shows_its_machine_and_devices_hear_its_state_change() {
         }]
     };
     let start = state.seq;
-    state.set_chats(report(Some(wire::MachineState::Running)));
-    state.set_chats(report(Some(wire::MachineState::Running)));
-    state.set_chats(report(Some(wire::MachineState::Unreachable)));
+    state.set_chats(report(Some(wire::SandboxState::Running)));
+    state.set_chats(report(Some(wire::SandboxState::Running)));
+    state.set_chats(report(Some(wire::SandboxState::Unreachable)));
     assert_eq!(
-        machines(&state, start),
+        sandboxes(&state, start),
         [
             json!({"name": "groceries", "state": "running"}),
             json!({"name": "groceries", "state": "unreachable"}),
         ]
     );
     state.set_chats(report(None));
-    assert_eq!(machines(&state, start).last(), Some(&Value::Null));
-    assert_eq!(state.wire_topic(state.topic(&chat).unwrap()).machine, None);
+    assert_eq!(sandboxes(&state, start).last(), Some(&Value::Null));
+    assert_eq!(state.wire_topic(state.topic(&chat).unwrap()).sandbox, None);
 }
 
 #[test]
@@ -286,9 +286,9 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
         by: "Georgi".into(),
         state: wire::PeerState::Linked,
     };
-    let machine = wire::AgentMachine {
+    let sandbox = wire::AgentSandbox {
         name: "groceries".into(),
-        state: wire::MachineState::Running,
+        state: wire::SandboxState::Running,
     };
     let given = wire::ShareTo {
         id: "s-1".into(),
@@ -298,7 +298,7 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
         crate::app::BoundChat {
             topic: chat.clone(),
             conversation_key: "peer-key".into(),
-            machine: Some(machine.clone()),
+            sandbox: Some(sandbox.clone()),
             shared: Some(shared.clone()),
             shared_key: Some("sharer-key".into()),
             ..Default::default()
@@ -306,7 +306,7 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
         crate::app::BoundChat {
             topic: mine.clone(),
             conversation_key: "own-key".into(),
-            machine: Some(machine.clone()),
+            sandbox: Some(sandbox.clone()),
             shares: vec![given.clone()],
             ..Default::default()
         },
@@ -329,13 +329,13 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
     assert!(
         groups.contains(
             &json!({"id": group, "name": "groceries", "shared_by": "Georgi",
-        "machine": {"name": "groceries", "state": "running"}})
+        "sandbox": {"name": "groceries", "state": "running"}})
         ),
         "{groups:?}"
     );
     assert!(
         groups.contains(&json!({"id": own, "name": "groceries",
-        "machine": {"name": "groceries", "state": "running"}})),
+        "sandbox": {"name": "groceries", "state": "running"}})),
         "{groups:?}"
     );
     // A reference link to the sharer's key opens the shared chat.

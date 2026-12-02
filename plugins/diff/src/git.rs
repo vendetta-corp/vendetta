@@ -1,5 +1,5 @@
 //! Git, read only: where an agent's repo is, and everything else in the
-//! plugin's own bare mirror of it, fetched as `vendetta machine fetch` reads a
+//! plugin's own bare mirror of it, fetched as `vendetta sandbox fetch` reads a
 //! clone (`file://`, upload-pack only), so nothing of the repo's config or
 //! hooks runs. Each revision a change saw stays pinned in the mirror.
 

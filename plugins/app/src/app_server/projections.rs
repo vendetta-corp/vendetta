@@ -245,7 +245,7 @@ pub(super) fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 kept: entry["kept"].as_bool().unwrap_or(false),
                 ephemeral: entry["ephemeral"] == true,
                 deletes_ms: entry["deletes_ms"].as_i64(),
-                machine: crate::app_wire::machine_from_entry(entry),
+                sandbox: crate::app_wire::sandbox_from_entry(entry),
                 declared: crate::app_wire::declared_from_entry(entry),
                 shared: None,
             })
@@ -322,7 +322,7 @@ pub(crate) fn overview_agent(agent: &Value) -> wire::OverviewAgent {
         kept: agent["kept"].as_bool().unwrap_or_default(),
         ephemeral: agent["ephemeral"] == true,
         deletes_ms: agent["deletes_ms"].as_i64(),
-        machine: crate::app_wire::machine_from_entry(agent),
+        sandbox: crate::app_wire::sandbox_from_entry(agent),
         declared: crate::app_wire::declared_from_entry(agent),
         shared: None,
         peek: peek(&agent["peek"]),
@@ -393,7 +393,7 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
 }
 
 /// On the coordinator's own app, every place by its worker: the relayed
-/// worker's `host` is its name and its machines `WORKER/MACHINE`, as another
+/// worker's `host` is its name and its sandboxes `WORKER/SANDBOX`, as another
 /// worker's are already named. A create names a place so, and every worker
 /// takes its own name for its own places, so names hold when the relay moves.
 pub(super) fn name_places(projects: &mut wire::ProjectChoices, own: &str, workers: &[String]) {
@@ -463,6 +463,6 @@ pub(super) fn refusal_words(refusal: wire::ProjectRefusal) -> &'static str {
             "It has no checkout there, and its repository cannot be cloned there."
         }
         wire::ProjectRefusal::ProjectUnreachable => "Its repository does not answer from there.",
-        wire::ProjectRefusal::WorkerUnreachable => "That computer does not answer now.",
+        wire::ProjectRefusal::WorkerUnreachable => "That host does not answer now.",
     }
 }

@@ -165,7 +165,7 @@ impl Registry {
                 },
                 outdated: !record.build.is_empty() && record.build != self.build.build,
                 app_url: record.app_url.clone(),
-                machines: Vec::new(),
+                sandboxes: Vec::new(),
                 leases: Vec::new(),
             })
             .collect();

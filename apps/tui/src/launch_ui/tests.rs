@@ -495,21 +495,21 @@ fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
     assert_eq!(arguments["provider"], "claude");
     assert!(arguments.get("cwd").is_none());
     let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
-    assert!(screen.contains("groceries · Georgi's machine"), "{screen}");
+    assert!(screen.contains("groceries · Georgi's sandbox"), "{screen}");
     let started = launched(
-        &serde_json::json!({"machine": {"name": "groceries"},
+        &serde_json::json!({"sandbox": {"name": "groceries"},
                 "process_key": "k", "shared": {"person": "georgi"}}),
         |_| panic!("nothing of another person's opens here"),
     )
     .unwrap();
     assert!(started.receipt.is_none());
-    assert!(started.warning.unwrap().contains("sharer's machine"));
+    assert!(started.warning.unwrap().contains("sharer's sandbox"));
 }
 
 #[test]
-fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
+fn a_sandbox_agent_opens_through_its_attach_pane_never_its_own_receipt() {
     let receipt = serde_json::json!({
-        "machine": {"name": "g", "state": "running", "target": "$9:@9.%9", "pane": "%9"},
+        "sandbox": {"name": "g", "state": "running", "target": "$9:@9.%9", "pane": "%9"},
         "process_key": "vendetta:machine:v1/1:g/5:inner",
         "server_key": "host,1",
         "target": "$1:@2.%41",
@@ -531,21 +531,21 @@ fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
         ("host,1", "$1:@2.%3")
     );
 
-    // Opening refused, it says so and opens nothing; a host launch never asks the machine.
+    // Opening refused, it says so and opens nothing; a host launch never asks the sandbox.
     let refused = launched(
-        &serde_json::json!({"machine": {"name": "g"}, "process_key": "k"}),
-        |_| anyhow::bail!("machine_unreachable: The machine g is not answering."),
+        &serde_json::json!({"sandbox": {"name": "g"}, "process_key": "k"}),
+        |_| anyhow::bail!("sandbox_unreachable: The sandbox g is not answering."),
     )
     .unwrap();
     assert!(refused.receipt.is_none());
     let warning = refused.warning.unwrap();
     assert!(
-        warning.ends_with(": The machine g is not answering."),
+        warning.ends_with(": The sandbox g is not answering."),
         "{warning}"
     );
     let host = launched(
         &serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"}),
-        |_| panic!("a host agent is never a machine's"),
+        |_| panic!("a host agent is never a sandbox's"),
     )
     .unwrap();
     assert_eq!(host.receipt.unwrap().target, "$1:@1.%1");
@@ -713,7 +713,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
         dialog.error
     );
     // Here, in its checkout, by the project's id too: a folder launch by a
-    // name its machine shares would start in that machine.
+    // name its sandbox shares would start in that sandbox.
     press(&mut dialog, KeyCode::Right);
     dialog.cwd = "/tmp".into();
     assert_eq!(
@@ -723,7 +723,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(text.contains("host · Linux · /tmp"), "{text}");
-    // Here with a folder the owner did not type outside it (a machine pane's):
+    // Here with a folder the owner did not type outside it (a sandbox pane's):
     // its checkout here.
     let mut prefilled = Dialog::new("repo".into(), "/var/lib/vendetta".into(), vec![])
         .with_projects(placed_projects());
@@ -775,35 +775,35 @@ fn a_dialog_opened_before_the_harnesses_takes_the_default_once_they_arrive() {
 }
 
 #[test]
-fn the_review_names_a_container_projects_machine_and_its_box() {
-    let machines = vec![
-        crate::machines_ui::Project {
+fn the_review_names_a_sandbox_projects_sandbox_and_its_box() {
+    let sandboxes = vec![
+        crate::sandboxes_ui::Project {
             name: "groceries".into(),
             state: "stopped".into(),
-            on_box: Some("lab".into()),
+            on_host: Some("lab".into()),
             repo: "/nonexistent-vendetta-groceries".into(),
         },
-        crate::machines_ui::Project {
+        crate::sandboxes_ui::Project {
             name: "pantry".into(),
             state: "running".into(),
-            on_box: None,
+            on_host: None,
             repo: String::new(),
         },
     ];
     let dialog = |project: &str| {
-        Dialog::new(project.into(), "/tmp".into(), vec![]).with_machines(machines.clone())
+        Dialog::new(project.into(), "/tmp".into(), vec![]).with_sandboxes(sandboxes.clone())
     };
-    let mut on_box = dialog("groceries").with_draft("Buy milk".into());
+    let mut on_host = dialog("groceries").with_draft("Buy milk".into());
     assert_eq!(
-        on_box.review("Claude", "Enter"),
-        "Starts Claude in the machine groceries on the box lab, shown in the project's Agents window, then sends it your first message. Enter confirms."
+        on_host.review("Claude", "Enter"),
+        "Starts Claude in the sandbox groceries on the host lab, shown in the project's Agents window, then sends it your first message. Enter confirms."
     );
-    // The folder is the machine's clone, which the worker chooses: none needed here.
-    on_box.cwd = "/nonexistent-vendetta-groceries".into();
-    assert_eq!(on_box.arguments().unwrap()["project"], "groceries");
+    // The folder is the sandbox's clone, which the worker chooses: none needed here.
+    on_host.cwd = "/nonexistent-vendetta-groceries".into();
+    assert_eq!(on_host.arguments().unwrap()["project"], "groceries");
     assert_eq!(
         dialog("pantry").review("Claude", "Enter"),
-        "Starts Claude in the machine pantry on this computer, shown in the project's Agents window. Enter confirms."
+        "Starts Claude in the sandbox pantry on this host, shown in the project's Agents window. Enter confirms."
     );
     let manager = dialog("groceries").managing(vec![Member {
         key: "k".into(),
@@ -811,7 +811,7 @@ fn the_review_names_a_container_projects_machine_and_its_box() {
     }]);
     assert_eq!(
         manager.review("Claude", "Enter"),
-        "Starts Claude in the machine groceries on the box lab as a manager of 1 agent, shown in the project's Agents window, then sends it its brief: the manager instructions, its team, and your request. Enter confirms."
+        "Starts Claude in the sandbox groceries on the host lab as a manager of 1 agent, shown in the project's Agents window, then sends it its brief: the manager instructions, its team, and your request. Enter confirms."
     );
     // Any other project starts here, and a host folder must exist.
     let mut host = dialog("shop");
@@ -825,11 +825,11 @@ fn the_review_names_a_container_projects_machine_and_its_box() {
     let mut shown = dialog("groceries");
     shown.confirming = true;
     let screen = rendered(|frame| shown.draw(frame, &Keys::default()));
-    assert!(screen.contains("the machine groceries"), "{screen}");
+    assert!(screen.contains("the sandbox groceries"), "{screen}");
 }
 
 #[test]
-fn the_review_names_the_place_and_the_machine_and_box_it_is() {
+fn the_review_names_the_place_and_the_sandbox_and_box_it_is() {
     let projects: Vec<ListedProject> = serde_json::from_value(serde_json::json!([
         {"id": "git:https://git.example.dev/u/shop", "name": "shop", "default_place": "shop",
          "checkouts": [{"place": "host", "path": "/tmp"}],
@@ -839,20 +839,20 @@ fn the_review_names_the_place_and_the_machine_and_box_it_is() {
             {"place": "lab", "os": "linux", "clonable": true}]}
     ]))
     .unwrap();
-    let machines = vec![crate::machines_ui::Project {
+    let sandboxes = vec![crate::sandboxes_ui::Project {
         name: "shop".into(),
         state: "running".into(),
-        on_box: Some("pi".into()),
+        on_host: Some("pi".into()),
         repo: String::new(),
     }];
     let mut dialog = Dialog::new("shop".into(), "/tmp".into(), vec![])
         .with_projects(projects)
-        .with_machines(machines);
+        .with_sandboxes(sandboxes);
     assert_eq!(
         dialog.review("Claude", "Enter"),
-        "Starts Claude in its checkout on the place shop, the machine shop on the box pi, shown in the project's Agents window. Enter confirms."
+        "Starts Claude in its checkout on the place shop, the sandbox shop on the host pi, shown in the project's Agents window. Enter confirms."
     );
-    // A place that is no machine reads as before.
+    // A place that is no sandbox reads as before.
     dialog.place = Some("lab".into());
     assert_eq!(
         dialog.review("Claude", "Enter"),
@@ -935,19 +935,19 @@ fn another_worker_not_linked_says_so_and_a_mac_reads_as_macos() {
     let bare = choice(serde_json::json!({"place": "edge", "reason": "worker_unreachable"}));
     assert_eq!(
         place_words(&bare),
-        "edge · cannot start: that computer does not answer now"
+        "edge · cannot start: that host does not answer now"
     );
 }
 
 #[test]
-fn a_sandbox_reads_as_one_never_as_a_computer() {
+fn a_sandbox_reads_as_one_never_as_a_host() {
     let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap();
     let fresh = choice(
         serde_json::json!({"place": "shop", "kind": "sandbox", "os": "linux", "clonable": true}),
     );
     assert_eq!(
         place_words(&fresh),
-        "new sandbox on this computer · Linux · clones it there"
+        "new sandbox on this host · Linux · clones it there"
     );
     let made = choice(
         serde_json::json!({"place": "mac/shop", "kind": "sandbox", "on": "mac",

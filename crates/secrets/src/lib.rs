@@ -74,7 +74,7 @@ pub enum Who {
 
 /// What the worker asks its providers: `providers.rs` for the plugins
 /// serving `secrets-SCHEME`, or the admin's over a person's link; a fixture
-/// in tests. `asker` says who asks, from which container project, and for a
+/// in tests. `asker` says who asks, from which sandbox project, and for a
 /// reveal or save how it was let through: what the admin answers and audits.
 pub trait Providers: Send + Sync {
     /// Each scheme served, with its plugin.
@@ -117,7 +117,7 @@ pub trait Providers: Send + Sync {
         ))
     }
     /// What the sharing store gives an agent of this worker's beside the
-    /// policy: the entries of the container project it runs in.
+    /// policy: the entries of the sandbox project it runs in.
     fn given(&self, _agent: &AgentRef) -> Given {
         Given::default()
     }
@@ -566,7 +566,7 @@ impl Secrets {
                             title: None,
                             provider: None,
                             project: None,
-                            machine: None,
+                            sandbox: None,
                             person: None,
                         }),
                         Subject::Project { .. } => Actor::Owner,

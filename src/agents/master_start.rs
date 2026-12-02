@@ -109,7 +109,7 @@ pub(crate) fn is_master(master: Option<&str>, project: &str, cwd: &str) -> bool 
 pub(super) use vendetta_protocol::MasterStart as Settings;
 
 /// `[master.start]` as configured and valid, where the Master starts: a
-/// person's starts in their Chats machine.
+/// person's starts in their Chats sandbox.
 pub(crate) fn start() -> Result<Settings> {
     let start = CONFIGURATION
         .get()

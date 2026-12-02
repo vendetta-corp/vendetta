@@ -85,9 +85,9 @@ struct Caller {
     conversation_key: Option<String>,
     #[serde(default)]
     owner: bool,
-    /// A machine's agent: its machine, as the worker found it.
+    /// A sandbox's agent: its sandbox, as the worker found it.
     #[serde(default)]
-    machine: Option<String>,
+    sandbox: Option<String>,
 }
 
 impl Caller {
@@ -104,8 +104,8 @@ impl Caller {
         }
     }
 
-    /// A folder this caller may have the plugin read: a machine's agent's
-    /// only inside its machine's clone; anyone else's, any absolute folder.
+    /// A folder this caller may have the plugin read: a sandbox's agent's
+    /// only inside its sandbox's clone; anyone else's, any absolute folder.
     fn may_read(&self, dir: &Path) -> Result<()> {
         ensure!(dir.is_absolute(), "The folder's path is absolute");
         ensure!(
@@ -113,14 +113,14 @@ impl Caller {
                 .any(|c| matches!(c, std::path::Component::ParentDir)),
             "The folder's path has no .."
         );
-        if let Some(machine) = &self.machine {
+        if let Some(sandbox) = &self.sandbox {
             let clone = vendetta_protocol::state_directory()
-                .join("machines")
-                .join(machine)
-                .join(machine);
+                .join("sandboxes")
+                .join(sandbox)
+                .join(sandbox);
             ensure!(
                 dir.starts_with(&clone),
-                "A machine's agent adds apps from inside its machine's clone"
+                "A sandbox's agent adds apps from inside its sandbox's clone"
             );
         }
         Ok(())
@@ -133,7 +133,7 @@ impl Caller {
         Self {
             conversation_key: args["chat"].as_str().filter(|_| owner).map(str::to_owned),
             owner,
-            machine: None,
+            sandbox: None,
         }
     }
 }
@@ -424,14 +424,14 @@ impl Plugin {
         self.use_app_as(full, name, chat, false)
     }
 
-    /// `machine`: the caller is a machine's agent, which cannot open the
+    /// `sandbox`: the caller is a sandbox's agent, which cannot open the
     /// host's files and uses `vendetta apps state` alone.
     fn use_app_as(
         &mut self,
         full: &str,
         name: Option<&str>,
         chat: &str,
-        machine: bool,
+        sandbox: bool,
     ) -> Result<Value> {
         // An added source's files are fetched (and checked) now if missing, then cached.
         self.store.fetch_runnable(full)?;
@@ -450,13 +450,13 @@ impl Plugin {
             "started": used.started, "updated": used.updated,
             "update_waits": self.store.update_waits(full),
             "notes": used.notes,
-            "machine": machine,
+            "sandbox": sandbox,
             "state_read": format!("vendetta apps state {page}"),
             "state_write": format!("vendetta apps state {page} --set FILE"),
             "page_keys": page_keys,
         });
-        // The host's files mean nothing inside a machine.
-        if !machine {
+        // The host's files mean nothing inside a sandbox.
+        if !sandbox {
             answer["file"] = json!(instances::page_file(pages, page));
             answer["state_file"] = json!(instances::state_file(pages, page));
         }
@@ -531,8 +531,8 @@ impl Plugin {
                     .clone()
                     .context("Run it from the agent's own shell: an app is used by one chat")?;
                 let name = args["name"].as_str();
-                let machine = caller.machine.is_some();
-                self.use_app_as(&full, name, &chat, machine)
+                let sandbox = caller.sandbox.is_some();
+                self.use_app_as(&full, name, &chat, sandbox)
             }
             "active" => {
                 let list: Vec<Value> = self
@@ -926,20 +926,20 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_s_agent_adds_only_from_its_clone() {
-        let clone = vendetta_protocol::state_directory().join("machines/box/box");
-        let machine = Caller {
-            machine: Some("box".into()),
+    fn a_sandbox_s_agent_adds_only_from_its_clone() {
+        let clone = vendetta_protocol::state_directory().join("sandboxes/box/box");
+        let sandbox = Caller {
+            sandbox: Some("box".into()),
             ..Caller::default()
         };
-        assert!(machine.may_read(&clone.join("apps/meals")).is_ok());
-        assert!(machine.may_read(Path::new("/home/someone/.ssh")).is_err());
+        assert!(sandbox.may_read(&clone.join("apps/meals")).is_ok());
+        assert!(sandbox.may_read(Path::new("/home/someone/.ssh")).is_err());
         assert!(
-            machine
+            sandbox
                 .may_read(&clone.join("../../other/other/x"))
                 .is_err()
         );
-        assert!(machine.may_read(Path::new("relative")).is_err());
+        assert!(sandbox.may_read(Path::new("relative")).is_err());
         assert!(
             Caller::default()
                 .may_read(Path::new("/home/someone/apps/meals"))

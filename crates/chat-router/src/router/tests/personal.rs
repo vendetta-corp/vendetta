@@ -42,7 +42,7 @@ fn personal_projection_is_complete_sorted_and_never_an_empty_error() {
 }
 
 #[test]
-fn personal_projection_sparse_tasks_hide_machine_data_and_descriptions() {
+fn personal_projection_sparse_tasks_hide_sandbox_data_and_descriptions() {
     let mut snapshot = hub_snapshot("hidden-generation", 0);
     snapshot["tasks"] = json!([
         {"id":"hidden-task-a","title":"  Buy\ncoffee  ","status":"open",

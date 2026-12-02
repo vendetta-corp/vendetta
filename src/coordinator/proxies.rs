@@ -1,6 +1,6 @@
 //! The coordinator's proxies (docs/dev/coordinator-proxies.md): the
 //! `claude-proxy` and `git-proxy` plugins of `coordinator.toml`, which hold
-//! the owner's logins and shared MCP servers on the coordinator's computer.
+//! the owner's logins and shared MCP servers on the coordinator's host.
 //!
 //! Their targets are each linked worker's own, from that worker's own code:
 //! the coordinator asks the worker the plugin's question (`proxy_call`) and
@@ -434,7 +434,7 @@ fn answer(coordinator: &Coordinator, plugin: &str, method: &str, params: Value) 
         // The coordinator's gateway serves the fleet only: no targets here.
         "tools_targets" if plugin == TOOLS => json!({"targets": []}),
         "share_clash_names" if plugin == TOOLS => {
-            json!({"people": {}, "machines": {"skills": [], "mcp": []}})
+            json!({"people": {}, "sandboxes": {"skills": [], "mcp": []}})
         }
         "tools_report" | "share_items_report" | "share_clashes_report" if plugin == TOOLS => {
             json!({})
@@ -667,12 +667,12 @@ mod tests {
         assert_eq!(host["instance"], "worker:00112233aabbccdd");
         let theirs = wrap(
             id,
-            json!({"id": "instance:ana/machine:shop", "instance": "ana", "dir": "/w/x"}),
+            json!({"id": "instance:ana/sandbox:shop", "instance": "ana", "dir": "/w/x"}),
         )
         .unwrap();
         assert_eq!(
             theirs["id"],
-            "worker:00112233aabbccdd/instance:ana/machine:shop"
+            "worker:00112233aabbccdd/instance:ana/sandbox:shop"
         );
         assert_eq!(theirs["instance"], "worker:00112233aabbccdd/ana");
         assert_ne!(theirs["dir"], host["dir"]);
@@ -684,13 +684,13 @@ mod tests {
         let report = json!({"source": {"present": true}, "targets": [
             {"id": host["id"], "instance": host["instance"], "requests": 1},
             {"id": theirs["id"], "instance": theirs["instance"], "requests": 2},
-            {"id": "worker:ffffffffffffffff/machine:lab", "instance": "worker:ffffffffffffffff"},
+            {"id": "worker:ffffffffffffffff/sandbox:lab", "instance": "worker:ffffffffffffffff"},
         ]});
         assert_eq!(
             part(&report, id),
             json!({"source": {"present": true}, "targets": [
                 {"id": "host", "instance": null, "requests": 1},
-                {"id": "instance:ana/machine:shop", "instance": "ana", "requests": 2},
+                {"id": "instance:ana/sandbox:shop", "instance": "ana", "requests": 2},
             ]})
         );
     }

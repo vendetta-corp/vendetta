@@ -168,7 +168,7 @@ fn an_approval_card_carries_what_the_owner_decides_on() {
     round_trip::<Actor>(json!({"kind": "plugin", "name": "telegram", "path": ["token"]}));
     round_trip::<Actor>(json!({"kind": "owner"}));
     round_trip::<Actor>(
-        json!({"kind": "agent", "conversation_key": "k", "machine": "web",
+        json!({"kind": "agent", "conversation_key": "k", "sandbox": "web",
         "person": "nora", "project": "web"}),
     );
 }

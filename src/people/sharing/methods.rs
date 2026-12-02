@@ -30,14 +30,14 @@ fn person_known(name: &str) -> Result<bool> {
     )
 }
 
-/// The admin's container projects, by name.
+/// The admin's sandbox projects, by name.
 pub(crate) fn admin_projects() -> Vec<String> {
-    let settings = match crate::people::machines::link::links() {
+    let settings = match crate::people::sandboxes::link::links() {
         Some(links) => links.settings(),
-        None => crate::people::machines::settings(None),
+        None => crate::people::sandboxes::settings(None),
     };
     settings
-        // An attached machine is its box's to share.
+        // An attached sandbox is its host's to share.
         .map(|settings| {
             settings
                 .projects
@@ -68,7 +68,7 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
         To::Project { owner: None, name } => {
             ensure!(
                 admin_projects().contains(name),
-                "not_container: {name} is not one of your container projects"
+                "not_sandbox: {name} is not one of your sandbox projects"
             );
             ensure!(
                 !matches!(what, What::Git | What::Claude(None)),
@@ -84,15 +84,15 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
                 "sharing_unknown: no person called {owner}"
             );
             ensure!(
-                name != crate::people::machines::CHATS_MACHINE,
+                name != crate::people::sandboxes::CHATS_SANDBOX,
                 "sharing_chats: their Chats gets what {owner} has; share it with them"
             );
-            let known = crate::proxies::reported_machines()
+            let known = crate::proxies::reported_sandboxes()
                 .get(owner)
-                .is_some_and(|machines| machines.contains(name));
+                .is_some_and(|sandboxes| sandboxes.contains(name));
             ensure!(
                 known,
-                "sharing_unknown: {owner} has no container project called {name}"
+                "sharing_unknown: {owner} has no sandbox project called {name}"
             );
         }
     }

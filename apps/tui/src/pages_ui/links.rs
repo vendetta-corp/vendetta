@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 
 /// A page's link: its web link when the app endpoint's address is known, else
-/// its file's own, which opens on this computer only. The bool says it is the web's.
+/// its file's own, which opens on this host only. The bool says it is the web's.
 pub(super) fn page_link(worker: &Worker, page: &str) -> Result<(String, bool), String> {
     let address = worker.call("app_address", json!({})).ok();
     let url = address.as_ref().and_then(|address| address["url"].as_str());
@@ -18,7 +18,7 @@ pub(super) fn page_link(worker: &Worker, page: &str) -> Result<(String, bool), S
         .join(format!("{page}.html"));
     if !file.is_file() {
         return Err(format!(
-            "No app endpoint address is known, and {page} is not in this computer's pages folder."
+            "No app endpoint address is known, and {page} is not in this host's pages folder."
         ));
     }
     Ok((

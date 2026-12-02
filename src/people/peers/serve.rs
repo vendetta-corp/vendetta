@@ -50,37 +50,37 @@ pub(super) const TOPICS: [Topic; 8] = [
 /// one that never reads cannot hold a thread.
 pub const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// The most calls one person makes into one machine at once, and all people
-/// together: a machine's link has 16 channels, and the owner keeps the rest.
+/// The most calls one person makes into one sandbox at once, and all people
+/// together: a sandbox's link has 16 channels, and the owner keeps the rest.
 const PERSON_CALLS: usize = 4;
 const PEOPLE_CALLS: usize = 8;
-/// The longest `wait_for_agent` across a share, as on this computer.
+/// The longest `wait_for_agent` across a share, as on this host.
 const WAIT_SECONDS: u64 = 30;
 
-/// Calls in flight into each machine, by person.
+/// Calls in flight into each sandbox, by person.
 #[derive(Default)]
 struct Slots(Mutex<HashMap<String, HashMap<String, usize>>>);
 
 /// One call's slot, given back when it ends.
 struct Slot<'a> {
     slots: &'a Slots,
-    machine: String,
+    sandbox: String,
     person: String,
 }
 
 impl Slots {
-    fn take(&self, machine: &str, person: &str) -> Option<Slot<'_>> {
+    fn take(&self, sandbox: &str, person: &str) -> Option<Slot<'_>> {
         let mut all = self.0.lock().unwrap();
-        let machine_calls = all.entry(machine.to_owned()).or_default();
-        let total: usize = machine_calls.values().sum();
-        let theirs = machine_calls.entry(person.to_owned()).or_default();
+        let sandbox_calls = all.entry(sandbox.to_owned()).or_default();
+        let total: usize = sandbox_calls.values().sum();
+        let theirs = sandbox_calls.entry(person.to_owned()).or_default();
         if *theirs >= PERSON_CALLS || total >= PEOPLE_CALLS {
             return None;
         }
         *theirs += 1;
         Some(Slot {
             slots: self,
-            machine: machine.to_owned(),
+            sandbox: sandbox.to_owned(),
             person: person.to_owned(),
         })
     }
@@ -89,15 +89,15 @@ impl Slots {
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
         let mut all = self.slots.0.lock().unwrap();
-        if let Some(machine) = all.get_mut(&self.machine) {
-            if let Some(count) = machine.get_mut(&self.person) {
+        if let Some(sandbox) = all.get_mut(&self.sandbox) {
+            if let Some(count) = sandbox.get_mut(&self.person) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
-                    machine.remove(&self.person);
+                    sandbox.remove(&self.person);
                 }
             }
-            if machine.is_empty() {
-                all.remove(&self.machine);
+            if sandbox.is_empty() {
+                all.remove(&self.sandbox);
             }
         }
     }
@@ -112,7 +112,7 @@ const MAX_FRAME: usize = 24 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 
 /// What a person may call on an agent or conversation of a project shared
-/// with them: everything but stopping, deleting, and the machine's own,
+/// with them: everything but stopping, deleting, and the sandbox's own,
 /// which stay with the sharer.
 const BY_ID: [&str; 17] = [
     "read_agent_messages",
@@ -412,8 +412,8 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
     let control = Control::new(crate::hosts::host::open(Some(context.tmux_socket.clone()))?)
         .owner(crate::control::owner::Owner::Always)
         .without_peers()
-        // Shares are container projects: nothing of this host's own is theirs.
-        .machines_only()
+        // Shares are sandbox projects: nothing of this host's own is theirs.
+        .sandboxes_only()
         .prompts(context.prompts.clone())
         .sharing_scans(context.scans.clone());
     let mut session = Session {
@@ -507,8 +507,8 @@ pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Valu
                 .is_some_and(|manager| shares.covering(person, &[manager]).is_some())
         });
     }
-    if let Some(machine) = map.get_mut("machine").and_then(Value::as_object_mut) {
-        machine.insert("host_pane".into(), Value::Null);
+    if let Some(sandbox) = map.get_mut("sandbox").and_then(Value::as_object_mut) {
+        sandbox.insert("host_pane".into(), Value::Null);
     }
     // That a project file declares it shows; where the sharer keeps it does not.
     if let Some(declared) = map.get_mut("declared").and_then(Value::as_object_mut) {
@@ -713,15 +713,15 @@ impl Session {
                 crate::people::admin::pair_here()
             }
             "jobs"
-            | "container_projects"
-            | "container_project_create"
-            | "container_project_remove_plan"
-            | "container_project_remove"
-            | "machine_start"
-            | "machine_stop"
-            | "machine_recreate"
-            | "machine_fetch"
-            | "machine_update" => self.admin_call(method, params),
+            | "sandbox_projects"
+            | "sandbox_project_create"
+            | "sandbox_project_remove_plan"
+            | "sandbox_project_remove"
+            | "sandbox_start"
+            | "sandbox_stop"
+            | "sandbox_recreate"
+            | "sandbox_fetch"
+            | "sandbox_update" => self.admin_call(method, params),
             _ if allowed(method) => self.by_id(method, params),
             _ => bail!("peer_unsupported: {method} is not offered across a share"),
         }
@@ -807,7 +807,7 @@ impl Session {
             .filter_map(|prompt| serde_json::to_value(prompt).ok())
             .collect();
         listed.extend(
-            crate::people::machines::route::machine_prompts()
+            crate::people::sandboxes::route::sandbox_prompts()
                 .into_iter()
                 .filter_map(|prompt| serde_json::to_value(prompt).ok()),
         );
@@ -920,15 +920,15 @@ impl Session {
             let seconds = params["timeout_seconds"].as_u64().unwrap_or(10);
             params["timeout_seconds"] = json!(seconds.min(WAIT_SECONDS));
         }
-        let machine = shown
+        let sandbox = shown
             .keys
             .iter()
             .find_map(|key| {
-                vendetta_protocol::machine_identity(key).map(|(name, _)| name.to_owned())
+                vendetta_protocol::sandbox_identity(key).map(|(name, _)| name.to_owned())
             })
-            .context("share_none: not a machine's")?;
-        let _slot = SLOTS.take(&machine, &self.person.name).context(
-            "machine_busy: you have as many calls into this machine as one person may at once; try again",
+            .context("share_none: not a sandbox's")?;
+        let _slot = SLOTS.take(&sandbox, &self.person.name).context(
+            "sandbox_busy: you have as many calls into this sandbox as one person may at once; try again",
         )?;
         // A project file's agent is started and resumed by its sharer's file
         // and the sharer alone.
@@ -1036,37 +1036,37 @@ impl Session {
         Ok(json!({}))
     }
 
-    /// An instance's machine needs its proxy folders before its container
+    /// An instance's sandbox needs its proxy folders before its container
     /// exists: the admin adds its targets, the Claude proxy's and the git
     /// proxy's, each served only to what that person takes.
     fn proxy_target(&mut self, params: Value) -> Result<Value> {
         ensure!(
             self.directory().me.admin && !self.person.admin,
-            "admin_only: only the admin's proxies serve an instance's machines"
+            "admin_only: only the admin's proxies serve an instance's sandboxes"
         );
-        let wire::ProxyTarget { machine } = serde_json::from_value(params)?;
-        let machine = machine.as_str();
-        let changed = crate::proxies::request_instance_machine(&self.person.name, machine)?;
+        let wire::ProxyTarget { sandbox } = serde_json::from_value(params)?;
+        let sandbox = sandbox.as_str();
+        let changed = crate::proxies::request_instance_sandbox(&self.person.name, sandbox)?;
         if changed {
             (self.peers.context.publish)(&Event::ProxyTargets);
         }
-        // Without the admin's git proxy serving, no git folder comes: the machine needs not wait for one.
+        // Without the admin's git proxy serving, no git folder comes: the sandbox needs not wait for one.
         let git_served = crate::git_proxy::serving(&crate::git_proxy::status());
-        // Whether this machine's container takes the admin's Claude login,
+        // Whether this sandbox's container takes the admin's Claude login,
         // as the resolver says now: asked at each create and recreate.
         let claude_login = crate::people::sharing::gets(
             &crate::people::sharing::To::Project {
                 owner: Some(self.person.name.clone()),
-                name: machine.to_owned(),
+                name: sandbox.to_owned(),
             },
             &crate::people::sharing::What::Claude(None),
         );
-        crate::people::sharing::overview::record_claude(&self.person.name, machine, claude_login);
+        crate::people::sharing::overview::record_claude(&self.person.name, sandbox, claude_login);
         answer(wire::ProxyFolders {
-            claude: crate::claude_proxy::person_machine_dir(&self.person.name, machine)
+            claude: crate::claude_proxy::person_sandbox_dir(&self.person.name, sandbox)
                 .to_string_lossy()
                 .into_owned(),
-            git: crate::git_proxy::person_machine_dir(&self.person.name, machine)
+            git: crate::git_proxy::person_sandbox_dir(&self.person.name, sandbox)
                 .to_string_lossy()
                 .into_owned(),
             git_served,
@@ -1074,24 +1074,24 @@ impl Session {
         })
     }
 
-    /// The admin's container project and machine calls, carried out here as
+    /// The admin's sandbox project and sandbox calls, carried out here as
     /// this person: names, URLs, and choices only, an existing folder in
     /// this home.
     fn admin_call(&mut self, method: &str, mut params: Value) -> Result<Value> {
         ensure!(
             self.person.admin,
-            "admin_only: only the admin manages another person's container projects"
+            "admin_only: only the admin manages another person's sandbox projects"
         );
         if let Some(map) = params.as_object_mut() {
             map.remove("person");
-            if method == "container_project_create" {
+            if method == "sandbox_project_create" {
                 map.insert("remote".into(), json!(true));
             }
         }
         self.control.call(method, params)
     }
 
-    /// The admin's view of this person's projects: names and machine states,
+    /// The admin's view of this person's projects: names and sandbox states,
     /// never their chats.
     fn projects(&mut self) -> Result<Value> {
         ensure!(
@@ -1102,21 +1102,21 @@ impl Session {
             .control
             .call("list_tmux_sessions", json!({}))
             .unwrap_or_default();
-        let machines = self
+        let sandboxes = self
             .control
-            .call("list_machines", json!({}))
+            .call("list_sandboxes", json!({}))
             .unwrap_or_default();
         let mut projects: Vec<Value> = Vec::new();
         let mut seen = HashSet::new();
-        for machine in machines["machines"].as_array().into_iter().flatten() {
-            if let Some(name) = machine["name"].as_str()
+        for sandbox in sandboxes["sandboxes"].as_array().into_iter().flatten() {
+            if let Some(name) = sandbox["name"].as_str()
                 && seen.insert(name.to_owned())
             {
                 let mut project = json!({"name": name,
-                    "machine": {"name": name, "state": machine["state"]}});
+                    "sandbox": {"name": name, "state": sandbox["state"]}});
                 // On an image an earlier install built: it needs a recreate.
-                if machine["image_current"] == false
-                    && matches!(machine["state"].as_str(), Some("running" | "stopped"))
+                if sandbox["image_current"] == false
+                    && matches!(sandbox["state"].as_str(), Some("running" | "stopped"))
                 {
                     project["old_image"] = json!(true);
                 }
@@ -1177,9 +1177,9 @@ mod tests {
     use super::*;
     use crate::people::peers::shares::Share;
 
-    fn conversation(machine: &str, session: &str) -> String {
+    fn conversation(sandbox: &str, session: &str) -> String {
         let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);
-        vendetta_protocol::machine_key(machine, &inner).unwrap()
+        vendetta_protocol::sandbox_key(sandbox, &inner).unwrap()
     }
 
     #[test]
@@ -1228,13 +1228,13 @@ mod tests {
     }
 
     #[test]
-    fn a_person_holds_a_few_of_a_machines_channels() {
+    fn a_person_holds_a_few_of_a_sandboxes_channels() {
         let slots = Slots::default();
         let ana: Vec<_> = (0..PERSON_CALLS)
             .map(|_| slots.take("groceries", "ana").unwrap())
             .collect();
         assert!(slots.take("groceries", "ana").is_none());
-        // Another machine is apart; everyone together keeps the owner's share.
+        // Another sandbox is apart; everyone together keeps the owner's share.
         assert!(slots.take("site", "ana").is_some());
         let bob: Vec<_> = (0..PEOPLE_CALLS - PERSON_CALLS)
             .map(|_| slots.take("groceries", "bob").unwrap())
@@ -1294,7 +1294,7 @@ mod tests {
             "read_agent_dialog",
             "create_schedule",
             "trust_project",
-            "focus_machine_agent",
+            "focus_sandbox_agent",
             "delete_selection",
             "read_agent",
             "bind_session_profile",
@@ -1318,7 +1318,7 @@ mod tests {
             .unwrap();
         let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
             "managers": [host], "cwd": "/secret", "shares": [{"person": "bob"}],
-            "machine": {"name": "groceries", "host_pane": "%4"},
+            "sandbox": {"name": "groceries", "host_pane": "%4"},
             "declared": {"folder": "/secret/clone", "id": "lead", "paused": true}});
         let seen = shared_entry(&shares, "ana", &entry).unwrap();
         assert_eq!(seen["share"], json!({"id": "s1"}));
@@ -1330,7 +1330,7 @@ mod tests {
         assert!(seen.get("shares").is_none());
         assert!(seen.get("cwd").is_none());
         assert_eq!(seen["managers"], json!([]), "its manager is not shared");
-        assert!(seen["machine"]["host_pane"].is_null());
+        assert!(seen["sandbox"]["host_pane"].is_null());
         assert!(shared_entry(&shares, "bob", &entry).is_none());
         let other = json!({"id": "y", "conversation_key": conversation("site", "b")});
         assert!(shared_entry(&shares, "ana", &other).is_none());

@@ -1,5 +1,5 @@
 //! A pane's visible screen as styled runs of text, for clients that draw it
-//! themselves: `screen`, which the chooser previews a machine's agent with.
+//! themselves: `screen`, which the chooser previews a sandbox's agent with.
 //! Untrusted terminal output, never kept.
 use std::hash::{Hash, Hasher};
 use vendetta_protocol::rpc::agents::{ScreenRun, ScreenShown};

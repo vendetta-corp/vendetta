@@ -2310,7 +2310,7 @@ public func FfiConverterTypeKitCommand_lower(_ value: KitCommand) -> RustBuffer 
 
 
 /**
- * Simple mode's confirmation of updating a machine.
+ * Simple mode's confirmation of updating a sandbox.
  */
 public struct KitConfirm {
     public var title: String
@@ -2397,7 +2397,7 @@ public struct KitConstants {
     public var changedMessage: String
     public var trustNote: String
     public var shareSummary: String
-    public var onlyContainers: String
+    public var onlySandboxes: String
     public var noReply: String
     public var updateNote: String
     public var voiceSeconds: Int64
@@ -2405,11 +2405,11 @@ public struct KitConstants {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(changedMessage: String, trustNote: String, shareSummary: String, onlyContainers: String, noReply: String, updateNote: String, voiceSeconds: Int64, chats: String) {
+    public init(changedMessage: String, trustNote: String, shareSummary: String, onlySandboxes: String, noReply: String, updateNote: String, voiceSeconds: Int64, chats: String) {
         self.changedMessage = changedMessage
         self.trustNote = trustNote
         self.shareSummary = shareSummary
-        self.onlyContainers = onlyContainers
+        self.onlySandboxes = onlySandboxes
         self.noReply = noReply
         self.updateNote = updateNote
         self.voiceSeconds = voiceSeconds
@@ -2433,7 +2433,7 @@ extension KitConstants: Equatable, Hashable {
         if lhs.shareSummary != rhs.shareSummary {
             return false
         }
-        if lhs.onlyContainers != rhs.onlyContainers {
+        if lhs.onlySandboxes != rhs.onlySandboxes {
             return false
         }
         if lhs.noReply != rhs.noReply {
@@ -2455,7 +2455,7 @@ extension KitConstants: Equatable, Hashable {
         hasher.combine(changedMessage)
         hasher.combine(trustNote)
         hasher.combine(shareSummary)
-        hasher.combine(onlyContainers)
+        hasher.combine(onlySandboxes)
         hasher.combine(noReply)
         hasher.combine(updateNote)
         hasher.combine(voiceSeconds)
@@ -2475,7 +2475,7 @@ public struct FfiConverterTypeKitConstants: FfiConverterRustBuffer {
                 changedMessage: FfiConverterString.read(from: &buf), 
                 trustNote: FfiConverterString.read(from: &buf), 
                 shareSummary: FfiConverterString.read(from: &buf), 
-                onlyContainers: FfiConverterString.read(from: &buf), 
+                onlySandboxes: FfiConverterString.read(from: &buf), 
                 noReply: FfiConverterString.read(from: &buf), 
                 updateNote: FfiConverterString.read(from: &buf), 
                 voiceSeconds: FfiConverterInt64.read(from: &buf), 
@@ -2487,7 +2487,7 @@ public struct FfiConverterTypeKitConstants: FfiConverterRustBuffer {
         FfiConverterString.write(value.changedMessage, into: &buf)
         FfiConverterString.write(value.trustNote, into: &buf)
         FfiConverterString.write(value.shareSummary, into: &buf)
-        FfiConverterString.write(value.onlyContainers, into: &buf)
+        FfiConverterString.write(value.onlySandboxes, into: &buf)
         FfiConverterString.write(value.noReply, into: &buf)
         FfiConverterString.write(value.updateNote, into: &buf)
         FfiConverterInt64.write(value.voiceSeconds, into: &buf)
@@ -3646,87 +3646,6 @@ public func FfiConverterTypeKitLiveAndEnded_lower(_ value: KitLiveAndEnded) -> R
 
 
 /**
- * What the machine panel offers in a state.
- */
-public struct KitMachineOffers {
-    public var start: Bool
-    public var stop: Bool
-    public var fetch: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(start: Bool, stop: Bool, fetch: Bool) {
-        self.start = start
-        self.stop = stop
-        self.fetch = fetch
-    }
-}
-
-#if compiler(>=6)
-extension KitMachineOffers: Sendable {}
-#endif
-
-
-extension KitMachineOffers: Equatable, Hashable {
-    public static func ==(lhs: KitMachineOffers, rhs: KitMachineOffers) -> Bool {
-        if lhs.start != rhs.start {
-            return false
-        }
-        if lhs.stop != rhs.stop {
-            return false
-        }
-        if lhs.fetch != rhs.fetch {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(start)
-        hasher.combine(stop)
-        hasher.combine(fetch)
-    }
-}
-
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeKitMachineOffers: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitMachineOffers {
-        return
-            try KitMachineOffers(
-                start: FfiConverterBool.read(from: &buf), 
-                stop: FfiConverterBool.read(from: &buf), 
-                fetch: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: KitMachineOffers, into buf: inout [UInt8]) {
-        FfiConverterBool.write(value.start, into: &buf)
-        FfiConverterBool.write(value.stop, into: &buf)
-        FfiConverterBool.write(value.fetch, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitMachineOffers_lift(_ buf: RustBuffer) throws -> KitMachineOffers {
-    return try FfiConverterTypeKitMachineOffers.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitMachineOffers_lower(_ value: KitMachineOffers) -> RustBuffer {
-    return FfiConverterTypeKitMachineOffers.lower(value)
-}
-
-
-/**
  * A read marker to send, if one advanced, and the report.
  */
 public struct KitMarked {
@@ -4855,7 +4774,7 @@ public struct KitProjectGroup {
     public var id: String
     public var name: String
     public var sharedBy: String?
-    public var machine: String?
+    public var sandbox: String?
     /**
      * The project record it is; none for another person's shared project.
      */
@@ -4863,14 +4782,14 @@ public struct KitProjectGroup {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, sharedBy: String?, machine: String?, 
+    public init(id: String, name: String, sharedBy: String?, sandbox: String?, 
         /**
          * The project record it is; none for another person's shared project.
          */projectId: String?) {
         self.id = id
         self.name = name
         self.sharedBy = sharedBy
-        self.machine = machine
+        self.sandbox = sandbox
         self.projectId = projectId
     }
 }
@@ -4891,7 +4810,7 @@ extension KitProjectGroup: Equatable, Hashable {
         if lhs.sharedBy != rhs.sharedBy {
             return false
         }
-        if lhs.machine != rhs.machine {
+        if lhs.sandbox != rhs.sandbox {
             return false
         }
         if lhs.projectId != rhs.projectId {
@@ -4904,7 +4823,7 @@ extension KitProjectGroup: Equatable, Hashable {
         hasher.combine(id)
         hasher.combine(name)
         hasher.combine(sharedBy)
-        hasher.combine(machine)
+        hasher.combine(sandbox)
         hasher.combine(projectId)
     }
 }
@@ -4921,7 +4840,7 @@ public struct FfiConverterTypeKitProjectGroup: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 sharedBy: FfiConverterOptionString.read(from: &buf), 
-                machine: FfiConverterOptionString.read(from: &buf), 
+                sandbox: FfiConverterOptionString.read(from: &buf), 
                 projectId: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -4930,7 +4849,7 @@ public struct FfiConverterTypeKitProjectGroup: FfiConverterRustBuffer {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.sharedBy, into: &buf)
-        FfiConverterOptionString.write(value.machine, into: &buf)
+        FfiConverterOptionString.write(value.sandbox, into: &buf)
         FfiConverterOptionString.write(value.projectId, into: &buf)
     }
 }
@@ -5768,6 +5687,87 @@ public func FfiConverterTypeKitRowsOptions_lift(_ buf: RustBuffer) throws -> Kit
 #endif
 public func FfiConverterTypeKitRowsOptions_lower(_ value: KitRowsOptions) -> RustBuffer {
     return FfiConverterTypeKitRowsOptions.lower(value)
+}
+
+
+/**
+ * What the sandbox panel offers in a state.
+ */
+public struct KitSandboxOffers {
+    public var start: Bool
+    public var stop: Bool
+    public var fetch: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(start: Bool, stop: Bool, fetch: Bool) {
+        self.start = start
+        self.stop = stop
+        self.fetch = fetch
+    }
+}
+
+#if compiler(>=6)
+extension KitSandboxOffers: Sendable {}
+#endif
+
+
+extension KitSandboxOffers: Equatable, Hashable {
+    public static func ==(lhs: KitSandboxOffers, rhs: KitSandboxOffers) -> Bool {
+        if lhs.start != rhs.start {
+            return false
+        }
+        if lhs.stop != rhs.stop {
+            return false
+        }
+        if lhs.fetch != rhs.fetch {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(start)
+        hasher.combine(stop)
+        hasher.combine(fetch)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitSandboxOffers: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitSandboxOffers {
+        return
+            try KitSandboxOffers(
+                start: FfiConverterBool.read(from: &buf), 
+                stop: FfiConverterBool.read(from: &buf), 
+                fetch: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitSandboxOffers, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.start, into: &buf)
+        FfiConverterBool.write(value.stop, into: &buf)
+        FfiConverterBool.write(value.fetch, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitSandboxOffers_lift(_ buf: RustBuffer) throws -> KitSandboxOffers {
+    return try FfiConverterTypeKitSandboxOffers.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitSandboxOffers_lower(_ value: KitSandboxOffers) -> RustBuffer {
+    return FfiConverterTypeKitSandboxOffers.lower(value)
 }
 
 
@@ -6691,7 +6691,7 @@ public func FfiConverterTypeKitTool_lower(_ value: KitTool) -> RustBuffer {
 
 
 /**
- * A chat as the app holds it; `machine`, `worker`, `checkout`, `declared`,
+ * A chat as the app holds it; `sandbox`, `worker`, `checkout`, `declared`,
  * `shared`, and `shares` as their wire JSON.
  */
 public struct KitTopic {
@@ -6726,7 +6726,7 @@ public struct KitTopic {
      */
     public var staleBuild: String?
     public var deletesMs: Int64?
-    public var machine: String?
+    public var sandbox: String?
     public var worker: String?
     public var checkout: String?
     public var declared: String?
@@ -6753,7 +6753,7 @@ public struct KitTopic {
          */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
-         */staleBuild: String?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+         */staleBuild: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6788,7 +6788,7 @@ public struct KitTopic {
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.deletesMs = deletesMs
-        self.machine = machine
+        self.sandbox = sandbox
         self.worker = worker
         self.checkout = checkout
         self.declared = declared
@@ -6882,7 +6882,7 @@ extension KitTopic: Equatable, Hashable {
         if lhs.deletesMs != rhs.deletesMs {
             return false
         }
-        if lhs.machine != rhs.machine {
+        if lhs.sandbox != rhs.sandbox {
             return false
         }
         if lhs.worker != rhs.worker {
@@ -6938,7 +6938,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(deletesMs)
-        hasher.combine(machine)
+        hasher.combine(sandbox)
         hasher.combine(worker)
         hasher.combine(checkout)
         hasher.combine(declared)
@@ -6984,7 +6984,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
-                machine: FfiConverterOptionString.read(from: &buf), 
+                sandbox: FfiConverterOptionString.read(from: &buf), 
                 worker: FfiConverterOptionString.read(from: &buf), 
                 checkout: FfiConverterOptionString.read(from: &buf), 
                 declared: FfiConverterOptionString.read(from: &buf), 
@@ -7022,7 +7022,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
-        FfiConverterOptionString.write(value.machine, into: &buf)
+        FfiConverterOptionString.write(value.sandbox, into: &buf)
         FfiConverterOptionString.write(value.worker, into: &buf)
         FfiConverterOptionString.write(value.checkout, into: &buf)
         FfiConverterOptionString.write(value.declared, into: &buf)
@@ -9993,78 +9993,6 @@ public func latestLine(text: String) -> String  {
     )
 })
 }
-public func machineChangeLabel(change: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_change_label(
-        FfiConverterString.lower(change),$0
-    )
-})
-}
-/**
- * Whether the listed state shows the change done. A machine being stopped
- * reads unreachable first, as its link ends: still stopping.
- */
-public func machineChangeSettled(change: String, state: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_change_settled(
-        FfiConverterString.lower(change),
-        FfiConverterString.lower(state),$0
-    )
-})
-}
-public func machineFolderName(path: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_folder_name(
-        FfiConverterString.lower(path),$0
-    )
-})
-}
-public func machineOffers(state: String) -> KitMachineOffers  {
-    return try!  FfiConverterTypeKitMachineOffers_lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_offers(
-        FfiConverterString.lower(state),$0
-    )
-})
-}
-public func machineOriginLabel(origin: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_origin_label(
-        FfiConverterString.lower(origin),$0
-    )
-})
-}
-public func machineShownError(state: String, error: String?, change: String?) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_shown_error(
-        FfiConverterString.lower(state),
-        FfiConverterOptionString.lower(error),
-        FfiConverterOptionString.lower(change),$0
-    )
-})
-}
-public func machineShownState(state: String, change: String?) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_shown_state(
-        FfiConverterString.lower(state),
-        FfiConverterOptionString.lower(change),$0
-    )
-})
-}
-public func machineStateLabel(state: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_state_label(
-        FfiConverterString.lower(state),$0
-    )
-})
-}
-public func machineUpdateConfirm(project: String, running: Bool) -> KitConfirm  {
-    return try!  FfiConverterTypeKitConfirm_lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_machine_update_confirm(
-        FfiConverterString.lower(project),
-        FfiConverterBool.lower(running),$0
-    )
-})
-}
 public func markFitted(note: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mark_fitted(
@@ -10272,14 +10200,14 @@ public func nameInstanceProblem(name: String) -> String?  {
 })
 }
 /**
- * The machine name a typed project name becomes: lowercase ASCII letters,
+ * The sandbox name a typed project name becomes: lowercase ASCII letters,
  * digits, `_`, `.`, and `-` kept; every run of anything else, spaces
  * included, one `-`; trimmed of separators at either end; at most 63 bytes.
- * `None` when nothing usable is left (`fixtures/machine-names.json`).
+ * `None` when nothing usable is left (`fixtures/sandbox-names.json`).
  */
-public func nameMachine(typed: String) -> String?  {
+public func nameSandbox(typed: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_name_machine(
+    uniffi_vendetta_kit_fn_func_name_sandbox(
         FfiConverterString.lower(typed),$0
     )
 })
@@ -10532,6 +10460,78 @@ public func restartOffersForce(message: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_restart_offers_force(
         FfiConverterString.lower(message),$0
+    )
+})
+}
+public func sandboxChangeLabel(change: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_change_label(
+        FfiConverterString.lower(change),$0
+    )
+})
+}
+/**
+ * Whether the listed state shows the change done. A sandbox being stopped
+ * reads unreachable first, as its link ends: still stopping.
+ */
+public func sandboxChangeSettled(change: String, state: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_change_settled(
+        FfiConverterString.lower(change),
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func sandboxFolderName(path: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_folder_name(
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func sandboxOffers(state: String) -> KitSandboxOffers  {
+    return try!  FfiConverterTypeKitSandboxOffers_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_offers(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func sandboxOriginLabel(origin: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_origin_label(
+        FfiConverterString.lower(origin),$0
+    )
+})
+}
+public func sandboxShownError(state: String, error: String?, change: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_shown_error(
+        FfiConverterString.lower(state),
+        FfiConverterOptionString.lower(error),
+        FfiConverterOptionString.lower(change),$0
+    )
+})
+}
+public func sandboxShownState(state: String, change: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_shown_state(
+        FfiConverterString.lower(state),
+        FfiConverterOptionString.lower(change),$0
+    )
+})
+}
+public func sandboxStateLabel(state: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_state_label(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func sandboxUpdateConfirm(project: String, running: Bool) -> KitConfirm  {
+    return try!  FfiConverterTypeKitConfirm_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_sandbox_update_confirm(
+        FfiConverterString.lower(project),
+        FfiConverterBool.lower(running),$0
     )
 })
 }
@@ -11460,33 +11460,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_latest_line() != 11857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_machine_change_label() != 23813) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_change_settled() != 15300) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_folder_name() != 35016) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_offers() != 14545) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_origin_label() != 15024) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_shown_error() != 35271) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_shown_state() != 25428) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_state_label() != 45033) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_machine_update_confirm() != 21184) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_vendetta_kit_checksum_func_mark_fitted() != 40155) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11550,7 +11523,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_name_instance_problem() != 13344) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_name_machine() != 50648) {
+    if (uniffi_vendetta_kit_checksum_func_name_sandbox() != 44982) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_name_shared_with() != 63696) {
@@ -11632,6 +11605,33 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_restart_offers_force() != 1470) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_change_label() != 12202) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_change_settled() != 53231) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_folder_name() != 65085) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_offers() != 42028) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_origin_label() != 57726) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_shown_error() != 11722) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_shown_state() != 65365) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_state_label() != 13256) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_sandbox_update_confirm() != 24196) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 26834) {

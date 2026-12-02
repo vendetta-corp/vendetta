@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// The most a repository's `config`, `HEAD`, or `.git` file read here may hold.
 const MAX_FILE: u64 = 256 * 1024;
-/// A remote that is another repository on this computer is followed this far.
+/// A remote that is another repository on this host is followed this far.
 const MAX_HOPS: usize = 4;
 
 /// The checkout a folder is in.
@@ -180,7 +180,7 @@ pub fn read_small(path: &Path) -> Option<String> {
 
 /// A remote URL as an id's: host lower-cased, no scheme, credentials, port,
 /// or `.git`, so a repository's https, ssh, and `git@HOST:` remotes are one.
-/// `None` for one that names a folder on this computer.
+/// `None` for one that names a folder on this host.
 pub fn normalize(url: &str) -> Option<String> {
     let url = url.trim();
     let (authority, path) = match url.split_once("://") {
@@ -229,7 +229,7 @@ pub fn id(root: &Root, place: &str) -> String {
         if let Some(normalized) = normalize(&url) {
             return format!("git:{normalized}");
         }
-        // Another repository on this computer: the project is that one's.
+        // Another repository on this host: the project is that one's.
         let folder = PathBuf::from(url.strip_prefix("file://").unwrap_or(&url));
         let Some(next) = folder
             .is_absolute()
@@ -249,7 +249,7 @@ pub fn id(root: &Root, place: &str) -> String {
 }
 
 /// The id of a repository with no remote, by its common folder: what
-/// [`id`] gives one, and a machine's clone keeps once its folder here is
+/// [`id`] gives one, and a sandbox's clone keeps once its folder here is
 /// no repository any more.
 pub fn local(common: &Path, place: &str) -> String {
     let digest = Sha256::digest(common.to_string_lossy().as_bytes());
@@ -297,7 +297,7 @@ mod tests {
         git(&repo, &["init", "-q"]);
         let found = id(&root(&repo).unwrap(), "host");
         assert!(found.starts_with("local:host:"), "{found}");
-        // What a machine's clone keeps once this folder is no repository.
+        // What a sandbox's clone keeps once this folder is no repository.
         assert_eq!(found, local(&repo.join(".git"), "host"));
     }
 

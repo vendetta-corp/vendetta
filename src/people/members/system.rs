@@ -1,4 +1,4 @@
-//! The machine people live on: what can be observed without changing it,
+//! The host people live on: what can be observed without changing it,
 //! and the one runner every command goes through. Nothing here needs root:
 //! a person's workers are the admin's own user units.
 //!

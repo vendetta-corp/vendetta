@@ -72,7 +72,7 @@ pub(crate) fn serve(
     })())
 }
 
-/// What the store gives `person`, in their container project `project`
+/// What the store gives `person`, in their sandbox project `project`
 /// when the asking agent runs in one.
 fn given(person: &str, project: Option<&str>) -> Given {
     use crate::people::sharing::To;
@@ -397,9 +397,9 @@ fn actor(person: &str, actor: Option<Actor>) -> Actor {
             agent.title = agent.title.map(|title| clean(&title, 120));
             agent.provider = agent.provider.map(|provider| clean(&provider, 20));
             agent.project = agent.project.map(|project| clean(&project, 120));
-            agent.machine = agent
-                .machine
-                .filter(|machine| vendetta_protocol::valid_machine_name(machine));
+            agent.sandbox = agent
+                .sandbox
+                .filter(|sandbox| vendetta_protocol::valid_sandbox_name(sandbox));
             agent.person = Some(person.to_owned());
             Actor::Agent(agent)
         }
@@ -495,7 +495,7 @@ mod tests {
                 title: Some("Release\nnow".into()),
                 provider: Some("claude".into()),
                 project: Some("shop".into()),
-                machine: Some("Not A Machine!".into()),
+                sandbox: Some("Not A Sandbox!".into()),
                 person: Some("someone-else".into()),
             })),
             granted: Some(GrantedBy::Grant { grant: "g1".into() }),
@@ -528,7 +528,7 @@ mod tests {
             Some(("ana", key.as_str()))
         );
         assert_eq!(agent.title.as_deref(), Some("Releasenow"));
-        assert_eq!(agent.machine, None);
+        assert_eq!(agent.sandbox, None);
         assert_eq!(made.program.as_deref(), Some("gh"));
         assert_eq!(made.outcome, "ok");
         let refused = entry(

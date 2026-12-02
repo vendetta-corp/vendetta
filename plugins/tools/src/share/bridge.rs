@@ -196,7 +196,7 @@ struct Address {
 }
 
 /// Whether a server takes the caller header: an HTTP server on this
-/// computer, the only place a filler can use it.
+/// host, the only place a filler can use it.
 pub fn takes_caller(server: &Server) -> bool {
     server.transport == Transport::Http
         && server.definition["url"]
@@ -956,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_http_server_on_this_computer_takes_the_caller() {
+    fn only_an_http_server_on_this_host_takes_the_caller() {
         let http = |url: &str| server(Transport::Http, json!({"type": "http", "url": url}));
         for url in [
             "http://127.0.0.1:8931/mcp",

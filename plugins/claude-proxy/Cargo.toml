@@ -2,7 +2,7 @@
 name = "vendetta-claude-proxy"
 version = "0.1.0"
 edition = "2024"
-description = "The admin's Claude login for machines and instances, through one Unix socket each"
+description = "The admin's Claude login for sandboxes and instances, through one Unix socket each"
 license = "AGPL-3.0-only"
 
 [lib]

@@ -479,12 +479,12 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::hosts::shortcut::actions(config_path.as_deref())?);
-            // Project machines: linked here, listed and reached through this socket.
-            if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none() {
-                crate::people::machines::link::start(config_path.clone(), server.publisher());
-                // People on this computer: links to their workers, and theirs to this one.
+            // Project sandboxes: linked here, listed and reached through this socket.
+            if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
+                crate::people::sandboxes::link::start(config_path.clone(), server.publisher());
+                // People on this host: links to their workers, and theirs to this one.
                 crate::people::peers::start(server.peer_context(config.tmux_socket()));
-                // Jobs the apps start: instances and container projects.
+                // Jobs the apps start: instances and sandbox projects.
                 crate::people::admin::start(server.publisher());
                 // The coordinator this worker joined, if any.
                 crate::worker::credentials::install(server.publisher());
@@ -537,7 +537,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         chrono::Utc::now().timestamp_millis(),
     );
     let mut kept_running: Option<(Vec<String>, Instant)> = None;
-    let mut machine_budget = MachineBudget::default();
+    let mut sandbox_budget = SandboxBudget::default();
     let mut awaiting = Awaiting::default();
     let listings = control.as_ref().map(Server::watch_agents);
     // A muted member's alerts go to its manager, through the control socket.
@@ -569,8 +569,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         )?;
         crate::secrets::start(server.owner_alert(), config.tmux_socket())?;
         crate::agents::annotations::publish_with(server.publisher());
-        // The Secrets settings page; a machine's agents use their host's.
-        if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none() {
+        // The Secrets settings page; a sandbox's agents use their host's.
+        if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
             crate::secrets::start_page(move || supervision.chat_approvers(), server.publisher());
         }
@@ -722,8 +722,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         }
         let due = transitions.due(Instant::now());
         for alert in due.iter().chain(&transitions.exits()) {
-            if !machine_budget.allow(&alert.process, Instant::now()) {
-                eprintln!("A machine's alerts exceed their budget; one was dropped");
+            if !sandbox_budget.allow(&alert.process, Instant::now()) {
+                eprintln!("A sandbox's alerts exceed their budget; one was dropped");
                 continue;
             }
             router.route(
@@ -1356,7 +1356,7 @@ impl Transitions {
 struct Message {
     title: String,
     body: String,
-    /// The conversation's app link hash; the key itself never leaves the machine.
+    /// The conversation's app link hash; the key itself never leaves the sandbox.
     chat: Option<String>,
 }
 
@@ -1583,26 +1583,26 @@ fn hud_notice(
     })
 }
 
-/// How many alerts one machine's agents may send the owner a minute: a
-/// machine's agents and states are its own to say, so they are bounded.
-const MACHINE_ALERTS_PER_MINUTE: usize = 6;
+/// How many alerts one sandbox's agents may send the owner a minute: a
+/// sandbox's agents and states are its own to say, so they are bounded.
+const SANDBOX_ALERTS_PER_MINUTE: usize = 6;
 
 #[derive(Default)]
-struct MachineBudget(HashMap<String, std::collections::VecDeque<Instant>>);
+struct SandboxBudget(HashMap<String, std::collections::VecDeque<Instant>>);
 
-impl MachineBudget {
+impl SandboxBudget {
     fn allow(&mut self, process: &str, now: Instant) -> bool {
-        let Some((machine, _)) = vendetta_protocol::machine_identity(process) else {
+        let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(process) else {
             return true;
         };
-        let sent = self.0.entry(machine.to_owned()).or_default();
+        let sent = self.0.entry(sandbox.to_owned()).or_default();
         while sent
             .front()
             .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
         {
             sent.pop_front();
         }
-        if sent.len() >= MACHINE_ALERTS_PER_MINUTE {
+        if sent.len() >= SANDBOX_ALERTS_PER_MINUTE {
             return false;
         }
         sent.push_back(now);

@@ -1,7 +1,7 @@
 //! Where a project's agent starts (#40, docs/dev/projects.md): a launch by
 //! record and place becomes a launch in that place's checkout, or a clone
 //! there first, or a refusal before anything starts. A place is `host` or a
-//! project machine. A machine holds its own project's clone: a project with
+//! project sandbox. A sandbox holds its own project's clone: a project with
 //! none yet gets a container of its own, named after it, made from its
 //! origin. Clones run as jobs the apps follow; the launch is asked again
 //! once one is done.
@@ -20,7 +20,7 @@ use vendetta_protocol::rpc::projects::{CheckoutState, HOST, PlaceChoice, Project
 const REACH: Duration = Duration::from_secs(10);
 /// How long a host clone may take.
 const CLONE: Duration = Duration::from_secs(600);
-/// How long a new container project may take: its image, clone, and container.
+/// How long a new sandbox project may take: its image, clone, and container.
 const CONTAINER: Duration = Duration::from_secs(1800);
 const MAX_SUBDIR: usize = 512;
 
@@ -28,7 +28,7 @@ const MAX_SUBDIR: usize = 512;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
     /// Starts in this checkout: on the host under the project's name, in a
-    /// machine under the machine's.
+    /// sandbox under the sandbox's.
     Run {
         place: String,
         label: String,
@@ -41,28 +41,28 @@ pub(crate) enum Decision {
 }
 
 /// What placing reads, once for a listing of every project or a launch:
-/// `[machines]` with its container projects, this worker's tags, the
-/// machines' links, and, when asked, the git hosts
-/// machines reach and each record's clone URL.
+/// `[sandboxes]` with its sandbox projects, this worker's tags, the
+/// sandboxes' links, and, when asked, the git hosts
+/// sandboxes reach and each record's clone URL.
 pub(crate) struct Known {
-    settings: Result<crate::people::machines::Settings, String>,
-    machines: Vec<String>,
+    settings: Result<crate::people::sandboxes::Settings, String>,
+    sandboxes: Vec<String>,
     worker_tags: Vec<String>,
-    links: Vec<std::sync::Arc<crate::people::machines::link::Link>>,
+    links: Vec<std::sync::Arc<crate::people::sandboxes::link::Link>>,
     served: std::cell::OnceCell<Vec<String>>,
     urls: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
 }
 
 impl Known {
     pub(crate) fn read() -> Self {
-        let settings = crate::people::machines::settings(
+        let settings = crate::people::sandboxes::settings(
             crate::agents::master_start::config_path().map(ToOwned::to_owned),
         )
         .map_err(|error| format!("{error:#}"));
         Self {
             // Those configured now, as the records' sweep reads them,
             // whether or not linked yet.
-            machines: settings
+            sandboxes: settings
                 .as_ref()
                 .map(|settings| settings.projects.keys().cloned().collect())
                 .unwrap_or_default(),
@@ -70,7 +70,7 @@ impl Known {
             worker_tags: crate::config::load_current()
                 .map(|config| config.worker.tags)
                 .unwrap_or_default(),
-            links: crate::people::machines::link::links()
+            links: crate::people::sandboxes::link::links()
                 .map(|links| links.all())
                 .unwrap_or_default(),
             served: std::cell::OnceCell::new(),
@@ -78,12 +78,12 @@ impl Known {
         }
     }
 
-    /// What a test knows: these machines, nothing configured or served.
+    /// What a test knows: these sandboxes, nothing configured or served.
     #[cfg(test)]
-    fn of(machines: &[&str]) -> Self {
+    fn of(sandboxes: &[&str]) -> Self {
         Self {
             settings: Err("no config in a unit test".into()),
-            machines: machines.iter().map(|name| (*name).to_owned()).collect(),
+            sandboxes: sandboxes.iter().map(|name| (*name).to_owned()).collect(),
             worker_tags: Vec::new(),
             links: Vec::new(),
             served: std::cell::OnceCell::from(Vec::new()),
@@ -91,8 +91,8 @@ impl Known {
         }
     }
 
-    /// The boxes of `[machines.boxes]`, and the box each container project is on.
-    fn boxes(
+    /// The hosts of `[hosts]`, and the host each sandbox project is on.
+    fn hosts(
         &self,
     ) -> (
         Vec<String>,
@@ -104,9 +104,9 @@ impl Known {
                 let on = settings
                     .projects
                     .iter()
-                    .map(|(name, project)| (name.clone(), project.on_box.clone()))
+                    .map(|(name, project)| (name.clone(), project.on_host.clone()))
                     .collect();
-                (crate::people::machines::box_names(settings), on)
+                (crate::people::sandboxes::box_names(settings), on)
             })
             .unwrap_or_default()
     }
@@ -125,9 +125,9 @@ impl Known {
 }
 
 /// The place a project's own container would be: its name, folded as a
-/// container project's is.
+/// sandbox project's is.
 fn own_container(record: &ProjectRecord) -> Option<String> {
-    vendetta_protocol::machine_name(&record.name)
+    vendetta_protocol::sandbox_name(&record.name)
 }
 
 fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
@@ -167,7 +167,7 @@ fn host_of(url: &str) -> Option<String> {
         .and_then(|normalized| normalized.split_once('/').map(|(host, _)| host.to_owned()))
 }
 
-/// The git hosts a machine reaches: the admin's git proxy's and the
+/// The git hosts a sandbox reaches: the admin's git proxy's and the
 /// providers' (GitHub and the like).
 fn served_hosts() -> Vec<String> {
     let mut hosts: Vec<String> = crate::git_proxy::status()["source"]["hosts"]
@@ -208,9 +208,9 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
             path: path.into(),
         });
     }
-    let machine = known.machines.iter().any(|name| name == place);
+    let sandbox = known.sandboxes.iter().any(|name| name == place);
     let own = own_container(record).is_some_and(|name| name == place);
-    if place != HOST && !machine && !own {
+    if place != HOST && !sandbox && !own {
         return Err(refused(
             refusals::PLACE_UNKNOWN,
             format!("no place is named {place}"),
@@ -229,16 +229,16 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
         let checkouts = known
             .settings
             .as_ref()
-            .map(crate::people::machines::checkouts_folder)
+            .map(crate::people::sandboxes::checkouts_folder)
             .map_err(|error| anyhow::anyhow!("{error}"))
-            .context("Reading [machines] checkouts")?;
+            .context("Reading [sandboxes] checkouts")?;
         return Ok(Decision::CloneHost {
             url,
             into: checkouts.join(&record.name),
         });
     }
-    if machine {
-        // A machine holds its own project's clone, never another's.
+    if sandbox {
+        // A sandbox holds its own project's clone, never another's.
         return Err(refused(
             refusals::NO_CHECKOUT,
             format!(
@@ -262,17 +262,17 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
 
 /// Every place `record` could start on, as `list_projects` offers them.
 pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
-    let machines = &known.machines;
+    let sandboxes = &known.sandboxes;
     let (worker_tags, listed) = (&known.worker_tags, &known.links);
     let mut names: Vec<String> = vec![HOST.into()];
-    // A machine runs only its own project: one with no checkout of this one
+    // A sandbox runs only its own project: one with no checkout of this one
     // runs another, and is never a place of it.
     names.extend(
-        machines
+        sandboxes
             .iter()
-            .filter(|machine| {
-                present(record, machine).is_some()
-                    || own_container(record).as_deref() == Some(machine.as_str())
+            .filter(|sandbox| {
+                present(record, sandbox).is_some()
+                    || own_container(record).as_deref() == Some(sandbox.as_str())
             })
             .cloned(),
     );
@@ -288,11 +288,11 @@ pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> 
             let (os, tags) = if place == HOST {
                 (std::env::consts::OS.to_owned(), worker_tags.clone())
             } else {
-                let link = listed.iter().find(|link| link.machine.name == place);
+                let link = listed.iter().find(|link| link.sandbox.name == place);
                 (
                     link.and_then(|link| link.platform())
                         .map_or_else(|| "linux".to_owned(), |platform| platform.os),
-                    link.map(|link| crate::people::machines::route::tags_of(&link.machine))
+                    link.map(|link| crate::people::sandboxes::route::tags_of(&link.sandbox))
                         .unwrap_or_default(),
                 )
             };
@@ -319,7 +319,7 @@ pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> 
                 Ok(Decision::CloneHost { .. }) => choice.clonable = true,
                 Ok(Decision::CreateContainer { .. }) => {
                     choice.clonable = true;
-                    choice.boxes = known.boxes().0;
+                    choice.hosts = known.hosts().0;
                 }
                 Err(error) => choice.reason = Some(format!("{error:#}")),
             }
@@ -355,7 +355,7 @@ fn reachable(url: &str) -> Result<()> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE");
-    let ran = crate::people::machines::provisioner::bounded(command, REACH)
+    let ran = crate::people::sandboxes::provisioner::bounded(command, REACH)
         .map_err(|error| refused(refusals::UNREACHABLE, format!("{url}: {error:#}")))?;
     if !ran.success() {
         return Err(refused(
@@ -388,17 +388,17 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
     let id = args["project_id"].as_str().unwrap_or_default().to_owned();
     let place = args["place"].as_str().map(str::to_owned);
     let sub = subdir(args["subdir"].as_str())?.map(str::to_owned);
-    let on_box = args["box"].as_str().map(str::to_owned);
+    let on_host = args["on_host"].as_str().map(str::to_owned);
     let check = args["check_only"] == true;
     if let Some(map) = args.as_object_mut() {
-        for field in ["project_id", "place", "subdir", "box"] {
+        for field in ["project_id", "place", "subdir", "on_host"] {
             map.remove(field);
         }
     }
     if id.is_empty() {
         ensure!(
-            sub.is_none() && on_box.is_none(),
-            "subdir and box are for a launch by project_id"
+            sub.is_none() && on_host.is_none(),
+            "subdir and on_host are for a launch by project_id"
         );
         match place.as_deref() {
             None | Some(HOST) => {
@@ -424,8 +424,8 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
             refusals::PLACE_UNKNOWN
         );
         ensure!(
-            sub.is_none() && on_box.is_none(),
-            "A chat has no checkout for subdir or box"
+            sub.is_none() && on_host.is_none(),
+            "A chat has no checkout for subdir or on_host"
         );
         return Ok(Placed::Launch {
             args,
@@ -435,21 +435,21 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
     let place = place.unwrap_or_else(|| record.default_place.clone());
     let known = Known::read();
     let decision = decide(&record, &place, &known).and_then(|decision| {
-        let Some(on_box) = &on_box else {
+        let Some(on_host) = &on_host else {
             return Ok(decision);
         };
-        let (named, on) = known.boxes();
+        let (named, on) = known.hosts();
         ensure!(
-            named.contains(on_box),
-            "{}: no box {on_box} in [machines.boxes]",
+            named.contains(on_host),
+            "{}: no host {on_host} in [hosts]",
             refusals::PLACE_UNKNOWN
         );
         match &decision {
             Decision::CreateContainer { .. } => {}
             Decision::Run { place, .. }
-                if on.get(place).is_some_and(|on| on.as_ref() == Some(on_box)) => {}
+                if on.get(place).is_some_and(|on| on.as_ref() == Some(on_host)) => {}
             _ => bail!(
-                "{}: {place} is not the project's own container on {on_box}",
+                "{}: {place} is not the project's own container on {on_host}",
                 refusals::PLACE_UNKNOWN
             ),
         }
@@ -512,8 +512,8 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
             ))
         }
         Decision::CreateContainer { url, name } => {
-            let clone = match &on_box {
-                Some(on_box) => json!({"url": url, "box": on_box}),
+            let clone = match &on_host {
+                Some(on_host) => json!({"url": url, "host": on_host}),
                 None => json!({"url": url}),
             };
             if check {
@@ -522,7 +522,7 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
                 ));
             }
             reachable(&url)?;
-            let job = crate::people::admin::clone_container(&url, &name, on_box, CONTAINER)?;
+            let job = crate::people::admin::clone_container(&url, &name, on_host, CONTAINER)?;
             Ok(Placed::Answer(
                 json!({"job": job, "place": place, "clone": clone}),
             ))
@@ -593,9 +593,9 @@ mod tests {
             "git:h.dev/o/api",
             &[("host", "/h/api"), ("lab", "/s/lab/lab")],
         );
-        let machines = Known::of(&["lab"]);
+        let sandboxes = Known::of(&["lab"]);
         assert_eq!(
-            decide(&api, HOST, &machines).unwrap(),
+            decide(&api, HOST, &sandboxes).unwrap(),
             Decision::Run {
                 place: HOST.into(),
                 label: "api".into(),
@@ -603,7 +603,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decide(&api, "lab", &machines).unwrap(),
+            decide(&api, "lab", &sandboxes).unwrap(),
             Decision::Run {
                 place: "lab".into(),
                 label: "lab".into(),
@@ -638,18 +638,18 @@ mod tests {
 
     #[test]
     fn with_no_checkout_it_clones_or_is_refused_before_anything_runs() {
-        let machines = Known::of(&["lab"]);
+        let sandboxes = Known::of(&["lab"]);
         let local = record("local:host:ab", &[]);
-        let error = decide(&local, HOST, &machines).unwrap_err().to_string();
+        let error = decide(&local, HOST, &sandboxes).unwrap_err().to_string();
         assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
         let api = record("git:h.dev/o/api", &[]);
-        let error = decide(&api, "nowhere", &machines).unwrap_err().to_string();
+        let error = decide(&api, "nowhere", &sandboxes).unwrap_err().to_string();
         assert!(error.starts_with(refusals::PLACE_UNKNOWN), "{error}");
-        // Another project's machine never takes it.
-        let error = decide(&api, "lab", &machines).unwrap_err().to_string();
+        // Another project's sandbox never takes it.
+        let error = decide(&api, "lab", &sandboxes).unwrap_err().to_string();
         assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
         // Its own container, when no proxy serves its host, is unreachable.
-        let error = decide(&api, "api", &machines).unwrap_err().to_string();
+        let error = decide(&api, "api", &sandboxes).unwrap_err().to_string();
         assert!(error.starts_with(refusals::UNREACHABLE), "{error}");
         assert_eq!(clone_url(&api).as_deref(), Some("https://h.dev/o/api"));
     }

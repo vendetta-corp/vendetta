@@ -64,13 +64,13 @@ pub(crate) fn available() -> Available {
 }
 
 /// The clashes key of a target's own skills and servers: a person, or one
-/// of their machines (`PERSON/MACHINE`), or the admin's (`_machines/NAME`).
+/// of their sandboxes (`PERSON/SANDBOX`), or the admin's (`_sandboxes/NAME`).
 fn own_key(to: &To) -> Option<String> {
     match to {
         To::Everyone | To::Host => None,
         To::Person(name) => Some(name.clone()),
-        To::Project { owner, name } => Some(crate::tools::shared::machine_key(
-            owner.as_deref().unwrap_or(crate::tools::shared::MACHINES),
+        To::Project { owner, name } => Some(crate::tools::shared::sandbox_key(
+            owner.as_deref().unwrap_or(crate::tools::shared::SANDBOXES),
             name,
         )),
     }

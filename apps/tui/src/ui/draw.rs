@@ -24,17 +24,17 @@ impl App {
         frame.render_widget(block, area);
         let hints = self.jump_hints();
         let now = chrono::Utc::now().timestamp_millis();
-        // Each row's marks: machine, shares, muted, kept, ephemeral. They fill one column as wide as
+        // Each row's marks: sandbox, shares, muted, kept, ephemeral. They fill one column as wide as
         // the most any shown row has, so ages and titles line up.
         let marks = |entry: &vendetta_protocol::history::Entry| {
             let conversation = self.conversation(entry);
             let mut marks = Vec::new();
-            if let Some(machine) = self.machine(entry.pid) {
+            if let Some(sandbox) = self.sandbox(entry.pid) {
                 marks.push(Span::styled(
-                    format!("{} ", self.icons.get(Icon::Machine)),
-                    MACHINE,
+                    format!("{} ", self.icons.get(Icon::Sandbox)),
+                    SANDBOX,
                 ));
-                marks.extend(share_spans([machine], &self.icons));
+                marks.extend(share_spans([sandbox], &self.icons));
             }
             if self.teams.muted.contains(&conversation) {
                 marks.push(Span::styled(
@@ -126,8 +126,8 @@ impl App {
             } else {
                 format!("{marker} {hint:>2} ")
             };
-            let machine = self.machine(entry.pid);
-            let down = machine.filter(|_| !entry.exited).and_then(machine_state);
+            let sandbox = self.sandbox(entry.pid);
+            let down = sandbox.filter(|_| !entry.exited).and_then(sandbox_state);
             let mut spans = vec![
                 Span::styled(prefix, BLUE),
                 match down {
@@ -527,7 +527,7 @@ impl App {
         }
         if let Some(screen) = &self.overview {
             let status = if !self.error.is_empty() {
-                Some((crate::machines_ui::refusal(&self.error), true))
+                Some((crate::sandboxes_ui::refusal(&self.error), true))
             } else if !self.notice.is_empty() {
                 Some((self.notice.as_str(), false))
             } else {
@@ -767,8 +767,8 @@ impl App {
         // Compact mode has no header, where the worker's problem shows.
         let worker_error = problem.as_deref().filter(|_| compact);
         let footer = if !self.error.is_empty() {
-            // A machine's refusal shows its sentence, not its reason code.
-            crate::machines_ui::refusal(&self.error).to_owned()
+            // A sandbox's refusal shows its sentence, not its reason code.
+            crate::sandboxes_ui::refusal(&self.error).to_owned()
         } else if let Some(error) = worker_error {
             clean(error)
         } else if !self.warning.is_empty() {
@@ -1179,10 +1179,10 @@ impl App {
             // A folder keeps its end, the project's own name, when cut.
             let room = usize::from(available.saturating_sub(label_width))
                 .saturating_sub(tasks.as_ref().map_or(0, |span| span.width()));
-            // A container project: its badge, and its state when it is not
+            // A sandbox project: its badge, and its state when it is not
             // running, before its folder when a pane of it is open here.
             let container = self.row_container(row).map(|project| {
-                let mut spans = vec![Span::styled(self.icons.get(Icon::Machine), MACHINE)];
+                let mut spans = vec![Span::styled(self.icons.get(Icon::Sandbox), SANDBOX)];
                 spans.extend(
                     project
                         .state_label()
@@ -1202,7 +1202,7 @@ impl App {
                 (None, Kind::Window, Some(&index)) => {
                     clean(&crate::dialog::short_path(&self.unplaced[index].cwd, room)).into()
                 }
-                // A checkout's row: its folder here; a machine's is in the machine.
+                // A checkout's row: its folder here; a sandbox's is in the sandbox.
                 (None, Kind::Window, None) if row.key.contains(CHECKOUT) => {
                     match row
                         .key
@@ -1273,20 +1273,20 @@ impl App {
                     fit(&label, name_width),
                     if live || p.is_some() { BLUE } else { MUTED },
                 )];
-                // The project runs its agents in a machine.
-                if self.row_has_machine(row) {
+                // The project runs its agents in a sandbox.
+                if self.row_has_sandbox(row) {
                     spans.push(Span::styled(
-                        format!(" {}", self.icons.get(Icon::Machine)),
-                        MACHINE,
+                        format!(" {}", self.icons.get(Icon::Sandbox)),
+                        SANDBOX,
                     ));
-                    // A container project that is not running says so.
+                    // A sandbox project that is not running says so.
                     if let Some(state) = self.row_container(row).and_then(|p| p.state_label()) {
                         spans.push(Span::styled(format!(" {state}"), MUTED));
                     }
                     // This person's own, with how many people see some of it.
                     let given = share_spans(
-                        self.row_machines(row)
-                            .filter(|machine| machine.shared.is_none()),
+                        self.row_sandboxes(row)
+                            .filter(|sandbox| sandbox.shared.is_none()),
                         &self.icons,
                     );
                     if !given.is_empty() {
@@ -1411,8 +1411,8 @@ impl App {
             if state.is_some() {
                 let down = row
                     .hostless()
-                    .and_then(|index| self.machine(self.unplaced[index].pid))
-                    .and_then(machine_state)
+                    .and_then(|index| self.sandbox(self.unplaced[index].pid))
+                    .and_then(sandbox_state)
                     .is_some();
                 let color = match row.kind {
                     Kind::Session => BLUE,
@@ -1747,32 +1747,32 @@ impl App {
             );
         }
         self.preview_area = pieces[1];
-        let machine = selected
+        let sandbox = selected
             .is_none()
-            .then(|| self.selected_machine().cloned())
+            .then(|| self.selected_sandbox().cloned())
             .flatten();
-        if let (None, Some(found), Some(machine)) = (&selected, self.selected_hostless(), &machine)
+        if let (None, Some(found), Some(sandbox)) = (&selected, self.selected_hostless(), &sandbox)
         {
             let agent = &found;
-            let state = match machine.state {
-                // The sharer's Vendetta, not the machine, is what does not answer.
-                _ if machine.shared.as_ref().is_some_and(|shared| {
+            let state = match sandbox.state {
+                // The sharer's Vendetta, not the sandbox, is what does not answer.
+                _ if sandbox.shared.as_ref().is_some_and(|shared| {
                     shared.state == vendetta_protocol::SharedState::Unreachable
                 }) =>
                 {
                     format!(
                         " · {}'s Vendetta is not reachable",
-                        machine
+                        sandbox
                             .shared
                             .as_ref()
                             .map_or("", |shared| shared.by.as_str())
                     )
                 }
-                vendetta_protocol::MachineState::Running => String::new(),
-                vendetta_protocol::MachineState::Stopped => " · stopped".into(),
-                vendetta_protocol::MachineState::Unreachable => " · unreachable".into(),
-                vendetta_protocol::MachineState::Unavailable => " · unavailable".into(),
-                vendetta_protocol::MachineState::Updating => " · updating".into(),
+                vendetta_protocol::SandboxState::Running => String::new(),
+                vendetta_protocol::SandboxState::Stopped => " · stopped".into(),
+                vendetta_protocol::SandboxState::Unreachable => " · unreachable".into(),
+                vendetta_protocol::SandboxState::Unavailable => " · unavailable".into(),
+                vendetta_protocol::SandboxState::Updating => " · updating".into(),
             };
             frame.render_widget(
                 Paragraph::new(clean(&format!(
@@ -1782,9 +1782,9 @@ impl App {
                     } else {
                         agent.title.clone()
                     },
-                    share_line(machine, &self.icons),
-                    self.icons.get(Icon::Machine),
-                    machine.place(),
+                    share_line(sandbox, &self.icons),
+                    self.icons.get(Icon::Sandbox),
+                    sandbox.place(),
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
@@ -1818,7 +1818,7 @@ impl App {
                 pieces[1],
             );
         }
-        if selected.is_some() || machine.is_some() {
+        if selected.is_some() || sandbox.is_some() {
             if let Some(preview) = &self.preview {
                 let viewport = preview.viewport(&mut self.preview_scroll, pieces[1]);
                 frame.render_widget(
@@ -1847,7 +1847,7 @@ impl App {
                 );
             } else {
                 frame.render_widget(
-                    Paragraph::new(clean(crate::machines_ui::refusal(&self.preview_error)))
+                    Paragraph::new(clean(crate::sandboxes_ui::refusal(&self.preview_error)))
                         .style(Style::default().fg(MUTED)),
                     pieces[1],
                 );
@@ -2427,18 +2427,18 @@ fn deletion_lines(
     lines
 }
 
-/// What a machine agent's preview header says of its shares, after its
+/// What a sandbox agent's preview header says of its shares, after its
 /// title: who shares it; or who this person shares it with.
-fn share_line(machine: &crate::machines_ui::MachineAgent, icons: &IconSet) -> String {
-    if let Some(shared) = &machine.shared {
+fn share_line(sandbox: &crate::sandboxes_ui::SandboxAgent, icons: &IconSet) -> String {
+    if let Some(shared) = &sandbox.shared {
         return format!("  {} shared by {}", icons.get(Icon::Received), shared.by);
     }
-    if machine.shares.is_empty() {
+    if sandbox.shares.is_empty() {
         return String::new();
     }
     format!(
         "  {} shared with {}",
         icons.get(Icon::Given),
-        machine.shares.join(", ")
+        sandbox.shares.join(", ")
     )
 }

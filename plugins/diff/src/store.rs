@@ -39,9 +39,9 @@ pub struct Repo {
     pub top: PathBuf,
     #[serde(default)]
     pub remote: Option<String>,
-    /// The machine whose clone it is: its work tree is not read here.
+    /// The sandbox whose clone it is: its work tree is not read here.
     #[serde(default)]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -459,7 +459,7 @@ mod tests {
                 common,
                 top: repo.clone(),
                 remote: None,
-                machine: None,
+                sandbox: None,
             },
             branch: Some("feature".into()),
             base: "main".into(),

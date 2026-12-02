@@ -1,4 +1,4 @@
-//! People and shares on this computer (docs/protocol.md, "People and
+//! People and shares on this host (docs/protocol.md, "People and
 //! shares"). Each worker serves one Unix socket per person it knows, which
 //! names the caller, answers other people's workers a fixed set of calls about what it shares
 //! with them (`serve`), links to theirs (`link`), and lists what they share
@@ -103,9 +103,9 @@ fn display_name_setting() -> Option<String> {
     config.instances.display_name
 }
 
-/// Starts listening and linking. Inside a machine there are no people.
+/// Starts listening and linking. Inside a sandbox there are no people.
 pub(crate) fn start(context: Context) -> Option<Arc<Peers>> {
-    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some() {
+    if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_some() {
         return None;
     }
     let state = vendetta_protocol::state_directory();

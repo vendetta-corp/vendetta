@@ -715,8 +715,8 @@ pub struct Chat {
     pub ephemeral: bool,
     /// When auto-delete will remove the conversation.
     pub deletes_ms: Option<i64>,
-    /// The project machine its agent runs in.
-    pub machine: Option<crate::app_wire::AgentMachine>,
+    /// The project sandbox its agent runs in.
+    pub sandbox: Option<crate::app_wire::AgentSandbox>,
     /// Another worker of the coordinator runs its agent.
     pub worker: Option<crate::app_wire::TopicWorker>,
     /// This worker lists its agent, live or in its history, as its own; false for one

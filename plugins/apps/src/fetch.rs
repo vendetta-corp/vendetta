@@ -33,7 +33,7 @@ pub fn host(url: &str) -> Option<String> {
     }
 }
 
-/// Whether `host` (with any port) is this machine's loopback.
+/// Whether `host` (with any port) is this host's loopback.
 fn loopback(host: &str) -> bool {
     let name = match host.strip_prefix('[') {
         Some(rest) => rest.split(']').next().unwrap_or_default(),

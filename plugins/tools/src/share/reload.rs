@@ -1,11 +1,11 @@
 //! The admin's side of the sessions that load what is shared: after a
 //! target's servers change, its sessions that predate them reload once idle,
-//! and every 15 s each person, and the admin's machines, say which of the
+//! and every 15 s each person, and the admin's sandboxes, say which of the
 //! names shared with them they have of their own, which then stay theirs.
 //!
 //! Both go through the `claude-shared` service the Claude harness plugin
-//! serves on each worker: the admin's own (for the admin's machines), or a
-//! person's (`at: {person}`), which hands it to that worker's machines. A
+//! serves on each worker: the admin's own (for the admin's sandboxes), or a
+//! person's (`at: {person}`), which hands it to that worker's sandboxes. A
 //! person who cannot be reached now is asked again at the next look, until
 //! their worker answers; a call that may have run is never sent again.
 use serde_json::{Value, json};
@@ -17,13 +17,13 @@ use std::{
 use vendetta_protocol::{Client, Heartbeat};
 
 const SERVICE: &str = "claude-shared";
-/// How often the people and machines are asked; `VENDETTA_TEST_SHARED_STATUS_MS`
+/// How often the people and sandboxes are asked; `VENDETTA_TEST_SHARED_STATUS_MS`
 /// in a test.
 const STATUS: Duration = Duration::from_secs(15);
 const RELOAD_DEADLINE_MS: u64 = 30_000;
 const STATUS_DEADLINE_MS: u64 = 10_000;
 
-/// Whose sessions reload: the admin's machines (`None`), or a person's.
+/// Whose sessions reload: the admin's sandboxes (`None`), or a person's.
 pub type Whose = Option<String>;
 
 pub struct Reloads {
@@ -33,7 +33,7 @@ pub struct Reloads {
 }
 
 impl Reloads {
-    /// Starts the look at people's and machines' own names, and owed reloads.
+    /// Starts the look at people's and sandboxes' own names, and owed reloads.
     pub fn start(client: Arc<Client>) -> std::io::Result<Self> {
         let owed: Arc<Mutex<BTreeSet<String>>> = Arc::default();
         let (looker, owed_too) = (client.clone(), owed.clone());
@@ -108,8 +108,8 @@ fn ask_one(client: &Client, owed: &Mutex<BTreeSet<String>>, whose: &Whose, from:
             if let Some(person) = whose {
                 owed.lock().unwrap().remove(person);
             }
-            for machine in said["unreachable"].as_array().into_iter().flatten() {
-                eprintln!("vendetta-tools: {machine} was not reached for the reload");
+            for sandbox in said["unreachable"].as_array().into_iter().flatten() {
+                eprintln!("vendetta-tools: {sandbox} was not reached for the reload");
             }
         }
         Err(error) => {
@@ -156,7 +156,7 @@ fn clashes(client: &Client) -> anyhow::Result<()> {
         .flatten()
         .map(|(person, names)| (Some(person.clone()), names.clone()))
         .collect();
-    asked.push((None, names["machines"].clone()));
+    asked.push((None, names["sandboxes"].clone()));
     let answers: Vec<(Whose, Value)> = std::thread::scope(|scope| {
         let calls: Vec<_> = asked
             .iter()
@@ -191,7 +191,7 @@ fn clashes(client: &Client) -> anyhow::Result<()> {
 }
 
 /// The report's entries from each answer: a person's own names, and each
-/// machine's; the admin's machines carry no person. One that did not answer
+/// sandbox's; the admin's sandboxes carry no person. One that did not answer
 /// is left out and keeps what it said last.
 fn entries(answers: &[(Whose, Value)]) -> Vec<Value> {
     let set = |clashes: &Value| json!({"skills": names(&clashes["skills"]), "mcp": names(&clashes["mcp"])});
@@ -202,13 +202,13 @@ fn entries(answers: &[(Whose, Value)]) -> Vec<Value> {
         {
             let mut entry = set(&said["clashes"]);
             entry["person"] = json!(person);
-            entry["machine"] = Value::Null;
+            entry["sandbox"] = Value::Null;
             report.push(entry);
         }
-        for (machine, clashes) in said["machines"].as_object().into_iter().flatten() {
+        for (sandbox, clashes) in said["sandboxes"].as_object().into_iter().flatten() {
             let mut entry = set(clashes);
             entry["person"] = json!(whose);
-            entry["machine"] = json!(machine);
+            entry["sandbox"] = json!(sandbox);
             report.push(entry);
         }
     }
@@ -229,25 +229,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answers_become_entries_for_people_and_each_machine() {
+    fn answers_become_entries_for_people_and_each_sandbox() {
         let answers = [
             (
                 Some("ana".to_owned()),
                 json!({"clashes": {"skills": [], "mcp": []},
-                       "machines": {"shop": {"skills": ["notes"], "mcp": []}}}),
+                       "sandboxes": {"shop": {"skills": ["notes"], "mcp": []}}}),
             ),
             (
                 None,
                 json!({"clashes": {"skills": [], "mcp": []},
-                          "machines": {"lab": {"skills": [], "mcp": ["stand"]}}}),
+                          "sandboxes": {"lab": {"skills": [], "mcp": ["stand"]}}}),
             ),
         ];
         assert_eq!(
             entries(&answers),
             [
-                json!({"person": "ana", "machine": null, "skills": [], "mcp": []}),
-                json!({"person": "ana", "machine": "shop", "skills": ["notes"], "mcp": []}),
-                json!({"person": null, "machine": "lab", "skills": [], "mcp": ["stand"]}),
+                json!({"person": "ana", "sandbox": null, "skills": [], "mcp": []}),
+                json!({"person": "ana", "sandbox": "shop", "skills": ["notes"], "mcp": []}),
+                json!({"person": null, "sandbox": "lab", "skills": [], "mcp": ["stand"]}),
             ]
         );
     }

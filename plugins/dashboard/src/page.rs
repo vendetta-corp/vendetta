@@ -153,7 +153,7 @@ fn project(name: &str) -> Value {
 const MAX_KEY: usize = 200;
 
 /// A node's key: `PREFIX:NAME`, or, when that is longer than the worker
-/// takes (machines' conversation keys are long, and a team's names two),
+/// takes (sandboxes' conversation keys are long, and a team's names two),
 /// `PREFIX#` and a stable hash of the name.
 fn node_key(prefix: &str, name: &str) -> String {
     let key = format!("{prefix}:{name}");
@@ -226,7 +226,7 @@ fn trees(
 }
 
 /// A member's node in its manager's tree: a short, stable key, as node keys are at most 200
-/// bytes and two conversation keys (a machine's are wrapped) can pass that.
+/// bytes and two conversation keys (a sandbox's are wrapped) can pass that.
 #[cfg(test)]
 fn team_key(manager: &str, member: &str) -> String {
     node_key("team", &format!("{manager}:{member}"))
@@ -560,8 +560,8 @@ pub fn contributions(needs: usize) -> Value {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_tree_node_key_stays_short_for_machine_conversations() {
-        // Two wrapped machine conversation keys passed the 200-byte node key limit and the
+    fn a_tree_node_key_stays_short_for_sandbox_conversations() {
+        // Two wrapped sandbox conversation keys passed the 200-byte node key limit and the
         // plugin exited on every render.
         let manager = format!(
             "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{}",
@@ -673,8 +673,8 @@ mod tests {
     }
 
     #[test]
-    fn machines_teams_keep_keys_the_worker_takes() {
-        // Two machine conversation keys make a team key longer than 200 bytes.
+    fn sandboxes_teams_keep_keys_the_worker_takes() {
+        // Two sandbox conversation keys make a team key longer than 200 bytes.
         let long = |id: &str| {
             format!(
                 "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{id:0>36}"

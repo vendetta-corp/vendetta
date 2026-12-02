@@ -28,20 +28,20 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
 }
 
 #[test]
-fn a_machine_sends_a_bounded_number_of_alerts() {
+fn a_sandbox_sends_a_bounded_number_of_alerts() {
     let inner = vendetta_protocol::process_key("b", "fixture", 7, "9");
-    let machine = vendetta_protocol::machine_key("g", &inner).unwrap();
-    let mut budget = MachineBudget::default();
+    let sandbox = vendetta_protocol::sandbox_key("g", &inner).unwrap();
+    let mut budget = SandboxBudget::default();
     let now = Instant::now();
-    for _ in 0..MACHINE_ALERTS_PER_MINUTE {
-        assert!(budget.allow(&machine, now));
+    for _ in 0..SANDBOX_ALERTS_PER_MINUTE {
+        assert!(budget.allow(&sandbox, now));
     }
-    assert!(!budget.allow(&machine, now));
+    assert!(!budget.allow(&sandbox, now));
     assert!(
         budget.allow(&inner, now),
         "the host's own agents are not bounded"
     );
-    assert!(budget.allow(&machine, now + Duration::from_secs(61)));
+    assert!(budget.allow(&sandbox, now + Duration::from_secs(61)));
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn payload_is_private_by_default_and_title_is_explicitly_sanitized() {
     assert!(!message.title.contains("PRIVATE"));
     assert!(!message.body.contains("PRIVATE"));
     let settings = Settings {
-        label: "Chosen machine label".into(),
+        label: "Chosen sandbox label".into(),
         include_title: true,
         ..Settings::default()
     };

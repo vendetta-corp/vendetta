@@ -72,7 +72,7 @@ fn install_writes_the_plugin_beside_the_helper_it_loads() {
 }
 
 #[test]
-fn a_machine_launch_allows_everything_and_a_model_is_its_flag() {
+fn a_sandbox_launch_allows_everything_and_a_model_is_its_flag() {
     use vendetta_harness::{
         Harness,
         wire::{Choice, LaunchRequest},

@@ -56,7 +56,7 @@ struct Settings {
     /// The most processes and threads at once.
     tasks_max: u64,
     /// Above this the kernel reclaims the agent's memory hard: bytes with K,
-    /// M, G or T, a percentage of the machine's memory, or "infinity".
+    /// M, G or T, a percentage of the host's memory, or "infinity".
     memory_high: String,
     /// The kernel kills inside the scope past this.
     memory_max: String,
@@ -146,7 +146,7 @@ fn bytes(value: &str, total: u64) -> Option<u64> {
         .flatten()
 }
 
-/// The machine's memory in bytes, from `/proc/meminfo`.
+/// The host's memory in bytes, from `/proc/meminfo`.
 fn total_memory() -> u64 {
     std::fs::read_to_string("/proc/meminfo")
         .ok()
@@ -388,7 +388,7 @@ impl Scopes {
         }
     }
 
-    /// Events were lost: every listed agent of this machine gets its scope.
+    /// Events were lost: every listed agent of this host gets its scope.
     fn resync(&self, client: &Client) -> Result<()> {
         let listing = client.call("list_agents", json!({}))?;
         for agent in listing["agents"].as_array().into_iter().flatten() {

@@ -1,5 +1,5 @@
-//! Docker and rootless Podman as machine provisioners, through the subset of
-//! their CLIs both share, on this computer or over SSH (`ssh.rs`). Every
+//! Docker and rootless Podman as sandbox provisioners, through the subset of
+//! their CLIs both share, on this host or over SSH (`ssh.rs`). Every
 //! difference between Docker and Podman is in this file.
 
 pub mod ssh;
@@ -42,7 +42,7 @@ pub struct Oci {
 pub struct Runtime {
     pub kind: Kind,
     pub program: PathBuf,
-    /// The box it runs on, else this computer.
+    /// The host it runs on, else this host.
     pub ssh: Option<ssh::Ssh>,
 }
 
@@ -122,7 +122,7 @@ fn missing(error: &str) -> bool {
     error.contains("no such") || error.contains("not found")
 }
 
-/// A line Podman warns on, such as a box with no systemd user session.
+/// A line Podman warns on, such as a host with no systemd user session.
 fn warning(line: &str) -> bool {
     line.contains("level=warning")
 }
@@ -178,7 +178,7 @@ impl Runtime {
         command
     }
 
-    /// The runtime's Engine API socket on this computer, as its own CLI
+    /// The runtime's Engine API socket on this host, as its own CLI
     /// would reach it: `DOCKER_HOST` or the context's host for Docker,
     /// `CONTAINER_HOST` or its remote socket for Podman. None over ssh, for
     /// a TCP host, or for a socket nothing listens on.
@@ -374,7 +374,7 @@ impl Runtime {
             Request::BuildCommand { tag, context, args } => {
                 ensure!(
                     self.ssh.is_none(),
-                    "A box's image is copied from this computer's, never built there"
+                    "A host's image is copied from this host's, never built there"
                 );
                 json!(Argv {
                     argv: self.argv(self.build_arguments(&tag, &context, &args), false)
@@ -415,7 +415,7 @@ impl Runtime {
     }
 
     /// The OS and architecture its containers run: the runtime's host's,
-    /// asked of the runtime, so a box answers for itself.
+    /// asked of the runtime, so a host answers for itself.
     pub fn describe(&self, deadline: Duration) -> Result<Description> {
         let format = match self.kind {
             Kind::Docker => "{{.OSType}}\t{{.Architecture}}",
@@ -518,10 +518,10 @@ impl Runtime {
     }
 
     fn user_namespace(&self, arguments: &mut Vec<String>) {
-        // The owner is uid 1000 inside, so binds' files stay theirs. A box's
-        // machines bind nothing, and keep-id has rootless Podman copy and
+        // The owner is uid 1000 inside, so binds' files stay theirs. A host's
+        // sandboxes bind nothing, and keep-id has rootless Podman copy and
         // re-own the whole image for each new one (seconds here, minutes on
-        // a small box), so they run in Podman's own mapping.
+        // a small host), so they run in Podman's own mapping.
         if self.kind == Kind::Podman && self.ssh.is_none() {
             arguments.push("--userns=keep-id:uid=1000,gid=1000".into());
         }
@@ -546,7 +546,7 @@ impl Runtime {
         arguments
     }
 
-    /// `run -d` for a machine's container: no ports, no extra networks.
+    /// `run -d` for a sandbox's container: no ports, no extra networks.
     pub fn run_arguments(&self, spec: &Spec) -> Vec<String> {
         let mut arguments = strings(&["run", "--detach", "--init"]);
         arguments.extend([
@@ -669,9 +669,9 @@ fn bind(bind: &Bind) -> String {
     )
 }
 
-/// Podman restarts machines after a reboot only with this user's restart unit.
+/// Podman restarts sandboxes after a reboot only with this user's restart unit.
 fn enable_restart(kind: Kind, person: bool) -> Result<()> {
-    // A person's machines are the admin's Podman's: `people add` enables it.
+    // A person's sandboxes are the admin's Podman's: `people add` enables it.
     if kind != Kind::Podman || person {
         return Ok(());
     }

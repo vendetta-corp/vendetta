@@ -54,7 +54,7 @@ fn valid(report: &Value) -> bool {
                                 key.as_str(),
                                 "id" | "kind"
                                     | "instance"
-                                    | "machine"
+                                    | "sandbox"
                                     | "state"
                                     | "error"
                                     | "mcp_in_use"
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn the_status_says_the_plugin_servers_and_targets() {
         let status = json!({"plugin": "running", "offered": true, "targets": [
-            {"id": "machine:shop", "state": "ready", "error": null, "mcp_in_use": {"web": 2, "stand": 0}}]});
+            {"id": "sandbox:shop", "state": "ready", "error": null, "mcp_in_use": {"web": 2, "stand": 0}}]});
         let sources = json!({"items": [{"title": "web", "state": "ok"},
                                        {"title": "broken", "state": "failed", "reason": "Couldn't start"}]});
         let text = describe(&status, &sources);
@@ -235,7 +235,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("machine:shop")
+            text.contains("sandbox:shop")
                 && text.contains("in use: web 2")
                 && !text.contains("stand 0"),
             "{text}"
@@ -245,8 +245,8 @@ mod tests {
 
     #[test]
     fn reports_are_kept_only_in_their_shape() {
-        let good = json!({"targets": [{"id": "machine:m", "kind": "machine", "instance": null,
-            "machine": "m", "state": "ready", "error": null, "mcp_in_use": {"web": 1}}]});
+        let good = json!({"targets": [{"id": "sandbox:m", "kind": "sandbox", "instance": null,
+            "sandbox": "m", "state": "ready", "error": null, "mcp_in_use": {"web": 1}}]});
         assert!(valid(&good));
         let mut extra = good.clone();
         extra["targets"][0]["command"] = json!("/bin/x");
@@ -273,16 +273,16 @@ mod tests {
         };
         let wanted = [
             target("host", &["stand@coordinator"]),
-            target("machine:a", &[]),
-            target("machine:b", &["web"]),
-            target("machine:c", &["web"]),
+            target("sandbox:a", &[]),
+            target("sandbox:b", &["web"]),
+            target("sandbox:c", &["web"]),
         ];
         let reported = [
             state("host", Some(&[]), "ready"),
-            state("machine:a", Some(&[]), "ready"),
-            state("machine:b", None, "error"),
+            state("sandbox:a", Some(&[]), "ready"),
+            state("sandbox:b", None, "error"),
         ];
-        assert_eq!(pending(&wanted, &reported), ["host", "machine:c"]);
+        assert_eq!(pending(&wanted, &reported), ["host", "sandbox:c"]);
         let served = [state("host", Some(&["stand@coordinator"]), "ready")];
         assert_eq!(pending(&wanted[..1], &served), Vec::<String>::new());
     }

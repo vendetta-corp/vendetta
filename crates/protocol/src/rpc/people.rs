@@ -1,4 +1,4 @@
-//! People, sharing, machines, container projects, jobs, and synced credentials.
+//! People, sharing, sandboxes, sandbox projects, jobs, and synced credentials.
 
 use super::request;
 use crate::schema::{Typed, typed};
@@ -17,17 +17,17 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<PeopleUpdate>(),
         typed::<PeopleRemovePlan>(),
         typed::<PeopleRemove>(),
-        typed::<ContainerProjects>(),
-        typed::<ContainerProjectCreate>(),
-        typed::<ContainerProjectFinish>(),
-        typed::<ContainerProjectRemovePlan>(),
-        typed::<ContainerProjectRemove>(),
-        typed::<MachineStart>(),
-        typed::<MachineStop>(),
-        typed::<MachineRecreate>(),
-        typed::<MachineFetch>(),
-        typed::<MachineUpdate>(),
-        typed::<MachinesUpdateAll>(),
+        typed::<SandboxProjects>(),
+        typed::<SandboxProjectCreate>(),
+        typed::<SandboxProjectFinish>(),
+        typed::<SandboxProjectRemovePlan>(),
+        typed::<SandboxProjectRemove>(),
+        typed::<SandboxStart>(),
+        typed::<SandboxStop>(),
+        typed::<SandboxRecreate>(),
+        typed::<SandboxFetch>(),
+        typed::<SandboxUpdate>(),
+        typed::<SandboxesUpdateAll>(),
         typed::<PeopleOverviewRequest>(),
         typed::<SharingSet>(),
         typed::<SharingSources>(),
@@ -41,8 +41,8 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<ChatPeople>(),
         typed::<AddPersonNote>(),
         typed::<PersonNotes>(),
-        typed::<ListMachines>(),
-        typed::<FocusMachineAgent>(),
+        typed::<ListSandboxes>(),
+        typed::<FocusSandboxAgent>(),
         typed::<StartMaster>(),
         typed::<super::deletions::DeleteHistory>(),
         typed::<ReadAgentFileImage>(),
@@ -51,7 +51,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<CredentialForget>(),
         typed::<CredentialList>(),
         typed::<CredentialSync>(),
-        typed::<MachineStats>(),
+        typed::<SandboxStats>(),
     ]
 }
 
@@ -72,8 +72,8 @@ pub struct JobList {
 }
 
 /// A slow step the apps start: a person added, updated, or removed, a
-/// container project made, cloned, or removed, a machine recreated, or every
-/// machine updated. It runs the CLI command that does the same in a terminal.
+/// sandbox project made, cloned, or removed, a sandbox recreated, or every
+/// sandbox updated. It runs the CLI command that does the same in a terminal.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Job {
     pub id: String,
@@ -111,8 +111,8 @@ pub enum JobKind {
     /// A project's origin cloned on this worker, for a launch there.
     ProjectClone,
     ProjectRemove,
-    MachineRecreate,
-    MachinesUpdate,
+    SandboxRecreate,
+    SandboxesUpdate,
 }
 
 #[derive(
@@ -265,36 +265,36 @@ pub struct PeopleRemove {
 
 request!(PeopleRemove = "people_remove" => JobStarted);
 
-// Container projects and machines: the person's own, or with `person`
+// Sandbox projects and sandboxes: the person's own, or with `person`
 // (admin only) another person's, carried out by that person's worker.
 
-/// The container projects, and the boxes a new one can run on.
+/// The sandbox projects, and the hosts a new one can run on.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ContainerProjects {
+pub struct SandboxProjects {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
 }
 
-request!(ContainerProjects = "container_projects" => ContainerProjectList);
+request!(SandboxProjects = "sandbox_projects" => SandboxProjectList);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct ContainerProjectList {
-    pub projects: Vec<ContainerProject>,
-    /// The configured boxes a new project can run on.
-    pub boxes: Vec<ContainerBox>,
+pub struct SandboxProjectList {
+    pub projects: Vec<SandboxProject>,
+    /// The configured hosts a new project can run on.
+    pub hosts: Vec<SandboxHost>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct ContainerProject {
+pub struct SandboxProject {
     pub name: String,
-    pub state: ContainerState,
+    pub state: SandboxProjectState,
     /// The checkout it was cloned from.
     pub repo: String,
-    pub origin: ContainerOrigin,
+    pub origin: SandboxOrigin,
     /// It runs the image this install builds now.
     pub image_current: bool,
     /// Its memory limit.
@@ -303,9 +303,9 @@ pub struct ContainerProject {
     pub agents: u64,
     /// Why it is `unavailable` or `unreachable`.
     pub error: Option<String>,
-    /// The box it runs on; none for this computer.
-    #[serde(rename = "box")]
-    pub on_box: Option<String>,
+    /// The host it runs on; none for this host.
+    #[serde(rename = "host")]
+    pub on_host: Option<String>,
     /// Its branches not yet fetched into `repo`.
     pub unfetched: Vec<String>,
     pub shares: Vec<ProjectShare>,
@@ -319,36 +319,36 @@ pub struct ProjectShare {
     pub person: String,
 }
 
-/// A box of `[machines.boxes]` and its tags.
+/// A host of `[hosts]` and its tags.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct ContainerBox {
+pub struct SandboxHost {
     pub name: String,
     pub tags: Vec<String>,
 }
 
-/// A container project's machine, or `absent` while none is made.
+/// A sandbox project's sandbox, or `absent` while none is made.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum ContainerState {
+pub enum SandboxProjectState {
     Running,
     Stopped,
     Unreachable,
     Unavailable,
     /// Being made again on a new image, its volumes kept.
     Updating,
-    /// The container runtime is changing it now: `vendetta machine project list` alone.
+    /// The container runtime is changing it now: `vendetta sandbox project list` alone.
     Busy,
     /// Configured or listed, not made yet.
     #[default]
     Absent,
 }
 
-impl From<Option<crate::MachineState>> for ContainerState {
-    fn from(state: Option<crate::MachineState>) -> Self {
-        use crate::MachineState::*;
+impl From<Option<crate::SandboxState>> for SandboxProjectState {
+    fn from(state: Option<crate::SandboxState>) -> Self {
+        use crate::SandboxState::*;
         match state {
             None => Self::Absent,
             Some(Running) => Self::Running,
@@ -360,26 +360,26 @@ impl From<Option<crate::MachineState>> for ContainerState {
     }
 }
 
-/// How a container project began.
+/// How a sandbox project began.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
-pub enum ContainerOrigin {
+pub enum SandboxOrigin {
     /// A folder the person brought.
     #[default]
     Existing,
     New,
     Clone,
-    /// A machine of a box's own Vendetta.
+    /// A sandbox of a host's own Vendetta.
     Attached,
 }
 
-/// Creates a container project, as a job (`project_create`): `config`,
+/// Creates a sandbox project, as a job (`project_create`): `config`,
 /// `image`, `clone`, `claude`, `create`, `restart`, `ready`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ContainerProjectCreate {
+pub struct SandboxProjectCreate {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
@@ -394,16 +394,16 @@ pub struct ContainerProjectCreate {
     /// Its memory limit; the configured default when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<String>,
-    /// The box of `[machines.boxes]` it runs on (never a person's); this
-    /// computer when omitted.
-    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
-    pub on_box: Option<String>,
+    /// The host of `[hosts]` it runs on (never a person's); this
+    /// host when omitted.
+    #[serde(default, rename = "host", skip_serializing_if = "Option::is_none")]
+    pub on_host: Option<String>,
     /// A clone's name, when `from` names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
 
-request!(ContainerProjectCreate = "container_project_create" => JobStarted);
+request!(SandboxProjectCreate = "sandbox_project_create" => JobStarted);
 
 /// What a project comes from: one of `existing` (a git repository of the
 /// person's), `new` (an empty repository named so), or `clone` (a URL,
@@ -421,25 +421,25 @@ pub struct ProjectSource {
     pub name: Option<String>,
 }
 
-/// Finishes a recorded project that has no machine, from its own record, as
+/// Finishes a recorded project that has no sandbox, from its own record, as
 /// a `project_create` job.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ContainerProjectFinish {
+pub struct SandboxProjectFinish {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
     pub name: String,
 }
 
-request!(ContainerProjectFinish = "container_project_finish" => JobStarted);
+request!(SandboxProjectFinish = "sandbox_project_finish" => JobStarted);
 
-/// What removing a container project removes: its container, volumes, clone,
+/// What removing a sandbox project removes: its container, volumes, clone,
 /// conversations, and shares, and its folder when Vendetta made it or
 /// `delete_folder` says so. Owner callers only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ContainerProjectRemovePlan {
+pub struct SandboxProjectRemovePlan {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
@@ -449,12 +449,12 @@ pub struct ContainerProjectRemovePlan {
     pub delete_folder: bool,
 }
 
-request!(ContainerProjectRemovePlan = "container_project_remove_plan" => ProjectRemovalPlan);
+request!(SandboxProjectRemovePlan = "sandbox_project_remove_plan" => ProjectRemovalPlan);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ProjectRemovalPlan {
-    /// Goes back to `container_project_remove`.
+    /// Goes back to `sandbox_project_remove`.
     pub plan: String,
     pub lines: Vec<String>,
     /// What would be lost, said plainly; also among `lines`.
@@ -467,23 +467,23 @@ pub struct ProjectRemovalPlan {
     pub delete_folder: bool,
 }
 
-/// Removes a container project, as a job (`project_remove`), only while the
+/// Removes a sandbox project, as a job (`project_remove`), only while the
 /// plan, its warnings included, is unchanged. Owner callers only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ContainerProjectRemove {
+pub struct SandboxProjectRemove {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
-    /// The plan `container_project_remove_plan` gave.
+    /// The plan `sandbox_project_remove_plan` gave.
     pub plan: String,
 }
 
-request!(ContainerProjectRemove = "container_project_remove" => JobStarted);
+request!(SandboxProjectRemove = "sandbox_project_remove" => JobStarted);
 
-/// The arguments of `machine_start`, `machine_stop`, `machine_fetch`, and
-/// `machine_update`, as `vendetta machine` takes them.
-macro_rules! machine_actions {
+/// The arguments of `sandbox_start`, `sandbox_stop`, `sandbox_fetch`, and
+/// `sandbox_update`, as `vendetta sandbox` takes them.
+macro_rules! sandbox_actions {
     ($($(#[$doc:meta])* $name:ident = $method:literal;)*) => {$(
         $(#[$doc])*
         #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -493,57 +493,57 @@ macro_rules! machine_actions {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub person: Option<String>,
             pub name: String,
-            /// `machine_update`'s ref to update its clone to.
+            /// `sandbox_update`'s ref to update its clone to.
             #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
             pub reference: Option<String>,
         }
 
-        request!($name = $method => MachineSaid);
+        request!($name = $method => SandboxSaid);
     )*};
 }
 
-machine_actions! {
-    /// Starts a machine, as `vendetta machine start`.
-    MachineStart = "machine_start";
-    /// Stops a machine, as `vendetta machine stop`.
-    MachineStop = "machine_stop";
-    /// Fetches a machine's branches into its project, as `vendetta machine fetch`.
-    MachineFetch = "machine_fetch";
-    /// Updates a machine's clone, as `vendetta machine update`.
-    MachineUpdate = "machine_update";
+sandbox_actions! {
+    /// Starts a sandbox, as `vendetta sandbox start`.
+    SandboxStart = "sandbox_start";
+    /// Stops a sandbox, as `vendetta sandbox stop`.
+    SandboxStop = "sandbox_stop";
+    /// Fetches a sandbox's branches into its project, as `vendetta sandbox fetch`.
+    SandboxFetch = "sandbox_fetch";
+    /// Updates a sandbox's clone, as `vendetta sandbox update`.
+    SandboxUpdate = "sandbox_update";
 }
 
-/// What the machine command said.
+/// What the sandbox command said.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachineSaid {
+pub struct SandboxSaid {
     pub name: String,
     pub said: String,
 }
 
-/// Makes a machine again, as a job (`machine_recreate`).
+/// Makes a sandbox again, as a job (`sandbox_recreate`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MachineRecreate {
+pub struct SandboxRecreate {
     /// Another person's, for the admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
     pub name: String,
-    /// Stops a running machine first, which ends its agents; refused
-    /// (`machine_busy`) while it runs without it.
+    /// Stops a running sandbox first, which ends its agents; refused
+    /// (`sandbox_busy`) while it runs without it.
     #[serde(default, skip_serializing_if = "super::off")]
     pub stop: bool,
 }
 
-request!(MachineRecreate = "machine_recreate" => JobStarted);
+request!(SandboxRecreate = "sandbox_recreate" => JobStarted);
 
-/// Moves every machine onto this install's image, as one job
-/// (`machines_update`), or gives the one already running.
+/// Moves every sandbox onto this install's image, as one job
+/// (`sandboxes_update`), or gives the one already running.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MachinesUpdateAll {}
+pub struct SandboxesUpdateAll {}
 
-request!(MachinesUpdateAll = "machines_update_all" => JobStarted);
+request!(SandboxesUpdateAll = "sandboxes_update_all" => JobStarted);
 
 // The overview and sharing
 
@@ -570,7 +570,7 @@ pub struct AdminOverview {
     /// This worker's own agents' list.
     pub host: SharingList,
     pub people: Vec<OverviewPerson>,
-    /// Each of the admin's container projects' list.
+    /// Each of the admin's sandbox projects' list.
     pub projects: BTreeMap<String, Vec<SharingItem>>,
     pub available: SharingAvailable,
     pub jobs: Vec<Job>,
@@ -595,7 +595,7 @@ pub struct OverviewMe {
     pub admin: bool,
     /// "3 projects · 1 shared with Ana".
     pub line: String,
-    /// Container projects first, then host ones; never Chats.
+    /// Sandbox projects first, then host ones; never Chats.
     pub projects: Vec<MyProject>,
 }
 
@@ -603,10 +603,10 @@ pub struct OverviewMe {
 #[serde(default)]
 pub struct MyProject {
     pub name: String,
-    pub container: bool,
-    /// A container project's machine.
+    pub sandbox: bool,
+    /// A sandbox project's sandbox.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<ContainerState>,
+    pub state: Option<SandboxProjectState>,
     /// A host project's folder, `~` for the home.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
@@ -622,7 +622,7 @@ pub struct SharedWith {
     pub share: String,
 }
 
-/// What every person and container project gets.
+/// What every person and sandbox project gets.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct EveryoneSharing {
@@ -727,7 +727,7 @@ pub struct PersonProject {
     /// The share: received for theirs, given for this person's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share: Option<String>,
-    pub state: ContainerState,
+    pub state: SandboxProjectState,
 }
 
 /// A person's one address.
@@ -795,7 +795,7 @@ pub struct SharingItem {
     /// Set on the target this list belongs to: its switch turns it off.
     pub here: bool,
     pub state: SharingState,
-    /// Running machines that take it when next recreated: Claude's only.
+    /// Running sandboxes that take it when next recreated: Claude's only.
     pub restart: Vec<String>,
     /// Your own agents' or project's Claude, which they always have: no
     /// switch, only its source.
@@ -1068,7 +1068,7 @@ pub struct ShareList {
     pub received: Vec<ReceivedShare>,
 }
 
-/// A container project this person shares with another, in full.
+/// A sandbox project this person shares with another, in full.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct GivenShare {
@@ -1081,7 +1081,7 @@ pub struct GivenShare {
     pub created_ms: i64,
 }
 
-/// A container project another person shares with this one.
+/// A sandbox project another person shares with this one.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ReceivedShare {
@@ -1094,7 +1094,7 @@ pub struct ReceivedShare {
     pub state: crate::SharedState,
 }
 
-/// Shares a container project in full with `person`; sharing the same again
+/// Shares a sandbox project in full with `person`; sharing the same again
 /// gives the same share back.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1141,12 +1141,12 @@ pub struct Left {
     pub left: String,
 }
 
-/// A person's machine asks the admin's proxies, through its worker's link,
+/// A person's sandbox asks the admin's proxies, through its worker's link,
 /// for its folders, made now if missing.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyTarget {
-    pub machine: String,
+    pub sandbox: String,
 }
 
 request!(ProxyTarget = "proxy_target" => ProxyFolders);
@@ -1160,7 +1160,7 @@ pub struct ProxyFolders {
     pub git: String,
     /// Whether the admin's git proxy serves; without it no git socket comes.
     pub git_served: bool,
-    /// Whether the machine takes the admin's Claude login, as the resolver says now.
+    /// Whether the sandbox takes the admin's Claude login, as the resolver says now.
     pub claude_login: bool,
 }
 
@@ -1237,30 +1237,30 @@ pub struct NoteAdded {
     pub note: PersonNote,
 }
 
-// Machines
+// Sandboxes
 
-/// Every configured project machine, and this worker's own place, `host`.
+/// Every configured project sandbox, and this worker's own place, `host`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ListMachines {}
+pub struct ListSandboxes {}
 
-request!(ListMachines = "list_machines" => MachineList);
+request!(ListSandboxes = "list_sandboxes" => SandboxList);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachineList {
+pub struct SandboxList {
     /// This worker's, then each other linked worker's.
-    pub machines: Vec<MachineEntry>,
+    pub sandboxes: Vec<SandboxEntry>,
     /// This worker itself, the place `host`.
     pub host: HostPlace,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachineEntry {
+pub struct SandboxEntry {
     pub name: String,
-    pub state: ContainerState,
-    /// Its project, by name: the machine's own.
+    pub state: SandboxProjectState,
+    /// Its project, by name: the sandbox's own.
     pub project: String,
     pub repo: String,
     /// The image it runs.
@@ -1275,24 +1275,24 @@ pub struct MachineEntry {
     pub error: Option<String>,
     /// Made from another image than this install's: update-all moves it.
     pub outdated: bool,
-    /// The box it runs on; none for this computer.
-    #[serde(rename = "box")]
-    pub on_box: Option<String>,
-    /// A machine of a box's own Vendetta, whose image reads current.
+    /// The host it runs on; none for this host.
+    #[serde(rename = "host")]
+    pub on_host: Option<String>,
+    /// A sandbox of a host's own Vendetta, whose image reads current.
     pub attached: bool,
-    /// `linux` for every machine.
+    /// `linux` for every sandbox.
     pub os: String,
     /// The owner's tags, which project files select places by.
     pub tags: Vec<String>,
-    /// Another linked worker's machine: that worker.
+    /// Another linked worker's sandbox: that worker.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub worker: Option<MachineWorker>,
+    pub worker: Option<SandboxWorker>,
 }
 
-/// The linked worker a machine is on.
+/// The linked worker a sandbox is on.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachineWorker {
+pub struct SandboxWorker {
     /// Its id at the coordinator.
     pub id: String,
     pub name: String,
@@ -1305,25 +1305,25 @@ pub struct HostPlace {
     pub tags: Vec<String>,
 }
 
-/// Opens a machine agent's host attach pane, if needed, and selects and
-/// zooms the agent's pane inside the machine; the caller then navigates to
+/// Opens a sandbox agent's host attach pane, if needed, and selects and
+/// zooms the agent's pane inside the sandbox; the caller then navigates to
 /// the host pane. Names the agent by a `list_agents` handle or its wrapped
 /// `process_key`. Refused for an agent.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct FocusMachineAgent {
+pub struct FocusSandboxAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_key: Option<String>,
 }
 
-request!(FocusMachineAgent = "focus_machine_agent" => MachineAgentFocused);
+request!(FocusSandboxAgent = "focus_sandbox_agent" => SandboxAgentFocused);
 
 /// The host tmux pane, session, and window to navigate to.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachineAgentFocused {
+pub struct SandboxAgentFocused {
     pub id: String,
     pub process_key: String,
     pub host_pane: String,
@@ -1357,13 +1357,13 @@ pub struct MasterStarted {
     pub project: Option<String>,
     /// Whether it was started now.
     pub created: bool,
-    /// A person's Master, in their Chats machine: the rest of
+    /// A person's Master, in their Chats sandbox: the rest of
     /// `create_agent`'s receipt there.
     #[serde(flatten)]
     pub receipt: Map<String, Value>,
 }
 
-/// A machine agent's image at `path`, an absolute path inside the machine,
+/// A sandbox agent's image at `path`, an absolute path inside the sandbox,
 /// at most 8 MiB. Refused for a host agent. Never retried.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1381,7 +1381,7 @@ pub struct AgentFileImage {
     pub image: crate::MessageImage,
 }
 
-/// A machine agent's page from the machine's own pages folder: its file name
+/// A sandbox agent's page from the sandbox's own pages folder: its file name
 /// without `.html`. Refused for a host agent.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1401,31 +1401,31 @@ pub struct AgentPage {
     pub data: String,
 }
 
-/// Each linked machine's state and, while it runs, its figures. Supervised
+/// Each linked sandbox's state and, while it runs, its figures. Supervised
 /// plugins and callers no agent runs.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MachineStats {
+pub struct SandboxStats {
     /// Each one's writable layer too, which the runtime is slow to size.
     #[serde(default, skip_serializing_if = "super::off")]
     pub disk: bool,
 }
 
-request!(MachineStats = "machine_stats" => MachineStatsList);
+request!(SandboxStats = "sandbox_stats" => SandboxStatsList);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachineStatsList {
+pub struct SandboxStatsList {
     /// By name.
-    pub machines: Vec<MachineFigures>,
+    pub sandboxes: Vec<SandboxFigures>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachineFigures {
+pub struct SandboxFigures {
     pub name: String,
-    pub state: ContainerState,
-    /// A share of its CPU limit, else of this computer's cores, 0 to 1.
+    pub state: SandboxProjectState,
+    /// A share of its CPU limit, else of this host's cores, 0 to 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu: Option<f64>,
     /// Bytes.

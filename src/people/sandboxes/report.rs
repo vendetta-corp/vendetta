@@ -1,0 +1,508 @@
+//! `vendetta sandbox-report`: inside a sandbox, the link's far end. The host
+//! worker runs it with `RUNTIME exec -i`; it carries several connections to
+//! the sandbox's control socket over stdio as JSON lines, and runs a few tmux
+//! operations of its own. It reads stdin and exits on EOF, so a host link that
+//! dies ends it.
+//!
+//! The lines are `vendetta_link`'s, the host its dialer: the host opens
+//! channels (`open`, `frame`, `close`), the reporter answers on them (`frame`,
+//! `closed`), and either sends `{"pipe":PIPE}`, one connection's bytes. FRAME
+//! is the control protocol's, unchanged. The sandbox link's own lines, host
+//! to reporter: `{"op":{"id":1,"op":{"focus":{"pane":"%3"}}}}`,
+//! `{"serve":{"sockets":["claude/claude.sock","git/git.sock"]}}`. Reporter to
+//! host: `{"hello":{…}}` first, `{"result":{"id":1,"ok":…}}` or
+//! `{"result":{"id":1,"error":"…"}}`, `{"connect":{"s":S,"socket":"git/git.sock"}}`.
+
+use super::{ATTACH_ENV, INSIDE_ENV, TMUX_NAME, sockets::Served};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{BufReader, Write},
+    os::unix::net::UnixStream,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use vendetta_link::{Channels, Line, Pipes, Side, read_line};
+
+/// The link's own protocol version; the host refuses a reporter that speaks
+/// another. 3: pipes numbered in each end's own range (`vendetta_link::Side`).
+/// 4: the hello names its `sandbox`.
+pub const LINK_PROTOCOL: u32 = 4;
+
+/// A line host to reporter.
+pub type Down = Line<ToSandbox>;
+/// A line reporter to host.
+pub type Up = Line<FromSandbox>;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ToSandbox {
+    Op {
+        id: u64,
+        op: Op,
+    },
+    /// The proxy sockets to serve inside the sandbox, all of them (`sockets.rs`).
+    Serve {
+        sockets: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Op {
+    /// Select the pane's window and the pane, zoomed when it shares its window.
+    Focus { pane: String },
+    /// Detach tagged tmux clients whose tag is not kept.
+    Reap { keep: Vec<String> },
+    /// Make sure the project's session exists, for an attach pane to show.
+    Attach { session: String },
+    /// A sign of life; the host closes a link that stops answering.
+    Ping,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hello {
+    pub protocol: u32,
+    pub version: String,
+    pub sandbox: String,
+    pub providers: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum FromSandbox {
+    Hello(Hello),
+    Result {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ok: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// A process inside connected to served socket `socket`: pipe `s`.
+    Connect {
+        s: u32,
+        socket: String,
+    },
+}
+
+type Out = Arc<Mutex<std::io::Stdout>>;
+
+fn send(out: &Out, line: &[u8]) {
+    let mut out = out.lock().unwrap();
+    // A host that went away ends this process through stdin's EOF.
+    let _ = out.write_all(line);
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
+}
+
+fn send_up(out: &Out, up: &Up) {
+    if let Ok(line) = up.to_vec() {
+        send(out, &line);
+    }
+}
+
+/// Whether `pid`, a peer of this sandbox's control socket, is a reporter the
+/// host exec'd: this worker runs in a sandbox, and the peer runs
+/// `/usr/local/bin/vendetta sandbox-report` with parent 0, which only a
+/// process entering the container from outside has (PID 1 aside). It is no
+/// boundary: whatever runs in a sandbox can act as its worker (see
+/// docs/sandboxes.md); the host trusts nothing a sandbox says.
+pub fn is_reporter(pid: u32) -> bool {
+    if std::env::var_os(INSIDE_ENV).is_none() || pid <= 1 {
+        return false;
+    }
+    let info = vendetta_protocol::process::info(pid);
+    let command_line = vendetta_protocol::process::command_line(pid).unwrap_or_default();
+    let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
+    info.is_some_and(|(parent, name)| parent == 0 && name == "vendetta")
+        && arguments.first() == Some(&super::provisioner::VENDETTA.as_bytes())
+        && arguments.get(1) == Some(&b"sandbox-report".as_slice())
+}
+
+/// The launchable harnesses whose executable this sandbox's image has.
+/// Those built in, and this sandbox's harness plugins (`harness-ID`), which
+/// its worker, just started, may not have declared yet: of these, one known
+/// not to launch is left out.
+fn providers() -> Vec<String> {
+    use crate::agents::harness::registry;
+    let mut ids: Vec<String> = registry::launchable()
+        .map(|harness| harness.id().to_string())
+        .collect();
+    let config = crate::config::Config::load(None).ok();
+    if let Some(config) = &config {
+        crate::plugins::identify_kept_harnesses(config);
+        for id in vendetta_plugins::installed_harness_ids(&config.plugins) {
+            let launches = registry::get(&id).is_none_or(|harness| harness.capabilities.launchable);
+            if launches && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    // Each runs its configured program, else its id, found as a launch finds it.
+    ids.retain(|id| {
+        let configured = config
+            .as_ref()
+            .and_then(|config| config.harnesses.configured_program(id));
+        configured.map_or_else(
+            || vendetta_harness::find_executable(id, std::path::Path::new("/")).is_ok(),
+            |program| {
+                crate::agents::harnesses::program_resolves(program, std::path::Path::new("/"))
+            },
+        )
+    });
+    ids
+}
+
+pub fn run() -> Result<()> {
+    vendetta_protocol::exit_on_panic();
+    // Non-dumpable: an agent of the same user cannot open this process's
+    // /proc files, its stdin among them, to write lines of its own. Sandboxes
+    // are Linux containers; elsewhere there is no /proc to close.
+    // SAFETY: PR_SET_DUMPABLE takes integer arguments and reads no memory.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0)
+    };
+    let sandbox = std::env::var(INSIDE_ENV).context("sandbox-report runs only in a sandbox")?;
+    let socket = vendetta_protocol::socket_path()?;
+    // The worker may still be starting.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while UnixStream::connect(&socket).is_err() {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "The sandbox's worker is not up"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let out: Out = Arc::new(Mutex::new(std::io::stdout()));
+    send_up(
+        &out,
+        &Up::Other(FromSandbox::Hello(Hello {
+            protocol: LINK_PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").into(),
+            sandbox,
+            providers: providers(),
+        })),
+    );
+    let up: Arc<dyn Fn(&Up) + Send + Sync> = {
+        let out = out.clone();
+        Arc::new(move |up: &Up| send_up(&out, up))
+    };
+    let pipes = {
+        let up = up.clone();
+        Pipes::new(
+            Side::Listener,
+            Box::new(move |pipe| {
+                up(&Up::Pipe(pipe));
+                true
+            }),
+        )
+    };
+    let mut served = Served::new(super::sockets::ROOT.into(), pipes.clone(), up);
+    let channels = Arc::new(Open {
+        streams: Mutex::default(),
+        numbers: Channels::new(Side::Listener),
+    });
+    let mut input = BufReader::new(std::io::stdin().lock());
+    loop {
+        let Some(line) = read_line(&mut input)? else {
+            // The host is gone: end every connection with this process.
+            std::process::exit(0);
+        };
+        match Down::parse(&line).context(
+            "Invalid link line: the host runs another Vendetta; run vendetta sandbox update-all there",
+        )? {
+            Down::Open { c } => {
+                let mut streams = channels.streams.lock().unwrap();
+                if let Err(error) = channels.numbers.accept(c) {
+                    send_up(
+                        &out,
+                        &Up::Closed {
+                            c,
+                            error: Some(error.to_string()),
+                        },
+                    );
+                    continue;
+                }
+                match UnixStream::connect(&socket) {
+                    Ok(stream) => {
+                        let reader = stream.try_clone()?;
+                        streams.insert(c, stream);
+                        let (out, channels) = (out.clone(), channels.clone());
+                        std::thread::spawn(move || forward(c, reader, &out, &channels));
+                    }
+                    Err(error) => {
+                        channels.numbers.ended(c);
+                        send_up(
+                            &out,
+                            &Up::Closed {
+                                c,
+                                error: Some(error.to_string()),
+                            },
+                        );
+                    }
+                }
+            }
+            Down::Frame { c, frame } => {
+                let stream = channels
+                    .streams
+                    .lock()
+                    .unwrap()
+                    .get(&c)
+                    .and_then(|stream| stream.try_clone().ok());
+                // The host's frame, verbatim: the sandbox's worker reads it.
+                let written = stream.context("No such channel").and_then(|mut stream| {
+                    let frame = frame.get().as_bytes();
+                    ensure!(
+                        frame.len() < vendetta_protocol::MAX_FRAME,
+                        "Control frame is too large"
+                    );
+                    stream.write_all(frame)?;
+                    stream.write_all(b"\n")?;
+                    stream.flush()?;
+                    Ok(())
+                });
+                if let Err(error) = written
+                    && let Some(stream) = channels.streams.lock().unwrap().remove(&c)
+                {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    channels.numbers.ended(c);
+                    send_up(
+                        &out,
+                        &Up::Closed {
+                            c,
+                            error: Some(format!("{error:#}")),
+                        },
+                    );
+                }
+            }
+            Down::Close { c } => {
+                if let Some(stream) = channels.streams.lock().unwrap().remove(&c) {
+                    // Its reader sees the end and reports it closed.
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+            }
+            // The reporter opens no channels.
+            Down::Closed { .. } => {}
+            Down::Pipe(pipe) => pipes.receive(pipe),
+            Down::Other(ToSandbox::Serve { sockets }) => served.serve(&sockets),
+            Down::Other(ToSandbox::Op { id, op }) => {
+                let out = out.clone();
+                std::thread::spawn(move || {
+                    let up = match operate(op) {
+                        Ok(ok) => FromSandbox::Result {
+                            id,
+                            ok: Some(ok),
+                            error: None,
+                        },
+                        Err(error) => FromSandbox::Result {
+                            id,
+                            ok: None,
+                            error: Some(format!("{error:#}")),
+                        },
+                    };
+                    send_up(&out, &Up::Other(up));
+                });
+            }
+        }
+    }
+}
+
+/// The host's channels, each a connection to this sandbox's control socket.
+struct Open {
+    streams: Mutex<HashMap<u32, UnixStream>>,
+    numbers: Channels,
+}
+
+/// Copies one connection's frames to stdout, verbatim inside their envelope.
+fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Open) {
+    let mut reader = BufReader::new(stream);
+    let error = loop {
+        match read_line(&mut reader) {
+            Ok(Some(frame)) => send(out, &vendetta_link::frame_line(c, &frame)),
+            Ok(None) => break None,
+            Err(error) => break Some(format!("{error:#}")),
+        }
+    };
+    {
+        let mut streams = channels.streams.lock().unwrap();
+        streams.remove(&c);
+        channels.numbers.ended(c);
+    }
+    send_up(out, &Up::Closed { c, error });
+}
+
+fn tmux(arguments: &[&str]) -> Result<String> {
+    let mut command = Command::new(super::provisioner::TMUX);
+    command.arg("-L").arg(TMUX_NAME).args(arguments);
+    let output = super::provisioner::bounded(command, Duration::from_secs(10))?;
+    ensure!(
+        output.success(),
+        "tmux {}: {}",
+        arguments.first().copied().unwrap_or_default(),
+        output.stderr.trim()
+    );
+    Ok(output.stdout)
+}
+
+fn valid_pane(pane: &str) -> bool {
+    pane.strip_prefix('%').is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+fn operate(op: Op) -> Result<Value> {
+    match op {
+        Op::Focus { pane } => {
+            ensure!(valid_pane(&pane), "Not a tmux pane: {pane}");
+            let shape = tmux(&[
+                "display-message",
+                "-p",
+                "-t",
+                &pane,
+                "#{session_id}\t#{window_id}\t#{window_zoomed_flag}\t#{window_panes}",
+            ])?;
+            let fields: Vec<&str> = shape.trim_end().split('\t').collect();
+            let [session, window, zoomed, panes] = fields[..] else {
+                bail!("Unexpected tmux output");
+            };
+            tmux(&["select-window", "-t", window])?;
+            tmux(&["select-pane", "-t", &pane])?;
+            if zoomed != "1" && panes != "1" {
+                tmux(&["resize-pane", "-Z", "-t", &pane])?;
+            }
+            Ok(json!({"session": session, "window": window, "pane": pane}))
+        }
+        Op::Reap { keep } => {
+            let clients = tmux(&["list-clients", "-F", "#{client_pid}\t#{client_tty}"])?;
+            let mut reaped = Vec::new();
+            for line in clients.lines() {
+                let Some((pid, tty)) = line.split_once('\t') else {
+                    continue;
+                };
+                let Ok(pid) = pid.parse::<u32>() else {
+                    continue;
+                };
+                let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
+                let marker = format!("{ATTACH_ENV}=");
+                let Some(tag) = environment
+                    .split(|byte| *byte == 0)
+                    .find_map(|entry| entry.strip_prefix(marker.as_bytes()))
+                else {
+                    // Not an attach pane's client, such as a person's shell.
+                    continue;
+                };
+                let tag = String::from_utf8_lossy(tag);
+                if !keep.iter().any(|kept| *kept == tag) {
+                    tmux(&["detach-client", "-t", tty])?;
+                    reaped.push(tag.into_owned());
+                }
+            }
+            Ok(json!({"reaped": reaped}))
+        }
+        Op::Ping => Ok(json!({})),
+        Op::Attach { session } => {
+            ensure!(
+                vendetta_protocol::valid_sandbox_name(&session),
+                "Not a sandbox's session: {session}"
+            );
+            let target = format!("={session}");
+            if tmux(&["has-session", "-t", &target]).is_err() {
+                let directory = std::env::var("VENDETTA_PROJECT_DIR").unwrap_or_default();
+                tmux(&["new-session", "-d", "-s", &session, "-c", &directory])?;
+            }
+            Ok(json!({"session": session}))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn down(value: Value) -> Result<Down> {
+        Down::parse(&serde_json::to_vec(&value).unwrap())
+    }
+
+    fn json_of<X: Serialize + serde::de::DeserializeOwned>(line: &Line<X>) -> Value {
+        serde_json::from_slice(&line.to_vec().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_sandbox_links_own_lines_have_their_documented_shape() {
+        assert!(matches!(
+            down(json!({"open":{"c":1}})).unwrap(),
+            Down::Open { c: 1 }
+        ));
+        assert!(matches!(
+            down(json!({"op":{"id":2,"op":{"focus":{"pane":"%3"}}}})).unwrap(),
+            Down::Other(ToSandbox::Op {
+                id: 2,
+                op: Op::Focus { pane }
+            }) if pane == "%3"
+        ));
+        assert!(matches!(
+            down(json!({"frame":{"c":1,"frame":
+                {"type":"request","id":7,"method":"list_agents","params":{}}}}))
+            .unwrap(),
+            Down::Frame { c: 1, .. }
+        ));
+        assert!(down(json!({"open":{"c":1,"x":2}})).is_err());
+        assert!(down(json!({"exec":{"c":1}})).is_err());
+        assert!(down(json!({"hello":{"protocol":2}})).is_err());
+        assert!(matches!(
+            down(json!({"serve":{"sockets":["git/git.sock"]}})).unwrap(),
+            Down::Other(ToSandbox::Serve { sockets }) if sockets == ["git/git.sock"]
+        ));
+        assert_eq!(
+            json_of(&Down::Pipe(vendetta_link::Pipe::Eof { s: 4 })),
+            json!({"pipe":{"eof":{"s":4}}})
+        );
+        assert_eq!(
+            json_of(&Up::Other(FromSandbox::Connect {
+                s: 1,
+                socket: "claude/claude.sock".into()
+            })),
+            json!({"connect":{"s":1,"socket":"claude/claude.sock"}})
+        );
+        // The reporter writes frames verbatim; the host reads them as Up.
+        let raw = br#"{"frame":{"c":3,"frame":{"type":"response","id":7,"result":{"agents":[]}}}}"#;
+        assert!(matches!(Up::parse(raw).unwrap(), Up::Frame { c: 3, .. }));
+        assert_eq!(
+            json_of(&Up::Closed { c: 1, error: None }),
+            json!({"closed":{"c":1}})
+        );
+        let hello =
+            json!({"hello":{"protocol":LINK_PROTOCOL,"version":"1","sandbox":"m","providers":[]}});
+        assert!(matches!(
+            Up::parse(&serde_json::to_vec(&hello).unwrap()).unwrap(),
+            Up::Other(FromSandbox::Hello(Hello {
+                protocol: LINK_PROTOCOL,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn panes_are_tmux_ids() {
+        assert!(valid_pane("%0"));
+        assert!(valid_pane("%12"));
+        for bad in ["", "%", "12", "%1;", "%a", "-t"] {
+            assert!(!valid_pane(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_reporter_entering_from_outside_is_one() {
+        // This test process is no reporter: wrong parent, wrong arguments,
+        // and no sandbox in its environment.
+        assert!(!is_reporter(std::process::id()));
+        assert!(!is_reporter(1));
+        assert!(!is_reporter(0));
+    }
+}

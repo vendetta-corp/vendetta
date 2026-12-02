@@ -1,6 +1,6 @@
 //! Who the owner is: a caller no agent of this worker's runs (rule 1), on a
 //! terminal a person is looking at (rule 2). Supervised plugins and a
-//! machine's link are the owner's by how they were started, checked apart.
+//! sandbox's link are the owner's by how they were started, checked apart.
 //! Same-user processes are never a security boundary; this keeps agents from
 //! owner rights by accident or quietly, and anything that passes shows on
 //! the owner's screen.
@@ -29,7 +29,7 @@ pub(crate) enum Refusal {
     AgentTerminal { pid: u32 },
     /// Nothing that draws its terminal was found.
     UnknownTerminal,
-    /// Over ssh from this machine, from an `ssh` process not found.
+    /// Over ssh from this host, from an `ssh` process not found.
     LocalSsh,
     /// An in-process control: the worker acting for itself.
     Worker,
@@ -38,7 +38,7 @@ pub(crate) enum Refusal {
 /// Who the owner is on one control.
 #[derive(Clone)]
 pub(crate) enum Owner {
-    /// Always: a link whose other end checked already, or a machine's link.
+    /// Always: a link whose other end checked already, or a sandbox's link.
     Always,
     /// As this connection's caller passes the rules.
     Gate(std::sync::Arc<Gate>),
@@ -76,7 +76,7 @@ impl fmt::Display for Refusal {
             ),
             Self::LocalSsh => write!(
                 f,
-                "it runs over ssh from this machine, and the ssh process that connected cannot be found; run it from a terminal you can see, or use {ELSEWHERE}"
+                "it runs over ssh from this host, and the ssh process that connected cannot be found; run it from a terminal you can see, or use {ELSEWHERE}"
             ),
             Self::Worker => write!(f, "Vendetta acts here for itself, not for the owner"),
         }
@@ -237,7 +237,7 @@ const SSH_HOPS: usize = 3;
 
 /// Rules 1 and 2 for `pid`. A terminal an ssh session draws, whose holder
 /// root's sshd hides, is the owner's when its connection comes from another
-/// machine; from this one, the `ssh` process that made it is judged instead,
+/// host; from this one, the `ssh` process that made it is judged instead,
 /// so an agent's `ssh localhost` is still an agent's.
 fn owner_of(pid: u32, hosts: &Hosts, hops: usize) -> Result<(), Refusal> {
     let processes = crate::agents::discovery::processes();
@@ -274,7 +274,7 @@ fn owner_of(pid: u32, hosts: &Hosts, hops: usize) -> Result<(), Refusal> {
 
 /// Rule 2 for a terminal whose holder is hidden, by the ssh session that
 /// made it, if any; `local` judges the `ssh` process of a connection from
-/// this machine.
+/// this host.
 fn over_ssh(
     client: Option<vendetta_protocol::process::SshClient>,
     hops: usize,
@@ -404,7 +404,7 @@ mod tests {
             over_ssh(Some(SshClient::Local(None)), 0, never),
             Err(Refusal::LocalSsh)
         );
-        // From this machine, the ssh process's own standing decides.
+        // From this host, the ssh process's own standing decides.
         let agent = |pid| {
             Err(Refusal::Agent {
                 pid,

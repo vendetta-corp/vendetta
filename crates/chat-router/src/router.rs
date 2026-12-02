@@ -98,8 +98,6 @@ mod idle_timeout;
 #[path = "input.rs"]
 mod input;
 pub use input::{document_entry, with_documents};
-#[path = "machines.rs"]
-mod machines;
 #[path = "progress.rs"]
 pub mod progress;
 #[path = "recovery.rs"]
@@ -110,6 +108,8 @@ mod regroup;
 mod reset;
 #[path = "running.rs"]
 mod running;
+#[path = "sandboxes.rs"]
+mod sandboxes;
 #[path = "secrets.rs"]
 mod secrets;
 #[path = "session_wizard.rs"]
@@ -203,8 +203,8 @@ pub type Agent = vendetta_protocol::AgentInfo;
 enum Resumed {
     /// A host terminal and its tmux server.
     Host { target: String, server: String },
-    /// A machine, and its process once the machine listed it.
-    Machine {
+    /// A sandbox, and its process once the sandbox listed it.
+    Sandbox {
         name: String,
         process: Option<String>,
     },
@@ -214,23 +214,23 @@ impl Resumed {
     fn matches(&self, agent: &Agent) -> bool {
         match self {
             Self::Host { target, server } => {
-                agent.machine.is_none()
+                agent.sandbox.is_none()
                     && agent.server_key.as_deref() == Some(server.as_str())
                     && format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane)
                         == *target
             }
-            Self::Machine { name, process } => {
+            Self::Sandbox { name, process } => {
                 agent
-                    .machine
+                    .sandbox
                     .as_ref()
-                    .is_some_and(|machine| machine.name == *name)
+                    .is_some_and(|sandbox| sandbox.name == *name)
                     && process.as_ref().is_none_or(|key| *key == agent.process_key)
             }
         }
     }
 }
 
-/// A listing's `machine`; one this plugin cannot read is a machine all the
+/// A listing's `sandbox`; one this plugin cannot read is a sandbox all the
 /// same, shown unreachable, so the agent is never taken for a host one.
 #[derive(Deserialize)]
 pub struct Message {
@@ -240,7 +240,7 @@ pub struct Message {
     images: Vec<vendetta_protocol::MessageImage>,
     #[serde(default)]
     image_refs: Vec<String>,
-    /// Why a machine could not load the images its agent's reply names.
+    /// Why a sandbox could not load the images its agent's reply names.
     #[serde(default)]
     images_error: Option<String>,
     #[serde(default)]
@@ -1044,13 +1044,13 @@ impl State {
             };
             let own = reference.validate().is_ok() && reference.provider == topic.provider;
             if own
-                && machines::final_conversation(reference).as_deref()
+                && sandboxes::final_conversation(reference).as_deref()
                     == Some(topic.conversation_key.as_str())
             {
                 continue;
             }
             let moved = own
-                .then(|| machines::final_for_key(reference, &topic.conversation_key))
+                .then(|| sandboxes::final_for_key(reference, &topic.conversation_key))
                 .flatten();
             let hash = vendetta_protocol::reference::conversation_hash(&topic.conversation_key);
             let what = if moved.is_some() {
@@ -1157,7 +1157,7 @@ impl State {
                 reference.validate()?;
                 ensure!(
                     reference.provider == topic.provider
-                        && machines::final_conversation(reference).as_deref()
+                        && sandboxes::final_conversation(reference).as_deref()
                             == Some(topic.conversation_key.as_str()),
                     "Invalid delivered final identity"
                 );
@@ -1461,7 +1461,7 @@ struct DeleteConfirmation {
 }
 
 pub struct Router {
-    /// Where machine agents' pages are copied to, the app's pages folder.
+    /// Where sandbox agents' pages are copied to, the app's pages folder.
     pages: PathBuf,
     #[cfg(feature = "testing")]
     pub store: StateFile,
@@ -2088,7 +2088,7 @@ impl Router {
         match self.control.call(name, args) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
-            Err(error) => Err(match machines::MachineRefused::from_error(&error) {
+            Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
                 Some(refused) => refused.into(),
                 None => delivery_diagnostics::ControlFailure::new(&error).into(),
             }),
@@ -2352,9 +2352,9 @@ impl Router {
             if let Err(error) = self.handle(&update) {
                 delivery_event(DeliveryEvent::HandlerFailed, &update, Some(&error));
                 self.active()?;
-                // A machine refusal reached nothing: what this update claimed
+                // A sandbox refusal reached nothing: what this update claimed
                 // is released, and the owner reads why.
-                if machines::refused(&error).is_some() {
+                if sandboxes::refused(&error).is_some() {
                     self.release_refused(&update, &error)?;
                     self.state.update = None;
                     self.save()?;
@@ -2615,9 +2615,9 @@ impl Router {
             };
             let key = self.state.topics[index].conversation_key.clone();
             match &result {
-                // A machine that cannot answer now is waited for: nothing
+                // A sandbox that cannot answer now is waited for: nothing
                 // reached it, and the topic is reconciled once it can.
-                Err(error) if machines::refused(error).is_some() => {}
+                Err(error) if sandboxes::refused(error).is_some() => {}
                 Err(error) => {
                     self.trouble(&key, Some(error));
                     self.state.idle_observations.remove(&key);
@@ -3241,9 +3241,9 @@ impl Router {
             } else {
                 "was"
             };
-            if agent.machine.is_some() {
+            if agent.sandbox.is_some() {
                 notes.push(format!(
-                    "{noun} {name} {verb} not attached: {} stay in the project machine.",
+                    "{noun} {name} {verb} not attached: {} stay in the project sandbox.",
                     match kind {
                         Linked::Video => "videos",
                         Linked::Audio => "audio files",
@@ -3312,16 +3312,16 @@ impl Router {
 
 fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> Result<Vec<Image>> {
     ensure!(message.images.len() <= 10, "Too many native images");
-    // A machine loads its agent's images itself: the image files, artifact
+    // A sandbox loads its agent's images itself: the image files, artifact
     // root, and working directory of its response name nothing here, and are
     // never opened, whatever it sends.
     ensure!(
-        agent.machine.is_none() || message.image_refs.is_empty(),
-        "A machine reply named image files"
+        agent.sandbox.is_none() || message.image_refs.is_empty(),
+        "A sandbox reply named image files"
     );
     ensure!(
         message.images_error.is_none(),
-        "The machine could not load the reply's images"
+        "The sandbox could not load the reply's images"
     );
     let cwd = &agent.cwd;
     let mut images = Vec::new();
@@ -3337,7 +3337,7 @@ fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> 
         );
         images.push(decoded);
     }
-    if agent.machine.is_some() {
+    if agent.sandbox.is_some() {
         return Ok(images);
     }
     let linked = super::replies::load(&message.image_refs, cwd, local_root)?;

@@ -92,7 +92,7 @@ impl Dialog {
         if self.confirming {
             match action {
                 Some(Action::Confirm) => match validate_session(&self.name, &self.cwd)
-                    .and_then(|()| crate::machines_ui::host_cwd(&self.cwd))
+                    .and_then(|()| crate::sandboxes_ui::host_cwd(&self.cwd))
                 {
                     Ok(()) => {
                         let (sender, receiver) = mpsc::channel();
@@ -144,7 +144,7 @@ impl Dialog {
                 self.error.clear();
             }
             Some(Action::Confirm) => match validate_session(&self.name, &self.cwd)
-                .and_then(|()| crate::machines_ui::host_cwd(&self.cwd))
+                .and_then(|()| crate::sandboxes_ui::host_cwd(&self.cwd))
             {
                 // tmux refuses a name in use; say so before anything is sent.
                 // Names are compared, not targeted: a dot in a target names a pane.

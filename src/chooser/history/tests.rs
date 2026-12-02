@@ -959,7 +959,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
     first.provider = crate::agents::harness::registry::BRIDGED.into();
     first.session_id = CLAUDE_ID.into();
     first.session_file = transcript.to_string_lossy().into_owned();
-    first.title = "hello machine".into();
+    first.title = "hello sandbox".into();
     append(dir.path(), "observed", &first).unwrap();
     // Resumed, then observed once while tmux still titled its pane with the
     // host's name, and closed before the agent set its own.
@@ -1010,7 +1010,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert!(entries[0].exited);
     assert_eq!(entries[0].pid, u32::MAX - 1);
-    assert_eq!(entries[0].title, "hello machine");
+    assert_eq!(entries[0].title, "hello sandbox");
 }
 
 #[test]

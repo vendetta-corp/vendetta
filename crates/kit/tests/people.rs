@@ -1,6 +1,6 @@
 //! Replays `fixtures/kit/providers.json`, `sharing.json`, and
-//! `fixtures/machine-names.json`: what the iOS kit (and the worker, for
-//! machine names) did before they called this crate.
+//! `fixtures/sandbox-names.json`: what the iOS kit (and the worker, for
+//! sandbox names) did before they called this crate.
 use serde_json::{Value, json};
 use std::path::Path;
 use vendetta_kit::names;
@@ -161,10 +161,10 @@ fn names_follow_ios_and_the_worker() {
             "{case}"
         );
     }
-    for case in fixture("machine-names.json").as_array().unwrap() {
+    for case in fixture("sandbox-names.json").as_array().unwrap() {
         let typed = case["typed"].as_str().unwrap();
         assert_eq!(
-            names::machine_name(typed).as_deref(),
+            names::sandbox_name(typed).as_deref(),
             case["name"].as_str(),
             "{typed:?}"
         );

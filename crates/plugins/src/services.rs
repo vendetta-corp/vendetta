@@ -671,7 +671,7 @@ mod tests {
         let bad = set(
             connection,
             "shared",
-            &json!([{"name": "remote-test", "methods": [{"name": "x", "remote": ["machine"]}]}]),
+            &json!([{"name": "remote-test", "methods": [{"name": "x", "remote": ["sandbox"]}]}]),
         );
         assert!(bad.is_err());
         let listed = list();

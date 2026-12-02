@@ -420,7 +420,7 @@ pub struct AgentMessage {
     pub image_refs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_reference: Option<FinalReference>,
-    /// Inside a machine: why its named images were not loaded.
+    /// Inside a sandbox: why its named images were not loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images_error: Option<String>,
 }

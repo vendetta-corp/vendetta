@@ -528,7 +528,7 @@ impl Chat {
                 }
                 vec![]
             }
-            "tasks" | "jobs" | "shares" | "people" | "people_overview" | "machines"
+            "tasks" | "jobs" | "shares" | "people" | "people_overview" | "sandboxes"
             | "projects" | "workers" => {
                 // Pushed whole, so a replayed one only repeats what is held.
                 if self.newer(frame) { pass } else { vec![] }

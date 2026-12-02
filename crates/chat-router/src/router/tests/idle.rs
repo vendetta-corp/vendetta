@@ -608,7 +608,7 @@ fn spoken_marked(
             },
             name: "a.mp4".into(),
             sent_from: "/owned/a.mp4".into(),
-            pinned: format!("kept by Vendetta, not readable in your machine ({VIDEO})"),
+            pinned: format!("kept by Vendetta, not readable in your sandbox ({VIDEO})"),
             tracks: Vec::new(),
         }],
         pictures: Vec::new(),

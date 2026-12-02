@@ -1,10 +1,10 @@
-//! People, sharing, container projects, and shares from the app
+//! People, sharing, sandbox projects, and shares from the app
 //! (docs/app-protocol.md, "People" through "Shares"): each request is one worker
 //! method, carried out by this person's own worker. The admin's devices alone
 //! manage people and what they get; every device reads the overview and lists
 //! people, for the share sheet. The worker's `people`, `shares`, and `jobs`
 //! events reach every device as the app's own, and with `sharing` and
-//! `machines` they push `people_overview` again.
+//! `sandboxes` they push `people_overview` again.
 
 use super::{CALL_TIMEOUT, Shared, client, resubscribe, spawn_request};
 use crate::app_wire as wire;
@@ -140,36 +140,36 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             if args.get("person").is_some_and(|value| !value.is_null()) {
                 ensure!(admin, ADMIN_ONLY);
             }
-            let machine = |method| Ok((method, picked(&["person", "name", "ref"])));
+            let sandbox = |method| Ok((method, picked(&["person", "name", "ref"])));
             match action {
-                "list" => Ok(("container_projects", picked(&["person"]))),
+                "list" => Ok(("sandbox_projects", picked(&["person"]))),
                 "create" => Ok((
-                    "container_project_create",
-                    picked(&["person", "from", "make_git", "box"]),
+                    "sandbox_project_create",
+                    picked(&["person", "from", "make_git", "host"]),
                 )),
-                "start" => machine("machine_start"),
-                "stop" => machine("machine_stop"),
-                "recreate" => Ok(("machine_recreate", picked(&["person", "name", "stop"]))),
-                "fetch" => machine("machine_fetch"),
-                "update" => machine("machine_update"),
+                "start" => sandbox("sandbox_start"),
+                "stop" => sandbox("sandbox_stop"),
+                "recreate" => Ok(("sandbox_recreate", picked(&["person", "name", "stop"]))),
+                "fetch" => sandbox("sandbox_fetch"),
+                "update" => sandbox("sandbox_update"),
                 "remove_plan" => Ok((
-                    "container_project_remove_plan",
+                    "sandbox_project_remove_plan",
                     json!({"person": args["person"], "name": text("name")?,
                            "delete_folder": args["delete_folder"].as_bool().unwrap_or(false)}),
                 )),
                 // In the person's Vendetta whose plan it is, as remove_plan was.
                 "remove" => Ok((
-                    "container_project_remove",
+                    "sandbox_project_remove",
                     json!({"person": args["person"], "plan": plan()?}),
                 )),
                 // A create a restart cut off, or that failed: finished from its record.
-                "finish" => Ok(("container_project_finish", picked(&["person", "name"]))),
+                "finish" => Ok(("sandbox_project_finish", picked(&["person", "name"]))),
                 _ => bail!("Unsupported projects action"),
             }
         }
         "shares" => Ok(match action {
             "list" => ("shares", json!({})),
-            // Only a whole container project is shared, with one level of access.
+            // Only a whole sandbox project is shared, with one level of access.
             "share" => (
                 "share",
                 json!({"project": text("project")?, "person": text("person")?}),
@@ -223,7 +223,7 @@ fn result(shared: &Shared, kind: &str, action: &str, value: Value) -> Value {
     }
 }
 
-/// `container_projects` as the app lists it: each share by its person's
+/// `sandbox_projects` as the app lists it: each share by its person's
 /// display name, as the share sheet shows it.
 fn projects(shared: &Shared, mut value: Value) -> Value {
     let names: std::collections::HashMap<String, String> = client(shared)
@@ -382,7 +382,7 @@ fn shares(shared: &Shared, value: &Value) -> Value {
 }
 
 /// Sends every device the worker's `people`, `shares`, and `jobs` changes,
-/// and `people_overview` after any of them, `sharing`, or `machines`; keeps
+/// and `people_overview` after any of them, `sharing`, or `sandboxes`; keeps
 /// the admin flag current. A `projects` change renames the groups of
 /// renamed records and tells devices to read `agents projects` again.
 #[cfg_attr(test, allow(dead_code))]
@@ -404,7 +404,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                         Topic::People,
                         Topic::Shares,
                         Topic::Jobs,
-                        Topic::Machines,
+                        Topic::Sandboxes,
                         Topic::Sharing,
                         Topic::Projects,
                     ],
@@ -464,7 +464,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     Event::People,
                     Event::Shares,
                     Event::Jobs,
-                    Event::Machines,
+                    Event::Sandboxes,
                     Event::Sharing,
                 ]
                 .iter()
@@ -475,8 +475,8 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     let frame = json!({"type": "people_overview", "value": overview(&value)});
                     frames.push((3, frame));
                 }
-                // A machine changed state: devices read their container projects again.
-                let machines = changed.contains(&Event::Machines);
+                // A sandbox changed state: devices read their sandbox projects again.
+                let sandboxes = changed.contains(&Event::Sandboxes);
                 let projects = changed.contains(&Event::Projects)
                     && client
                         .call_timeout("list_projects", json!({}), CALL_TIMEOUT)
@@ -485,7 +485,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                             let _ = shared.hub.lock().set_projects(&listed);
                             true
                         });
-                if (frames.is_empty() && !machines && !projects)
+                if (frames.is_empty() && !sandboxes && !projects)
                     || shared.active.load(Ordering::Acquire) == 0
                 {
                     // Nobody to tell; a device asks for each list when it connects.
@@ -500,8 +500,8 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                         hub.emit(frame);
                     }
                 }
-                if machines {
-                    hub.emit(json!({"type": "machines"}));
+                if sandboxes {
+                    hub.emit(json!({"type": "sandboxes"}));
                 }
                 if projects {
                     hub.emit(json!({"type": "projects"}));
@@ -558,7 +558,7 @@ mod tests {
             );
             assert!(call(kind, action, &args, true).is_ok(), "{kind} {action}");
         }
-        // A person's own container projects need no admin.
+        // A person's own sandbox projects need no admin.
         let (method, args) = call(
             "projects",
             "create",
@@ -566,7 +566,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(method, "container_project_create");
+        assert_eq!(method, "sandbox_project_create");
         assert_eq!(args, json!({"from": {"new": "soup"}}));
     }
 
@@ -685,7 +685,7 @@ mod tests {
     }
 
     #[test]
-    fn a_job_on_the_admin_s_own_machine_before_its_first_step_reaches_the_app() {
+    fn a_job_on_the_admin_s_own_sandbox_before_its_first_step_reaches_the_app() {
         // As the worker's `jobs {}` gives a `people_add` just started.
         let listed = jobs(&json!({"jobs": [
             {"id": "j-1", "kind": "people_add", "person": null, "target": "mira",
@@ -745,7 +745,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(method, "container_project_remove");
+        assert_eq!(method, "sandbox_project_remove");
         assert_eq!(args["person"], "qa2");
         let (method, args) = call(
             "projects",
@@ -754,7 +754,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(method, "container_project_finish");
+        assert_eq!(method, "sandbox_project_finish");
         assert_eq!(args, json!({"person": "qa2", "name": "qa2-proj"}));
         // One's own needs no admin.
         assert!(call("projects", "finish", &json!({"name": "mine"}), false).is_ok());

@@ -197,10 +197,10 @@ impl Hub {
             .iter()
             .map(|attachment| attachment.marks.clone())
             .collect();
-        let machine = input
+        let sandbox = input
             .topic
             .as_ref()
-            .is_some_and(|topic| state.machines.contains_key(topic));
+            .is_some_and(|topic| state.sandboxes.contains_key(topic));
         // Each track a cue mark names, read from its kept copy.
         let mut tracks = marks::Tracks::new();
         let mut kept_tracks: Vec<(String, crate::media_store::Track)> = Vec::new();
@@ -220,8 +220,8 @@ impl Hub {
                 .and_then(|text| vendetta_media::subtitles::read_normalized(&text).ok())
                 .context("That subtitle track is no longer kept; it cannot be marked")?;
             let pinned = match media.path(&id) {
-                Some(path) if !machine => format!("{} {}", path.display(), marks::TRACK_COPY),
-                _ => format!("kept by Vendetta, not readable in your machine ({id})"),
+                Some(path) if !sandbox => format!("{} {}", path.display(), marks::TRACK_COPY),
+                _ => format!("kept by Vendetta, not readable in your sandbox ({id})"),
             };
             tracks.insert(
                 key,
@@ -265,13 +265,13 @@ impl Hub {
                 let sent_from = match media.source(id, input.topic.as_deref()) {
                     Some(path) => path.display().to_string(),
                     None if meta.owner => "the owner".into(),
-                    None => "not recorded (a tool result or your project machine)".into(),
+                    None => "not recorded (a tool result or your project sandbox)".into(),
                 };
                 let pinned = match media.path(id) {
-                    Some(path) if !machine => {
+                    Some(path) if !sandbox => {
                         format!("{} {}", path.display(), marks::witnessed(known[id].kind))
                     }
-                    _ => format!("kept by Vendetta, not readable in your machine ({id})"),
+                    _ => format!("kept by Vendetta, not readable in your sandbox ({id})"),
                 };
                 marks::Item {
                     id: id.clone(),

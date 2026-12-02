@@ -275,7 +275,7 @@ fn topic(t: &Topic) -> Value {
     set("turnStartedMs", json!(t.turn_started_ms));
     set("stoppingMs", json!(t.stopping_ms));
     set("staleBuild", json!(t.stale_build));
-    set("machine", json!(t.machine));
+    set("sandbox", json!(t.sandbox));
     set("worker", json!(t.worker));
     set("checkout", json!(t.checkout));
     set("declared", json!(t.declared));
@@ -415,8 +415,8 @@ fn report(
                 if let Some(by) = &g.shared_by {
                     group["sharedBy"] = json!(by);
                 }
-                if let Some(machine) = &g.machine {
-                    group["machine"] = json!(machine);
+                if let Some(sandbox) = &g.sandbox {
+                    group["sandbox"] = json!(sandbox);
                 }
                 if let Some(id) = &g.project_id {
                     group["projectId"] = json!(id);

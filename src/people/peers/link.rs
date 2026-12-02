@@ -491,7 +491,7 @@ fn linked(
     }
 }
 
-/// The admin's proxies serve each person's machines: their names, as their
+/// The admin's proxies serve each person's sandboxes: their names, as their
 /// worker lists them over its own socket, become their targets.
 fn proxy_targets(peers: &Peers, link: &Link, client: &Client) {
     let person = link.person.lock().unwrap().clone();
@@ -504,13 +504,13 @@ fn proxy_targets(peers: &Peers, link: &Link, client: &Client) {
     if crate::people::sharing::overview::keep_projects(&person.name, &projects) {
         (peers.context.publish)(&Event::Sharing);
     }
-    let machines = projects["projects"]
+    let sandboxes = projects["projects"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|project| project["machine"]["name"].as_str().map(str::to_owned))
+        .filter_map(|project| project["sandbox"]["name"].as_str().map(str::to_owned))
         .collect();
-    if crate::proxies::set_instance_machines(&person.name, machines) {
+    if crate::proxies::set_instance_sandboxes(&person.name, sandboxes) {
         (peers.context.publish)(&Event::ProxyTargets);
     }
 }

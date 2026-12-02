@@ -1,4 +1,4 @@
-# The CI image build's context (integrations/machine/Dockerfile): sources only.
+# The CI image build's context (integrations/sandbox/Dockerfile): sources only.
 .git
 target
 ios

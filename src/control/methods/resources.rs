@@ -1,5 +1,5 @@
 //! What the Resources plugin reads of the worker (docs/protocol.md,
-//! "Resources"): its machines' figures, this worker's snapshot for the
+//! "Resources"): its sandboxes' figures, this worker's snapshot for the
 //! fleet, and every other linked worker's.
 
 use super::*;
@@ -8,16 +8,16 @@ use vendetta_protocol::rpc::control::{
 };
 
 pub(super) const METHODS: &[Method] = &[
-    ("machine_stats", machine_stats),
+    ("sandbox_stats", sandbox_stats),
     ("resources_snapshot", resources_snapshot),
     ("fleet_resources", fleet_resources),
 ];
 
-fn machine_stats(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+fn sandbox_stats(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    let args: vendetta_protocol::rpc::people::MachineStats = serde_json::from_value(arguments)?;
+    let args: vendetta_protocol::rpc::people::SandboxStats = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(
-        crate::people::machines::stats::machine_stats(args.disk)?,
+        crate::people::sandboxes::stats::sandbox_stats(args.disk)?,
     )?)
 }
 

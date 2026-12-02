@@ -1,13 +1,13 @@
 //! What the apps manage without a terminal (docs/protocol.md, "People",
-//! "Container projects", "Jobs"): the admin's people, each person's
-//! container projects and machines, and, for the admin, another person's,
+//! "Sandbox projects", "Jobs"): the admin's people, each person's
+//! sandbox projects and sandboxes, and, for the admin, another person's,
 //! carried out by that person's own worker over the link. Slow steps are
 //! jobs that run the same CLI commands a terminal would.
 
 pub mod jobs;
 
 use crate::control::methods::Control;
-use crate::people::machines::container::{CREATE_STEPS, REMOVE_STEPS, Source};
+use crate::people::sandboxes::container::{CREATE_STEPS, REMOVE_STEPS, Source};
 use anyhow::{Context, Result, bail, ensure};
 use jobs::Kind;
 use serde_json::{Value, json};
@@ -18,9 +18,15 @@ use vendetta_protocol::rpc::people as wire;
 const ADD_STEPS: [&str; 8] = [
     "record", "units", "folder", "worker", "serve", "ready", "image", "master",
 ];
-const UPDATE_STEPS: [&str; 5] = ["image", "units", "folder", "restart", "machines"];
+const UPDATE_STEPS: [&str; 5] = ["image", "units", "folder", "restart", "sandboxes"];
 const PEOPLE_REMOVE_STEPS: [&str; 7] = [
-    "removing", "serve", "machines", "worker", "targets", "folder", "forget",
+    "removing",
+    "serve",
+    "sandboxes",
+    "worker",
+    "targets",
+    "folder",
+    "forget",
 ];
 const QUICK: Duration = Duration::from_secs(120);
 const SLOW: Duration = Duration::from_secs(2 * 60 * 60);
@@ -34,23 +40,23 @@ const METHODS: &[&str] = &[
     "people_update",
     "people_remove_plan",
     "people_remove",
-    "container_projects",
-    "container_project_create",
-    "container_project_finish",
-    "container_project_remove_plan",
-    "container_project_remove",
-    "machine_start",
-    "machine_stop",
-    "machine_recreate",
-    "machine_fetch",
-    "machine_update",
-    "machines_update_all",
+    "sandbox_projects",
+    "sandbox_project_create",
+    "sandbox_project_finish",
+    "sandbox_project_remove_plan",
+    "sandbox_project_remove",
+    "sandbox_start",
+    "sandbox_stop",
+    "sandbox_recreate",
+    "sandbox_fetch",
+    "sandbox_update",
+    "sandboxes_update_all",
 ];
 
 /// Starts the worker's jobs, which tell its subscribers each step.
 pub(crate) fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
     jobs::start(publish);
-    crate::people::machines::updates::watch();
+    crate::people::sandboxes::updates::watch();
     // A create the last worker's end cut off is finished, not left half made.
     let _ = std::thread::Builder::new()
         .name("resume-creates".into())
@@ -103,10 +109,10 @@ fn person_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-fn machine_name(name: &str) -> Result<&str> {
+fn sandbox_name(name: &str) -> Result<&str> {
     ensure!(
-        vendetta_protocol::valid_machine_name(name),
-        "Not a machine name: {name}"
+        vendetta_protocol::valid_sandbox_name(name),
+        "Not a sandbox name: {name}"
     );
     Ok(name)
 }
@@ -117,8 +123,8 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         return Ok(None);
     }
     ensure!(
-        std::env::var_os(crate::people::machines::INSIDE_ENV).is_none(),
-        "machine_unsupported: {name} is the host's, never a machine's"
+        std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none(),
+        "sandbox_unsupported: {name} is the host's, never a sandbox's"
     );
     // Another person's, carried out by their worker.
     macro_rules! elsewhere {
@@ -189,33 +195,33 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
                 display_name: args.display_name,
             })
         }
-        "container_projects" => {
-            let mut args: wire::ContainerProjects = parse(args)?;
+        "sandbox_projects" => {
+            let mut args: wire::SandboxProjects = parse(args)?;
             elsewhere!(args);
-            let machines: wire::MachineList =
-                serde_json::from_value(control.call_local("list_machines", json!({}))?)
-                    .context("The machines")?;
-            answer(crate::people::machines::container::listing(&machines)?)
+            let sandboxes: wire::SandboxList =
+                serde_json::from_value(control.call_local("list_sandboxes", json!({}))?)
+                    .context("The sandboxes")?;
+            answer(crate::people::sandboxes::container::listing(&sandboxes)?)
         }
-        "container_project_create" => {
-            let mut args: wire::ContainerProjectCreate = parse(args)?;
+        "sandbox_project_create" => {
+            let mut args: wire::SandboxProjectCreate = parse(args)?;
             elsewhere!(args);
             project_create(args)
         }
-        "container_project_finish" => {
-            let mut args: wire::ContainerProjectFinish = parse(args)?;
+        "sandbox_project_finish" => {
+            let mut args: wire::SandboxProjectFinish = parse(args)?;
             elsewhere!(args);
-            let name = machine_name(&args.name)?;
-            let (source, memory, on_box) =
-                crate::people::machines::container::recorded_source(name)?;
-            started(create_job(source, false, false, memory, on_box))
+            let name = sandbox_name(&args.name)?;
+            let (source, memory, on_host) =
+                crate::people::sandboxes::container::recorded_source(name)?;
+            started(create_job(source, false, false, memory, on_host))
         }
-        "container_project_remove_plan" => {
-            let mut args: wire::ContainerProjectRemovePlan = parse(args)?;
+        "sandbox_project_remove_plan" => {
+            let mut args: wire::SandboxProjectRemovePlan = parse(args)?;
             elsewhere!(args);
             require_owner(control, name)?;
-            let name = machine_name(&args.name)?;
-            let removal = crate::people::machines::container::removal(
+            let name = sandbox_name(&args.name)?;
+            let removal = crate::people::sandboxes::container::removal(
                 crate::agents::master_start::config_path().map(ToOwned::to_owned),
                 name,
                 args.delete_folder,
@@ -229,64 +235,64 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
                 delete_folder: removal.delete_folder,
             })
         }
-        "container_project_remove" => {
-            let mut args: wire::ContainerProjectRemove = parse(args)?;
+        "sandbox_project_remove" => {
+            let mut args: wire::SandboxProjectRemove = parse(args)?;
             elsewhere!(args);
             require_owner(control, name)?;
             project_remove(control, &args.plan)
         }
-        "machine_recreate" => {
-            let mut args: wire::MachineRecreate = parse(args)?;
+        "sandbox_recreate" => {
+            let mut args: wire::SandboxRecreate = parse(args)?;
             elsewhere!(args);
-            let name = machine_name(&args.name)?.to_owned();
+            let name = sandbox_name(&args.name)?.to_owned();
             unfinished(&name)?;
             // Said before any job, in the apps' words: they confirm and send `stop`.
             ensure!(
                 args.stop
-                    || !crate::people::machines::container::running(
+                    || !crate::people::sandboxes::container::running(
                         crate::agents::master_start::config_path().map(ToOwned::to_owned),
                         &name
                     )?,
-                "machine_busy: {name} is running. Recreating it stops it first, which ends its agents."
+                "sandbox_busy: {name} is running. Recreating it stops it first, which ends its agents."
             );
-            let mut argv = vec!["machine", "recreate", "--"];
+            let mut argv = vec!["sandbox", "recreate", "--"];
             argv.push(&name);
             if args.stop {
                 argv.insert(2, "--stop");
             }
-            let job = jobs::begin(Kind::MachineRecreate, None, &name, &["recreate"])?;
+            let job = jobs::begin(Kind::SandboxRecreate, None, &name, &["recreate"])?;
             jobs::run(&job.id, jobs::vendetta(&argv), SLOW, |_| {
-                publish(Event::Machines);
+                publish(Event::Sandboxes);
                 None
             })?;
             answer(wire::JobStarted { job })
         }
-        "machines_update_all" => {
-            let wire::MachinesUpdateAll {} = parse(args)?;
-            // What the worker starts itself on an install whose machines are
+        "sandboxes_update_all" => {
+            let wire::SandboxesUpdateAll {} = parse(args)?;
+            // What the worker starts itself on an install whose sandboxes are
             // behind, now: an update starts it once healthy, from no terminal.
             control.require_not_agent(name)?;
             started(update_all())
         }
-        "machine_start" => {
-            let mut args: wire::MachineStart = parse(args)?;
+        "sandbox_start" => {
+            let mut args: wire::SandboxStart = parse(args)?;
             elsewhere!(args);
-            machine_action(name, &args.name, None)
+            sandbox_action(name, &args.name, None)
         }
-        "machine_stop" => {
-            let mut args: wire::MachineStop = parse(args)?;
+        "sandbox_stop" => {
+            let mut args: wire::SandboxStop = parse(args)?;
             elsewhere!(args);
-            machine_action(name, &args.name, None)
+            sandbox_action(name, &args.name, None)
         }
-        "machine_fetch" => {
-            let mut args: wire::MachineFetch = parse(args)?;
+        "sandbox_fetch" => {
+            let mut args: wire::SandboxFetch = parse(args)?;
             elsewhere!(args);
-            machine_action(name, &args.name, None)
+            sandbox_action(name, &args.name, None)
         }
-        "machine_update" => {
-            let mut args: wire::MachineUpdate = parse(args)?;
+        "sandbox_update" => {
+            let mut args: wire::SandboxUpdate = parse(args)?;
             elsewhere!(args);
-            machine_action(name, &args.name, args.reference.as_deref())
+            sandbox_action(name, &args.name, args.reference.as_deref())
         }
         _ => unreachable!(),
     };
@@ -297,46 +303,46 @@ fn started(job: Result<jobs::Job>) -> Result<Value> {
     answer(wire::JobStarted { job: job? })
 }
 
-/// `machine start`, `stop`, `fetch`, or `update` (to `reference`), at once.
-fn machine_action(method: &str, machine: &str, reference: Option<&str>) -> Result<Value> {
-    let machine = machine_name(machine)?;
-    unfinished(machine)?;
-    let verb = method.trim_start_matches("machine_");
-    let mut argv = vec!["machine", verb, "--", machine];
+/// `sandbox start`, `stop`, `fetch`, or `update` (to `reference`), at once.
+fn sandbox_action(method: &str, sandbox: &str, reference: Option<&str>) -> Result<Value> {
+    let sandbox = sandbox_name(sandbox)?;
+    unfinished(sandbox)?;
+    let verb = method.trim_start_matches("sandbox_");
+    let mut argv = vec!["sandbox", verb, "--", sandbox];
     if verb == "update"
         && let Some(reference) = reference
     {
         argv.push(reference);
     }
     let said = jobs::run_now(&jobs::vendetta(&argv), QUICK)?;
-    publish(Event::Machines);
-    answer(wire::MachineSaid {
-        name: machine.to_owned(),
+    publish(Event::Sandboxes);
+    answer(wire::SandboxSaid {
+        name: sandbox.to_owned(),
         said: said.trim().to_owned(),
     })
 }
 
-/// Moves every machine onto this install's image as one job
-/// (`machine update-all`), or returns the one already doing it.
+/// Moves every sandbox onto this install's image as one job
+/// (`sandbox update-all`), or returns the one already doing it.
 pub(crate) fn update_all() -> Result<jobs::Job> {
     if let Some(job) = jobs::list()
         .into_iter()
-        .find(|job| job.kind == Kind::MachinesUpdate && job.state == jobs::State::Running)
+        .find(|job| job.kind == Kind::SandboxesUpdate && job.state == jobs::State::Running)
     {
         return Ok(job);
     }
     let job = jobs::begin(
-        Kind::MachinesUpdate,
+        Kind::SandboxesUpdate,
         None,
         "all",
-        &crate::people::machines::updates::STEPS,
+        &crate::people::sandboxes::updates::STEPS,
     )?;
     jobs::run(
         &job.id,
-        jobs::vendetta(&["machine", "update-all", "--run"]),
+        jobs::vendetta(&["sandbox", "update-all", "--run"]),
         SLOW,
         |_| {
-            publish(Event::Machines);
+            publish(Event::Sandboxes);
             None
         },
     )?;
@@ -475,7 +481,7 @@ fn people_remove(plan: &str) -> Result<Value> {
 }
 
 /// The request a link or app sends, as the CLI's source.
-fn source(args: &wire::ContainerProjectCreate) -> Result<Source> {
+fn source(args: &wire::SandboxProjectCreate) -> Result<Source> {
     let from = &args.from;
     if let Some(folder) = &from.existing {
         return Ok(Source::Existing(folder.into()));
@@ -492,25 +498,25 @@ fn source(args: &wire::ContainerProjectCreate) -> Result<Source> {
     bail!("from is {{existing: folder}}, {{new: name}}, or {{clone: url, name?}}")
 }
 
-fn project_create(args: wire::ContainerProjectCreate) -> Result<Value> {
+fn project_create(args: wire::SandboxProjectCreate) -> Result<Value> {
     let source = source(&args)?;
     started(create_job(
         source,
         args.make_git,
         args.remote,
         args.memory,
-        args.on_box,
+        args.on_host,
     ))
 }
 
-/// A recorded project whose machine was never made: its machine actions
+/// A recorded project whose sandbox was never made: its sandbox actions
 /// are refused, in the apps' words, before anything runs.
 fn unfinished(name: &str) -> Result<()> {
     let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
-    let recorded = crate::people::machines::projects::read(&vendetta_protocol::state_directory())?
+    let recorded = crate::people::sandboxes::projects::read(&vendetta_protocol::state_directory())?
         .contains_key(name);
     ensure!(
-        !recorded || crate::people::machines::container::made(config, name)?,
+        !recorded || crate::people::sandboxes::container::made(config, name)?,
         "{name} was never finished: finish creating it, or remove it"
     );
     Ok(())
@@ -520,20 +526,21 @@ fn unfinished(name: &str) -> Result<()> {
 /// that failed on its own waits for the person's Retry.
 fn resume_cut_off() {
     let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
-    for name in crate::people::machines::container::cut_off(config) {
+    for name in crate::people::sandboxes::container::cut_off(config) {
         // A create still running, outside the worker that started it, is not cut off.
         if create_running(&name) {
             continue;
         }
-        let resumed = crate::people::machines::container::recorded_source(&name)
-            .and_then(|(source, memory, on_box)| create_job(source, false, false, memory, on_box));
+        let resumed = crate::people::sandboxes::container::recorded_source(&name).and_then(
+            |(source, memory, on_host)| create_job(source, false, false, memory, on_host),
+        );
         if let Err(error) = resumed {
             eprintln!("Could not finish creating {name}: {error:#}");
         }
     }
 }
 
-/// Whether a `vendetta machine project add` for `name` runs now.
+/// Whether a `vendetta sandbox project add` for `name` runs now.
 fn create_running(name: &str) -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return false;
@@ -552,12 +559,12 @@ fn create_running(name: &str) -> bool {
 
 /// A project's own container, cloned from `url` and named `name`, as a job:
 /// what a launch on a container place it has none on starts.
-/// A container project cloned from `url`, on `on_box` or this computer, as
+/// A sandbox project cloned from `url`, on `on_host` or this host, as
 /// a job.
 pub(crate) fn clone_container(
     url: &str,
     name: &str,
-    on_box: Option<String>,
+    on_host: Option<String>,
     limit: Duration,
 ) -> Result<Value> {
     let source = Source::Clone {
@@ -565,7 +572,7 @@ pub(crate) fn clone_container(
         name: Some(name.into()),
     };
     Ok(serde_json::to_value(create_job_for(
-        source, false, false, None, on_box, limit,
+        source, false, false, None, on_host, limit,
     )?)?)
 }
 
@@ -574,9 +581,9 @@ fn create_job(
     make_git: bool,
     remote: bool,
     memory: Option<String>,
-    on_box: Option<String>,
+    on_host: Option<String>,
 ) -> Result<jobs::Job> {
-    create_job_for(source, make_git, remote, memory, on_box, SLOW)
+    create_job_for(source, make_git, remote, memory, on_host, SLOW)
 }
 
 fn create_job_for(
@@ -584,19 +591,19 @@ fn create_job_for(
     make_git: bool,
     remote: bool,
     memory: Option<String>,
-    on_box: Option<String>,
+    on_host: Option<String>,
     limit: Duration,
 ) -> Result<jobs::Job> {
-    // Checked now, so the app hears `not_git` or an unknown box before any job.
-    let plan = crate::people::machines::container::resolve(
+    // Checked now, so the app hears `not_git` or an unknown host before any job.
+    let plan = crate::people::sandboxes::container::resolve(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
         source.clone(),
         make_git,
         memory.clone(),
         remote,
-        on_box.clone(),
+        on_host.clone(),
     )?;
-    let mut argv: Vec<OsString> = jobs::vendetta(&["machine", "project", "add"]);
+    let mut argv: Vec<OsString> = jobs::vendetta(&["sandbox", "project", "add"]);
     match &source {
         Source::Existing(folder) => {
             argv.push("--existing".into());
@@ -617,7 +624,7 @@ fn create_job_for(
         make_git.then(|| "--make-git".to_owned()),
         remote.then(|| "--remote".to_owned()),
         memory.map(|memory| format!("--memory={memory}")),
-        on_box.map(|on_box| format!("--box={on_box}")),
+        on_host.map(|on_host| format!("--host={on_host}")),
     ]
     .into_iter()
     .flatten()
@@ -634,7 +641,7 @@ fn create_job_for(
     let job = jobs::begin(Kind::ProjectCreate, None, &plan.name, &CREATE_STEPS)?;
     let name = plan.name.clone();
     jobs::run(&job.id, argv, limit, move |ok| {
-        publish(Event::Machines);
+        publish(Event::Sandboxes);
         publish(Event::Agents);
         ok.then_some(jobs::JobResult::Made(wire::Made { name }))
     })?;
@@ -642,25 +649,25 @@ fn create_job_for(
 }
 
 fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
-    let (name, delete_folder) = crate::people::machines::container::parse_plan(plan)?;
+    let (name, delete_folder) = crate::people::sandboxes::container::parse_plan(plan)?;
     // The conversations the owner confirmed: the plan lists them, so it
     // still being the same plan means they are the same ones.
     let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
     let current =
-        crate::people::machines::container::removal(config.clone(), &name, delete_folder)?;
+        crate::people::sandboxes::container::removal(config.clone(), &name, delete_folder)?;
     ensure!(
         current.plan == plan,
         "The plan changed: look at it again before removing {name}"
     );
-    let machine = crate::people::machines::cli::Machines::load(config)?.machine(&name)?;
+    let sandbox = crate::people::sandboxes::cli::Sandboxes::load(config)?.sandbox(&name)?;
     let server = control.server_key()?;
-    let deletions = crate::people::machines::container::conversations(&machine, false)
+    let deletions = crate::people::sandboxes::container::conversations(&sandbox, false)
         .into_iter()
         .map(|entry| crate::agents::deletion::exited(&server, entry))
         .collect::<Result<Vec<_>>>()?;
     let hosts = control.hosts().clone();
     let mut argv = vec![
-        "machine",
+        "sandbox",
         "project",
         "remove",
         "--confirm",
@@ -674,14 +681,14 @@ fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
     argv.extend(["--", &name]);
     let job = jobs::begin(Kind::ProjectRemove, None, &name, &REMOVE_STEPS)?;
     jobs::run(&job.id, jobs::vendetta(&argv), SLOW, move |removed| {
-        // With the machine gone its conversations end as a confirmed manual
+        // With the sandbox gone its conversations end as a confirmed manual
         // deletion: their chats and topics, each judged afresh, never replayed.
         if removed {
             // Its agents leave every listing first: a plugin never deletes a
             // chat whose agent still lists, and never retries one.
-            if let Some(links) = crate::people::machines::link::links() {
+            if let Some(links) = crate::people::sandboxes::link::links() {
                 let deadline = std::time::Instant::now() + Duration::from_secs(20);
-                while links.get(&machine.name).is_some() && std::time::Instant::now() < deadline {
+                while links.get(&sandbox.name).is_some() && std::time::Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(200));
                 }
                 publish(Event::Agents);
@@ -696,11 +703,11 @@ fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
                     );
                 }
             }
-            let _ = std::fs::remove_file(machine.history_cache());
+            let _ = std::fs::remove_file(sandbox.history_cache());
         }
         for event in [
             Event::Shares,
-            Event::Machines,
+            Event::Sandboxes,
             Event::Agents,
             Event::History,
         ] {
@@ -771,13 +778,13 @@ fn remote(
     args: &impl serde::Serialize,
 ) -> Result<Value> {
     ensure!(
-        name.starts_with("container_project") || name.starts_with("machine_"),
+        name.starts_with("sandbox_project") || name.starts_with("sandbox_"),
         "{name} takes no person"
     );
     require_admin(name)?;
     if matches!(
         name,
-        "container_project_remove_plan" | "container_project_remove"
+        "sandbox_project_remove_plan" | "sandbox_project_remove"
     ) {
         require_owner(control, name)?;
     }
@@ -786,25 +793,23 @@ fn remote(
     let link = linked(&peers, instance)?;
     let result = link.call(&peers, name, serde_json::to_value(args)?, QUICK)?;
     match name {
-        "container_projects" => {
-            return answer(serde_json::from_value::<wire::ContainerProjectList>(
-                result,
-            )?);
+        "sandbox_projects" => {
+            return answer(serde_json::from_value::<wire::SandboxProjectList>(result)?);
         }
-        "container_project_remove_plan" => {
+        "sandbox_project_remove_plan" => {
             return answer(serde_json::from_value::<wire::ProjectRemovalPlan>(result)?);
         }
-        "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
-            return answer(serde_json::from_value::<wire::MachineSaid>(result)?);
+        "sandbox_start" | "sandbox_stop" | "sandbox_fetch" | "sandbox_update" => {
+            return answer(serde_json::from_value::<wire::SandboxSaid>(result)?);
         }
         _ => {}
     }
     // A job there is followed here, so the admin's apps see its steps.
     let wire::JobStarted { job } = serde_json::from_value(result).context("Their job")?;
     let kind = match name {
-        "container_project_create" => Kind::ProjectCreate,
-        "container_project_remove" => Kind::ProjectRemove,
-        _ => Kind::MachineRecreate,
+        "sandbox_project_create" => Kind::ProjectCreate,
+        "sandbox_project_remove" => Kind::ProjectRemove,
+        _ => Kind::SandboxRecreate,
     };
     let steps: Vec<&str> = job.steps.iter().map(String::as_str).collect();
     let local = jobs::begin(kind, Some(instance), &job.target, &steps)?;

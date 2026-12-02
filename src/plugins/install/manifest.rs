@@ -12,12 +12,12 @@ const MAX: u64 = 64 * 1024;
 
 /// The roles a published plugin may take (docs/plugins.md, "Roles").
 pub const ROLES: [(&str, &str); 5] = [
+    ("exposes", "exposes your app and people beyond this host"),
+    ("proxies", "lends your Claude login to sandboxes and people"),
     (
-        "exposes",
-        "exposes your app and people beyond this computer",
+        "proxies_git",
+        "lends your git login to sandboxes and people",
     ),
-    ("proxies", "lends your Claude login to machines and people"),
-    ("proxies_git", "lends your git login to machines and people"),
     ("shares_tools", "shares your skills and MCP servers"),
     ("serves_apps", "serves the apps in place of Vendetta's"),
 ];
@@ -124,7 +124,7 @@ pub struct Download {
     pub path: String,
 }
 
-/// This computer's platform, as `download` names it.
+/// This host's platform, as `download` names it.
 pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
@@ -285,7 +285,7 @@ impl Manifest {
         os.map(|os| &os.command).or(build.command.as_ref())
     }
 
-    /// The prebuilt file for this computer, if it names one.
+    /// The prebuilt file for this host, if it names one.
     pub fn download_here(&self) -> Option<&Download> {
         self.download.get(&platform())
     }
@@ -316,7 +316,7 @@ impl Manifest {
             asks.push("Delivers your alerts".into());
         }
         if self.host_only {
-            asks.push("Works on this computer's terminals or desktop".into());
+            asks.push("Works on this host's terminals or desktop".into());
         }
         if let Some(lease) = &self.lease {
             asks.push(format!("Runs once for all your workers (lease {lease})"));

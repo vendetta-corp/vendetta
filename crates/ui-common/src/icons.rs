@@ -50,11 +50,11 @@ pub enum Icon {
     Manager,
     Muted,
     Kept,
-    /// An agent, or a project, that runs in a project machine.
-    Machine,
-    /// A machine agent whose machine is stopped.
+    /// An agent, or a project, that runs in a project sandbox.
+    Sandbox,
+    /// A sandbox agent whose sandbox is stopped.
     Stopped,
-    /// A machine agent whose machine's link is down.
+    /// A sandbox agent whose sandbox's link is down.
     Unreachable,
     /// An agent a project's `vendetta.toml` declares.
     Declared,
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(icons.get(Icon::Agent), "Agent");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
         assert_eq!(icons.get(Icon::Manager), "⚑");
-        assert_eq!(icons.get(Icon::Machine), "▣");
+        assert_eq!(icons.get(Icon::Sandbox), "▣");
         assert_eq!(icons.get(Icon::Stopped), "■");
         assert_eq!(icons.get(Icon::Unreachable), "⌁");
         assert_eq!(icons.get(Icon::Declared), "≡");

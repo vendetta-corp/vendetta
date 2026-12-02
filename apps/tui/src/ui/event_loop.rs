@@ -122,7 +122,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             entries: read.raw.entries.clone(),
                             files: read.raw.files.clone(),
                             projects: read.raw.projects.clone(),
-                            machines: read.raw.machines.clone(),
+                            sandboxes: read.raw.sandboxes.clone(),
                         });
                         let unplaced = place_agents(&mut panes, &read.listed);
                         Ok((
@@ -562,28 +562,28 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 && app.people_screen.is_none()
                 && app.overview.is_none()
                 && app.preview_visible(size.width, size.height)
-                && (app.selected_pane().is_some() || app.selected_machine().is_some())
+                && (app.selected_pane().is_some() || app.selected_sandbox().is_some())
                 && !matches!(app.mode, Mode::Help);
             let capturing = preview_visible;
-            // A machine agent's screen comes from the worker, by its process key.
+            // A sandbox agent's screen comes from the worker, by its process key.
             let target = preview_visible
                 .then(|| {
                     app.selected_pane().map(Pane::location).or_else(|| {
-                        app.selected_machine().map(|machine| {
-                            TerminalRef::new(MACHINE_PREVIEW.into(), machine.process_key.clone())
+                        app.selected_sandbox().map(|sandbox| {
+                            TerminalRef::new(SANDBOX_PREVIEW.into(), sandbox.process_key.clone())
                         })
                     })
                 })
                 .flatten();
-            // A machine's screen is the worker's to give, on its own thread: a
-            // machine slow to answer never holds the keys up.
-            let machine_key = target
+            // A sandbox's screen is the worker's to give, on its own thread: a
+            // sandbox slow to answer never holds the keys up.
+            let sandbox_key = target
                 .as_ref()
-                .filter(|pane| pane.server == MACHINE_PREVIEW)
+                .filter(|pane| pane.server == SANDBOX_PREVIEW)
                 .map(|pane| pane.target.clone());
-            if let Some(key) = &machine_key {
-                let screens = app.machine_screens.get_or_insert_with(|| {
-                    crate::machines_ui::Screens::new(hosts.socket(), screens_wake.clone())
+            if let Some(key) = &sandbox_key {
+                let screens = app.sandbox_screens.get_or_insert_with(|| {
+                    crate::sandboxes_ui::Screens::new(hosts.socket(), screens_wake.clone())
                 });
                 screens.want(Some((key, preview_interval)));
                 let pane = target
@@ -606,10 +606,10 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     }
                     None => {}
                 }
-            } else if let Some(screens) = &app.machine_screens {
+            } else if let Some(screens) = &app.sandbox_screens {
                 screens.want(None);
             }
-            if let Some(pane) = target.filter(|_| machine_key.is_none())
+            if let Some(pane) = target.filter(|_| sandbox_key.is_none())
                 && (Some(&pane) != app.preview_pane.as_ref()
                     || app.preview_time.elapsed() >= preview_interval)
             {
@@ -789,9 +789,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     shown
 }
 
-/// The preview's server key for a machine agent's screen, which the worker
+/// The preview's server key for a sandbox agent's screen, which the worker
 /// serves: never a tmux server's.
-const MACHINE_PREVIEW: &str = "\x1fmachine";
+const SANDBOX_PREVIEW: &str = "\x1fsandbox";
 
 /// Whether exited conversations were hidden when the chooser last changed it.
 fn load_hide_exited() -> bool {
@@ -882,34 +882,34 @@ struct WorkerRead {
 }
 
 /// The worker's replies as it gave them: agents, history, project files,
-/// projects, and machines.
+/// projects, and sandboxes.
 #[derive(Default)]
 struct Replies {
     agents: Vec<serde_json::Value>,
     entries: Vec<serde_json::Value>,
     files: Option<serde_json::Value>,
     projects: Option<serde_json::Value>,
-    machines: Option<serde_json::Value>,
+    sandboxes: Option<serde_json::Value>,
 }
 
 impl WorkerRead {
-    /// The tree's reading of the worker's replies, machines assigned anew.
+    /// The tree's reading of the worker's replies, sandboxes assigned anew.
     fn new(
         agents: Vec<serde_json::Value>,
         entries: Vec<serde_json::Value>,
         files: Option<serde_json::Value>,
         projects: Option<serde_json::Value>,
-        machines_listed: Option<serde_json::Value>,
+        sandboxes_listed: Option<serde_json::Value>,
     ) -> Self {
         let (mut listed, mut recorded) = (agents.clone(), entries.clone());
-        let mut machines = crate::machines_ui::assign(&mut listed);
-        machines.extend(crate::machines_ui::assign(&mut recorded));
+        let mut sandboxes = crate::sandboxes_ui::assign(&mut listed);
+        sandboxes.extend(crate::sandboxes_ui::assign(&mut recorded));
         let mut teams = Teams::listed(&listed, &recorded);
-        teams.machines = machines;
+        teams.sandboxes = sandboxes;
         teams.read_projects(&listed, &recorded);
-        teams.container_projects = machines_listed
+        teams.sandbox_projects = sandboxes_listed
             .as_ref()
-            .map(crate::machines_ui::projects)
+            .map(crate::sandboxes_ui::projects)
             .unwrap_or_default();
         match files.clone().map(crate::project_file_ui::parse) {
             Some(Ok(listed)) => teams.files = listed,
@@ -921,7 +921,7 @@ impl WorkerRead {
                 serde_json::from_value(listing["projects"].clone()).unwrap_or_default(),
             );
         }
-        let history = machine_entries_exited(&recorded, &listed)
+        let history = sandbox_entries_exited(&recorded, &listed)
             .filter_map(|(value, exited)| {
                 let mut entry: vendetta_protocol::history::Entry =
                     serde_json::from_value(value.clone()).ok()?;
@@ -940,7 +940,7 @@ impl WorkerRead {
                 entries,
                 files,
                 projects,
-                machines: machines_listed,
+                sandboxes: sandboxes_listed,
             }),
         }
     }
@@ -960,9 +960,9 @@ struct Snapshot {
     /// `list_projects`, for the headers' names.
     #[serde(default)]
     projects: Option<serde_json::Value>,
-    /// `list_machines`, for the container projects with no agents.
+    /// `list_sandboxes`, for the sandbox projects with no agents.
     #[serde(default)]
-    machines: Option<serde_json::Value>,
+    sandboxes: Option<serde_json::Value>,
 }
 
 impl Snapshot {
@@ -1002,7 +1002,7 @@ impl Snapshot {
             self.entries.clone(),
             self.files.clone(),
             self.projects.clone(),
-            self.machines.clone(),
+            self.sandboxes.clone(),
         )
     }
 }
@@ -1019,7 +1019,7 @@ fn read_worker(
     refresh: Duration,
 ) {
     let mut watcher: Option<crate::server::Server> = None;
-    // The replies as the worker gave them; each read assigns machines anew.
+    // The replies as the worker gave them; each read assigns sandboxes anew.
     let mut agents: Vec<serde_json::Value> = Vec::new();
     let mut entries: Vec<serde_json::Value> = Vec::new();
     // The last project files that read back.
@@ -1027,8 +1027,8 @@ fn read_worker(
     // The last `list_projects` that read back.
     let mut projects: Option<serde_json::Value> = None;
     let mut files_error: Option<String> = None;
-    // The last `list_machines`: the container projects, agents or none.
-    let mut machines: Option<serde_json::Value> = None;
+    // The last `list_sandboxes`: the sandbox projects, agents or none.
+    let mut sandboxes: Option<serde_json::Value> = None;
     let mut read_at: Option<Instant> = None;
     // Until the worker lists them, the history and the rest the tree drew from
     // its snapshot stay: the agents go out first, and with nothing else they
@@ -1040,7 +1040,7 @@ fn read_worker(
     {
         entries = snapshot.entries;
         files = snapshot.files;
-        machines = snapshot.machines;
+        sandboxes = snapshot.sandboxes;
     }
     // Tests hold the first read back to see what draws before it.
     if let Some(delay) = std::env::var("VENDETTA_TEST_CHOOSER_READ_MS")
@@ -1055,13 +1055,13 @@ fn read_worker(
                    files: &Option<serde_json::Value>,
                    files_error: &Option<String>,
                    projects: &Option<serde_json::Value>,
-                   machines: &Option<serde_json::Value>| {
+                   sandboxes: &Option<serde_json::Value>| {
         let mut worker = WorkerRead::new(
             agents.to_vec(),
             entries.to_vec(),
             files.clone(),
             projects.clone(),
-            machines.clone(),
+            sandboxes.clone(),
         );
         if files_error.is_some() {
             worker.teams.files_error = files_error.clone();
@@ -1080,7 +1080,7 @@ fn read_worker(
                         vendetta_protocol::Topic::History,
                         vendetta_protocol::Topic::ProjectFiles,
                         vendetta_protocol::Topic::Projects,
-                        vendetta_protocol::Topic::Machines,
+                        vendetta_protocol::Topic::Sandboxes,
                         vendetta_protocol::Topic::Harnesses,
                         vendetta_protocol::Topic::Resync,
                     ],
@@ -1116,9 +1116,9 @@ fn read_worker(
                 let _ = crate::harnesses::read(connection);
                 let listed = connection.call("list_agents", serde_json::json!({}))?;
                 agents = listed["agents"].as_array().cloned().unwrap_or_default();
-                // A worker that cannot list machines keeps the last listing.
-                if let Ok(listing) = connection.call("list_machines", serde_json::json!({})) {
-                    machines = Some(listing);
+                // A worker that cannot list sandboxes keeps the last listing.
+                if let Ok(listing) = connection.call("list_sandboxes", serde_json::json!({})) {
+                    sandboxes = Some(listing);
                 }
                 publish(
                     &agents,
@@ -1126,7 +1126,7 @@ fn read_worker(
                     &files,
                     &files_error,
                     &projects,
-                    &machines,
+                    &sandboxes,
                 );
                 // The headers' names; a worker that cannot say keeps the last.
                 if (records || due)
@@ -1140,7 +1140,7 @@ fn read_worker(
                         &files,
                         &files_error,
                         &projects,
-                        &machines,
+                        &sandboxes,
                     );
                 }
                 let recorded = connection.call(
@@ -1166,7 +1166,7 @@ fn read_worker(
                     &files,
                     &files_error,
                     &projects,
-                    &machines,
+                    &sandboxes,
                 );
                 read_at = Some(Instant::now());
             }
@@ -1182,7 +1182,7 @@ fn read_worker(
                     &files,
                     &files_error,
                     &projects,
-                    &machines,
+                    &sandboxes,
                 );
             }
             std::thread::sleep(refresh);

@@ -6,9 +6,9 @@
 mod apply;
 
 pub(crate) mod layout;
-mod machines;
 mod publish;
 mod restart;
+mod sandboxes;
 
 pub(crate) use apply::{coordinator_place, coordinator_restore};
 pub(crate) use publish::valid_revision;
@@ -105,14 +105,14 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
             ..
         } => {
             apply::apply(config, &release)?;
-            // The machines follow in the worker's job, which goes on alone.
-            let machines = apply::machines_after(false)?;
-            match (machines.job, machines.error) {
+            // The sandboxes follow in the worker's job, which goes on alone.
+            let sandboxes = apply::sandboxes_after(false)?;
+            match (sandboxes.job, sandboxes.error) {
                 (Some(job), _) => println!(
-                    "The machines follow in the worker's job {job}: `vendetta machine update-all --wait` waits for it"
+                    "The sandboxes follow in the worker's job {job}: `vendetta sandbox update-all --wait` waits for it"
                 ),
                 (None, Some(error)) => {
-                    println!("The machines follow once the worker runs: {error}")
+                    println!("The sandboxes follow once the worker runs: {error}")
                 }
                 (None, None) => {}
             }
@@ -147,15 +147,15 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
                 {
                     eprintln!("Could not tell the coordinator: {error:#}");
                 }
-                // Healthy: the machines follow, and the rollout hears how,
+                // Healthy: the sandboxes follow, and the rollout hears how,
                 // apart from the worker's own outcome.
                 if applied.is_ok() {
-                    let machines = apply::machines_after(true)?;
+                    let sandboxes = apply::sandboxes_after(true)?;
                     if let Err(error) = crate::worker::coordinator::report(
                         config,
                         &revision,
-                        &format!("machines_{}", machines.state),
-                        machines.error,
+                        &format!("sandboxes_{}", sandboxes.state),
+                        sandboxes.error,
                     ) {
                         eprintln!("Could not tell the coordinator: {error:#}");
                     }

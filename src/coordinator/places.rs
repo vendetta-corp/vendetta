@@ -1,6 +1,6 @@
-//! Places across workers, read one way everywhere: `host` and `MACHINE` are
-//! a worker's own; `WORKER` (its host) and `WORKER/MACHINE` are another
-//! worker's. A worker's name wins over a machine of the same name.
+//! Places across workers, read one way everywhere: `host` and `SANDBOX` are
+//! a worker's own; `WORKER` (its host) and `WORKER/SANDBOX` are another
+//! worker's. A worker's name wins over a sandbox of the same name.
 
 use vendetta_protocol::rpc::projects::HOST;
 
@@ -10,7 +10,7 @@ pub enum Place<'a> {
     /// Another worker's: that worker, and the place as it names it (`host`
     /// for `WORKER` alone).
     Worker { worker: &'a str, place: &'a str },
-    /// This worker's own (`host` or a machine), or a `WORKER/MACHINE` whose
+    /// This worker's own (`host` or a sandbox), or a `WORKER/SANDBOX` whose
     /// worker it does not know: as written.
     Own(&'a str),
 }
@@ -29,7 +29,7 @@ pub fn parse<'a>(place: &'a str, is_worker: impl Fn(&str) -> bool) -> Place<'a> 
 }
 
 /// The workers that `places` (other workers' places, `WORKER` or
-/// `WORKER/MACHINE`, as `list_projects` and the projects sync give them) name.
+/// `WORKER/SANDBOX`, as `list_projects` and the projects sync give them) name.
 pub fn worker_names<'a>(
     places: impl IntoIterator<Item = &'a str>,
 ) -> std::collections::HashSet<String> {
@@ -45,7 +45,7 @@ pub fn split(place: &str) -> (&str, &str) {
 }
 
 /// Worker `worker`'s `place` as another worker names it: `worker` for its
-/// host, `worker/MACHINE` for one of its machines.
+/// host, `worker/SANDBOX` for one of its sandboxes.
 pub fn join(worker: &str, place: &str) -> String {
     if place == HOST {
         worker.to_owned()
@@ -64,7 +64,7 @@ mod tests {
         let other = |worker, place| Place::Worker { worker, place };
         assert_eq!(parse("b", workers), other("b", "host"));
         assert_eq!(parse("b/gpu", workers), other("b", "gpu"));
-        // A machine named as a worker is that worker.
+        // A sandbox named as a worker is that worker.
         assert_eq!(parse("lab", workers), other("lab", "host"));
         assert_eq!(parse("host", workers), Place::Own("host"));
         assert_eq!(parse("gpu", workers), Place::Own("gpu"));

@@ -70,7 +70,7 @@ pub fn checkout_from_entry(entry: &serde_json::Value) -> Option<TopicCheckout> {
     )
 }
 
-/// `path` with this computer's home folder written `~`.
+/// `path` with this host's home folder written `~`.
 pub fn home_short(path: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     home_short_in(path, home.trim_end_matches('/'))
@@ -128,7 +128,7 @@ pub fn folder_name(path: &str) -> String {
         .to_owned()
 }
 
-/// A listing's `machine`, when it names a valid machine.
+/// A listing's `sandbox`, when it names a valid sandbox.
 /// Another worker's, as an app's topic names it.
 pub(crate) fn worker_from_info(worker: &vendetta_protocol::AgentWorker) -> Option<TopicWorker> {
     (vendetta_protocol::rpc::coordinator::valid_worker_id(&worker.id)
@@ -140,27 +140,27 @@ pub(crate) fn worker_from_info(worker: &vendetta_protocol::AgentWorker) -> Optio
         })
 }
 
-pub(crate) fn machine_from_info(machine: &vendetta_protocol::Machine) -> Option<AgentMachine> {
-    vendetta_protocol::valid_machine_name(&machine.name).then(|| AgentMachine {
-        name: machine.name.clone(),
-        state: match machine.state {
-            vendetta_protocol::MachineState::Running => MachineState::Running,
-            vendetta_protocol::MachineState::Stopped => MachineState::Stopped,
-            vendetta_protocol::MachineState::Unreachable => MachineState::Unreachable,
-            vendetta_protocol::MachineState::Unavailable => MachineState::Unavailable,
-            vendetta_protocol::MachineState::Updating => MachineState::Updating,
+pub(crate) fn sandbox_from_info(sandbox: &vendetta_protocol::Sandbox) -> Option<AgentSandbox> {
+    vendetta_protocol::valid_sandbox_name(&sandbox.name).then(|| AgentSandbox {
+        name: sandbox.name.clone(),
+        state: match sandbox.state {
+            vendetta_protocol::SandboxState::Running => SandboxState::Running,
+            vendetta_protocol::SandboxState::Stopped => SandboxState::Stopped,
+            vendetta_protocol::SandboxState::Unreachable => SandboxState::Unreachable,
+            vendetta_protocol::SandboxState::Unavailable => SandboxState::Unavailable,
+            vendetta_protocol::SandboxState::Updating => SandboxState::Updating,
         },
     })
 }
 
-/// A worker entry's `machine`, when it names a valid machine.
-pub fn machine_from_entry(entry: &serde_json::Value) -> Option<AgentMachine> {
-    let machine = entry.get("machine")?;
-    let name = machine["name"].as_str()?;
-    vendetta_protocol::valid_machine_name(name).then(|| AgentMachine {
+/// A worker entry's `sandbox`, when it names a valid sandbox.
+pub fn sandbox_from_entry(entry: &serde_json::Value) -> Option<AgentSandbox> {
+    let sandbox = entry.get("sandbox")?;
+    let name = sandbox["name"].as_str()?;
+    vendetta_protocol::valid_sandbox_name(name).then(|| AgentSandbox {
         name: name.to_owned(),
-        state: serde_json::from_value(machine["state"].clone())
-            .unwrap_or(MachineState::Unreachable),
+        state: serde_json::from_value(sandbox["state"].clone())
+            .unwrap_or(SandboxState::Unreachable),
     })
 }
 

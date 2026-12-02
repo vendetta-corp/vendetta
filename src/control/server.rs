@@ -208,7 +208,7 @@ impl Hub {
     }
 
     /// Tells plugins of the agent processes that started and exited since
-    /// the last listing. Only this machine's processes, proven by pid and
+    /// the last listing. Only this host's processes, proven by pid and
     /// start time; one missing from a listing while it still runs stays.
     fn lifecycle(&mut self, listing: &Listing) {
         let listed: std::collections::BTreeMap<_, _> = listing
@@ -302,7 +302,7 @@ impl Server {
         &self.path
     }
 
-    /// Publishes events from elsewhere in the worker, such as its machines'.
+    /// Publishes events from elsewhere in the worker, such as its sandboxes'.
     pub(crate) fn publisher(&self) -> Box<dyn Fn(&Event) + Send + Sync> {
         let hub = self.hub.clone();
         Box::new(move |event| hub.lock().unwrap().publish(event))
@@ -687,7 +687,7 @@ fn serve(
 
 /// One connection. `coordinator`: the coordinator's link, which relays
 /// other workers' owner calls here; it sees this worker's own agents and
-/// machines, never what this worker got from the coordinator or its people.
+/// sandboxes, never what this worker got from the coordinator or its people.
 fn serve_as(
     stream: UnixStream,
     tmux_socket: &Path,
@@ -809,9 +809,10 @@ fn serve_connection(
     }
     // The kernel-recorded peer is checked on every privileged call, against the
     // worker's own registrations.
-    // Inside a machine, the host's link acts for the owner, whose own rights
+    // Inside a sandbox, the host's link acts for the owner, whose own rights
     // the host checked before forwarding.
-    let reporter = peer.relayed.is_none() && crate::people::machines::report::is_reporter(peer.pid);
+    let reporter =
+        peer.relayed.is_none() && crate::people::sandboxes::report::is_reporter(peer.pid);
     let (prompts, scans) = {
         let hub = hub.lock().unwrap();
         (hub.prompts.clone(), hub.scans.clone())
@@ -836,7 +837,7 @@ fn serve_connection(
             crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer.pid)))
         })
         .peer(peer.pid)
-        .machine_link(reporter)
+        .sandbox_link(reporter)
         .coordinator_link(coordinator)
         .prompts(prompts)
         .sharing_scans(scans);
@@ -914,13 +915,16 @@ fn serve_connection(
                     }
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
-                // Inside a machine, an agent's secret call: its host decides.
-                method if crate::people::machines::secrets::forwards(method) => {
+                // Inside a sandbox, an agent's secret call: its host decides.
+                method if crate::people::sandboxes::secrets::forwards(method) => {
                     (|| -> Result<Value> {
                         let caller = control.call("caller_identity", json!({}))?;
-                        crate::people::machines::secrets::forward(method, params, &caller, |call| {
-                            hub.lock().unwrap().publish(&Event::HostCall { call })
-                        })
+                        crate::people::sandboxes::secrets::forward(
+                            method,
+                            params,
+                            &caller,
+                            |call| hub.lock().unwrap().publish(&Event::HostCall { call }),
+                        )
                     })()
                 }
                 // A subscriber's read is of the watcher's newest scan while it
@@ -974,7 +978,7 @@ fn serve_connection(
                     declared_providers = true;
                     crate::people::connections::plumb(
                         &vendetta_protocol::state_directory(),
-                        &crate::people::connections::machines(),
+                        &crate::people::connections::sandboxes(),
                     );
                     done()
                 })(),
@@ -1162,28 +1166,28 @@ fn serve_connection(
                 "plugin_call" => (|| -> Result<Value> {
                     let args: rpc_plugins::PluginCall = arguments(params)?;
                     let caller = control.call("caller_identity", json!({}))?;
-                    // Inside a machine, a plugin that runs on the host: its host answers.
-                    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some()
+                    // Inside a sandbox, a plugin that runs on the host: its host answers.
+                    if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_some()
                         && !vendetta_plugins::ui::runs(&args.plugin)
                     {
                         let payload = json!({"plugin": args.plugin, "action": args.action,
-                            "args": args.args, "caller": crate::people::machines::inside::with_place(caller)});
+                            "args": args.args, "caller": crate::people::sandboxes::inside::with_place(caller)});
                         ensure!(
                             payload.to_string().len() <= 80 * 1024,
                             "plugin_call args: at most 64 KiB"
                         );
-                        let (call, answer) = crate::people::machines::host_calls::begin(payload)?;
+                        let (call, answer) = crate::people::sandboxes::host_calls::begin(payload)?;
                         hub.lock().unwrap().publish(&Event::HostCall { call });
-                        return crate::people::machines::host_calls::wait(call, &answer);
+                        return crate::people::sandboxes::host_calls::wait(call, &answer);
                     }
                     let (call, plugin, answer) =
                         vendetta_plugins::ui::begin_command(&serde_json::to_value(&args)?, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
                     vendetta_plugins::ui::wait(call, &answer, vendetta_plugins::ui::COMMAND_TIME)
                 })(),
-                // In a machine, its host's link calls the services that take it.
+                // In a sandbox, its host's link calls the services that take it.
                 crate::people::remote_services::METHOD => (|| -> Result<Value> {
-                    ensure!(reporter, "{method} is only for this machine's host");
+                    ensure!(reporter, "{method} is only for this sandbox's host");
                     let peer = writer.lock().unwrap().try_clone()?;
                     while_connected(&peer, stop, |stop| {
                         crate::people::remote_services::serve(
@@ -1195,22 +1199,22 @@ fn serve_connection(
                         .and_then(|answer| Ok(serde_json::to_value(answer)?))
                     })
                 })(),
-                // In a machine, its host's link reads and answers plugin commands.
+                // In a sandbox, its host's link reads and answers plugin commands.
                 "host_take" | "host_reply" | "host_calls" => (|| -> Result<Value> {
-                    ensure!(reporter, "{method} is only for this machine's host");
+                    ensure!(reporter, "{method} is only for this sandbox's host");
                     if method == "host_calls" {
                         let _: vendetta_protocol::rpc::ui::HostCalls =
                             serde_json::from_value(params)?;
                         return Ok(serde_json::to_value(
                             vendetta_protocol::rpc::ui::HostCallList {
-                                calls: crate::people::machines::host_calls::untaken(),
+                                calls: crate::people::sandboxes::host_calls::untaken(),
                             },
                         )?);
                     }
                     if method == "host_take" {
                         let args: vendetta_protocol::rpc::ui::HostTake =
                             serde_json::from_value(params)?;
-                        let taken = crate::people::machines::host_calls::take(args.call)?;
+                        let taken = crate::people::sandboxes::host_calls::take(args.call)?;
                         let taken: vendetta_protocol::rpc::ui::HostCall =
                             serde_json::from_value(taken)?;
                         return Ok(serde_json::to_value(taken)?);
@@ -1218,7 +1222,7 @@ fn serve_connection(
                     let args: vendetta_protocol::rpc::ui::HostReply =
                         serde_json::from_value(params)?;
                     let result = replied(args.result, args.error);
-                    crate::people::machines::host_calls::reply(args.call, result)?;
+                    crate::people::sandboxes::host_calls::reply(args.call, result)?;
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 "ui_take" => (|| -> Result<Value> {
@@ -1315,13 +1319,13 @@ fn serve_connection(
                 "service_call" => (|| -> Result<Value> {
                     if let Some(at) = params.get("at").filter(|at| !at.is_null()) {
                         serde_json::from_value::<vendetta_protocol::At>(at.clone()).context(
-                            "at is {machine: NAME}, {machines: \"all\"}, or {person: NAME}",
+                            "at is {sandbox: NAME}, {sandboxes: \"all\"}, or {person: NAME}",
                         )?;
                     }
                     let args: rpc_plugins::CallService = arguments(params)?;
                     let (service, method) = (args.service.as_str(), args.method.as_str());
                     let deadline = args.deadline_ms.map(Duration::from_millis);
-                    // Another worker's copy: a machine's, every machine's, or a person's.
+                    // Another worker's copy: a sandbox's, every sandbox's, or a person's.
                     if let Some(at) = &args.at {
                         control.owner_check().map_err(|why| {
                             anyhow::anyhow!(
@@ -1469,7 +1473,7 @@ fn serve_connection(
                     answer(crate::people::connections::targets(
                         provider,
                         &vendetta_protocol::state_directory(),
-                        &crate::people::connections::machines(),
+                        &crate::people::connections::sandboxes(),
                     ))
                 })(),
                 // The Claude login synced through the coordinator (#39): the proxy's only.
@@ -1523,7 +1527,7 @@ fn serve_connection(
                     Ok(serde_json::to_value(crate::tools::targets_value()?)?)
                 })(),
                 // A gateway session's caller: only a live agent of that
-                // very target, so a machine can't name another's agent.
+                // very target, so a sandbox can't name another's agent.
                 "tools_caller" => (|| -> Result<Value> {
                     tools_role(&peer, "tools_caller")?;
                     let args: vendetta_protocol::rpc::ui::ToolsCaller =
@@ -1639,7 +1643,7 @@ fn serve_connection(
                     }
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
-                // Which of the admin's names each person and machine has of its own.
+                // Which of the admin's names each person and sandbox has of its own.
                 "share_clash_names" => (|| -> Result<Value> {
                     tools_role(&peer, "share_clash_names")?;
                     let _: vendetta_protocol::rpc::ui::ShareClashNames =
@@ -1649,7 +1653,7 @@ fn serve_connection(
                 "share_clashes_report" => (|| -> Result<Value> {
                     tools_role(&peer, "share_clashes_report")?;
                     let args: vendetta_protocol::rpc::ui::ShareClashesReport = serde_json::from_value(params).context(
-                        "share_clashes_report takes {clashes: [{person, machine, skills, mcp}]}",
+                        "share_clashes_report takes {clashes: [{person, sandbox, skills, mcp}]}",
                     )?;
                     // A clash changes what a target gets and what its list shows.
                     if crate::tools::shared::clashes_report(&serde_json::to_value(&args)?)? {
@@ -1659,16 +1663,16 @@ fn serve_connection(
                     }
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
-                // A machine about to start: the proxies read their targets now,
+                // A sandbox about to start: the proxies read their targets now,
                 // not at their next pass, so the sockets and gitconfig are there.
                 "proxy_sync" => (|| -> Result<Value> {
                     let _: vendetta_protocol::rpc::ui::ProxySync = serde_json::from_value(params)?;
                     crate::people::connections::plumb(
                         &vendetta_protocol::state_directory(),
-                        &crate::people::connections::machines(),
+                        &crate::people::connections::sandboxes(),
                     );
                     hub.lock().unwrap().publish(&Event::ProxyTargets);
-                    hub.lock().unwrap().publish(&Event::Machines);
+                    hub.lock().unwrap().publish(&Event::Sandboxes);
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 "expose_targets" => (|| -> Result<Value> {
@@ -1830,7 +1834,7 @@ fn serve_connection(
                         None => prompts.lock().unwrap().list(),
                     };
                     listed.extend(
-                        crate::people::machines::route::machine_prompts()
+                        crate::people::sandboxes::route::sandbox_prompts()
                             .into_iter()
                             .filter(|prompt| {
                                 conversation.is_none_or(|key| prompt.conversation_key == key)
@@ -1870,7 +1874,7 @@ fn serve_connection(
             if let Some(ticket) = ticket {
                 ticket.finish(&result);
             }
-            // An outcome the worker cannot know, such as a machine's link
+            // An outcome the worker cannot know, such as a sandbox's link
             // ending after the call was written, is not answered: the client
             // sees the connection end, which it treats as uncertain.
             if let Err(error) = &result
@@ -1928,7 +1932,7 @@ fn serve_connection(
     if declared_providers && crate::people::connections::forget(connection) {
         crate::people::connections::plumb(
             &vendetta_protocol::state_directory(),
-            &crate::people::connections::machines(),
+            &crate::people::connections::sandboxes(),
         );
     }
     if hub.actions.remove(&connection).is_some() {
@@ -2015,7 +2019,7 @@ fn agent_ref(agent: &Value) -> vendetta_protocol::secrets::AgentRef {
         title: text("title"),
         provider: text("provider"),
         project: text("project"),
-        machine: None,
+        sandbox: None,
         person: None,
     }
 }
@@ -2036,15 +2040,15 @@ fn live_agent(
 }
 
 /// The running agent a caller token's key names, and the tools target it
-/// runs in: this worker's own (`agents`), or a machine's of the admin's
-/// (`machine:NAME`), while its link lists it.
+/// runs in: this worker's own (`agents`), or a sandbox's of the admin's
+/// (`sandbox:NAME`), while its link lists it.
 fn caller_agent(
     control: &mut Control,
     key: &str,
 ) -> Option<(String, vendetta_protocol::secrets::AgentRef)> {
-    if vendetta_protocol::machine_identity(key).is_some() {
-        return crate::people::machines::secrets::caller(key)
-            .map(|(machine, agent)| (format!("machine:{machine}"), agent));
+    if vendetta_protocol::sandbox_identity(key).is_some() {
+        return crate::people::sandboxes::secrets::caller(key)
+            .map(|(sandbox, agent)| (format!("sandbox:{sandbox}"), agent));
     }
     live_agent(control, key).map(|agent| (crate::claude_proxy::HOST_TOOLS.to_owned(), agent))
 }
@@ -2064,10 +2068,10 @@ fn systemd_unit(pid: u32) -> Option<String> {
 fn secrets_caller(
     control: &mut Control,
     peer: &Peer,
-    machine_link: bool,
+    sandbox_link: bool,
 ) -> Result<vendetta_secrets::Who, String> {
-    if machine_link {
-        return Err("a machine's link does not serve secrets yet".into());
+    if sandbox_link {
+        return Err("a sandbox's link does not serve secrets yet".into());
     }
     if let Some(plugin) = secrets_plugin(peer) {
         return Ok(plugin);
@@ -2535,8 +2539,8 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
         .iter()
         .map(|image| crate::control::methods::decode_image(&image.mime_type, &image.data))
         .collect::<Result<Vec<_>>>()?;
-    // A machine's agent takes the same validated batch through its machine.
-    if control.machine_handles().get(&request.id).is_some()
+    // A sandbox's agent takes the same validated batch through its sandbox.
+    if control.sandbox_handles().get(&request.id).is_some()
         || control.peer_handles().get(&request.id).is_some()
     {
         return control.call("send_image", serde_json::to_value(&request)?);
@@ -2640,7 +2644,7 @@ impl Observed {
 }
 
 /// Follows each sent prompt until it lands, a tick at a time, and says when
-/// one is added or withdrawn: a host linked to this worker in a machine reads
+/// one is added or withdrawn: a host linked to this worker in a sandbox reads
 /// them again.
 fn fates_loop(hub: &Mutex<Hub>, stop: &AtomicBool) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Prompt fates", Duration::from_secs(120));
@@ -2976,7 +2980,7 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
 }
 
 /// A listed agent as `agent_started` tells of it, when its process is this
-/// machine's and still the one listed.
+/// sandbox's and still the one listed.
 fn agent_lifecycle(agent: &Value) -> Option<vendetta_protocol::AgentLifecycle> {
     let process_key = agent["process_key"].as_str()?;
     let (_, provider, pid, start) = vendetta_protocol::process_identity(process_key)?;

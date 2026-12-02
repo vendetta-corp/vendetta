@@ -2174,7 +2174,7 @@ fn detail_of(agent: &Value) -> String {
                 return said.to_owned();
             }
             // A shared conversation's prompt names its sender.
-            match crate::machines_ui::sender(text(&agent["process_key"]), said) {
+            match crate::sandboxes_ui::sender(text(&agent["process_key"]), said) {
                 Some((name, rest)) => format!("› {name}: {rest}"),
                 None => format!("› {said}"),
             }

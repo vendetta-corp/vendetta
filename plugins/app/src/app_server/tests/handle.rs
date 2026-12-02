@@ -270,16 +270,16 @@ fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
 }
 
 #[test]
-fn machine_refusals_reach_devices_as_a_reason_and_a_sentence() {
+fn sandbox_refusals_reach_devices_as_a_reason_and_a_sentence() {
     let (reason, message) = explain(&anyhow::anyhow!(
-        "machine_stopped: The machine groceries is stopped."
+        "sandbox_stopped: The sandbox groceries is stopped."
     ));
-    assert_eq!(json!(reason), "machine_stopped");
-    assert_eq!(message, "The machine groceries is stopped.");
+    assert_eq!(json!(reason), "sandbox_stopped");
+    assert_eq!(message, "The sandbox groceries is stopped.");
     for (code, reason) in [
-        ("machine_unreachable", wire::Refusal::Unreachable),
-        ("machine_unavailable", wire::Refusal::Unavailable),
-        ("machine_unsupported", wire::Refusal::Unsupported),
+        ("sandbox_unreachable", wire::Refusal::Unreachable),
+        ("sandbox_unavailable", wire::Refusal::Unavailable),
+        ("sandbox_unsupported", wire::Refusal::Unsupported),
     ] {
         let text = format!("{code}: Why.");
         assert_eq!(wire::Refusal::parse(&text), Some((reason, "Why.")));
@@ -293,8 +293,8 @@ fn machine_refusals_reach_devices_as_a_reason_and_a_sentence() {
     let (reason, message) = explain(&anyhow::anyhow!("No live agent"));
     assert_eq!(message, "No live agent");
     assert!(reason.is_none());
-    assert_eq!(wire::Refusal::parse("machine_rebooting: x"), None);
-    assert_eq!(wire::Refusal::parse("The machine_stopped: x"), None);
+    assert_eq!(wire::Refusal::parse("sandbox_rebooting: x"), None);
+    assert_eq!(wire::Refusal::parse("The sandbox_stopped: x"), None);
 }
 
 /// A device's burst of reads on connect: more than run at once wait their

@@ -79,17 +79,17 @@ impl Given {
     }
 }
 
-/// The container project an agent runs in, which the store's `project:`
-/// entries name: its machine's; none for an agent outside every container.
+/// The sandbox project an agent runs in, which the store's `project:`
+/// entries name: its sandbox's; none for an agent outside every container.
 pub fn target_of(agent: &AgentRef) -> Option<String> {
     agent
-        .machine
+        .sandbox
         .clone()
-        .filter(|machine| vendetta_protocol::valid_machine_name(machine))
+        .filter(|sandbox| vendetta_protocol::valid_sandbox_name(sandbox))
 }
 
 /// Who asks a provider: what the admin's audit takes (`context`), and the
-/// container project the asking agent runs in, which the admin answers for.
+/// sandbox project the asking agent runs in, which the admin answers for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Asker {
     pub context: Context,

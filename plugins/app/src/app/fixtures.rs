@@ -47,7 +47,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         stopping_ms: None,
         stale_build: None,
         deletes_ms: None,
-        machine: None,
+        sandbox: None,
         worker: None,
         checkout: None,
         declared: None,
@@ -105,7 +105,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
                 id: "g1".into(),
                 name: "vendetta".into(),
                 shared_by: None,
-                machine: None,
+                sandbox: None,
                 project_id: None,
             }],
             topics,
@@ -1341,7 +1341,7 @@ fn secrets() -> Value {
         name: "Release".into(),
         provider: Some("claude".into()),
         project: Some("vendetta".into()),
-        machine: None,
+        sandbox: None,
         person: None,
     };
     let card = |id: &str, text: &str, secret: wire::SecretCard| {

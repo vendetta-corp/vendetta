@@ -513,17 +513,17 @@ impl App {
             sessions.entry(session.clone()).or_default();
             file_projects.insert(session, file.project.clone());
         }
-        // Every container project shows, agents or none, as the agents
+        // Every sandbox project shows, agents or none, as the agents
         // filters and the needs-you filter allow an empty project to.
-        let mut container_projects: HashMap<String, String> = HashMap::new();
+        let mut sandbox_projects: HashMap<String, String> = HashMap::new();
         if self.agent_filter == View::All && !self.attention_only {
-            for project in &self.teams.container_projects {
+            for project in &self.teams.sandbox_projects {
                 if !passes(&project.name, &project.name.folded()) {
                     continue;
                 }
                 let session = group_key(&project.name);
                 sessions.entry(session.clone()).or_default();
-                container_projects.insert(session, project.name.clone());
+                sandbox_projects.insert(session, project.name.clone());
             }
         }
         // Agents outside tmux join their git project, next to its tmux session.
@@ -588,7 +588,7 @@ impl App {
                         .find(|project| project_keys[project] == session)
                 })
                 .or_else(|| file_projects.get(session).map(String::as_str))
-                .or_else(|| container_projects.get(session).map(String::as_str))
+                .or_else(|| sandbox_projects.get(session).map(String::as_str))
                 .unwrap_or_default()
         };
         let mut sessions: Vec<_> = sessions.into_iter().collect();

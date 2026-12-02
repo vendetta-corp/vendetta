@@ -1,7 +1,7 @@
 //! The worker's side of its secrets (`crates/secrets`): the one [`Secrets`]
 //! it runs, and the [`Providers`] it gives it: the plugins serving
 //! `secrets-SCHEME` (`providers`), the admin's over a person's link, and what
-//! the sharing store gives an agent's container project.
+//! the sharing store gives an agent's sandbox project.
 
 pub(crate) mod providers;
 mod synced;

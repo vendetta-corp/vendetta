@@ -83,14 +83,14 @@ pub(crate) fn agent_target(panes: &[Pane], pane: &str) -> Result<TerminalRef> {
         .with_context(|| format!("No live agent runs in pane {pane}"))
 }
 
-/// Open a machine's agent: the worker opens or finds the host pane attached
-/// to the machine and selects the agent inside; this shows that pane.
-pub(crate) fn focus_machine_agent(hosts: &Hosts, viewport: Option<&str>, key: &str) -> Result<()> {
+/// Open a sandbox's agent: the worker opens or finds the host pane attached
+/// to the sandbox and selects the agent inside; this shows that pane.
+pub(crate) fn focus_sandbox_agent(hosts: &Hosts, viewport: Option<&str>, key: &str) -> Result<()> {
     let client =
         vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "agent-focus")
-            .context("Opening a machine's agent needs the worker")?;
+            .context("Opening a sandbox's agent needs the worker")?;
     let focused = client.call(
-        "focus_machine_agent",
+        "focus_sandbox_agent",
         serde_json::json!({"process_key": key}),
     )?;
     let pane = focused["host_pane"]
@@ -226,7 +226,7 @@ pub(crate) fn open_project(
         "The saved working directory is missing or unavailable: {cwd}"
     );
     crate::people::person::refuse_host("a terminal session")?;
-    crate::people::machines::refuse_clone(&cwd)?;
+    crate::people::sandboxes::refuse_clone(&cwd)?;
     // A project header opens an ordinary session, not one of its archived
     // conversations. Leave provider/session IDs out of the launch path.
     backend.create_session(project, &cwd)

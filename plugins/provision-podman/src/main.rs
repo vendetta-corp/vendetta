@@ -1,4 +1,4 @@
-//! `vendetta-provision-podman`: machines as rootless Podman containers,
+//! `vendetta-provision-podman`: sandboxes as rootless Podman containers,
 //! through the CLI subset Docker shares (`vendetta-provision-docker`'s library).
 
 fn main() {

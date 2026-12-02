@@ -78,13 +78,13 @@ fn file_sessions(control: &mut Control) {
 }
 
 fn listing(control: &mut Control) -> Result<Value> {
-    // Inside a machine, its clone is always a checkout of its project, agents
-    // in it or not: what the host files as the machine's place.
-    let inside = std::env::var_os(crate::people::machines::INSIDE_ENV).is_some();
+    // Inside a sandbox, its clone is always a checkout of its project, agents
+    // in it or not: what the host files as the sandbox's place.
+    let inside = std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_some();
     if inside && let Some(clone) = std::env::var_os("VENDETTA_PROJECT_DIR") {
         crate::projects::registry::locate(&clone.to_string_lossy());
     }
-    // A machine's is its clone, filed above, and its host's read of it stays quick.
+    // A sandbox's is its clone, filed above, and its host's read of it stays quick.
     if !inside {
         file_sessions(control);
     }

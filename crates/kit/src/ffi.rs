@@ -15,7 +15,7 @@ pub struct KitConstants {
     pub changed_message: String,
     pub trust_note: String,
     pub share_summary: String,
-    pub only_containers: String,
+    pub only_sandboxes: String,
     pub no_reply: String,
     pub update_note: String,
     pub voice_seconds: i64,
@@ -29,7 +29,7 @@ pub fn kit_constants() -> KitConstants {
         changed_message: CHANGED_MESSAGE.into(),
         trust_note: TRUST_NOTE.into(),
         share_summary: SHARE_SUMMARY.into(),
-        only_containers: ONLY_CONTAINERS.into(),
+        only_sandboxes: ONLY_SANDBOXES.into(),
         no_reply: NO_REPLY.into(),
         update_note: UPDATE_NOTE.into(),
         voice_seconds: VOICE_SECONDS,
@@ -613,51 +613,51 @@ pub fn sharing_name_taken(typed: String, taken: Vec<String>) -> bool {
 }
 
 #[uniffi::export]
-pub fn machine_state_label(state: String) -> String {
-    crate::sharing::container_state_label(&state).to_owned()
+pub fn sandbox_state_label(state: String) -> String {
+    crate::sharing::sandbox_project_state_label(&state).to_owned()
 }
 
 #[uniffi::export]
-pub fn machine_change_label(change: String) -> String {
-    crate::sharing::machine_change_label(&change).to_owned()
+pub fn sandbox_change_label(change: String) -> String {
+    crate::sharing::sandbox_change_label(&change).to_owned()
 }
 
 #[uniffi::export]
-pub fn machine_shown_state(state: String, change: Option<String>) -> String {
-    crate::sharing::machine_shown_state(&state, change.as_deref()).to_owned()
+pub fn sandbox_shown_state(state: String, change: Option<String>) -> String {
+    crate::sharing::sandbox_shown_state(&state, change.as_deref()).to_owned()
 }
 
 #[uniffi::export]
-pub fn machine_shown_error(
+pub fn sandbox_shown_error(
     state: String,
     error: Option<String>,
     change: Option<String>,
 ) -> Option<String> {
-    crate::sharing::machine_shown_error(&state, error.as_deref(), change.as_deref())
+    crate::sharing::sandbox_shown_error(&state, error.as_deref(), change.as_deref())
         .map(str::to_owned)
 }
 
-/// What the machine panel offers in a state.
+/// What the sandbox panel offers in a state.
 #[derive(uniffi::Record)]
-pub struct KitMachineOffers {
+pub struct KitSandboxOffers {
     pub start: bool,
     pub stop: bool,
     pub fetch: bool,
 }
 
 #[uniffi::export]
-pub fn machine_offers(state: String) -> KitMachineOffers {
-    let (start, stop, fetch) = crate::sharing::machine_offers(&state);
-    KitMachineOffers { start, stop, fetch }
+pub fn sandbox_offers(state: String) -> KitSandboxOffers {
+    let (start, stop, fetch) = crate::sharing::sandbox_offers(&state);
+    KitSandboxOffers { start, stop, fetch }
 }
 
 #[uniffi::export]
-pub fn machine_origin_label(origin: String) -> String {
-    crate::sharing::container_origin_label(&origin).to_owned()
+pub fn sandbox_origin_label(origin: String) -> String {
+    crate::sharing::sandbox_origin_label(&origin).to_owned()
 }
 
 #[uniffi::export]
-pub fn machine_folder_name(path: String) -> String {
+pub fn sandbox_folder_name(path: String) -> String {
     crate::sharing::folder_name(&path).to_owned()
 }
 
@@ -666,7 +666,7 @@ pub fn sharing_plain_job_failure(kind: String, error: Option<String>) -> String 
     crate::sharing::plain_job_failure(&kind, error.as_deref().unwrap_or("")).to_owned()
 }
 
-/// Simple mode's confirmation of updating a machine.
+/// Simple mode's confirmation of updating a sandbox.
 #[derive(uniffi::Record)]
 pub struct KitConfirm {
     pub title: String,
@@ -675,8 +675,8 @@ pub struct KitConfirm {
 }
 
 #[uniffi::export]
-pub fn machine_update_confirm(project: String, running: bool) -> KitConfirm {
-    let (title, message, button) = crate::sharing::machine_update_confirm(&project, running);
+pub fn sandbox_update_confirm(project: String, running: bool) -> KitConfirm {
+    let (title, message, button) = crate::sharing::sandbox_update_confirm(&project, running);
     KitConfirm {
         title,
         message,

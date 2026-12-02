@@ -1,4 +1,4 @@
-//! Passwords between people (docs/protocol.md, "Machines and people"): the
+//! Passwords between people (docs/protocol.md, "Sandboxes and people"): the
 //! sharing store gives a person or project vaults and items (`Given`, from
 //! `sharing::resolve`); a person's worker with no provider plugin of its own
 //! for a scheme uses the admin's over their link (`person`), and the admin's
@@ -25,7 +25,7 @@ pub(crate) const REVEAL: &str = "admin_secret_reveal";
 pub(crate) const SAVE: &str = "admin_secret_save";
 pub(crate) const METHODS: [&str; 5] = [STATUS, SEARCH, DESCRIBE, REVEAL, SAVE];
 
-/// A link call's parts: the scheme, the context, the container project the
+/// A link call's parts: the scheme, the context, the sandbox project the
 /// asking agent runs in, and the provider method's own arguments, which
 /// deserialize strictly on their own.
 pub(crate) struct Call {
@@ -63,7 +63,7 @@ impl Call {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(project)) => {
                 ensure!(
-                    vendetta_protocol::valid_machine_name(&project),
+                    vendetta_protocol::valid_sandbox_name(&project),
                     "secrets_denied: not a project's name"
                 );
                 Ok(Some(project))
@@ -109,7 +109,7 @@ pub(crate) fn given_of(target: &crate::people::sharing::To) -> Given {
 }
 
 /// What an agent of this worker's gets beside the policy: the store's
-/// entries for the container project it runs in; none for any other.
+/// entries for the sandbox project it runs in; none for any other.
 pub(crate) fn given_for_agent(agent: &vendetta_protocol::secrets::AgentRef) -> Given {
     match target_of(agent) {
         Some(name) => given_of(&crate::people::sharing::To::Project { owner: None, name }),

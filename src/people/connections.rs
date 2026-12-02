@@ -25,10 +25,10 @@ const MAX_IMAGE: usize = 22 * 1024;
 const CALL_TIME: Duration = Duration::from_secs(35);
 /// How often the worker's own connections are built again.
 const TICK: Duration = Duration::from_secs(2);
-/// Where a machine sees its providers' folders: their `gitconfig`s.
+/// Where a sandbox sees its providers' folders: their `gitconfig`s.
 pub(super) const MOUNT: &str = "/run/vendetta-providers";
-/// Where a machine reaches each provider's sockets: its link serves them
-/// there (`machines::sockets`).
+/// Where a sandbox reaches each provider's sockets: its link serves them
+/// there (`sandboxes::sockets`).
 pub(crate) const LINK: &str = "/run/vendetta-link/providers";
 const GITCONFIG: &str = "gitconfig";
 
@@ -247,12 +247,12 @@ pub(crate) fn git_hosts() -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// This user's machines, by name, with their folders.
-pub(crate) fn machines() -> Vec<(String, PathBuf)> {
+/// This user's sandboxes, by name, with their folders.
+pub(crate) fn sandboxes() -> Vec<(String, PathBuf)> {
     let state = vendetta_protocol::state_directory();
-    let settings = match crate::people::machines::link::links() {
+    let settings = match crate::people::sandboxes::link::links() {
         Some(links) => links.settings(),
-        None => crate::people::machines::settings(None),
+        None => crate::people::sandboxes::settings(None),
     };
     let Ok(settings) = settings else {
         return Vec::new();
@@ -261,21 +261,21 @@ pub(crate) fn machines() -> Vec<(String, PathBuf)> {
         .projects
         .keys()
         .filter_map(|name| {
-            crate::people::machines::Machine::new(&settings, name, &state)
+            crate::people::sandboxes::Sandbox::new(&settings, name, &state)
                 .ok()
-                // An attached machine gets its box's proxies.
-                .filter(|machine| !machine.attached)
-                .map(|machine| (name.clone(), machine.directory))
+                // An attached sandbox gets its box's proxies.
+                .filter(|sandbox| !sandbox.attached)
+                .map(|sandbox| (name.clone(), sandbox.directory))
         })
         .collect()
 }
 
 /// The folders a git-host provider serves: this person's host, and each of
-/// their machines, as `{dir, inside, uid}`.
+/// their sandboxes, as `{dir, inside, uid}`.
 pub(crate) fn targets(
     provider: &str,
     state: &Path,
-    machines: &[(String, PathBuf)],
+    sandboxes: &[(String, PathBuf)],
 ) -> vendetta_protocol::rpc::plugins::Targets {
     use vendetta_protocol::rpc::plugins::{ProviderTarget, Targets};
     // SAFETY: getuid has no failure mode.
@@ -287,9 +287,9 @@ pub(crate) fn targets(
         inside: host,
         uid,
     }];
-    for (name, directory) in machines {
+    for (name, directory) in sandboxes {
         targets.push(ProviderTarget {
-            id: format!("machine:{name}"),
+            id: format!("sandbox:{name}"),
             dir: directory.join("providers").join(provider),
             inside: Path::new(LINK).join(provider),
             uid,
@@ -311,8 +311,8 @@ pub(super) fn includes(providers: &[String], inside: &Path) -> String {
     out
 }
 
-/// The owner's git identity, as this computer's git config has it: what a
-/// machine's commits are made as unless its agent sets another. A person's
+/// The owner's git identity, as this host's git config has it: what a
+/// sandbox's commits are made as unless its agent sets another. A person's
 /// is not the admin's, so theirs is none.
 fn identity() -> Option<(String, String)> {
     if crate::people::person::is_person() {
@@ -332,7 +332,7 @@ fn identity() -> Option<(String, String)> {
     Some((read("user.name")?, read("user.email")?))
 }
 
-/// A machine's `[user]`: the owner's identity, quoted for git.
+/// A sandbox's `[user]`: the owner's identity, quoted for git.
 fn user_section(identity: Option<&(String, String)>) -> String {
     let Some((name, email)) = identity else {
         return String::new();
@@ -346,7 +346,7 @@ fn user_section(identity: Option<&(String, String)>) -> String {
 }
 
 /// Writes the root gitconfig of a providers folder, private, replacing it;
-/// a machine's also says who its commits are by.
+/// a sandbox's also says who its commits are by.
 pub(super) fn write_includes(
     folder: &Path,
     providers: &[String],
@@ -402,8 +402,8 @@ pub(super) fn include_in_git(state: &Path) -> Result<()> {
 }
 
 /// Keeps the git plumbing in step with the git-host providers: the host's
-/// root gitconfig, and each machine's.
-pub(crate) fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
+/// root gitconfig, and each sandbox's.
+pub(crate) fn plumb(state: &Path, sandboxes: &[(String, PathBuf)]) {
     let ids: Vec<String> = git_hosts().into_iter().map(|(id, _)| id).collect();
     let host = state.join("providers");
     let mut result = Ok(());
@@ -413,9 +413,9 @@ pub(crate) fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
             result = include_in_git(state);
         }
     }
-    // Every machine's, providers or none: it carries the owner's identity.
+    // Every sandbox's, providers or none: it carries the owner's identity.
     let user = user_section(identity().as_ref());
-    for (_, directory) in machines {
+    for (_, directory) in sandboxes {
         let folder = directory.join("providers");
         if directory.is_dir() {
             result = result.and(write_includes(&folder, &ids, Path::new(MOUNT), &user));
@@ -528,7 +528,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_machines_commits_are_the_owners_quoted_for_git() {
+    fn a_sandboxes_commits_are_the_owners_quoted_for_git() {
         assert_eq!(user_section(None), "");
         let owner = ("Ann \"A\" Lee".to_owned(), "ann@example.com".to_owned());
         assert_eq!(

@@ -534,8 +534,8 @@ fn launch(
     }
     launch.process_key = text("process_key");
     launch.conversation_key = text("conversation_key");
-    // A machine's receipt names the host's attach pane, not the agent's.
-    if receipt["machine"].is_null() {
+    // A sandbox's receipt names the host's attach pane, not the agent's.
+    if receipt["sandbox"].is_null() {
         launch.server_key = text("server_key");
         launch.pane = text("pane");
     }

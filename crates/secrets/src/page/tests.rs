@@ -447,7 +447,7 @@ fn agent() -> Who {
         title: Some("Release".into()),
         provider: Some("claude".into()),
         project: Some("vendetta".into()),
-        machine: None,
+        sandbox: None,
         person: None,
     })
 }

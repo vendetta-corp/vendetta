@@ -40,10 +40,10 @@ const STARTS_PER_MINUTE: usize = 4;
 /// `VENDETTA_TEST_PROJECT_STARTUP_MS` in a test.
 const STARTUP: Duration = Duration::from_secs(30);
 const MAX_ROOTS: usize = 512;
-/// A machine is told its declared agents again at least this often.
+/// A sandbox is told its declared agents again at least this often.
 const TELL_AGAIN: Duration = Duration::from_secs(30);
-/// A machine's agent starts in its container and is listed through its link.
-const MACHINE_STARTUP: Duration = Duration::from_secs(60);
+/// A sandbox's agent starts in its container and is listed through its link.
+const SANDBOX_STARTUP: Duration = Duration::from_secs(60);
 /// How often an agent that may stop while idle is checked.
 const IDLE_CHECK: Duration = Duration::from_secs(30);
 /// How long team updates held for a woken manager wait for it to take input.
@@ -117,9 +117,9 @@ fn fetch_loop() {
 
 /// Starts the reconciler on its own watched thread.
 pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io::Result<()> {
-    // Inside a machine its host runs the project's file: an agent here could
+    // Inside a sandbox its host runs the project's file: an agent here could
     // act as this worker, and its agents would start twice.
-    if crate::people::machines::inside::inside() {
+    if crate::people::sandboxes::inside::inside() {
         return Ok(());
     }
     thread::Builder::new()
@@ -185,7 +185,7 @@ struct Seen {
     /// The last file that checked, applied while a newer one does not.
     checked: Option<Checked>,
     /// What of it applies: what the owner approved, at the version they
-    /// approved in a shared container project.
+    /// approved in a shared sandbox project.
     applied: Option<Checked>,
     error: Option<String>,
     project: String,
@@ -210,7 +210,7 @@ struct Run {
     note: Option<String>,
     team_tried: Option<(String, String)>,
     named: Option<(String, String)>,
-    /// When a running machine's listing first lacked it: a listing can
+    /// When a running sandbox's listing first lacked it: a listing can
     /// trail a start, so only a while gone counts as an exit.
     missing_since: Option<Instant>,
     /// While it may stop idle: its activity key, unchanged since then.
@@ -218,26 +218,26 @@ struct Run {
     idle_checked: Option<Instant>,
 }
 
-/// How long a machine agent must be missing from its running machine's
+/// How long a sandbox agent must be missing from its running sandbox's
 /// listing before it counts as exited.
-const MACHINE_GONE: Duration = Duration::from_secs(5);
+const SANDBOX_GONE: Duration = Duration::from_secs(5);
 
 struct Reconciler {
     socket: PathBuf,
     alert: Alerter,
     control: Option<(Control, Arc<crate::hosts::host::Hosts>)>,
-    /// The worker's own calls that reach machines: their agents are
+    /// The worker's own calls that reach sandboxes: their agents are
     /// started, resumed, and placed in teams there.
     routed: Option<Control>,
-    /// The machines as this pass sees them.
-    view: crate::people::machines::project_file::View,
+    /// The sandboxes as this pass sees them.
+    view: crate::people::sandboxes::project_file::View,
     /// With a coordinator: the other workers' places, and their agents
     /// this pass, while one of ours is placed there.
     fleet: HashSet<String>,
     fleet_live: Vec<Value>,
-    /// What each machine was last told its declared agents are, and when.
+    /// What each sandbox was last told its declared agents are, and when.
     told: HashMap<String, (Vec<String>, Instant)>,
-    /// Declared agents told to the owner as waiting for a machine, until placed.
+    /// Declared agents told to the owner as waiting for a sandbox, until placed.
     waiting: HashSet<(String, String)>,
     live: Option<crate::control::server::Listing>,
     roots: BTreeSet<String>,
@@ -296,7 +296,7 @@ impl Reconciler {
         Ok(self.control.as_mut().expect("just opened"))
     }
 
-    /// A control whose calls about machine agents go to their machine, as
+    /// A control whose calls about sandbox agents go to their sandbox, as
     /// the worker's own: no owner, no agent.
     fn routed(&mut self) -> Result<&mut Control> {
         if self.routed.is_none() {
@@ -348,7 +348,7 @@ impl Reconciler {
                     .collect()
             })
             .unwrap_or_default();
-        self.view = crate::people::machines::project_file::View::now(|clone| {
+        self.view = crate::people::sandboxes::project_file::View::now(|clone| {
             trust.trusts(clone) || bound.contains(clone)
         });
         let trust_changed = self.last_trust.as_ref() != Some(&trust);
@@ -409,7 +409,7 @@ impl Reconciler {
         if self.live.is_some() {
             self.agents(&trust, heartbeat)?;
         }
-        self.tell_machines();
+        self.tell_sandboxes();
         self.publish(&trust);
         Ok(())
     }
@@ -424,7 +424,7 @@ impl Reconciler {
         let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
         if let Some(live) = &self.live {
             // Another worker's agent, listed with a coordinator, names a folder
-            // there, never one here, whatever this computer has at that path.
+            // there, never one here, whatever this host has at that path.
             found.extend(
                 live.iter()
                     .filter(|agent| agent.get("worker").is_none())
@@ -449,7 +449,7 @@ impl Reconciler {
                 );
             }
         }
-        // Every project's checkouts on this computer, as their repository's root.
+        // Every project's checkouts on this host, as their repository's root.
         let mut roots: BTreeSet<String> = crate::projects::registry::records()
             .unwrap_or_default()
             .iter()
@@ -485,16 +485,16 @@ impl Reconciler {
             }
         }
         roots.extend(store.agents.iter().map(|agent| agent.folder.clone()));
-        // Each container project's clone, read through its machine and known
+        // Each sandbox project's clone, read through its sandbox and known
         // as it: its agents run there.
-        for (clone, machine) in crate::people::machines::project_file::roots() {
-            names.entry(clone.clone()).or_default().push((0, machine));
+        for (clone, sandbox) in crate::people::sandboxes::project_file::roots() {
+            names.entry(clone.clone()).or_default().push((0, sandbox));
             roots.insert(clone);
         }
-        // One root per project: a container project's clone, where its agents
-        // run, before a checkout of the same repository on this computer.
+        // One root per project: a sandbox project's clone, where its agents
+        // run, before a checkout of the same repository on this host.
         let mut by_project: HashMap<String, String> = HashMap::new();
-        let clones: HashSet<String> = crate::people::machines::project_file::roots()
+        let clones: HashSet<String> = crate::people::sandboxes::project_file::roots()
             .into_iter()
             .map(|(clone, _)| clone)
             .collect();
@@ -556,8 +556,8 @@ impl Reconciler {
         let master = self.master();
         let mut fetched = Vec::new();
         for root in self.roots.clone() {
-            // From the default branch, as last fetched: a container project's
-            // from its repository on this computer.
+            // From the default branch, as last fetched: a sandbox project's
+            // from its repository on this host.
             let read =
                 crate::projects::branch::read(&file::repository_of(&root)).map(|(at, read)| {
                     if let Some(at) = at {
@@ -771,7 +771,7 @@ impl Reconciler {
                     (self.alert)(
                         "Vendetta",
                         &format!(
-                            "{} in {project} waits for a machine: none matches on = {{ {} }}",
+                            "{} in {project} waits for a sandbox: none matches on = {{ {} }}",
                             spec.name.as_deref().unwrap_or(&spec.id),
                             on.describe()
                         ),
@@ -780,7 +780,7 @@ impl Reconciler {
                 continue;
             }
             self.waiting.remove(&key);
-            let machine = self.away(declared);
+            let sandbox = self.away(declared);
             let run = self.runs.entry(key.clone()).or_default();
             if let Some(agent) = found {
                 run.exited = None;
@@ -797,23 +797,23 @@ impl Reconciler {
                 }
                 record_live(declared, agent)?;
                 match spec.idle_stop {
-                    Some(timeout) if machine.is_none() => {
+                    Some(timeout) if sandbox.is_none() => {
                         idle.push((declared.clone(), agent.clone(), timeout, spec.manager));
                     }
                     _ => run.idle = None,
                 }
                 continue;
             }
-            if let Some((_, up)) = machine {
-                // A stopped or unreachable machine's agents wait for it: nothing
-                // there exits or starts, and nothing starts the machine.
+            if let Some((_, up)) = sandbox {
+                // A stopped or unreachable sandbox's agents wait for it: nothing
+                // there exits or starts, and nothing starts the sandbox.
                 if !up {
                     run.missing_since = None;
                     continue;
                 }
                 if declared.process_key.is_some() && declared.starting.is_none() {
                     let since = *run.missing_since.get_or_insert(now);
-                    if now.duration_since(since) < MACHINE_GONE {
+                    if now.duration_since(since) < SANDBOX_GONE {
                         continue;
                     }
                 }
@@ -1112,10 +1112,10 @@ impl Reconciler {
         let key = (declared.folder.clone(), declared.id.clone());
         let (folder, id) = key.clone();
         let worker = self.worker_place(declared);
-        let machine = self.away(declared).map(|(name, _)| name);
+        let sandbox = self.away(declared).map(|(name, _)| name);
         // Its folder is checked at every launch, not only when the file
-        // changes; a machine's clone only by its path, never opened here.
-        let inside = match &machine {
+        // changes; a sandbox's clone only by its path, never opened here.
+        let inside = match &sandbox {
             Some(_) => file::inside_by_path(declared.root(), &declared.cwd),
             None => file::still_inside(declared.root(), &declared.cwd),
         };
@@ -1150,7 +1150,7 @@ impl Reconciler {
         };
         let spec = &placed;
         let choice = choice_for(spec, store, &declared.folder);
-        let result = match (&declared.session_id, &machine) {
+        let result = match (&declared.session_id, &sandbox) {
             (Some(_), Some(place)) if worker.is_some() => {
                 self.resume_elsewhere(declared, spec, place, heartbeat)
             }
@@ -1162,10 +1162,10 @@ impl Reconciler {
                 heartbeat,
                 &(folder.clone(), id.clone(), claimed),
             ),
-            (Some(_), Some(machine)) => self.resume_in_machine(declared, spec, machine, heartbeat),
-            (None, Some(machine)) => self.fresh_in_machine(
+            (Some(_), Some(sandbox)) => self.resume_in_sandbox(declared, spec, sandbox, heartbeat),
+            (None, Some(sandbox)) => self.fresh_in_sandbox(
                 spec,
-                machine,
+                sandbox,
                 &choice,
                 heartbeat,
                 &(folder.clone(), id.clone(), claimed),
@@ -1228,7 +1228,7 @@ impl Reconciler {
                 (self.alert)(
                     "Vendetta",
                     &format!(
-                        "{}'s conversation in {project} is gone from its machine; start it again for a fresh one",
+                        "{}'s conversation in {project} is gone from its sandbox; start it again for a fresh one",
                         spec.name.as_deref().unwrap_or(&spec.id)
                     ),
                 );
@@ -1357,37 +1357,37 @@ impl Reconciler {
         Ok(found.started(None))
     }
 
-    /// A first start in a container project's machine, through its routing:
+    /// A first start in a sandbox project's sandbox, through its routing:
     /// as [`Self::fresh`], its team placed after it shows.
-    fn fresh_in_machine(
+    fn fresh_in_sandbox(
         &mut self,
         spec: &file::Agent,
-        machine: &str,
+        sandbox: &str,
         choice: &crate::agents::harnesses::Choice,
         heartbeat: &vendetta_protocol::Heartbeat,
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
         let control = self.routed().map_err(Failed::Certain)?;
         let receipt = control
-            .call("create_agent", create_args(spec, machine, choice))
-            .map_err(machine_failure)?;
+            .call("create_agent", create_args(spec, sandbox, choice))
+            .map_err(sandbox_failure)?;
         heartbeat.beat();
-        let pane = receipt["machine"]["pane"]
+        let pane = receipt["sandbox"]["pane"]
             .as_str()
             .unwrap_or_default()
             .to_owned();
         if pane.is_empty() {
             return Err(Failed::Uncertain(anyhow::anyhow!(
-                "The machine's launch named no pane"
+                "The sandbox's launch named no pane"
             )));
         }
         let provider = &spec.provider;
         let ours = |agent: &Value| {
-            agent["machine"]["name"] == machine
-                && agent["machine"]["pane"] == pane.as_str()
+            agent["sandbox"]["name"] == sandbox
+                && agent["sandbox"]["pane"] == pane.as_str()
                 && agent["provider"] == provider.as_str()
         };
-        let found = await_listed(control, &ours, false, false, MACHINE_STARTUP, heartbeat)
+        let found = await_listed(control, &ours, false, false, SANDBOX_STARTUP, heartbeat)
             .map_err(|error| never_showed(false, error))?;
         let _ = record_found(
             claim,
@@ -1402,7 +1402,7 @@ impl Reconciler {
                 note = receipt["brief_error"].as_str().map(str::to_owned);
             }
         } else if let Some(brief) = &spec.brief {
-            match await_listed(control, &ours, true, false, MACHINE_STARTUP, heartbeat) {
+            match await_listed(control, &ours, true, false, SANDBOX_STARTUP, heartbeat) {
                 Ok(ready) => {
                     heartbeat.beat();
                     note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
@@ -1416,7 +1416,7 @@ impl Reconciler {
     }
 
     /// A first start on another worker's place (`WORKER` or
-    /// `WORKER/MACHINE`), through the coordinator: as [`Self::fresh`], found
+    /// `WORKER/SANDBOX`), through the coordinator: as [`Self::fresh`], found
     /// by its pane in the fleet's listing.
     fn fresh_elsewhere(
         &mut self,
@@ -1432,12 +1432,12 @@ impl Reconciler {
         args["place"] = json!(place);
         let receipt = control
             .call("create_agent", args)
-            .map_err(machine_failure)?;
+            .map_err(sandbox_failure)?;
         heartbeat.beat();
         let worker = place.split('/').next().unwrap_or_default().to_owned();
         let pane = receipt["pane"]
             .as_str()
-            .or_else(|| receipt["machine"]["pane"].as_str())
+            .or_else(|| receipt["sandbox"]["pane"].as_str())
             .unwrap_or_default()
             .to_owned();
         if pane.is_empty() {
@@ -1449,10 +1449,10 @@ impl Reconciler {
         let ours = |agent: &Value| {
             agent["worker"]["name"] == worker.as_str()
                 && (agent["worker"]["pane"] == pane.as_str()
-                    || agent["machine"]["pane"] == pane.as_str())
+                    || agent["sandbox"]["pane"] == pane.as_str())
                 && agent["provider"] == provider.as_str()
         };
-        let found = await_listed(control, &ours, false, false, MACHINE_STARTUP, heartbeat)
+        let found = await_listed(control, &ours, false, false, SANDBOX_STARTUP, heartbeat)
             .map_err(|error| never_showed(false, error))?;
         let _ = record_found(
             claim,
@@ -1463,7 +1463,7 @@ impl Reconciler {
         );
         let mut note = None;
         if let Some(brief) = spec.brief.as_ref().filter(|_| !spec.manager) {
-            match await_listed(control, &ours, true, false, MACHINE_STARTUP, heartbeat) {
+            match await_listed(control, &ours, true, false, SANDBOX_STARTUP, heartbeat) {
                 Ok(ready) => {
                     heartbeat.beat();
                     note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
@@ -1517,7 +1517,7 @@ impl Reconciler {
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
         control
             .call("resume_agent", json!({"id": id}))
-            .map_err(machine_failure)?;
+            .map_err(sandbox_failure)?;
         heartbeat.beat();
         let provider = &spec.provider;
         let mut found = await_listed(
@@ -1528,7 +1528,7 @@ impl Reconciler {
             },
             false,
             false,
-            MACHINE_STARTUP,
+            SANDBOX_STARTUP,
             heartbeat,
         )
         .map_err(|error| never_showed(true, error))?;
@@ -1536,14 +1536,14 @@ impl Reconciler {
         Ok(found.started(None))
     }
 
-    /// Resumes a declared agent's conversation in its machine, whose own
+    /// Resumes a declared agent's conversation in its sandbox, whose own
     /// resume journal refuses while anything there runs it. One no longer in
-    /// the machine's history is gone: the owner decides on a fresh one.
-    fn resume_in_machine(
+    /// the sandbox's history is gone: the owner decides on a fresh one.
+    fn resume_in_sandbox(
         &mut self,
         declared: &Declared,
         spec: &file::Agent,
-        machine: &str,
+        sandbox: &str,
         heartbeat: &vendetta_protocol::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         let conversation = declared
@@ -1551,13 +1551,13 @@ impl Reconciler {
             .clone()
             .context("No conversation recorded to resume")
             .map_err(Failed::Certain)?;
-        // Only a history the machine has reported says what is gone.
-        let read = crate::people::machines::link::links()
-            .and_then(|links| links.get(machine))
+        // Only a history the sandbox has reported says what is gone.
+        let read = crate::people::sandboxes::link::links()
+            .and_then(|links| links.get(sandbox))
             .is_some_and(|link| link.history_read());
         if !read {
             return Err(Failed::Certain(anyhow::anyhow!(
-                "{machine}'s history has not been read yet"
+                "{sandbox}'s history has not been read yet"
             )));
         }
         let control = self.routed().map_err(Failed::Certain)?;
@@ -1571,13 +1571,13 @@ impl Reconciler {
             .find(|entry| entry["conversation_key"] == conversation.as_str())
         else {
             return Err(Failed::Gone(anyhow::anyhow!(
-                "its conversation is no longer in {machine}'s history"
+                "its conversation is no longer in {sandbox}'s history"
             )));
         };
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
         control
             .call("resume_agent", json!({"id": id}))
-            .map_err(machine_failure)?;
+            .map_err(sandbox_failure)?;
         heartbeat.beat();
         let provider = &spec.provider;
         let mut found = await_listed(
@@ -1588,7 +1588,7 @@ impl Reconciler {
             },
             false,
             false,
-            MACHINE_STARTUP,
+            SANDBOX_STARTUP,
             heartbeat,
         )
         .map_err(|error| never_showed(true, error))?;
@@ -1608,23 +1608,23 @@ impl Reconciler {
             let Some((spec, _, _)) = self.spec_of(declared) else {
                 continue;
             };
-            // A machine's teams and names are its own worker's, reached
+            // A sandbox's teams and names are its own worker's, reached
             // through its routing while it runs.
-            let machine = self.view.of(declared.root()).map(|(_, up)| up);
-            if machine == Some(false) {
+            let sandbox = self.view.of(declared.root()).map(|(_, up)| up);
+            if sandbox == Some(false) {
                 continue;
             }
-            let in_machine = machine.is_some();
+            let in_sandbox = sandbox.is_some();
             let run_key = (declared.folder.clone(), declared.id.clone());
             // Its name, from the file.
             if let Some(name) = &spec.name
-                && (in_machine || names.get(&key) != Some(name))
+                && (in_sandbox || names.get(&key) != Some(name))
                 && self.runs.get(&run_key).and_then(|run| run.named.as_ref())
                     != Some(&(key.clone(), name.clone()))
-                && if in_machine {
-                    // Straight to its machine: the routing refuses renaming
+                && if in_sandbox {
+                    // Straight to its sandbox: the routing refuses renaming
                     // a declared agent to everyone else.
-                    crate::people::machines::project_file::rename(&key, name).is_ok()
+                    crate::people::sandboxes::project_file::rename(&key, name).is_ok()
                 } else {
                     crate::agents::names::set(&key, name).is_ok()
                 }
@@ -1641,7 +1641,7 @@ impl Reconciler {
                     })
                     .and_then(|agent| agent.key().map(str::to_owned))
             });
-            let current: Vec<String> = if in_machine {
+            let current: Vec<String> = if in_sandbox {
                 self.view.managers_of(&key).to_vec()
             } else {
                 teams
@@ -1663,7 +1663,7 @@ impl Reconciler {
                 .cloned()
                 .collect();
             if !dropped.is_empty() {
-                let control = if in_machine {
+                let control = if in_sandbox {
                     self.routed()?
                 } else {
                     &mut self.control()?.0
@@ -1685,7 +1685,7 @@ impl Reconciler {
                 }
                 run.team_tried = Some(pair);
                 heartbeat.beat();
-                let control = if in_machine {
+                let control = if in_sandbox {
                     self.routed()?
                 } else {
                     &mut self.control()?.0
@@ -1727,14 +1727,14 @@ impl Reconciler {
         }
     }
 
-    /// Whether `folder` is a container project shared with another person:
+    /// Whether `folder` is a sandbox project shared with another person:
     /// then every change to its file waits for the owner.
     fn shared(&self, folder: &str) -> bool {
-        self.view.of(folder).is_some_and(|(machine, _)| {
+        self.view.of(folder).is_some_and(|(sandbox, _)| {
             crate::people::peers::shares::current()
                 .shares
                 .iter()
-                .any(|share| share.project == machine)
+                .any(|share| share.project == sandbox)
         })
     }
 
@@ -1807,17 +1807,17 @@ impl Reconciler {
         Ok(checked)
     }
 
-    /// Tells each running machine which of its agents its project file
+    /// Tells each running sandbox which of its agents its project file
     /// declares, when that changed and every [`TELL_AGAIN`], as its worker
     /// keeps that in memory only.
-    fn tell_machines(&mut self) {
+    fn tell_sandboxes(&mut self) {
         let Ok(store) = file::current() else {
             return;
         };
         let now = Instant::now();
         let running: Vec<(String, String)> = self
             .view
-            .machines()
+            .sandboxes()
             .filter(|(_, _, up)| *up)
             .map(|(folder, name, _)| (folder.to_owned(), name.to_owned()))
             .collect();
@@ -1831,9 +1831,9 @@ impl Reconciler {
                 continue;
             }
             if let Some(link) =
-                crate::people::machines::link::links().and_then(|links| links.get(&name))
+                crate::people::sandboxes::link::links().and_then(|links| links.get(&name))
                 && let Err(error) =
-                    crate::people::machines::project_file::tell_declared(&link, &keys)
+                    crate::people::sandboxes::project_file::tell_declared(&link, &keys)
             {
                 eprintln!("Project files: {name}: declared agents not told: {error:#}");
             }
@@ -1842,7 +1842,7 @@ impl Reconciler {
         }
     }
 
-    /// The host's agents and the running machines'.
+    /// The host's agents and the running sandboxes'.
     fn everyone(&self) -> Vec<Value> {
         let mut live: Vec<Value> = self.live.as_deref().cloned().unwrap_or_default();
         live.extend(self.view.live.iter().cloned());
@@ -1973,7 +1973,7 @@ impl Reconciler {
             .map(|placed| placed.place.clone())
     }
 
-    /// Where a declared agent runs away from this worker's host: a machine
+    /// Where a declared agent runs away from this worker's host: a sandbox
     /// or another worker, and whether it can be reached now.
     fn away(&self, declared: &Declared) -> Option<(String, bool)> {
         if let Some(place) = self.worker_place(declared) {
@@ -2005,7 +2005,7 @@ impl Reconciler {
             };
             let mut agents = Vec::new();
             let mut pending = Vec::new();
-            // In a shared container project, an approved item changed since
+            // In a shared sandbox project, an approved item changed since
             // it was approved waits for the owner too, its last version on.
             let versions = match (self.shared(folder), seen.text.as_deref()) {
                 (true, Some(text)) => file::versions_in(text),
@@ -2068,9 +2068,9 @@ impl Reconciler {
                     ),
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
                     Some(binding) if binding.place.is_none() && declared.on.is_some() => (
-                        "waiting_machine",
+                        "waiting_place",
                         declared.on.as_ref().map(|on| {
-                            format!("no machine matches on = {{ {} }}; it starts once one does", on.describe())
+                            format!("no sandbox matches on = {{ {} }}; it starts once one does", on.describe())
                         }),
                     ),
                     _ => ("waiting", run.and_then(|run| run.note.clone())),
@@ -2174,14 +2174,14 @@ enum Failed {
     Certain(anyhow::Error),
     /// Something may have: never started again on its own.
     Uncertain(anyhow::Error),
-    /// Its conversation is gone from its machine: only the owner starts a
+    /// Its conversation is gone from its sandbox: only the owner starts a
     /// fresh one.
     Gone(anyhow::Error),
 }
 
-/// A machine's answer as a start's outcome: refused is certain; an ended
+/// A sandbox's answer as a start's outcome: refused is certain; an ended
 /// link may have started it.
-fn machine_failure(error: anyhow::Error) -> Failed {
+fn sandbox_failure(error: anyhow::Error) -> Failed {
     if vendetta_protocol::uncertain(&error) {
         Failed::Uncertain(error)
     } else {
@@ -2301,7 +2301,7 @@ fn await_agent(
 }
 
 /// The listed agent `matches` picks: as [`await_agent`]. `here` says its
-/// process is on this computer, so one seen and gone has exited; a machine's
+/// process is on this host, so one seen and gone has exited; a sandbox's
 /// is only known by its listing.
 fn await_listed(
     control: &mut Control,
@@ -2377,7 +2377,7 @@ pub(super) fn place_in_team(control: &mut Control, manager: &str, member: &str) 
     Ok(())
 }
 
-/// The machine's own keys of what a folder's file declares in machine `name`.
+/// The sandbox's own keys of what a folder's file declares in sandbox `name`.
 fn declared_in(store: &file::Store, folder: &str, name: &str) -> Vec<String> {
     let mut keys: Vec<String> = store
         .agents
@@ -2390,8 +2390,8 @@ fn declared_in(store: &file::Store, folder: &str, name: &str) -> Vec<String> {
             ]
         })
         .flatten()
-        .filter_map(vendetta_protocol::machine_identity)
-        .filter(|(machine, _)| *machine == name)
+        .filter_map(vendetta_protocol::sandbox_identity)
+        .filter(|(sandbox, _)| *sandbox == name)
         .map(|(_, inner)| inner.to_owned())
         .collect();
     keys.sort();
@@ -2601,8 +2601,8 @@ fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
 /// agents the file dropped are superseded, and an id back in the file takes
 /// back its conversation. `None` is an untrusted folder, or a trusted one
 /// whose file and bindings are both gone: its agents run on, unmanaged.
-/// The places a project's agents can run on: this computer, with a checkout
-/// of it here, and each configured machine whose clone is of it.
+/// The places a project's agents can run on: this host, with a checkout
+/// of it here, and each configured sandbox whose clone is of it.
 fn places_for(folder: &str) -> crate::projects::placement::Places {
     use crate::projects::placement::{Candidate, Places};
     use vendetta_protocol::rpc::projects::{CheckoutState, HOST};
@@ -2620,7 +2620,7 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
         .and_then(|root| root.to_str().map(str::to_owned))
         // The file's own root, a checkout here, is one before any record says so.
         .or_else(|| {
-            (crate::people::machines::project_file::machine_of(folder).is_none())
+            (crate::people::sandboxes::project_file::sandbox_of(folder).is_none())
                 .then(|| folder.to_owned())
         });
     if let Some(root) = host {
@@ -2634,19 +2634,19 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
             alias: own_alias(HOST),
         });
     }
-    for machine in crate::people::machines::project_file::places() {
-        if file::project_key(&machine.clone).as_deref() == Some(key.as_str()) {
+    for sandbox in crate::people::sandboxes::project_file::places() {
+        if file::project_key(&sandbox.clone).as_deref() == Some(key.as_str()) {
             candidates.push(Candidate {
-                alias: own_alias(&machine.name),
-                place: machine.name,
-                root: machine.clone,
-                os: machine.os,
-                tags: machine.tags,
+                alias: own_alias(&sandbox.name),
+                place: sandbox.name,
+                root: sandbox.clone,
+                os: sandbox.os,
+                tags: sandbox.tags,
             });
         }
     }
     // With a coordinator, each other worker's checkout of it: on `WORKER`
-    // or `WORKER/MACHINE`, its main checkout there when it has several.
+    // or `WORKER/SANDBOX`, its main checkout there when it has several.
     let fleet = crate::projects::registry::fleet_places();
     let mut theirs: Vec<&vendetta_protocol::rpc::projects::Checkout> = record
         .into_iter()
@@ -2668,13 +2668,13 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
             alias: None,
         });
     }
-    // A container project's agents run in its machine unless its record says otherwise.
+    // A sandbox project's agents run in its sandbox unless its record says otherwise.
     let default = record
         .map(|record| record.default_place.clone())
         .filter(|place| place != HOST || candidates[..local].iter().all(|c| c.place == HOST))
         .or_else(|| {
-            crate::people::machines::project_file::machine_of(folder)
-                .map(|link| link.machine.name.clone())
+            crate::people::sandboxes::project_file::sandbox_of(folder)
+                .map(|link| link.sandbox.name.clone())
         })
         .unwrap_or_else(|| HOST.into());
     Places {
@@ -2715,7 +2715,7 @@ fn shared_binding(
 }
 
 /// A binding the coordinator keeps, as this worker runs it in `folder`:
-/// its own keys unwrapped, its own places `host` and its machines'.
+/// its own keys unwrapped, its own places `host` and its sandboxes'.
 fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<Declared> {
     let mut agent: Declared = serde_json::from_value(agent).ok()?;
     agent.folder = folder.to_owned();
@@ -2739,7 +2739,7 @@ fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<De
 }
 
 /// With a coordinator, this worker's own place `place` as the others name
-/// it: its name, or `NAME/MACHINE`. None alone, or before it was told its name.
+/// it: its name, or `NAME/SANDBOX`. None alone, or before it was told its name.
 fn own_alias(place: &str) -> Option<String> {
     if !crate::worker::coordinator::enrolled() {
         return None;
@@ -3023,7 +3023,7 @@ mod tests {
         on_b.place = Some(crate::projects::placement::Placed {
             place: "b".into(),
             root: "/b/shop".into(),
-            selector: "machine = \"b\"".into(),
+            selector: "sandbox = \"b\"".into(),
         });
         let fleet: HashSet<String> = ["b".to_owned()].into();
         let shared = shared_binding(&on_b, a, "a", &fleet).unwrap();

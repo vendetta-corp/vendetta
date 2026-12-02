@@ -74,7 +74,7 @@ fn voice_is_heard_off_the_router_thread_and_later_input_keeps_its_place() {
     // The router keeps ticking while the voice is heard; what came after
     // it in the chat waits behind it.
     // Heard on the router thread, the first tick would wait out the
-    // gate's minute: 10 s tells them apart on any machine.
+    // gate's minute: 10 s tells them apart on any host.
     let started = Instant::now();
     for _ in 0..3 {
         router.tick().unwrap();

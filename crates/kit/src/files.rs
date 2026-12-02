@@ -292,7 +292,7 @@ pub fn trust_summary(file: &ProjectFile) -> Vec<String> {
     agents.chain(schedules).collect()
 }
 
-pub const TRUST_NOTE: &str = "Trusting a project lets its vendetta.toml start agents and run schedules on this machine. The file is edited in its repository, not here.";
+pub const TRUST_NOTE: &str = "Trusting a project lets its vendetta.toml start agents and run schedules on this host. The file is edited in its repository, not here.";
 
 const WEEKDAYS: [&str; 7] = [
     "Sundays",

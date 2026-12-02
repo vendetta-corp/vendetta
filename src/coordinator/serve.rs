@@ -375,10 +375,10 @@ fn control_connection(
                 "list_workers" => {
                     let _: ListWorkers = serde_json::from_value(params)?;
                     let mut workers = coordinator.registry.list();
-                    let machines = linked_machines(coordinator);
+                    let sandboxes = linked_sandboxes(coordinator);
                     for worker in &mut workers {
                         worker.leases = coordinator.leases.held_by(&worker.id);
-                        worker.machines = machines.get(&worker.id).cloned().unwrap_or_default();
+                        worker.sandboxes = sandboxes.get(&worker.id).cloned().unwrap_or_default();
                     }
                     Ok(serde_json::to_value(ListWorkersReply { workers })?)
                 }
@@ -436,16 +436,16 @@ fn control_connection(
     Ok(())
 }
 
-/// Each linked worker's machines as its `list_machines` says, `outdated`
+/// Each linked worker's sandboxes as its `list_sandboxes` says, `outdated`
 /// when made from another image than that worker's install; one slow to
 /// answer is left out.
-fn linked_machines(
+fn linked_sandboxes(
     coordinator: &Coordinator,
-) -> std::collections::HashMap<String, Vec<vendetta_protocol::rpc::coordinator::WorkerMachine>> {
+) -> std::collections::HashMap<String, Vec<vendetta_protocol::rpc::coordinator::WorkerSandbox>> {
     let Ok(listed) =
         coordinator
             .router
-            .handle("", "fleet_list", json!({"method": "list_machines"}))
+            .handle("", "fleet_list", json!({"method": "list_sandboxes"}))
     else {
         return Default::default();
     };
@@ -454,21 +454,21 @@ fn linked_machines(
         .into_iter()
         .flatten()
         .filter_map(|worker| {
-            let machines = worker["result"]["machines"]
+            let sandboxes = worker["result"]["sandboxes"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|machine| machine["name"] != vendetta_protocol::rpc::projects::HOST)
+                .filter(|sandbox| sandbox["name"] != vendetta_protocol::rpc::projects::HOST)
                 .map(
-                    |machine| vendetta_protocol::rpc::coordinator::WorkerMachine {
-                        name: machine["name"].as_str().unwrap_or_default().to_owned(),
-                        state: machine["state"].as_str().unwrap_or_default().to_owned(),
+                    |sandbox| vendetta_protocol::rpc::coordinator::WorkerSandbox {
+                        name: sandbox["name"].as_str().unwrap_or_default().to_owned(),
+                        state: sandbox["state"].as_str().unwrap_or_default().to_owned(),
                         version: None,
-                        outdated: machine["outdated"] == true,
+                        outdated: sandbox["outdated"] == true,
                     },
                 )
                 .collect();
-            Some((worker["id"].as_str()?.to_owned(), machines))
+            Some((worker["id"].as_str()?.to_owned(), sandboxes))
         })
         .collect()
 }
@@ -880,7 +880,7 @@ fn session_loop(
         Box::new(move |event| {
             if let Some(coordinator) = coordinator.upgrade() {
                 // Its proxy targets may have changed: the proxies ask again.
-                if matches!(event, Event::ProxyTargets | Event::Machines) {
+                if matches!(event, Event::ProxyTargets | Event::Sandboxes) {
                     coordinator.proxy_targets.changed();
                 }
                 coordinator.router.event(&id, event);
@@ -898,7 +898,7 @@ fn session_loop(
     let mut folders_told = super::proxies::Told::default();
     let mut folders_at = Instant::now() - FOLDERS;
     // Every other worker rereads: this one's agents joined the fleet.
-    for event in [Event::Agents, Event::History, Event::Machines] {
+    for event in [Event::Agents, Event::History, Event::Sandboxes] {
         coordinator.router.event(id, event);
     }
     prepare(socket.get_ref())?;
@@ -990,7 +990,7 @@ fn session_loop(
     coordinator.router.remove(id, &link);
     coordinator.proxy_targets.changed();
     // And again: its agents left the fleet.
-    for event in [Event::Agents, Event::History, Event::Machines] {
+    for event in [Event::Agents, Event::History, Event::Sandboxes] {
         coordinator.router.event(id, event);
     }
     result

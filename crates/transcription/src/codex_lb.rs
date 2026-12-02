@@ -237,7 +237,7 @@ mod tests {
             samples.extend_from_slice(&value.to_le_bytes());
         }
         let segments = crate::long::split(&samples[..16_000 * 2 * 900], 16_000).len();
-        // Sixteen minutes take a while to copy and split on a slow machine.
+        // Sixteen minutes take a while to copy and split on a slow host.
         let (address, server) = crate::http::tests::serve_within(
             segments,
             200,

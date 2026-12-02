@@ -740,8 +740,8 @@ impl Router {
                 );
                 current.cwd.join(path)
             };
-            let image = if current.machine.is_some() {
-                self.machine_photo(&current, &path)?
+            let image = if current.sandbox.is_some() {
+                self.sandbox_photo(&current, &path)?
             } else {
                 Image::read(&path)?
             };
@@ -1004,13 +1004,13 @@ impl Router {
                         )
                 })
         {
-            if current.machine.is_some() {
+            if current.sandbox.is_some() {
                 return self.rejected_input(
                     update,
-                    Refusal::MachineDocuments, if document.video {
-                        "Videos cannot reach an agent in a project machine yet. Nothing was submitted."
+                    Refusal::SandboxDocuments, if document.video {
+                        "Videos cannot reach an agent in a project sandbox yet. Nothing was submitted."
                     } else {
-                        "Documents cannot reach an agent in a project machine yet. Nothing was submitted."
+                        "Documents cannot reach an agent in a project sandbox yet. Nothing was submitted."
                     },
                 );
             }
@@ -1166,9 +1166,9 @@ impl Router {
             {
                 return self.rejected_input(update, Refusal::AgentChanged, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
-            if current.machine.is_some() {
-                // A machine agent's photos go as bytes; its worker writes them
-                // inside the machine when its provider takes no native images.
+            if current.sandbox.is_some() {
+                // A sandbox agent's photos go as bytes; its worker writes them
+                // inside the sandbox when its provider takes no native images.
                 // Nothing is written here for an agent that cannot read it.
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
@@ -1282,19 +1282,21 @@ impl Router {
         let receipt = if !images.is_empty() {
             self.control
                 .send_image(&current.id, &images, &prompt)
-                .map_err(|error| match machines::MachineRefused::from_error(&error) {
-                    Some(refused) => refused.into(),
-                    None => anyhow::anyhow!("Native photo input outcome is uncertain"),
-                })
+                .map_err(
+                    |error| match sandboxes::SandboxRefused::from_error(&error) {
+                        Some(refused) => refused.into(),
+                        None => anyhow::anyhow!("Native photo input outcome is uncertain"),
+                    },
+                )
         } else {
             self.call("send_message", json!({"id": current.id, "text": prompt}))
         };
-        // A machine refusal reached nothing: the prompt is rejected, never
+        // A sandbox refusal reached nothing: the prompt is rejected, never
         // uncertain, and the topic stays open for the next one.
         let receipt = match receipt {
-            Err(error) if machines::refused(&error).is_some() => {
+            Err(error) if sandboxes::refused(&error).is_some() => {
                 self.state.topics[index].pending = None;
-                self.refuse_input(update, Refusal::MachineRefused)?;
+                self.refuse_input(update, Refusal::SandboxRefused)?;
                 return self.notice(
                     &update.destination,
                     &format!("Nothing was submitted. {error}"),
@@ -1546,7 +1548,7 @@ impl Router {
     }
 
     /// Releases the operation this update claimed before the worker refused
-    /// it for a project machine, and tells the owner the worker's reason.
+    /// it for a project sandbox, and tells the owner the worker's reason.
     pub(super) fn release_refused(
         &mut self,
         update: &Incoming,
@@ -1566,7 +1568,7 @@ impl Router {
             topic.pending = None;
         }
         if input {
-            self.refuse_input(update, Refusal::MachineRefused)?;
+            self.refuse_input(update, Refusal::SandboxRefused)?;
         }
         self.save()?;
         self.notice(&update.destination, &format!("Nothing was sent. {error}"))

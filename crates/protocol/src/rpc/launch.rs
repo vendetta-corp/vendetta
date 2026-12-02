@@ -18,26 +18,26 @@ request!(ResumeAgent = "resume_agent" => Resumed);
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct Resumed {
-    /// Its terminal host's pane, `session:window.pane`; for a machine's, the
+    /// Its terminal host's pane, `session:window.pane`; for a sandbox's, the
     /// host's attach pane, empty without one.
     pub target: String,
     pub server_key: String,
     pub launch_token: Option<String>,
     pub next: String,
-    /// Resumed in a project machine: where, in the machine.
+    /// Resumed in a project sandbox: where, in the sandbox.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub machine: Option<MachinePane>,
-    /// A machine's: the host's attach pane, as `target` names it.
+    pub sandbox: Option<SandboxPane>,
+    /// A sandbox's: the host's attach pane, as `target` names it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tmux_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
-    /// A machine's resumed process, once it lists it.
+    /// A sandbox's resumed process, once it lists it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub process_key: Option<String>,
-    /// A machine's conversation.
+    /// A sandbox's conversation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
 }
@@ -69,7 +69,7 @@ impl Choice {
     }
 }
 
-/// Starts an agent on this worker's host or one of its machines.
+/// Starts an agent on this worker's host or one of its sandboxes.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAgent {
@@ -88,17 +88,17 @@ pub struct CreateAgent {
     /// when it can be.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_id: String,
-    /// Where it runs: `host` or a machine; the project's `default_place`
+    /// Where it runs: `host` or a sandbox; the project's `default_place`
     /// when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     /// A folder inside the checkout, relative, for a launch by `project_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subdir: Option<String>,
-    /// The box of `[machines.boxes]` the project's own container place is
-    /// made on, when this launch makes it; this computer when absent.
-    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
-    pub on_box: Option<String>,
+    /// The SSH host of `[hosts]` the project's own sandbox is made on,
+    /// when this launch makes it; this host when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_profile: Option<Profile>,
     #[serde(default)]
@@ -134,8 +134,8 @@ pub struct CreateAgent {
     /// The new conversation goes once idle for `[auto_delete] ephemeral_after`.
     #[serde(default, skip_serializing_if = "off")]
     pub ephemeral: bool,
-    /// The first message names files on this computer, which a project
-    /// machine's agent cannot read: refused there.
+    /// The first message names files on this host, which a project
+    /// sandbox's agent cannot read: refused there.
     #[serde(default, skip_serializing_if = "off")]
     pub files: bool,
     /// Photos sent with the first message, as `send_image` takes them.
@@ -166,9 +166,9 @@ pub enum Created {
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Checked {
     pub checked: bool,
-    /// The project machine it would start in.
+    /// The project sandbox it would start in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
 }
 
 /// Where a new agent started.
@@ -234,24 +234,24 @@ pub struct Managed {
     pub team: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_error: Option<String>,
-    /// Started in a project machine: `target` and `pane` are the host's
-    /// attach pane, and this the machine's own.
+    /// Started in a project sandbox: `target` and `pane` are the host's
+    /// attach pane, and this the sandbox's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<MachinePane>,
+    pub sandbox: Option<SandboxPane>,
     /// Started in another person's shared project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<SharedWith>,
 }
 
-/// Where a machine's agent started, in the machine.
+/// Where a sandbox's agent started, in the sandbox.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MachinePane {
+pub struct SandboxPane {
     pub name: String,
-    pub state: crate::MachineState,
+    pub state: crate::SandboxState,
     pub target: String,
     pub pane: Option<String>,
-    /// The host's pane attached to the machine.
+    /// The host's pane attached to the sandbox.
     pub host_pane: Option<String>,
 }
 

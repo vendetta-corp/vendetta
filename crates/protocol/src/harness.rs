@@ -172,8 +172,8 @@ pub enum Capability {
     SessionProfiles,
     /// It reports its plan's usage limits.
     UsageLimits,
-    /// It runs inside project machines.
-    Machines,
+    /// It runs inside project sandboxes.
+    Sandboxes,
     /// It answers one prompt headless, with no session: the app's listening
     /// rewrite runs it.
     Completes,

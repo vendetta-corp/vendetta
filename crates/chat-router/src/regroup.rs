@@ -12,7 +12,7 @@ impl Router {
     /// session's name) whose live agents all belong to one other project
     /// merges into that project's group, its ended chats too, and goes; so
     /// does any group whose every chat is one moving to one other project;
-    /// otherwise only the live chats move. Chats, shared projects, machines'
+    /// otherwise only the live chats move. Chats, shared projects, sandboxes'
     /// agents, and agents of a worker that keeps no records stay where they are.
     pub(super) fn regroup_chats(&mut self, agents: &[Agent]) -> Result<()> {
         if !self.transport.capabilities().groups_projects {
@@ -35,7 +35,7 @@ impl Router {
                 continue;
             };
             let movable = agent.shared.is_none()
-                && agent.machine.is_none()
+                && agent.sandbox.is_none()
                 && !agent.project_id.is_empty()
                 && crate::project_key(agent) != vendetta_protocol::CHATS;
             let away = movable

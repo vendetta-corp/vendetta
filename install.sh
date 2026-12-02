@@ -257,11 +257,11 @@ main() {
     local project_dir config_path
     project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     cd "$project_dir"
-    # The commit this install is and its machine image's sources
-    # (docs/machines.md): only a clean checkout has them.
+    # The commit this install is and its sandbox image's sources
+    # (docs/sandboxes.md): only a clean checkout has them.
     local revision sources
     if revision="$(git rev-parse HEAD 2>/dev/null)" && [[ -z "$(git status --porcelain 2>/dev/null)" ]] \
-        && sources="$(sh integrations/machine/sources.sh 2>/dev/null)"; then
+        && sources="$(sh integrations/sandbox/sources.sh 2>/dev/null)"; then
         export VENDETTA_REVISION="$revision" VENDETTA_IMAGE_SOURCES="$sources"
     else
         unset VENDETTA_REVISION VENDETTA_IMAGE_SOURCES

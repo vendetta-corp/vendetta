@@ -31,7 +31,7 @@ pub(crate) fn conversation(entry: &Entry) -> String {
     entry.conversation()
 }
 
-/// The entry's process key; a machine's entry's, wrapped with its name.
+/// The entry's process key; a sandbox's entry's, wrapped with its name.
 pub(super) fn process(entry: &Entry) -> String {
     entry.process()
 }
@@ -173,7 +173,7 @@ fn list_afresh(path: &Path) -> Result<Vec<Request>> {
                         && !request.entry.boot.is_empty()
                         && !request.entry.process_start.is_empty()
                         && request.conversation_key == conversation(&request.entry)
-                        // A machine's entry's keys are wrapped with its name, as `prepare` writes them.
+                        // A sandbox's entry's keys are wrapped with its name, as `prepare` writes them.
                         && request.process_key == process(&request.entry)
                         && request.topics.len() <= 1
                         && request.topics.iter().all(|topic| !topic.account.is_empty()
@@ -312,7 +312,7 @@ fn bound_from(entry: &Entry, source: Source) -> Result<Vec<(TopicRef, Place)>> {
 /// Exited entries for the processes chats are still bound to under
 /// `conversation`, which no live agent or history entry knows any more: each
 /// built from its process key, so the normal deletion path deletes its chats.
-/// A process still running, a machine's, or another worker's is left out.
+/// A process still running, a sandbox's, or another worker's is left out.
 pub(crate) fn orphaned(conversation: &str) -> Result<Vec<Entry>> {
     orphaned_from(conversation, &|conversation| {
         ask_services_for(conversation, None)
@@ -626,18 +626,18 @@ mod tests {
     }
 
     #[test]
-    fn a_machines_conversation_is_a_valid_deletion_request_with_its_wrapped_keys() {
+    fn a_sandboxes_conversation_is_a_valid_deletion_request_with_its_wrapped_keys() {
         let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let mut entry = entry();
-        entry.server = format!("{}shop", crate::people::machines::route::ENTRY_SERVER);
+        entry.server = format!("{}shop", crate::people::sandboxes::route::ENTRY_SERVER);
         assert!(process(&entry).starts_with("vendetta:machine:v1/4:shop/"));
         // The plugin is asked with the wrapped keys it bound.
         let source = binding(&entry, "12");
         let confirmed = topics_from(&entry, &source).unwrap();
         assert_eq!(confirmed.len(), 1);
         prepare_from(&directory, &[(entry.clone(), confirmed)], &source).unwrap();
-        // A plugin with chats reads it as the authority to delete the machine conversation's chat.
+        // A plugin with chats reads it as the authority to delete the sandbox conversation's chat.
         let listed = list(&directory).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].process_key, process(&entry));

@@ -1,4 +1,4 @@
-//! A machine's Claude sessions kept in step with what the admin shares: the
+//! A sandbox's Claude sessions kept in step with what the admin shares: the
 //! shared plugin folder the admin's proxy keeps at [`MOUNT`], which Claude
 //! loads (`CLAUDE_CODE_PLUGIN_DIRS`).
 //!
@@ -29,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Where a machine sees its Claude proxy target; `shared/` is the plugin.
+/// Where a sandbox sees its Claude proxy target; `shared/` is the plugin.
 pub const MOUNT: &str = "/run/vendetta-claude";
 /// How long a dispatched reload has to show the Mod registering again.
 pub const CONFIRM: Duration = Duration::from_secs(30);
@@ -45,7 +45,7 @@ pub const REFUSALS: u8 = 5;
 /// change it was made for.
 const ARM: Duration = Duration::from_secs(30);
 
-/// The shared folder this machine's Claude loads.
+/// The shared folder this sandbox's Claude loads.
 pub fn local_dir() -> PathBuf {
     Path::new(MOUNT).join("shared")
 }
@@ -117,7 +117,7 @@ pub struct Reloader {
     pub armed: Option<(Instant, Option<String>)>,
 }
 
-/// One live Claude session of this machine with a Mod bridge, outside shares.
+/// One live Claude session of this sandbox with a Mod bridge, outside shares.
 #[derive(Clone, Debug)]
 pub struct Session {
     pub id: String,
@@ -139,7 +139,7 @@ pub fn sessions(listed: &Value, provider: &str) -> Vec<Session> {
         .filter(|agent| agent["provider"] == provider && agent.get("shared").is_none())
         .filter_map(|agent| {
             let process_key = agent["process_key"].as_str()?.to_owned();
-            if vendetta_protocol::machine_identity(&process_key).is_some() {
+            if vendetta_protocol::sandbox_identity(&process_key).is_some() {
                 return None;
             }
             let pid = u32::try_from(agent["pid"].as_u64()?).ok()?;
@@ -439,7 +439,7 @@ mod tests {
     fn a_request_before_the_pass_sees_the_new_server_still_reloads_what_predates_it() {
         let live = [shopping()];
         let mut state = Reloader::default();
-        // The machine's worker started at 18:00 and its pass saw what was shared then.
+        // The sandbox's worker started at 18:00 and its pass saw what was shared then.
         state.observe(&shared(EMPTY), 1_800, &live);
         // At 19:38 the server is delivered, and the admin's request comes
         // before the next pass.

@@ -36,7 +36,7 @@ pub(crate) fn admin_state() -> std::path::PathBuf {
 pub(crate) fn build_info() -> vendetta_protocol::BuildInfo {
     vendetta_protocol::BuildInfo {
         version: env!("CARGO_PKG_VERSION").into(),
-        revision: crate::people::machines::cli::REVISION.map(str::to_owned),
+        revision: crate::people::sandboxes::cli::REVISION.map(str::to_owned),
         build: build().into(),
     }
 }
@@ -104,8 +104,8 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         return Ok(None);
     }
     anyhow::ensure!(
-        std::env::var_os(crate::people::machines::INSIDE_ENV).is_none(),
-        "machine_unsupported: {name} is the host's, never a machine's"
+        std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none(),
+        "sandbox_unsupported: {name} is the host's, never a sandbox's"
     );
     if name != "people_overview" {
         crate::people::admin::require_admin(name)?;

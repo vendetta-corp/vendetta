@@ -618,7 +618,7 @@ mod tests {
                 title: Some("Release".into()),
                 provider: None,
                 project: Some("vendetta".into()),
-                machine: None,
+                sandbox: None,
                 person: None,
             }),
             items: vec![RequestedItem {

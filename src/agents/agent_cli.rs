@@ -209,9 +209,9 @@ pub(crate) enum Command {
         project: Option<String>,
         #[arg(long, value_parser = ["tmux", "terminal"])]
         placement: Option<String>,
-        /// Where it runs: `host` (this worker), a project machine, or, with a
-        /// coordinator, another worker or one of its machines (WORKER,
-        /// WORKER/MACHINE); `vendetta agent options` lists them (default: the
+        /// Where it runs: `host` (this worker), a project sandbox, or, with a
+        /// coordinator, another worker or one of its sandboxes (WORKER,
+        /// WORKER/SANDBOX); `vendetta agent options` lists them (default: the
         /// project's default place). On another worker, --cwd is that worker's
         /// folder, and a manager's agent joins its team, muted, as here.
         #[arg(long)]
@@ -253,7 +253,7 @@ pub(crate) enum Command {
         /// The effort the new manager's agents run with, as --team-model.
         #[arg(long, requires = "manager")]
         team_effort: Option<String>,
-        /// In a container project another person shares with you as a
+        /// In a sandbox project another person shares with you as a
         /// collaborator: their name, as `vendetta share people` lists it.
         #[arg(long, requires = "project", conflicts_with_all = ["manager", "placement", "profile"])]
         person: Option<String>,
@@ -1215,20 +1215,20 @@ fn resume_for_input(client: &Client, entry: &Value, deadline: Duration) -> Resul
 }
 
 /// Whether `agent` is the process `resume_agent`'s receipt launched, as the
-/// app's send checks it: a machine's by its machine and the process the
+/// app's send checks it: a sandbox's by its sandbox and the process the
 /// receipt names (its server and pane are the host's attach pane), a host
 /// one by its exact server and pane.
 fn resumed_by(receipt: &Value, key: &str, agent: &Value) -> bool {
-    match vendetta_protocol::machine_identity(key) {
-        Some((machine, _)) => {
-            receipt["machine"]["name"] == machine
-                && agent["machine"]["name"] == machine
+    match vendetta_protocol::sandbox_identity(key) {
+        Some((sandbox, _)) => {
+            receipt["sandbox"]["name"] == sandbox
+                && agent["sandbox"]["name"] == sandbox
                 && receipt["process_key"]
                     .as_str()
                     .is_none_or(|process| agent["process_key"] == process)
         }
         None => {
-            agent["machine"].is_null()
+            agent["sandbox"].is_null()
                 && receipt["server_key"]
                     .as_str()
                     .is_some_and(|server| agent["server_key"] == server)
@@ -1367,28 +1367,28 @@ mod tests {
 
     #[test]
     fn a_resumed_process_is_matched_as_the_app_matches_it() {
-        // A machine's receipt names the host's attach pane: matched by machine and process.
-        let key = &vendetta_protocol::machine_key(
+        // A sandbox's receipt names the host's attach pane: matched by sandbox and process.
+        let key = &vendetta_protocol::sandbox_key(
             "test",
             "vendetta:conversation:v1/6:claude/36:4b589e36-0000-4000-8000-000000000000",
         )
         .unwrap();
-        let receipt = json!({"machine": {"name": "test"}, "process_key": "P2",
+        let receipt = json!({"sandbox": {"name": "test"}, "process_key": "P2",
             "server_key": "/tmp/tmux-1002/default,1,2,3", "target": "$1:@2.%3"});
-        let agent = json!({"machine": {"name": "test"}, "process_key": "P2",
-            "server_key": "machine-server", "tmux_session_id": "$9", "window": "@9", "pane": "%9"});
+        let agent = json!({"sandbox": {"name": "test"}, "process_key": "P2",
+            "server_key": "sandbox-server", "tmux_session_id": "$9", "window": "@9", "pane": "%9"});
         assert!(resumed_by(&receipt, key, &agent));
         assert!(!resumed_by(
             &receipt,
             key,
-            &json!({"machine": {"name": "test"}, "process_key": "P3"})
+            &json!({"sandbox": {"name": "test"}, "process_key": "P3"})
         ));
         assert!(!resumed_by(
             &receipt,
             key,
-            &json!({"machine": {"name": "other"}, "process_key": "P2"})
+            &json!({"sandbox": {"name": "other"}, "process_key": "P2"})
         ));
-        let lagged = json!({"machine": {"name": "test"}, "process_key": null});
+        let lagged = json!({"sandbox": {"name": "test"}, "process_key": null});
         assert!(resumed_by(&lagged, key, &agent));
         // A host one by its exact server and pane.
         let host = json!({"server_key": "S", "target": "$1:@2.%3"});
@@ -1398,12 +1398,12 @@ mod tests {
         let moved =
             json!({"server_key": "S", "tmux_session_id": "$1", "window": "@2", "pane": "%4"});
         assert!(!resumed_by(&host, "vendetta:conversation:v1/x", &moved));
-        let in_machine = json!({"machine": {"name": "test"}, "server_key": "S",
+        let in_sandbox = json!({"sandbox": {"name": "test"}, "server_key": "S",
             "tmux_session_id": "$1", "window": "@2", "pane": "%3"});
         assert!(!resumed_by(
             &host,
             "vendetta:conversation:v1/x",
-            &in_machine
+            &in_sandbox
         ));
     }
 

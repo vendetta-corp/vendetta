@@ -836,9 +836,9 @@ impl Router {
         // The claim is durable before dispatch. Any error, including malformed receipts,
         // leaves an unknown outcome and must never lead to another create_agent call.
         let result = match self.call("create_agent", args) {
-            // A machine refusal (session profiles never run in machines)
+            // A sandbox refusal (session profiles never run in sandboxes)
             // reached nothing: the launch is forgotten, and the owner told why.
-            Err(error) if super::machines::refused(&error).is_some() => {
+            Err(error) if super::sandboxes::refused(&error).is_some() => {
                 self.state.session_launches.pop();
                 self.save()?;
                 return self.notice(
@@ -1131,8 +1131,8 @@ impl Launch {
             None => self.provider.as_deref(),
         };
         provider.is_some_and(|provider| agent.provider == provider)
-            // A launch's placement is a host pane, which no machine agent has.
-            && agent.machine.is_none()
+            // A launch's placement is a host pane, which no sandbox agent has.
+            && agent.sandbox.is_none()
             && agent.tmux_session_id == placement[0]
             && agent.window == placement[1]
             && agent.pane == placement[2]

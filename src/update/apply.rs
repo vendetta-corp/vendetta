@@ -30,10 +30,10 @@ pub(crate) struct Outcome {
     pub(crate) state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
-    /// What the machines' job did after it applied: their own outcome,
+    /// What the sandboxes' job did after it applied: their own outcome,
     /// which never rolls the update back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) machines: Option<super::machines::Machines>,
+    pub(crate) sandboxes: Option<super::sandboxes::Sandboxes>,
 }
 
 /// What a rollback restores: the units an apply replaced, and those it added.
@@ -302,7 +302,7 @@ fn units_of(release: &Release) -> Result<Vec<layout::Entry>> {
 
 /// Keeps in `releases/NAME` what each unit replaces, and which it adds, for a
 /// rollback. A unit already the same as the release's is left out: on a
-/// computer whose coordinator shares the install, the coordinator placed it
+/// host whose coordinator shares the install, the coordinator placed it
 /// first and keeps what it replaced.
 fn snapshot(
     layout: &layout::Layout,
@@ -520,22 +520,22 @@ fn outcome(
         revision: revision.to_owned(),
         state: state.to_owned(),
         error: error.map(str::to_owned),
-        machines: None,
+        sandboxes: None,
     };
     save(layout, &outcome)
 }
 
-/// The worker is healthy on the release just applied: its machines follow,
+/// The worker is healthy on the release just applied: its sandboxes follow,
 /// started now and, with `wait`, followed to their end; what they did is
 /// kept with the apply's outcome.
-pub(super) fn machines_after(wait: bool) -> Result<super::machines::Machines> {
+pub(super) fn sandboxes_after(wait: bool) -> Result<super::sandboxes::Sandboxes> {
     let layout = layout::Layout::new()?;
-    let machines = super::machines::update_machines(wait);
+    let sandboxes = super::sandboxes::update_sandboxes(wait);
     if let Some(mut outcome) = last(&layout) {
-        outcome.machines = Some(machines.clone());
+        outcome.sandboxes = Some(sandboxes.clone());
         save(&layout, &outcome)?;
     }
-    Ok(machines)
+    Ok(sandboxes)
 }
 
 fn save(layout: &layout::Layout, outcome: &Outcome) -> Result<()> {

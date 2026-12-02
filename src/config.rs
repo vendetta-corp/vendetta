@@ -39,13 +39,16 @@ pub struct Config {
     pub teams: crate::agents::relay::Settings,
     pub(crate) harnesses: crate::agents::harnesses::Settings,
     pub(crate) launch: crate::agents::terminal::Settings,
-    /// Projects whose agents run in containers.
-    pub machines: crate::people::machines::Settings,
-    /// The people on this computer: the admin's own display name.
+    /// Sandbox projects: projects whose agents run in their sandbox.
+    pub sandboxes: crate::people::sandboxes::Settings,
+    /// SSH hosts sandboxes run on (`[hosts.NAME]`), given to `sandboxes`
+    /// once parsed.
+    pub(crate) hosts: std::collections::BTreeMap<String, crate::people::sandboxes::HostSettings>,
+    /// The people on this host: the admin's own display name.
     pub instances: Instances,
     /// This worker's person, when it is a person's: written by the admin.
     pub person: Option<crate::people::person::Settings>,
-    /// What each person's machines may use (the admin's).
+    /// What each person's sandboxes may use (the admin's).
     pub people: crate::people::person::Limits,
     /// Secrets: what agents see and may read without asking. It applies as
     /// far as the owner confirmed it (`vendetta secret confirm`).
@@ -64,7 +67,7 @@ pub struct Config {
 #[serde(default, deny_unknown_fields)]
 pub struct Updates {
     /// The Ed25519 keys (base64) whose releases this worker installs, beside
-    /// its own (`vendetta release key` on the computer that publishes them).
+    /// its own (`vendetta release key` on the host that publishes them).
     pub release_keys: Vec<String>,
 }
 
@@ -110,7 +113,8 @@ impl Default for Config {
             teams: crate::agents::relay::Settings::default(),
             harnesses: crate::agents::harnesses::Settings::default(),
             launch: crate::agents::terminal::Settings::default(),
-            machines: crate::people::machines::Settings::default(),
+            sandboxes: crate::people::sandboxes::Settings::default(),
+            hosts: std::collections::BTreeMap::new(),
             instances: Instances::default(),
             person: None,
             people: crate::people::person::Limits::default(),
@@ -169,8 +173,9 @@ impl Config {
 
     /// The configuration `raw`, read from `path`, parsed and validated whole.
     pub(crate) fn parse(raw: &str, path: &std::path::Path) -> Result<Self> {
-        let config: Self =
+        let mut config: Self =
             toml::from_str(raw).with_context(|| format!("Parse {}", path.display()))?;
+        config.sandboxes.hosts = config.hosts.clone();
         ensure!(
             config.schedules.keep_finished <= 1000,
             "schedules.keep_finished must be 0..1000"
@@ -189,8 +194,8 @@ impl Config {
         crate::agents::terminal::validate(&config.launch)?;
         crate::agents::auto_delete::validate(&config.auto_delete)?;
         crate::agents::relay::validate(&config.teams)?;
-        crate::people::machines::validate(&config.machines)?;
-        crate::people::machines::validate_tags("worker.tags", &config.worker.tags)?;
+        crate::people::sandboxes::validate(&config.sandboxes)?;
+        crate::people::sandboxes::validate_tags("worker.tags", &config.worker.tags)?;
         crate::worker::coordinator::validate(&config.coordinator)?;
         Ok(config)
     }

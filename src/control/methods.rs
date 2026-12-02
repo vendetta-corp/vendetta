@@ -55,12 +55,12 @@ impl std::error::Error for Stale {}
 /// Both keys must name the same provider, and the replacement must be live.
 /// Whether the exact process `key` names is proven exited: a host process
 /// from another boot, or whose pid no longer runs with its start time; a
-/// machine's process once its project is no longer a container project (its
+/// sandbox's process once its project is no longer a sandbox project (its
 /// container went with it). Also whether that is why. Never a peer's.
 pub(super) fn process_gone(key: &str) -> Result<(bool, bool)> {
-    if let Some((machine, _)) = vendetta_protocol::machine_identity(key) {
+    if let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(key) {
         let state = vendetta_protocol::state_directory();
-        let recorded = crate::people::machines::projects::read(&state)?.contains_key(machine);
+        let recorded = crate::people::sandboxes::projects::read(&state)?.contains_key(sandbox);
         return Ok((!recorded, !recorded));
     }
     let Some((boot, _, pid, start)) = process_identity(key) else {
@@ -205,7 +205,7 @@ pub(crate) fn reads_recent_scan(method: &str) -> bool {
         "list_agents"
             | "list_history"
             | "list_projects"
-            | "list_machines"
+            | "list_sandboxes"
             | "agent_info"
             | "overview"
             | "teams"
@@ -290,16 +290,16 @@ pub(crate) struct Control {
     creating_for: Option<String>,
     /// How what Vendetta sends in its own name names its session.
     naming: Option<vendetta_harness::native::Naming>,
-    /// This connection's handles for machine agents and entries.
-    machine_handles: crate::people::machines::route::Handles,
+    /// This connection's handles for sandbox agents and entries.
+    sandbox_handles: crate::people::sandboxes::route::Handles,
     /// How deep in its own calls this control is: only a caller's own call,
-    /// at depth 0, reaches machines; the host's calls for it stay local.
+    /// at depth 0, reaches sandboxes; the host's calls for it stay local.
     depth: u32,
-    /// Never reach machines: the worker's relay and auto-delete, whose
-    /// machines run their own.
+    /// Never reach sandboxes: the worker's relay and auto-delete, whose
+    /// sandboxes run their own.
     local_only: bool,
-    /// See [`Self::machine_link`].
-    machine_link: bool,
+    /// See [`Self::sandbox_link`].
+    sandbox_link: bool,
     /// The person another worker's link speaks for, while it sends a prompt
     /// across a share: every prompt it sends is theirs.
     person: Option<crate::agents::prompts::Origin>,
@@ -312,10 +312,10 @@ pub(crate) struct Control {
     /// The coordinator's link: other workers' calls, answered with this
     /// worker's own entries only, never the fleet's it got back.
     coordinator_link: bool,
-    /// Lists only machines' agents and conversations, never this host's:
-    /// a person's link, whose shares are container projects alone, so no
+    /// Lists only sandboxes' agents and conversations, never this host's:
+    /// a person's link, whose shares are sandbox projects alone, so no
     /// listing it makes needs a scan of `/proc` or the hosts.
-    machines_only: bool,
+    sandboxes_only: bool,
 }
 
 /// How one prompt names the conversation it goes to.
@@ -515,16 +515,16 @@ impl Control {
             sending_as: None,
             creating_for: None,
             naming: None,
-            machine_handles: Default::default(),
+            sandbox_handles: Default::default(),
             depth: 0,
             local_only: false,
-            machine_link: false,
+            sandbox_link: false,
             person: None,
             peer_handles: Default::default(),
             fleet_handles: Default::default(),
             without_peers: false,
             coordinator_link: false,
-            machines_only: false,
+            sandboxes_only: false,
         }
     }
 
@@ -556,9 +556,9 @@ impl Control {
         self
     }
 
-    /// The origin a prompt this caller sends a machine's agent has: checked
+    /// The origin a prompt this caller sends a sandbox's agent has: checked
     /// and decided here, as for the host's own agents.
-    pub(crate) fn origin_for_machine(&mut self, claimed: Option<Value>) -> Result<Value> {
+    pub(crate) fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
         let claimed = match claimed.filter(|claim| !claim.is_null()) {
             Some(claim) => {
                 let origin: crate::agents::prompts::Origin = serde_json::from_value(claim)?;
@@ -570,7 +570,7 @@ impl Control {
         Ok(serde_json::to_value(self.prompt_origin(claimed))?)
     }
 
-    /// This connection is a machine's link from its host, which decided
+    /// This connection is a sandbox's link from its host, which decided
     /// the origin of each prompt it sends.
     /// Whether this connection is the coordinator's link into this worker.
     pub(crate) fn is_coordinator_link(&self) -> bool {
@@ -579,14 +579,14 @@ impl Control {
 
     pub(super) fn coordinator_link(mut self, link: bool) -> Self {
         // A worker that relays a prompt here decided its origin, as a
-        // machine's host does; nothing else of a machine's link is this one's.
+        // sandbox's host does; nothing else of a sandbox's link is this one's.
         self.coordinator_link = link;
         self.without_peers |= link;
         self
     }
 
-    pub(super) fn machine_link(mut self, link: bool) -> Self {
-        self.machine_link = link;
+    pub(super) fn sandbox_link(mut self, link: bool) -> Self {
+        self.sandbox_link = link;
         self
     }
 
@@ -620,16 +620,16 @@ impl Control {
         self.peer.is_some() && !self.supervised_caller() && self.launcher().is_some()
     }
 
-    pub(crate) fn machine_handles(&self) -> &crate::people::machines::route::Handles {
-        &self.machine_handles
+    pub(crate) fn sandbox_handles(&self) -> &crate::people::sandboxes::route::Handles {
+        &self.sandbox_handles
     }
 
-    pub(crate) fn machine_handle(
+    pub(crate) fn sandbox_handle(
         &mut self,
-        target: crate::people::machines::route::Target,
+        target: crate::people::sandboxes::route::Target,
     ) -> String {
         let namespace = self.namespace.clone();
-        self.machine_handles.handle(&namespace, target)
+        self.sandbox_handles.handle(&namespace, target)
     }
 
     pub(crate) fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
@@ -649,23 +649,23 @@ impl Control {
         &self.peer_handles
     }
 
-    /// Keeps this control to this person's own agents and machines: a link's
+    /// Keeps this control to this person's own agents and sandboxes: a link's
     /// control, which answers other people and never reaches them.
     pub(crate) fn without_peers(mut self) -> Self {
         self.without_peers = true;
         self
     }
 
-    /// See [`Self::machines_only`]'s field: listings leave out this host's
+    /// See [`Self::sandboxes_only`]'s field: listings leave out this host's
     /// own agents, conversations, and panes.
-    pub(crate) fn machines_only(mut self) -> Self {
-        self.machines_only = true;
+    pub(crate) fn sandboxes_only(mut self) -> Self {
+        self.sandboxes_only = true;
         self
     }
 
     /// Whether listings leave out this host's own agents and panes.
-    pub(crate) fn is_machines_only(&self) -> bool {
-        self.machines_only
+    pub(crate) fn is_sandboxes_only(&self) -> bool {
+        self.sandboxes_only
     }
 
     /// The host's panes, from this call's scan.
@@ -696,7 +696,7 @@ impl Control {
     }
 
     /// Opens a pane in `project`'s Agents window running `command`: a
-    /// machine's attach pane, which runs no agent of the host's.
+    /// sandbox's attach pane, which runs no agent of the host's.
     pub(crate) fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()> {
         self.host
             .place(
@@ -1523,7 +1523,7 @@ impl Control {
                     self.send_image(id, images, prompt)
                 }
             } else {
-                crate::people::machines::inside::photo_prompt(images, prompt).and_then(|prompt| {
+                crate::people::sandboxes::inside::photo_prompt(images, prompt).and_then(|prompt| {
                     self.call(
                         "send_message",
                         json!({"id": id, "text": prompt, "require_idle": false}),
@@ -2809,7 +2809,7 @@ impl Control {
     /// newest no older than `age`, or a fresh one. Never for a write: its
     /// guards scan freshly.
     /// Runs `read` on one scan of this moment, or the open scope's: a
-    /// listing and what it adds, such as its machines' attach panes, take
+    /// listing and what it adds, such as its sandboxes' attach panes, take
     /// one snapshot between them, not one each.
     pub(crate) fn one_moment<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         if self.scope.is_some() {
@@ -3564,12 +3564,12 @@ impl Control {
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(receipt(false)?);
         }
-        // In a machine, a provider with no native images gets them as files
+        // In a sandbox, a provider with no native images gets them as files
         // written here, as a local agent gets them: the host has no path in it.
-        if crate::people::machines::inside::inside()
+        if crate::people::sandboxes::inside::inside()
             && !crate::agents::harness::capabilities(agent.provider.as_str()).native_images
         {
-            let prompt = crate::people::machines::inside::photo_prompt(images, text)?;
+            let prompt = crate::people::sandboxes::inside::photo_prompt(images, text)?;
             return self.call("send_message", json!({"id": id, "text": prompt}));
         }
         let start = &self
@@ -3661,8 +3661,8 @@ impl Control {
     /// Projects a new agent can start in beyond the open sessions: history's
     /// and project files' folders, and those kept from before, as
     /// [`agents::offered`] picks them. Every folder seen, the open sessions'
-    /// too, is kept by its project's name. A machine's folder is left to its
-    /// machine.
+    /// too, is kept by its project's name. A sandbox's folder is left to its
+    /// sandbox.
     pub(crate) fn known_projects(
         &mut self,
         open: &[(String, String)],
@@ -3969,7 +3969,7 @@ impl Control {
     }
 
     /// [`Self::call`] without other workers: this worker's own answer with
-    /// its people's and machines', what the fleet route builds on.
+    /// its people's and sandboxes', what the fleet route builds on.
     pub(crate) fn call_inner(&mut self, name: &str, arguments: Value) -> Result<Value> {
         self.depth += 1;
         let result = if self.depth == 1 && !self.local_only && !self.without_peers {
@@ -3990,7 +3990,7 @@ impl Control {
         result
     }
 
-    /// This person's own answer, machines merged, without other people's:
+    /// This person's own answer, sandboxes merged, without other people's:
     /// what the peers route builds on.
     pub(crate) fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value> {
         if !self.local_only {
@@ -4012,7 +4012,7 @@ impl Control {
                     crate::projects::placing::Placed::Answer(answer) => return Ok(answer),
                     crate::projects::placing::Placed::Launch { args, extra } => (args, extra),
                 };
-                // Placed in a checkout here: this computer's, never a machine
+                // Placed in a checkout here: this host's, never a sandbox
                 // that shares the project's name.
                 let here = extra["place"] == vendetta_protocol::rpc::projects::HOST
                     && extra.get("checkout").is_some();
@@ -4028,7 +4028,7 @@ impl Control {
                 }
                 return Ok(result);
             }
-            match crate::people::machines::route::route(self, name, &arguments) {
+            match crate::people::sandboxes::route::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
                 Err(error) => return Err(error),
@@ -4038,7 +4038,7 @@ impl Control {
     }
 
     fn call_host(&mut self, name: &str, arguments: Value) -> Result<Value> {
-        if self.machines_only
+        if self.sandboxes_only
             && let Some(empty) = Self::host_listing_left_out(name)
         {
             return Ok(empty);
@@ -4059,7 +4059,7 @@ impl Control {
     }
 
     /// This host's own part of a listing, empty, for a control that lists
-    /// only machines; `None` for any other call.
+    /// only sandboxes; `None` for any other call.
     fn host_listing_left_out(name: &str) -> Option<Value> {
         Some(match name {
             "list_agents" => json!({"agents": []}),

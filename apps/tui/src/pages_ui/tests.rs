@@ -1231,11 +1231,11 @@ fn a_tenth_vault_is_picked_with_the_arrows() {
 #[test]
 fn every_request_is_listed_behind_a_notice_even_without_a_card() {
     let (mut screen, sender, log) = screen();
-    // A machine's agent the overview shows no card for.
-    let mut hidden = request_from("c:machine");
+    // A sandbox's agent the overview shows no card for.
+    let mut hidden = request_from("c:sandbox");
     hidden.id = "r9".into();
     if let vendetta_protocol::secrets::Actor::Agent(agent) = &mut hidden.requester {
-        agent.title = Some("Machine builder".into());
+        agent.title = Some("Sandbox builder".into());
     }
     let mut requests = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap();
     requests.push(hidden);
@@ -1255,7 +1255,7 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
     settled(&mut screen);
     let shown = draw(&screen, 140, 40);
     assert!(shown.contains("4 secret requests"), "{shown}");
-    assert!(!shown.contains("Machine builder"), "{shown}");
+    assert!(!shown.contains("Sandbox builder"), "{shown}");
     // The notice is the last tab: it lists every asking agent's request.
     press(&mut screen, KeyCode::BackTab);
     assert!(screen.shows_requests());
@@ -1265,11 +1265,11 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
         "Secret requests",
         "First worker",
         "Second worker",
-        "Machine builder",
+        "Sandbox builder",
     ] {
         assert!(shown.contains(words), "{words}: {shown}");
     }
-    screen.view.as_mut().unwrap().focus = Some("request:c:machine".into());
+    screen.view.as_mut().unwrap().focus = Some("request:c:sandbox".into());
     assert!(draw(&screen, 140, 40).contains("2 Deny"));
     press(&mut screen, KeyCode::Char('2'));
     assert_eq!(

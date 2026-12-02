@@ -295,7 +295,7 @@ impl Router {
             matches!(&topic.pending, Some(Pending::ConversationReset { master, session, window, pane, .. })
                 if (*master && self.is_master(agent))
                     || agent.process_key == topic.process_key
-                    || (agent.machine.is_none() && !agent.pane.is_empty()
+                    || (agent.sandbox.is_none() && !agent.pane.is_empty()
                         && agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
                         && vendetta_protocol::process_identity(&topic.process_key)
                             .zip(vendetta_protocol::process_identity(&agent.process_key))
@@ -705,7 +705,7 @@ impl Router {
         topic.final_reference = topic
             .final_reference
             .take()
-            .and_then(|reference| machines::final_for_key(&reference, key));
+            .and_then(|reference| sandboxes::final_for_key(&reference, key));
         if let Some(destination) = topic.destination.clone() {
             self.state.rekey_idle_records(&destination, &old, key);
             self.state.rekey_launch(&destination, &old, key);
@@ -740,7 +740,7 @@ impl Router {
         topic.final_reference = topic
             .final_reference
             .take()
-            .and_then(|reference| machines::final_for_key(&reference, &older_key));
+            .and_then(|reference| sandboxes::final_for_key(&reference, &older_key));
         topic.conversation_key = older_key;
         topic.deleted = true;
         topic.superseded = true;
@@ -896,8 +896,8 @@ impl Router {
             })
             .and_then(|mut entries| {
                 self.label_prompts(&agent.conversation_key, &mut entries);
-                // A machine's files are inside it; its replies show as text.
-                if self.transport.capabilities().takes_media && agent.machine.is_none() {
+                // A sandbox's files are inside it; its replies show as text.
+                if self.transport.capabilities().takes_media && agent.sandbox.is_none() {
                     for entry in entries
                         .iter_mut()
                         .filter(|entry| !entry.owner && !entry.response)
@@ -922,7 +922,7 @@ impl Router {
 
     /// A chat whose conversation has exited shows its history too, read once
     /// from its transcript, so a device that comes after a restart sees it;
-    /// a few chats a tick. Failures only cost the backfill; a machine that
+    /// a few chats a tick. Failures only cost the backfill; a sandbox that
     /// cannot answer now is asked again later.
     pub(super) fn show_exited_history(&mut self, agents: &[Agent]) {
         if !self.transport.capabilities().wants_history {
@@ -978,10 +978,10 @@ impl Router {
                 let mut messages: Vec<crate::HistoryEntry> =
                     serde_json::from_value(read["messages"].clone())?;
                 self.label_prompts(&key, &mut messages);
-                // A machine's files are inside it; its replies show as text.
+                // A sandbox's files are inside it; its replies show as text.
                 let cwd = entry["cwd"].as_str().unwrap_or_default();
                 if self.transport.capabilities().takes_media
-                    && entry.get("machine").is_none_or(Value::is_null)
+                    && entry.get("sandbox").is_none_or(Value::is_null)
                     && !cwd.is_empty()
                 {
                     for message in messages
@@ -995,9 +995,9 @@ impl Router {
             })();
             if let Err(error) = result {
                 if error.downcast_ref::<crate::HistoryDeferred>().is_some()
-                    || machines::refused(&error).is_some()
+                    || sandboxes::refused(&error).is_some()
                 {
-                    // Over this tick's budget, or a machine not answering: later.
+                    // Over this tick's budget, or a sandbox not answering: later.
                     self.history_shown.remove(&key);
                 } else {
                     eprintln!("An exited chat's history is unavailable: {error:#}");
@@ -1261,9 +1261,9 @@ impl Router {
             match self.drain(index, &agent) {
                 Ok(true) => {}
                 Ok(false) => return Ok(false),
-                // A stopped or unreachable machine cannot hand over the rest of
+                // A stopped or unreachable sandbox cannot hand over the rest of
                 // its transcript yet: the topic waits for it, untouched.
-                Err(error) if machines::refused(&error).is_some() => return Ok(false),
+                Err(error) if sandboxes::refused(&error).is_some() => return Ok(false),
                 Err(error) => return Err(error),
             }
         } else if !self.state.topics[index].progress.is_empty() {

@@ -204,7 +204,7 @@ pub struct LaunchRequest {
     pub choice: Choice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<vendetta_protocol::Profile>,
-    /// Start without approval prompts, as a machine's agents do.
+    /// Start without approval prompts, as a sandbox's agents do.
     pub unattended: bool,
     /// The conversation's display name, for a harness that takes it at launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]

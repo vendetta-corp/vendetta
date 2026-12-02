@@ -1453,7 +1453,7 @@ fn an_opened_host_shows_its_meters_history_cores_and_tables() {
         "Fix the login flow",
         "Processes",
         "isim-runtime",
-        "Machines",
+        "Sandboxes",
         "groceries",
         "Disk",
         "▸   edge",
@@ -1489,7 +1489,7 @@ fn narrow_tables_hide_their_wide_only_columns() {
     assert!(shown.contains("Fix the login flow"), "{shown}");
     assert!(!shown.contains("Project"), "{shown}");
     assert!(!shown.contains("Fix the login flow   vendetta"), "{shown}");
-    // The machines' Disk column goes; its stopped machine is still listed.
+    // The sandboxes' Disk column goes; its stopped sandbox is still listed.
     assert!(shown.contains("website"), "{shown}");
     assert!(!shown.contains("3.0 GiB"), "{shown}");
     // Two meters to a row at this width.

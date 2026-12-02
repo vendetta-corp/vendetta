@@ -2210,7 +2210,7 @@ vendetta_harness::both_ways! {
                 offset,
                 device: metadata.dev(),
                 inode: metadata.ino(),
-                machine: None,
+                sandbox: None,
                 peer: None,
                 worker: None,
             };

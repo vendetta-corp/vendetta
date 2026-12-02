@@ -139,13 +139,13 @@ enum Action {
         #[arg(long)]
         host: Option<String>,
     },
-    /// Open the live agent in an exact tmux pane, such as %12, or a machine's
+    /// Open the live agent in an exact tmux pane, such as %12, or a sandbox's
     /// agent by its process key, on the client.
     AgentFocus {
         /// The agent's exact tmux pane, such as %12.
         #[arg(required_unless_present = "agent", conflicts_with = "agent")]
         pane: Option<String>,
-        /// A machine agent's process key, for an agent with no host pane of its own.
+        /// A sandbox agent's process key, for an agent with no host pane of its own.
         #[arg(long, value_name = "KEY")]
         agent: Option<String>,
     },
@@ -187,13 +187,13 @@ enum Action {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
-    /// Project machines: containers that run a project's agents on a private clone.
-    Machine {
+    /// Project sandboxes: containers that run a project's agents on a private clone.
+    Sandbox {
         #[command(subcommand)]
-        command: people::machines::cli::Command,
+        command: people::sandboxes::cli::Command,
     },
     /// What people and projects get from you (Claude, Git, Voice, skills, MCP
-    /// servers, passwords), and container projects shared with a person.
+    /// servers, passwords), and sandbox projects shared with a person.
     Share(people::sharing::cli::Share),
     /// What you can connect or are given (GitHub and the like): list, connect, disconnect.
     Providers {
@@ -205,7 +205,7 @@ enum Action {
         #[command(subcommand)]
         command: ToolsCommand,
     },
-    /// Inside a machine in token mode: relay a loopback port to the Claude proxy's socket.
+    /// Inside a sandbox in token mode: relay a loopback port to the Claude proxy's socket.
     #[command(hide = true)]
     ClaudeForward {
         #[arg(long, default_value = claude_proxy::FORWARD)]
@@ -275,9 +275,9 @@ enum Action {
         #[command(subcommand)]
         command: coordinator::Command,
     },
-    /// Inside a machine: the host worker's link to this machine's worker.
+    /// Inside a sandbox: the host worker's link to this sandbox's worker.
     #[command(hide = true)]
-    MachineReport,
+    SandboxReport,
     /// This boot and each PID's start, as the worker identifies processes,
     /// as JSON `{boot, starts: {PID: START}}`, a start empty for one gone: what a
     /// harness extension that has no other way to the kernel's process data asks.
@@ -475,8 +475,8 @@ fn main() -> Result<()> {
     if let Some(Action::MigrateProjectGroups(args)) = cli.command {
         return migrate_project_groups::command(args);
     }
-    if matches!(cli.command, Some(Action::MachineReport)) {
-        return people::machines::report::run();
+    if matches!(cli.command, Some(Action::SandboxReport)) {
+        return people::sandboxes::report::run();
     }
     if let Some(Action::ProcessIdentity { pids }) = &cli.command {
         println!("{}", vendetta_protocol::process::identity(pids));
@@ -526,8 +526,8 @@ fn main() -> Result<()> {
     if let Some(Action::Coordinator { command }) = cli.command {
         return coordinator::command(cli.config, command);
     }
-    if let Some(Action::Machine { command }) = cli.command {
-        return people::machines::cli::command(cli.config, command);
+    if let Some(Action::Sandbox { command }) = cli.command {
+        return people::sandboxes::cli::command(cli.config, command);
     }
     if let Some(Action::Secret { command }) = cli.command {
         return vendetta_secrets::cli::command(command);
@@ -642,7 +642,7 @@ fn main() -> Result<()> {
         }
         Some(Action::AgentFocus { pane, agent }) => match (pane, agent) {
             (_, Some(key)) => {
-                chooser::navigation::focus_machine_agent(&hosts, cli.client.as_deref(), &key)
+                chooser::navigation::focus_sandbox_agent(&hosts, cli.client.as_deref(), &key)
             }
             (Some(pane), None) => {
                 chooser::navigation::focus_agent(&hosts, cli.client.as_deref(), &pane)

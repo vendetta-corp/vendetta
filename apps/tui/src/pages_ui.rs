@@ -3261,10 +3261,10 @@ impl Screen {
     }
 }
 
-/// An agent's PID, or a machine agent's handle, as the tree lists it.
+/// An agent's PID, or a sandbox agent's handle, as the tree lists it.
 fn agent_pid(agent: &Value) -> u32 {
-    if agent["machine"].is_object() {
-        crate::machines_ui::handle(text(&agent["process_key"]))
+    if agent["sandbox"].is_object() {
+        crate::sandboxes_ui::handle(text(&agent["process_key"]))
     } else {
         agent["pid"].as_u64().unwrap_or_default() as u32
     }
