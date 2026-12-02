@@ -45,6 +45,12 @@ struct PeopleView: View {
                 if overview.people.isEmpty {
                     Text("Add a person to give them their own Vendetta on this computer, with their own agents and chats.").peopleNote()
                 }
+                // The admin's own agents: their Claude's source, while there is a choice.
+                if overview.admin == nil, let host = overview.host?.sharing, host.contains(where: { $0.kind == .claude }) {
+                    SectionLabel(title: "Your agents here").quietSettingsRow(separator: false)
+                    Text("Agents this worker starts on its own computer.").peopleNote()
+                    ShareSwitchRow(target: .host, row: .claude, items: host, owner: nil)
+                }
                 passwords
             } else if let error = model.peopleOverviewError {
                 Text(error).peopleNote()
