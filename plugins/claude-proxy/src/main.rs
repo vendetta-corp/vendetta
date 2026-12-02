@@ -1,4 +1,4 @@
-//! The admin's Claude login for every machine and instance, without a copy:
+//! The admin's Claude login for every sandbox and instance, without a copy:
 //! one Unix socket per target, which the worker names. Claude on the other
 //! end sends no credential (its native socket mode); the socket, mounted
 //! into that target alone, names it. Requests on the allow list get the admin's
@@ -36,14 +36,14 @@ const CLAUDE_LIMITS: Limits = Limits {
     in_all: 256,
 };
 /// On a coordinator, each target is a whole worker: its host's agents and
-/// all its machines (docs/dev/coordinator-proxies.md).
+/// all its sandboxes (docs/dev/coordinator-proxies.md).
 const COORDINATOR_LIMITS: Limits = Limits {
     per_target: 128,
     per_person: 128,
     in_all: 512,
 };
 const SOCKET: &str = "claude.sock";
-/// Targets are read again on the worker's events (`claude_proxy`, a machine's
+/// Targets are read again on the worker's events (`claude_proxy`, a sandbox's
 /// or a person's change), and this often besides.
 const RESYNC: Duration = Duration::from_secs(10);
 /// The refresh-ahead check.
@@ -60,7 +60,7 @@ const ACTIVE: u64 = 2 * 60 * 1000;
     name = "vendetta-claude-proxy",
     bin_name = "vendetta claude-proxy",
     version,
-    about = "The admin's Claude login for machines and instances; started by the notification worker"
+    about = "The admin's Claude login for sandboxes and instances; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
@@ -130,9 +130,9 @@ struct Target {
     id: String,
     kind: String,
     instance: Option<String>,
-    machine: Option<String>,
+    sandbox: Option<String>,
     dir: PathBuf,
-    /// `dir` as the target's own processes see it: the mount in a machine.
+    /// `dir` as the target's own processes see it: the mount in a sandbox.
     inside: PathBuf,
     /// Whether it gets the Claude login.
     claude: bool,
@@ -218,7 +218,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
         }
     } else {
         remove_stale(&target.dir, SOCKET);
-        // Its folder all the same: a machine mounts it.
+        // Its folder all the same: a sandbox mounts it.
         if let Err(error) = vendetta_claude_proxy::listen::make_folder(&target.dir) {
             errors.push(format!("{error:#}"));
         }
@@ -275,7 +275,7 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
                 "id": live.target.id,
                 "kind": live.target.kind,
                 "instance": live.target.instance,
-                "machine": live.target.machine,
+                "sandbox": live.target.sandbox,
                 "state": state_of(live, now),
                 "last_used_ms": (used > 0).then_some(used),
                 "requests": live.stats.requests.load(Ordering::Relaxed),
@@ -407,7 +407,7 @@ fn run() -> Result<()> {
             CLAUDE_LIMITS
         }),
     });
-    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
+    client.subscribe(&[Topic::Proxy, Topic::Sandboxes, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
@@ -554,7 +554,7 @@ mod tests {
             "one person took more than their share"
         );
         assert_eq!(targets[0].load(Ordering::Acquire), CLAUDE_LIMITS.per_target);
-        // Someone else, such as the admin's machines, still gets in.
+        // Someone else, such as the admin's sandboxes, still gets in.
         let admin = Arc::default();
         let other = slots.take(&admin, "").expect("the admin was shut out");
         drop(held.pop());
@@ -579,11 +579,11 @@ mod tests {
     fn bind_makes_private_folders_and_replaces_a_stale_socket() {
         let directory = tempfile::tempdir().unwrap();
         let target = Target {
-            id: "machine:m".into(),
-            kind: "machine".into(),
+            id: "sandbox:m".into(),
+            kind: "sandbox".into(),
             instance: None,
-            machine: Some("m".into()),
-            dir: directory.path().join("machines/m/claude"),
+            sandbox: Some("m".into()),
+            dir: directory.path().join("sandboxes/m/claude"),
             inside: "/run/vendetta-claude".into(),
             claude: true,
         };
@@ -602,7 +602,7 @@ mod tests {
         // A person's target is as private as the admin's own.
         let theirs = Target {
             instance: Some("ana".into()),
-            dir: directory.path().join("people/ana/targets/machines/shop"),
+            dir: directory.path().join("people/ana/targets/sandboxes/shop"),
             ..target
         };
         let _listener = bind(&theirs.spot(), SOCKET).unwrap();
@@ -624,10 +624,10 @@ mod tests {
             slots: Slots::new(CLAUDE_LIMITS),
         });
         let target = Target {
-            id: "machine:m".into(),
-            kind: "machine".into(),
+            id: "sandbox:m".into(),
+            kind: "sandbox".into(),
             instance: None,
-            machine: Some("m".into()),
+            sandbox: Some("m".into()),
             dir: directory.path().join("m"),
             inside: "/run/vendetta-claude".into(),
             claude: true,

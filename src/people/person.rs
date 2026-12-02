@@ -1,13 +1,13 @@
-//! A person on this computer: a Vendetta worker, its state, and an app port,
+//! A person on this host: a Vendetta worker, its state, and an app port,
 //! all under the admin's Linux account, whose agents run only in their
-//! container projects. The admin's `vendetta people` makes the layout here;
+//! sandbox projects. The admin's `vendetta people` makes the layout here;
 //! the `vendetta-person-*@NAME` units run `vendetta person NAME …` in it.
 //!
 //! ```text
 //! <admin state>/people/NAME/          0700
 //!   state/      XDG_STATE_HOME: their worker's whole state
 //!   config/     XDG_CONFIG_HOME: config/vendetta/config.toml
-//!   targets/    their machines' Claude proxy targets (machines/M) and git
+//!   targets/    their sandboxes' Claude proxy targets (sandboxes/M) and git
 //!               proxy targets (git/M)
 //! <admin runtime>/vendetta/people/NAME/   their XDG_RUNTIME_DIR
 //! <admin runtime>/vendetta/links/S/C.sock the socket worker S serves caller C on
@@ -54,32 +54,32 @@ impl Settings {
         Ok(())
     }
 
-    /// Their machine's Claude proxy target folder.
-    pub(crate) fn machine_target(&self, machine: &str) -> PathBuf {
-        machine_target(&self.root, machine)
+    /// Their sandbox's Claude proxy target folder.
+    pub(crate) fn sandbox_target(&self, sandbox: &str) -> PathBuf {
+        sandbox_target(&self.root, sandbox)
     }
 
-    /// Their machine's git proxy target folder.
-    pub(crate) fn git_target(&self, machine: &str) -> PathBuf {
-        git_target(&self.root, machine)
+    /// Their sandbox's git proxy target folder.
+    pub(crate) fn git_target(&self, sandbox: &str) -> PathBuf {
+        git_target(&self.root, sandbox)
     }
 }
 
-/// `[people]` in the admin's config: what each person's machines may use,
+/// `[people]` in the admin's config: what each person's sandboxes may use,
 /// and whether each person gets a Master.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Limits {
-    /// Make each person's Master: an agent in their `master` container project.
+    /// Make each person's Master: an agent in their `master` sandbox project.
     pub(super) master: bool,
-    /// Each machine's memory, as `podman run --memory` takes it.
+    /// Each sandbox's memory, as `podman run --memory` takes it.
     pub(super) memory: String,
-    /// Each machine's CPUs.
+    /// Each sandbox's CPUs.
     pub(super) cpus: f64,
-    /// Each machine's processes.
+    /// Each sandbox's processes.
     pub(super) pids: u32,
-    /// Machines per person.
-    pub(super) machines: usize,
+    /// Sandboxes per person.
+    pub(super) sandboxes: usize,
 }
 
 impl Default for Limits {
@@ -89,7 +89,7 @@ impl Default for Limits {
             memory: "2g".into(),
             cpus: 2.0,
             pids: 1024,
-            machines: 5,
+            sandboxes: 5,
         }
     }
 }
@@ -97,7 +97,7 @@ impl Default for Limits {
 impl Limits {
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
-            crate::people::machines::memory_bytes(&self.memory)
+            crate::people::sandboxes::memory_bytes(&self.memory)
                 .is_some_and(|bytes| bytes >= 128 << 20),
             "[people] memory must be at least 128m, as 512m or 2g"
         );
@@ -107,8 +107,8 @@ impl Limits {
         );
         ensure!(self.pids >= 64, "[people] pids must be at least 64");
         ensure!(
-            (1..=64).contains(&self.machines),
-            "[people] machines must be 1..64"
+            (1..=64).contains(&self.sandboxes),
+            "[people] sandboxes must be 1..64"
         );
         Ok(())
     }
@@ -135,7 +135,7 @@ pub(crate) fn is_person() -> bool {
 pub(crate) fn refuse_host(what: &str) -> Result<()> {
     if let Some(person) = current() {
         bail!(
-            "contained: {}'s agents run only in their container projects; {what} needs one",
+            "contained: {}'s agents run only in their sandbox projects; {what} needs one",
             person.name
         );
     }
@@ -168,12 +168,12 @@ pub(crate) fn config_file(root: &Path) -> PathBuf {
     config_home(root).join("vendetta/config.toml")
 }
 
-pub(crate) fn machine_target(root: &Path, machine: &str) -> PathBuf {
-    root.join("targets/machines").join(machine)
+pub(crate) fn sandbox_target(root: &Path, sandbox: &str) -> PathBuf {
+    root.join("targets/sandboxes").join(sandbox)
 }
 
-pub(crate) fn git_target(root: &Path, machine: &str) -> PathBuf {
-    root.join("targets/git").join(machine)
+pub(crate) fn git_target(root: &Path, sandbox: &str) -> PathBuf {
+    root.join("targets/git").join(sandbox)
 }
 
 /// Every worker's link sockets: `<runtime>/vendetta/links`.
@@ -216,7 +216,7 @@ pub(crate) fn run(name: &str, command: &[String]) -> Result<()> {
     let entry = registry
         .get(name)
         .with_context(|| format!("{name} is not a person Vendetta added"))?;
-    // While they are removed, their machines are, but their workers never start.
+    // While they are removed, their sandboxes are, but their workers never start.
     let starts = matches!(
         command
             .iter()
@@ -276,8 +276,8 @@ mod tests {
             Path::new("/s/vendetta/people/ana/config/vendetta/config.toml")
         );
         assert_eq!(
-            machine_target(&root, "pinebox"),
-            Path::new("/s/vendetta/people/ana/targets/machines/pinebox")
+            sandbox_target(&root, "pinebox"),
+            Path::new("/s/vendetta/people/ana/targets/sandboxes/pinebox")
         );
         assert_eq!(
             git_target(&root, "pinebox"),
@@ -294,10 +294,10 @@ mod tests {
     fn limits_default_and_check() {
         let limits = Limits::default();
         limits.validate().unwrap();
-        assert_eq!((limits.cpus, limits.pids, limits.machines), (2.0, 1024, 5));
+        assert_eq!((limits.cpus, limits.pids, limits.sandboxes), (2.0, 1024, 5));
         assert!(
             Limits {
-                machines: 0,
+                sandboxes: 0,
                 ..Limits::default()
             }
             .validate()

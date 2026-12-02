@@ -111,7 +111,7 @@ fn items() -> Vec<Item> {
             media: media[PHOTO].clone(),
             name: "plot.png".into(),
             sent_from: "/home/owner/projects/site/out/plot.png".into(),
-            pinned: format!("kept by Vendetta, not readable in your machine ({PHOTO})"),
+            pinned: format!("kept by Vendetta, not readable in your sandbox ({PHOTO})"),
             tracks: Vec::new(),
         },
     ]
@@ -132,7 +132,7 @@ Video 1 intro.mp4
 
 Photo 2 plot.png
 - Sent from: /home/owner/projects/site/out/plot.png
-- Pinned copy: kept by Vendetta, not readable in your machine ({PHOTO})
+- Pinned copy: kept by Vendetta, not readable in your sandbox ({PHOTO})
 - 1600x900
 - Mark 3 highlight over x 0.2900-0.4900, y 0.0822-0.2378 (pixels 464,74 to 784,214); image 2. Note: \"Label overlaps the axis\"
   Highlight path (width 0.0200): 0.3000,0.1000 0.3200,0.1200 0.4100,0.1800 0.4800,0.2200",
@@ -554,7 +554,7 @@ fn reading_back_never_panics_on_any_text() {
     let hex = "0123456789abcdef0123456789abcde";
     for pinned in [
         format!("/state/media/{hex}é.mp4 (what the owner saw)"),
-        format!("kept by Vendetta, not readable in your machine (m-{hex}é)"),
+        format!("kept by Vendetta, not readable in your sandbox (m-{hex}é)"),
     ] {
         let block = format!(
             "{START}the owner marked 1 thing you sent.\n\nVideo 1 a.mp4\n- Pinned copy: {pinned}\n- 2x2, 0:00.010 (10 ms)\n- Mark 1 at 0:00.001 (1 ms). Note: \"n\""

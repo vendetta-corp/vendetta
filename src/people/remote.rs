@@ -1,9 +1,9 @@
 //! What this worker does alike for every remote worker it forwards to, a
-//! machine's, another person's, or another of the owner's through the
+//! sandbox's, another person's, or another of the owner's through the
 //! coordinator: per-connection handles, wrapping what comes
 //! back (keys wrapped, one that cannot be dropped, paths removed), bounded
 //! call times, and merging their entries into this worker's listings.
-//! Who may call what, and the boundary, stay with `machines::route` and
+//! Who may call what, and the boundary, stay with `sandboxes::route` and
 //! `peers::route`.
 
 use serde_json::{Value, json};

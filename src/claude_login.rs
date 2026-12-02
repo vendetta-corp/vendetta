@@ -145,7 +145,7 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
     nodes.insert(
         "note".into(),
         json!({"kind": "text", "style": "caption",
-            "text": "Machines and people use a login through a proxy; its tokens stay on the computer that holds it."}),
+            "text": "Sandboxes and people use a login through a proxy; its tokens stay on the host that holds it."}),
     );
     logins.push("note".into());
     nodes.insert(
@@ -192,7 +192,7 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
     if rows.is_empty() {
         nodes.insert(
             "none".into(),
-            json!({"kind": "empty", "title": "No machine or person uses it yet"}),
+            json!({"kind": "empty", "title": "No sandbox or person uses it yet"}),
         );
         rows.push("none".into());
     }
@@ -213,16 +213,16 @@ fn title(target: &Value, names: &BTreeMap<String, String>) -> String {
         .as_str()
         .filter(|person| !person.is_empty())
         .map(|person| names.get(person).map_or(person, String::as_str));
-    let machine = target["machine"]
+    let sandbox = target["sandbox"]
         .as_str()
-        .filter(|machine| !machine.is_empty());
+        .filter(|sandbox| !sandbox.is_empty());
     if target["id"] == crate::coordinator::proxies::HOST {
         return "Your agents here".to_owned();
     }
-    match (person, machine) {
-        (Some(person), Some(machine)) => format!("{person} · {machine}"),
+    match (person, sandbox) {
+        (Some(person), Some(sandbox)) => format!("{person} · {sandbox}"),
         (Some(person), None) => person.to_owned(),
-        (None, Some(machine)) => machine.to_owned(),
+        (None, Some(sandbox)) => sandbox.to_owned(),
         (None, None) => target["id"].as_str().unwrap_or_default().to_owned(),
     }
 }
@@ -298,15 +298,15 @@ mod tests {
                 "coordinator": {"present": true, "expires_ms": 1_800_000_000_000_i64},
             },
             "targets": [
-                {"id": "machine:m1", "kind": "machine", "instance": null, "machine": "groceries",
+                {"id": "sandbox:m1", "kind": "sandbox", "instance": null, "sandbox": "groceries",
                  "login": "own", "state": "active", "last_used_ms": 1_799_999_000_000_i64,
                  "requests": 42, "input_tokens": 120_000, "output_tokens": 8_000, "error": null},
-                {"id": "instance:ana/machine:garden", "kind": "machine", "instance": "ana",
-                 "machine": "garden", "login": "coordinator", "state": "unavailable",
+                {"id": "instance:ana/sandbox:garden", "kind": "sandbox", "instance": "ana",
+                 "sandbox": "garden", "login": "coordinator", "state": "unavailable",
                  "last_used_ms": null, "requests": 0, "input_tokens": 0, "output_tokens": 0,
                  "error": "The coordinator is unreachable"},
-                {"id": "host", "kind": "worker", "instance": null, "machine": null,
-                 "login": "own", "state": "ready", "detail": "Their own Claude login on this computer"},
+                {"id": "host", "kind": "worker", "instance": null, "sandbox": null,
+                 "login": "own", "state": "ready", "detail": "Their own Claude login on this host"},
             ],
         });
         let names = BTreeMap::from([("ana".to_owned(), "Ana".to_owned())]);

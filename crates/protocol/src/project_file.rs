@@ -18,7 +18,7 @@ pub struct FileStatus {
     #[serde(default)]
     pub branch: String,
     /// Its project's name: its record's, which follows a rename; a
-    /// container project's is its record's too, not its machine's.
+    /// sandbox project's is its record's too, not its sandbox's.
     pub project: String,
     /// The project the worker checked the file as, which approving checks
     /// it as again: never on the wire.
@@ -111,7 +111,7 @@ pub struct AgentStatus {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `running`, `starting`, `waiting`, `waiting_machine` (no place matches
+    /// `running`, `starting`, `waiting`, `waiting_place` (no place matches
     /// its `on`), `paused`, `idle_stopped`, `failed`, `superseded`,
     /// `awaiting_approval`, or `untrusted`.
     #[serde(deserialize_with = "agent_state")]
@@ -130,7 +130,7 @@ pub struct AgentStatus {
     pub effort: Option<String>,
     /// It leads a team.
     pub manages: bool,
-    /// Where it runs: `host` or a machine's name; absent until placed.
+    /// Where it runs: `host` or a sandbox's name; absent until placed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
 }
@@ -172,7 +172,7 @@ fn agent_state<'de, D: serde::Deserializer<'de>>(
             "running",
             "starting",
             "waiting",
-            "waiting_machine",
+            "waiting_place",
             "paused",
             "idle_stopped",
             "failed",

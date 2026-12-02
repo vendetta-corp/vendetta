@@ -327,7 +327,7 @@ fn providers(page: &mut Builder, status: &StatusAnswer) -> String {
 
 /// How the owner gives the plugin its token: from a pass-cli they are
 /// signed in to, never through Vendetta.
-const TOKEN_STEPS: &str = "Proton Pass needs its own token. On this computer, from a pass-cli you are signed in to: pass-cli agent create vendetta --expiration 1y --vault Agents | jq -r .token | secret-tool store --label \"Vendetta Proton Pass\" application vendetta credential proton-pass";
+const TOKEN_STEPS: &str = "Proton Pass needs its own token. On this host, from a pass-cli you are signed in to: pass-cli agent create vendetta --expiration 1y --vault Agents | jq -r .token | secret-tool store --label \"Vendetta Proton Pass\" application vendetta credential proton-pass";
 
 /// Every credential Vendetta knows of, by name: config's references and
 /// commands, and the items in the vaults agents see. Never a value.
@@ -834,7 +834,7 @@ fn synced(page: &mut Builder, rows: Option<&[super::SyncedRow]>) -> Option<Strin
                 actions.push(json!({"label": format!("Give to {worker}"), "on": on,
                     "aria": format!("Give {name} to {worker}"),
                     "ask": {"title": format!("Give {} to {}?", cut(&name, ASK_NAME), cut(&worker, ASK_NAME)),
-                        "text": "That worker can use it from now on, and its agents and machines through it.",
+                        "text": "That worker can use it from now on, and its agents and sandboxes through it.",
                         "choices": [{"label": "Give", "on": on}]}}));
             }
         } else if !row.pending.is_empty() {
@@ -849,7 +849,7 @@ fn synced(page: &mut Builder, rows: Option<&[super::SyncedRow]>) -> Option<Strin
         children.push(page.add(
             "synced:empty",
             json!({"kind": "text", "style": "caption",
-                "text": "None synced: each credential stays on its computer. `vendetta secret sync add NAME` syncs one."}),
+                "text": "None synced: each credential stays on its host. `vendetta secret sync add NAME` syncs one."}),
         ));
     }
     Some(page.section("synced", "Synced credentials", children))

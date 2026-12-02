@@ -31,7 +31,7 @@ pub(super) fn route(control: &mut Control, name: &str, args: &Value) -> Result<V
     Ok(serde_json::to_value(overview)?)
 }
 
-/// Each person's projects as their link last listed them: names and machine
+/// Each person's projects as their link last listed them: names and sandbox
 /// states, never chats.
 type Listed = Mutex<BTreeMap<String, Vec<(String, String)>>>;
 
@@ -40,18 +40,18 @@ fn listed() -> &'static Listed {
     LISTED.get_or_init(Mutex::default)
 }
 
-/// The admin's link read a person's `projects {}`: their container projects
+/// The admin's link read a person's `projects {}`: their sandbox projects
 /// and states, kept for the overview. Returns whether they changed.
 pub(crate) fn keep_projects(person: &str, projects: &Value) -> bool {
-    let machines: Vec<(String, String)> = projects["projects"]
+    let sandboxes: Vec<(String, String)> = projects["projects"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|project| {
-            let machine = &project["machine"];
+            let sandbox = &project["sandbox"];
             Some((
-                machine["name"].as_str()?.to_owned(),
-                machine["state"].as_str().unwrap_or("absent").to_owned(),
+                sandbox["name"].as_str()?.to_owned(),
+                sandbox["state"].as_str().unwrap_or("absent").to_owned(),
             ))
         })
         .take(64)
@@ -59,12 +59,12 @@ pub(crate) fn keep_projects(person: &str, projects: &Value) -> bool {
     let before = listed()
         .lock()
         .unwrap()
-        .insert(person.to_owned(), machines.clone());
+        .insert(person.to_owned(), sandboxes.clone());
     // A project they removed takes its sharing with it.
     if let Some(before) = &before {
         for (gone, _) in before
             .iter()
-            .filter(|(name, _)| !machines.iter().any(|(kept, _)| kept == name))
+            .filter(|(name, _)| !sandboxes.iter().any(|(kept, _)| kept == name))
         {
             let forgot = store::change(&super::admin_state(), |sharing| {
                 Ok(sharing.forget_project(Some(person), gone))
@@ -74,10 +74,10 @@ pub(crate) fn keep_projects(person: &str, projects: &Value) -> bool {
             }
         }
     }
-    before != Some(machines)
+    before != Some(sandboxes)
 }
 
-/// A person's projects: as their link listed them, and those their machines
+/// A person's projects: as their link listed them, and those their sandboxes
 /// asked the proxies for before their container exists (`absent`).
 fn projects_of(person: &str) -> Vec<(String, String)> {
     let mut projects = listed()
@@ -86,31 +86,31 @@ fn projects_of(person: &str) -> Vec<(String, String)> {
         .get(person)
         .cloned()
         .unwrap_or_default();
-    for machine in crate::proxies::reported_machines()
+    for sandbox in crate::proxies::reported_sandboxes()
         .get(person)
         .into_iter()
         .flatten()
     {
-        if !projects.iter().any(|(name, _)| name == machine) {
-            projects.push((machine.clone(), "absent".to_owned()));
+        if !projects.iter().any(|(name, _)| name == sandbox) {
+            projects.push((sandbox.clone(), "absent".to_owned()));
         }
     }
     projects
 }
 
-/// Whether each person's machine took the admin's Claude login when its
-/// container was made, as `proxy_target` last answered: `PERSON/MACHINE`.
+/// Whether each person's sandbox took the admin's Claude login when its
+/// container was made, as `proxy_target` last answered: `PERSON/SANDBOX`.
 fn claude_given() -> &'static Mutex<BTreeMap<String, bool>> {
     static GIVEN: OnceLock<Mutex<BTreeMap<String, bool>>> = OnceLock::new();
     GIVEN.get_or_init(Mutex::default)
 }
 
-/// `proxy_target` answered `given` for a person's machine.
-pub(crate) fn record_claude(person: &str, machine: &str, given: bool) {
+/// `proxy_target` answered `given` for a person's sandbox.
+pub(crate) fn record_claude(person: &str, sandbox: &str, given: bool) {
     claude_given()
         .lock()
         .unwrap()
-        .insert(format!("{person}/{machine}"), given);
+        .insert(format!("{person}/{sandbox}"), given);
 }
 
 /// The source a list's own switches turn on: the target's level.
@@ -248,7 +248,7 @@ pub(crate) fn line(sharing: &[wire::SharingItem], projects: usize) -> String {
     parts.join(" · ")
 }
 
-/// Running machines of `person` (all, or `only`) whose Claude differs from
+/// Running sandboxes of `person` (all, or `only`) whose Claude differs from
 /// what they get now: they take it when next recreated.
 fn claude_restart(
     store: &Store,
@@ -286,26 +286,29 @@ fn home_relative(folder: &str) -> String {
 }
 
 /// A state as a person's link or a share reports it.
-fn container_state(state: &str) -> wire::ContainerState {
-    serde_json::from_value(json!(state)).unwrap_or(wire::ContainerState::Unreachable)
+fn sandbox_project_state(state: &str) -> wire::SandboxProjectState {
+    serde_json::from_value(json!(state)).unwrap_or(wire::SandboxProjectState::Unreachable)
 }
 
-/// This person's projects: container ones (from the machines), then host
+/// This person's projects: container ones (from the sandboxes), then host
 /// ones the agents and history name, never Chats.
 fn my_projects(
     control: &mut Control,
     given: &[wire::GivenShare],
-) -> (Vec<wire::MyProject>, BTreeMap<String, wire::ContainerState>) {
+) -> (
+    Vec<wire::MyProject>,
+    BTreeMap<String, wire::SandboxProjectState>,
+) {
     let chats = |name: &str| name.eq_ignore_ascii_case(vendetta_protocol::CHATS);
-    let machines: wire::MachineList = control
-        .call_local("list_machines", json!({}))
+    let sandboxes: wire::SandboxList = control
+        .call_local("list_sandboxes", json!({}))
         .ok()
-        .and_then(|machines| serde_json::from_value(machines).ok())
+        .and_then(|sandboxes| serde_json::from_value(sandboxes).ok())
         .unwrap_or_default();
-    let states: BTreeMap<String, wire::ContainerState> = machines
-        .machines
+    let states: BTreeMap<String, wire::SandboxProjectState> = sandboxes
+        .sandboxes
         .into_iter()
-        .map(|machine| (machine.name, machine.state))
+        .map(|sandbox| (sandbox.name, sandbox.state))
         .collect();
     let containers = super::methods::admin_projects();
     let shared_with = |project: &str| -> Vec<wire::SharedWith> {
@@ -326,7 +329,7 @@ fn my_projects(
         }
         projects.push(wire::MyProject {
             name: name.clone(),
-            container: true,
+            sandbox: true,
             state: Some(states.get(name).copied().unwrap_or_default()),
             folder: None,
             shared_with: shared_with(name),
@@ -337,7 +340,7 @@ fn my_projects(
         .call_local("list_agents", json!({}))
         .unwrap_or_default();
     for agent in agents["agents"].as_array().into_iter().flatten() {
-        if !agent["machine"].is_null() {
+        if !agent["sandbox"].is_null() {
             continue;
         }
         if let (Some(project), Some(cwd)) = (agent["project"].as_str(), agent["cwd"].as_str())
@@ -353,7 +356,7 @@ fn my_projects(
     for (name, folder) in hosts {
         projects.push(wire::MyProject {
             name,
-            container: false,
+            sandbox: false,
             state: None,
             folder: Some(folder),
             shared_with: Vec::new(),
@@ -491,7 +494,7 @@ fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
             .unwrap_or_default();
         let theirs: Vec<(String, String)> = projects_of(name)
             .into_iter()
-            .filter(|(project, _)| project != crate::people::machines::CHATS_MACHINE)
+            .filter(|(project, _)| project != crate::people::sandboxes::CHATS_SANDBOX)
             .collect();
         let mut projects = Vec::new();
         let mut project_sharing = BTreeMap::new();
@@ -505,7 +508,7 @@ fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
                 owner: name.clone(),
                 shared_with_me: Some(share.is_some()),
                 share: share.map(|share| share.id.clone()),
-                state: container_state(project_state),
+                state: sandbox_project_state(project_state),
             });
             let to = To::Project {
                 owner: Some(name.clone()),
@@ -551,7 +554,7 @@ fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
     let everyone = list(&store, &To::Everyone, &[]);
     let mut projects = BTreeMap::new();
     for project in &my_projects {
-        if project.container {
+        if project.sandbox {
             let to = To::Project {
                 owner: None,
                 name: project.name.clone(),
@@ -573,7 +576,7 @@ fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
             line: line(&everyone, 0),
             sharing: everyone,
         },
-        // The agents this worker starts on its own computer.
+        // The agents this worker starts on its own host.
         host: wire::SharingList {
             sharing: list(&store, &To::Host, &[]),
         },
@@ -598,8 +601,8 @@ fn received_project(share: &wire::ReceivedShare) -> wire::PersonProject {
         shared_with_me: Some(true),
         share: Some(share.id.clone()),
         state: match share.state {
-            vendetta_protocol::SharedState::Linked => wire::ContainerState::Running,
-            vendetta_protocol::SharedState::Unreachable => wire::ContainerState::Unreachable,
+            vendetta_protocol::SharedState::Linked => wire::SandboxProjectState::Running,
+            vendetta_protocol::SharedState::Unreachable => wire::SandboxProjectState::Unreachable,
         },
     }
 }
@@ -607,7 +610,7 @@ fn received_project(share: &wire::ReceivedShare) -> wire::PersonProject {
 /// A project of this person's shared with another.
 fn given_project(
     share: &wire::GivenShare,
-    states: &BTreeMap<String, wire::ContainerState>,
+    states: &BTreeMap<String, wire::SandboxProjectState>,
 ) -> wire::PersonProject {
     wire::PersonProject {
         name: share.project.clone(),
@@ -640,7 +643,7 @@ pub(crate) fn sharing_for(person: &str) -> Result<wire::SharingFor> {
     let sharing = read_only(list(&store, &To::Person(person.to_owned()), &restart));
     let mut project_sharing = BTreeMap::new();
     for (project, _) in &theirs {
-        if project == crate::people::machines::CHATS_MACHINE {
+        if project == crate::people::sandboxes::CHATS_SANDBOX {
             continue;
         }
         let to = To::Project {

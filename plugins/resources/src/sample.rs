@@ -10,7 +10,7 @@ use std::{
 };
 
 /// The most of one `/proc` or cgroup file read: every file here is far smaller,
-/// `/proc/stat` on a large machine included.
+/// `/proc/stat` on a large host included.
 const MAX_FILE: u64 = 256 * 1024;
 
 /// A file's text, at most [`MAX_FILE`] bytes; none when it cannot be read.

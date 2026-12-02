@@ -1,6 +1,6 @@
 //! A person's side: for a scheme none of their own plugins serves, the
 //! admin's provider over their link stands in as theirs, showing only what
-//! the sharing store gives them, for the container project the asking agent
+//! the sharing store gives them, for the sandbox project the asking agent
 //! runs in (`project`), else for them. Their own worker keeps everything
 //! else (policy, cards, grants, audit), so they approve their own agents;
 //! what the admin gives their agents see without a switch. Values come back
@@ -110,7 +110,7 @@ pub(crate) fn admin_schemes(project: Option<&str>) -> Vec<String> {
 
 /// A provider method of `scheme` (`status`, `search`, `describe`, `reveal`,
 /// `save`, as the provider contract has them) answered by the admin's
-/// provider, for the agent in container project `project` or for the
+/// provider, for the agent in sandbox project `project` or for the
 /// person. `context` says who asked and how, for the admin's audit of a
 /// reveal or save.
 pub(crate) fn admin_call(

@@ -643,9 +643,9 @@ pub struct AgentRef {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// The container machine it runs in.
+    /// The container sandbox it runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// The person whose agent it is, on the admin's worker for a shared vault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,

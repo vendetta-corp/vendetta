@@ -132,7 +132,7 @@ fn launch_environment(
     Ok(environment)
 }
 
-/// The local desktop's display. Agents always run on this machine, so their
+/// The local desktop's display. Agents always run on this host, so their
 /// clipboard (image paste) is the desktop's even when the session's last
 /// client, such as an SSH attach from a phone, removed these from its environment.
 const DISPLAY_KEYS: [&str; 3] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"];

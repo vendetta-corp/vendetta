@@ -1,11 +1,11 @@
 //! The Resources page (docs/dev/plugin-ui-resources.md): one section per
 //! host with its gauges on the title line, opening to meters, history, cores,
-//! agents, processes, and machines; the warnings as notices; the nav entry;
+//! agents, processes, and sandboxes; the warnings as notices; the nav entry;
 //! and the summary the Overview's card reads.
 
 use crate::{
     format,
-    snapshot::{MachineUsage, Snapshot, Usage},
+    snapshot::{SandboxUsage, Snapshot, Usage},
 };
 use serde_json::{Map, Value, json};
 
@@ -192,19 +192,19 @@ fn capitalized(word: &str) -> String {
 
 const DASH: &str = "—";
 
-fn machine_row(machine: &MachineUsage) -> Value {
-    let running = machine.state == "running";
-    let memory = match (machine.memory, machine.memory_limit) {
+fn sandbox_row(sandbox: &SandboxUsage) -> Value {
+    let running = sandbox.state == "running";
+    let memory = match (sandbox.memory, sandbox.memory_limit) {
         (Some(used), Some(limit)) if running => format::used_of(used, limit),
         (Some(used), None) if running => format::bytes(used),
         _ => DASH.into(),
     };
-    let cpu = machine
+    let cpu = sandbox
         .cpu
         .filter(|_| running)
         .map_or_else(|| DASH.into(), format::percent);
-    let disk = machine.disk.map_or_else(|| DASH.into(), format::bytes);
-    let mut row = json!({"cells": [machine.name, capitalized(&machine.state), cpu, memory, disk]});
+    let disk = sandbox.disk.map_or_else(|| DASH.into(), format::bytes);
+    let mut row = json!({"cells": [sandbox.name, capitalized(&sandbox.state), cpu, memory, disk]});
     if !running {
         row["tone"] = json!("muted");
     }
@@ -422,21 +422,21 @@ fn host(nodes: &mut Map<String, Value>, view: &HostView, collapsed: bool, now_ms
         );
         children.push(key);
     }
-    // Machines show whenever read, on a host whose own figures do not.
-    if view.state == State::Live && !s.machines.is_empty() {
+    // Sandboxes show whenever read, on a host whose own figures do not.
+    if view.state == State::Live && !s.sandboxes.is_empty() {
         let table = format!("mt:{name}");
         nodes.insert(
             table.clone(),
             json!({"kind": "table",
-                "columns": [{"label": "Machine"}, {"label": "State"},
+                "columns": [{"label": "Sandbox"}, {"label": "State"},
                     {"label": "CPU", "align": "end"}, {"label": "Memory", "align": "end"},
                     {"label": "Disk", "align": "end", "narrow": false}],
-                "rows": s.machines.iter().map(machine_row).collect::<Vec<_>>()}),
+                "rows": s.sandboxes.iter().map(sandbox_row).collect::<Vec<_>>()}),
         );
-        let key = format!("machines:{name}");
+        let key = format!("sandboxes:{name}");
         nodes.insert(
             key.clone(),
-            json!({"kind": "section", "title": "Machines", "children": [table]}),
+            json!({"kind": "section", "title": "Sandboxes", "children": [table]}),
         );
         children.push(key);
     }
@@ -448,7 +448,7 @@ fn host(nodes: &mut Map<String, Value>, view: &HostView, collapsed: bool, now_ms
     key
 }
 
-/// `14:02` in this computer's zone, or a date when not today.
+/// `14:02` in this host's zone, or a date when not today.
 fn clock(ms: i64, now_ms: i64) -> String {
     use chrono::{Local, TimeZone};
     let (Some(at), Some(now)) = (
@@ -562,15 +562,15 @@ mod tests {
         }
     }
 
-    fn machine(
+    fn sandbox(
         name: &str,
         state: &str,
         cpu: Option<f64>,
         memory: Option<u64>,
         limit: Option<u64>,
         disk: Option<u64>,
-    ) -> MachineUsage {
-        MachineUsage {
+    ) -> SandboxUsage {
+        SandboxUsage {
             name: name.into(),
             state: state.into(),
             cpu,
@@ -581,7 +581,7 @@ mod tests {
     }
 
     /// The four hosts of the fixture: one warning on every count, one fine,
-    /// a Mac with a machine, and one gone.
+    /// a Mac with a sandbox, and one gone.
     pub fn sample_hosts() -> Vec<HostView> {
         let arch = Snapshot {
             name: "arch".into(),
@@ -640,8 +640,8 @@ mod tests {
                 usage("claude", "", 0.008, 640 * 1024 * 1024),
                 usage("vendetta", "", 0.001, 88 * 1024 * 1024),
             ],
-            machines: vec![
-                machine(
+            sandboxes: vec![
+                sandbox(
                     "groceries",
                     "running",
                     Some(0.38),
@@ -649,7 +649,7 @@ mod tests {
                     Some(4 * GIB),
                     Some(3_100 * 1024 * 1024),
                 ),
-                machine(
+                sandbox(
                     "billing",
                     "running",
                     Some(0.04),
@@ -657,7 +657,7 @@ mod tests {
                     Some(4 * GIB),
                     None,
                 ),
-                machine(
+                sandbox(
                     "website",
                     "stopped",
                     None,
@@ -704,13 +704,13 @@ mod tests {
                 usage("vendetta", "", 0.03, 120 * 1024 * 1024),
                 usage("tailscaled", "", 0.01, 48 * 1024 * 1024),
             ],
-            machines: Vec::new(),
+            sandboxes: Vec::new(),
         };
         let mac = Snapshot {
             name: "mac".into(),
             supported: false,
             os: "macos".into(),
-            machines: vec![machine(
+            sandboxes: vec![sandbox(
                 "ios-build",
                 "running",
                 Some(0.6),
@@ -823,7 +823,7 @@ mod tests {
         assert_eq!(nodes["host:studio"]["tone"], "muted");
         assert_eq!(nodes["host:studio"]["children"], json!([]));
         assert!(nodes["host:studio"].get("collapsed").is_none());
-        assert_eq!(nodes["host:mac"]["children"], json!(["machines:mac"]));
+        assert_eq!(nodes["host:mac"]["children"], json!(["sandboxes:mac"]));
         assert_eq!(nodes["host:mac"]["subtitle"], "Not supported on macOS yet");
         assert_eq!(nodes["host:arch"]["collapsed"], true);
         assert_eq!(nodes["mt:arch"]["rows"][2]["tone"], "muted");

@@ -173,10 +173,10 @@ struct Teams {
     /// The older harness build each live agent runs, while a launch starts a
     /// newer one, by conversation.
     builds: HashMap<String, vendetta_protocol::StaleBuild>,
-    /// Project machines' agents and conversations, by their handles.
-    machines: crate::machines_ui::Machines,
-    /// Every container project, agents or none, as `list_machines` lists them.
-    container_projects: Vec<crate::machines_ui::Project>,
+    /// Project sandboxes' agents and conversations, by their handles.
+    sandboxes: crate::sandboxes_ui::Sandboxes,
+    /// Every sandbox project, agents or none, as `list_sandboxes` lists them.
+    sandbox_projects: Vec<crate::sandboxes_ui::Project>,
     /// Conversations a project file declares, by conversation.
     declared: HashMap<String, crate::project_file_ui::Mark>,
     /// Every project file and its declared agents, as `project_files` lists them.
@@ -327,9 +327,9 @@ impl Teams {
 }
 
 impl Teams {
-    /// The container project `name`, if it is one.
-    fn container_project(&self, name: &str) -> Option<&crate::machines_ui::Project> {
-        self.container_projects
+    /// The sandbox project `name`, if it is one.
+    fn sandbox_project(&self, name: &str) -> Option<&crate::sandboxes_ui::Project> {
+        self.sandbox_projects
             .iter()
             .find(|project| project.name == name)
     }
@@ -618,14 +618,14 @@ fn file_actions(file: &crate::project_file_ui::File) -> Option<&'static str> {
 const PREVIEW_REFIT: Duration = Duration::from_secs(3);
 
 /// Each history entry with whether it exited: as the worker says, or, for a
-/// machine's, once its process is no longer among the listed agents, which the
-/// machine's history may say a few seconds later.
-fn machine_entries_exited<'a>(
+/// sandbox's, once its process is no longer among the listed agents, which the
+/// sandbox's history may say a few seconds later.
+fn sandbox_entries_exited<'a>(
     recorded: &'a [serde_json::Value],
     listed: &'a [serde_json::Value],
 ) -> impl Iterator<Item = (&'a serde_json::Value, bool)> {
     recorded.iter().map(move |value| {
-        let gone = value["machine"].is_object()
+        let gone = value["sandbox"].is_object()
             && !listed
                 .iter()
                 .any(|agent| agent["process_key"] == value["process_key"]);
@@ -634,9 +634,9 @@ fn machine_entries_exited<'a>(
 }
 
 /// Whether a history entry is a live agent in no host pane: one outside tmux,
-/// or a machine's, whose `server` names its machine.
+/// or a sandbox's, whose `server` names its sandbox.
 fn live_unplaced(entry: &vendetta_protocol::history::Entry) -> bool {
-    !entry.exited && (entry.server.is_empty() || crate::machines_ui::is_handle(entry.pid))
+    !entry.exited && (entry.server.is_empty() || crate::sandboxes_ui::is_handle(entry.pid))
 }
 
 fn archive_location(
@@ -644,9 +644,9 @@ fn archive_location(
     panes: &[Pane],
     server: &str,
 ) -> Option<(String, u32)> {
-    // A machine conversation is never at a host tab: history lists it.
+    // A sandbox conversation is never at a host tab: history lists it.
     if !entry.exited
-        || crate::machines_ui::is_handle(entry.pid)
+        || crate::sandboxes_ui::is_handle(entry.pid)
         || entry.project.is_empty()
         || (!entry.server.is_empty()
             && !vendetta_protocol::pane::same_server(&entry.server, server))
@@ -717,9 +717,9 @@ enum Mode {
     },
     Kill {
         deletion: Deletion,
-        /// For a machine conversation, the worker's own plan, confirmed with
+        /// For a sandbox conversation, the worker's own plan, confirmed with
         /// `delete_history`; `deletion` then only shows it.
-        machine_plan: Option<serde_json::Value>,
+        sandbox_plan: Option<serde_json::Value>,
     },
     Stop(Vec<StopTarget>),
     /// Confirming a restart of one agent; `force` once the worker refused it
@@ -747,7 +747,7 @@ struct StopTarget {
     provider: String,
     pid: u32,
     start: String,
-    /// A machine agent's wrapped process key: the worker pins it, not `/proc` here.
+    /// A sandbox agent's wrapped process key: the worker pins it, not `/proc` here.
     process_key: Option<String>,
     title: String,
     project: String,
@@ -883,7 +883,7 @@ struct App {
     people_screen: Option<crate::people_ui::Screen>,
     overview: Option<crate::pages_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
-    /// Enter asked for the launch dialog: on a container project with
+    /// Enter asked for the launch dialog: on a sandbox project with
     /// nothing here to open.
     new_agent_wanted: bool,
     /// A manager's "Team model & effort".
@@ -954,9 +954,9 @@ struct App {
     /// The pane and size the preview last asked its host to fit, and when.
     preview_fit: Option<(TerminalRef, u16, u16, Instant)>,
     preview_pane: Option<TerminalRef>,
-    /// The previewed machine agent's handle on the chooser's connection.
-    /// A machine agent's screen, captured off this thread.
-    machine_screens: Option<crate::machines_ui::Screens>,
+    /// The previewed sandbox agent's handle on the chooser's connection.
+    /// A sandbox agent's screen, captured off this thread.
+    sandbox_screens: Option<crate::sandboxes_ui::Screens>,
     preview_time: Instant,
     /// The tree, or in the projects view the selected project's agents.
     tree_area: Rect,
@@ -1096,56 +1096,56 @@ pub(crate) fn providers_of<'a>(agents: impl IntoIterator<Item = &'a str>) -> Vec
     ordered
 }
 
-/// How a confirmation names a process: by PID, or a machine agent by its
-/// machine, since the chooser's handle for it is no PID.
+/// How a confirmation names a process: by PID, or a sandbox agent by its
+/// sandbox, since the chooser's handle for it is no PID.
 fn process_label(pid: u32, process_key: Option<&str>) -> String {
-    if !crate::machines_ui::is_handle(pid) {
+    if !crate::sandboxes_ui::is_handle(pid) {
         return format!("PID {pid}");
     }
-    match process_key.and_then(crate::machines_ui::machine_of) {
-        Some((name, None)) => format!("in machine {name}"),
-        Some((name, Some(person))) => format!("in {person}'s machine {name}"),
-        None => "in a machine".into(),
+    match process_key.and_then(crate::sandboxes_ui::sandbox_of) {
+        Some((name, None)) => format!("in sandbox {name}"),
+        Some((name, Some(person))) => format!("in {person}'s sandbox {name}"),
+        None => "in a sandbox".into(),
     }
 }
 
-/// Why the preview's terminal key does nothing on a machine agent.
-fn machine_typing(keys: &crate::keys::Keys) -> String {
+/// Why the preview's terminal key does nothing on a sandbox agent.
+fn sandbox_typing(keys: &crate::keys::Keys) -> String {
     format!(
-        "Typing in the preview is not in machines yet; {} opens the agent.",
+        "Typing in the preview is not in sandboxes yet; {} opens the agent.",
         keys.label(Action::Confirm)
     )
 }
 
-/// A machine's badge.
-const MACHINE: Color = Color::Rgb(137, 220, 235);
+/// A sandbox's badge.
+const SANDBOX: Color = Color::Rgb(137, 220, 235);
 
-/// The icon a machine agent shows in place of its state while its machine
+/// The icon a sandbox agent shows in place of its state while its sandbox
 /// cannot be reached: stopped, or unreachable (its link or runtime down).
-fn machine_state(machine: &crate::machines_ui::MachineAgent) -> Option<Icon> {
-    match machine.state {
-        vendetta_protocol::MachineState::Running => None,
-        vendetta_protocol::MachineState::Stopped | vendetta_protocol::MachineState::Updating => {
+fn sandbox_state(sandbox: &crate::sandboxes_ui::SandboxAgent) -> Option<Icon> {
+    match sandbox.state {
+        vendetta_protocol::SandboxState::Running => None,
+        vendetta_protocol::SandboxState::Stopped | vendetta_protocol::SandboxState::Updating => {
             Some(Icon::Stopped)
         }
-        vendetta_protocol::MachineState::Unreachable
-        | vendetta_protocol::MachineState::Unavailable => Some(Icon::Unreachable),
+        vendetta_protocol::SandboxState::Unreachable
+        | vendetta_protocol::SandboxState::Unavailable => Some(Icon::Unreachable),
     }
 }
 
 /// A share's marks.
 const SHARED: Color = Color::Rgb(245, 194, 231);
 
-/// The share marks of what `machines` lists: `⇄` when another person shares
+/// The share marks of what `sandboxes` lists: `⇄` when another person shares
 /// any of it, and the given-share glyph with how many people see it.
 fn share_spans<'a>(
-    machines: impl IntoIterator<Item = &'a crate::machines_ui::MachineAgent>,
+    sandboxes: impl IntoIterator<Item = &'a crate::sandboxes_ui::SandboxAgent>,
     icons: &IconSet,
 ) -> Vec<Span<'static>> {
     let (mut received, mut people) = (false, std::collections::BTreeSet::new());
-    for machine in machines {
-        received |= machine.shared.is_some();
-        people.extend(machine.shares.iter().cloned());
+    for sandbox in sandboxes {
+        received |= sandbox.shared.is_some();
+        people.extend(sandbox.shares.iter().cloned());
     }
     let mut spans = Vec::new();
     if received {
@@ -1163,14 +1163,14 @@ fn share_spans<'a>(
     spans
 }
 
-/// An agent's state icon, dimmed to its machine's state when that is down.
+/// An agent's state icon, dimmed to its sandbox's state when that is down.
 fn state_span(
     agent: &vendetta_protocol::agent::Agent,
     icons: &IconSet,
     teams: &Teams,
     count: &str,
 ) -> Span<'static> {
-    match teams.machines.get(&agent.pid).and_then(machine_state) {
+    match teams.sandboxes.get(&agent.pid).and_then(sandbox_state) {
         Some(icon) => Span::styled(format!("{}{count} ", icons.get(icon)), MUTED),
         None => {
             let shown = teams.shown(agent);
@@ -1187,16 +1187,16 @@ fn summary(
     icons: &IconSet,
     large: &LargeIcons,
 ) -> Line<'static> {
-    let machines = &teams.machines;
-    let machine_badge = row
+    let sandboxes = &teams.sandboxes;
+    let sandbox_badge = row
         .agents
         .iter()
-        .any(|i| machines.contains_key(&unplaced[*i].pid))
-        .then(|| Span::styled(format!("{} ", icons.get(Icon::Machine)), MACHINE));
+        .any(|i| sandboxes.contains_key(&unplaced[*i].pid))
+        .then(|| Span::styled(format!("{} ", icons.get(Icon::Sandbox)), SANDBOX));
     let shares = share_spans(
         row.agents
             .iter()
-            .filter_map(|i| machines.get(&unplaced[*i].pid)),
+            .filter_map(|i| sandboxes.get(&unplaced[*i].pid)),
         icons,
     );
     if row.kind == Kind::Session {
@@ -1216,12 +1216,12 @@ fn summary(
                 .iter()
                 .map(|i| state_span(&unplaced[*i], icons, teams, "")),
         );
-        // The project runs agents in its machine; one that is not running says so.
+        // The project runs agents in its sandbox; one that is not running says so.
         let container = (row.key != MASTER_GROUP)
-            .then(|| teams.container_project(&row.label))
+            .then(|| teams.sandbox_project(&row.label))
             .flatten();
-        spans.extend(machine_badge.or_else(|| {
-            container.map(|_| Span::styled(format!("{} ", icons.get(Icon::Machine)), MACHINE))
+        spans.extend(sandbox_badge.or_else(|| {
+            container.map(|_| Span::styled(format!("{} ", icons.get(Icon::Sandbox)), SANDBOX))
         }));
         if let Some(state) = container.and_then(|project| project.state_label()) {
             spans.push(Span::styled(format!("{state} "), MUTED));
@@ -1236,12 +1236,12 @@ fn summary(
             .filter(|a| a.provider.as_str() == provider)
             .collect();
         spans.push(provider_span(provider, icons, large));
-        spans.extend(machine_badge.clone());
+        spans.extend(sandbox_badge.clone());
         spans.extend(shares.iter().cloned());
-        // A machine agent whose machine is down shows that, not its last state.
+        // A sandbox agent whose sandbox is down shows that, not its last state.
         let (down, agents): (Vec<_>, Vec<_>) = agents
             .into_iter()
-            .partition(|a| machines.get(&a.pid).and_then(machine_state).is_some());
+            .partition(|a| sandboxes.get(&a.pid).and_then(sandbox_state).is_some());
         spans.extend(down.iter().map(|agent| state_span(agent, icons, teams, "")));
         for state in STATES {
             let count = agents.iter().filter(|a| teams.shown(a) == state).count();
@@ -1362,7 +1362,7 @@ impl App {
             preview_area: Rect::default(),
             preview_fit: None,
             preview_pane: None,
-            machine_screens: None,
+            sandbox_screens: None,
             preview_time: Instant::now() - Duration::from_secs(10),
             tree_area: Rect::default(),
             projects_area: Rect::default(),
@@ -1434,45 +1434,45 @@ impl App {
         if agents.next().is_some() {
             return None;
         }
-        let key = match self.machine(agent.pid) {
+        let key = match self.sandbox(agent.pid) {
             Some(_) => self.teams.key(agent)?.to_owned(),
             None => crate::ui::live_key(agent.provider.as_str(), agent.pid, &agent.session_id),
         };
         Some((key, agent.title.clone()))
     }
 
-    /// Whether a project row has a machine's agents or conversations, or is
-    /// a container project.
-    fn row_has_machine(&self, row: &Row) -> bool {
-        self.row_machines(row).next().is_some() || self.row_container(row).is_some()
+    /// Whether a project row has a sandbox's agents or conversations, or is
+    /// a sandbox project.
+    fn row_has_sandbox(&self, row: &Row) -> bool {
+        self.row_sandboxes(row).next().is_some() || self.row_container(row).is_some()
     }
 
-    /// The container project a project row is.
-    fn row_container(&self, row: &Row) -> Option<&crate::machines_ui::Project> {
+    /// The sandbox project a project row is.
+    fn row_container(&self, row: &Row) -> Option<&crate::sandboxes_ui::Project> {
         (row.kind == Kind::Session && row.key != MASTER_GROUP)
-            .then(|| self.teams.container_project(&row.label))
+            .then(|| self.teams.sandbox_project(&row.label))
             .flatten()
     }
 
-    /// A row's machine agents and, for a project row, its machine conversations.
-    fn row_machines<'a>(
+    /// A row's sandbox agents and, for a project row, its sandbox conversations.
+    fn row_sandboxes<'a>(
         &'a self,
         row: &'a Row,
-    ) -> impl Iterator<Item = &'a crate::machines_ui::MachineAgent> + 'a {
+    ) -> impl Iterator<Item = &'a crate::sandboxes_ui::SandboxAgent> + 'a {
         row.agents
             .iter()
-            .filter_map(|&index| self.machine(self.unplaced[index].pid))
+            .filter_map(|&index| self.sandbox(self.unplaced[index].pid))
             .chain(
-                self.teams.machines.values().filter(move |machine| {
-                    row.kind == Kind::Session && machine.project == row.label
+                self.teams.sandboxes.values().filter(move |sandbox| {
+                    row.kind == Kind::Session && sandbox.project == row.label
                 }),
             )
     }
 
-    /// A history entry's conversation key: a machine's as the worker lists it.
+    /// A history entry's conversation key: a sandbox's as the worker lists it.
     fn conversation(&self, entry: &vendetta_protocol::history::Entry) -> String {
-        match self.machine(entry.pid) {
-            Some(machine) => machine.conversation_key.clone(),
+        match self.sandbox(entry.pid) {
+            Some(sandbox) => sandbox.conversation_key.clone(),
             None => entry.conversation(),
         }
     }
@@ -1548,8 +1548,8 @@ impl App {
                     record.schedule.cwd.clone(),
                 ));
             }
-            // A container project with nothing beneath it: its repository
-            // here, which the worker replaces with the machine's clone.
+            // A sandbox project with nothing beneath it: its repository
+            // here, which the worker replaces with the sandbox's clone.
             if let Some(project) = self.row_container(row) {
                 return Some((project.name.clone(), project.repo.clone()));
             }
@@ -1559,14 +1559,14 @@ impl App {
     }
 
     /// Where a new session starts: the selection's folder, unless that is a
-    /// machine's: a machine conversation's folder is inside it, and a host
-    /// pane may be in its clone, whose hooks and git config are the machine's.
+    /// sandbox's: a sandbox conversation's folder is inside it, and a host
+    /// pane may be in its clone, whose hooks and git config are the sandbox's.
     fn session_cwd(&self) -> Option<String> {
         self.selected_entry()
-            .filter(|entry| !crate::machines_ui::is_handle(entry.pid))
+            .filter(|entry| !crate::sandboxes_ui::is_handle(entry.pid))
             .map(|entry| entry.cwd.as_str())
             .or_else(|| self.selected_pane().map(|pane| pane.cwd.as_str()))
-            .filter(|cwd| !cwd.is_empty() && crate::machines_ui::host_cwd(cwd).is_ok())
+            .filter(|cwd| !cwd.is_empty() && crate::sandboxes_ui::host_cwd(cwd).is_ok())
             .map(str::to_owned)
     }
 
@@ -1585,19 +1585,19 @@ impl App {
         }
     }
 
-    /// The machine agent or conversation `pid` names, when it is a handle.
-    fn machine(&self, pid: u32) -> Option<&crate::machines_ui::MachineAgent> {
-        self.teams.machines.get(&pid)
+    /// The sandbox agent or conversation `pid` names, when it is a handle.
+    fn sandbox(&self, pid: u32) -> Option<&crate::sandboxes_ui::SandboxAgent> {
+        self.teams.sandboxes.get(&pid)
     }
 
     /// The project an agent outside tmux is listed under: its git project, or
-    /// a machine agent's host project, since its folder is the machine's clone.
+    /// a sandbox agent's host project, since its folder is the sandbox's clone.
     fn unplaced_project(&self, agent: &vendetta_protocol::agent::Agent) -> String {
         if let Some((record, _)) = self.teams.agent_record(agent) {
             return record.record.name.clone();
         }
-        match self.machine(agent.pid) {
-            Some(machine) => machine.project.clone(),
+        match self.sandbox(agent.pid) {
+            Some(sandbox) => sandbox.project.clone(),
             None => vendetta_protocol::agent::project(&agent.cwd),
         }
     }
@@ -1646,18 +1646,18 @@ impl App {
 
     /// The received agent, conversation, or project the selection is, with
     /// whether it is a live agent.
-    fn selected_received(&self) -> Option<(&crate::machines_ui::MachineAgent, bool)> {
+    fn selected_received(&self) -> Option<(&crate::sandboxes_ui::SandboxAgent, bool)> {
         if let Some(entry) = self.selected_entry() {
             return self
-                .machine(entry.pid)
-                .filter(|machine| machine.shared.is_some())
-                .map(|machine| (machine, !entry.exited));
+                .sandbox(entry.pid)
+                .filter(|sandbox| sandbox.shared.is_some())
+                .map(|sandbox| (sandbox, !entry.exited));
         }
         if let Some(found) = self.selected_hostless() {
             return self
-                .machine(found.pid)
-                .filter(|machine| machine.shared.is_some())
-                .map(|machine| (machine, true));
+                .sandbox(found.pid)
+                .filter(|sandbox| sandbox.shared.is_some())
+                .map(|sandbox| (sandbox, true));
         }
         let row = self
             .rows
@@ -1666,19 +1666,19 @@ impl App {
         if row.kind != Kind::Session {
             return None;
         }
-        self.row_machines(row)
-            .find(|machine| machine.shared.is_some())
-            .map(|machine| (machine, false))
+        self.row_sandboxes(row)
+            .find(|sandbox| sandbox.shared.is_some())
+            .map(|sandbox| (sandbox, false))
     }
 
     /// The tagged rows' received agents.
-    fn tagged_received(&self) -> Option<&crate::machines_ui::MachineAgent> {
+    fn tagged_received(&self) -> Option<&crate::sandboxes_ui::SandboxAgent> {
         self.rows
             .iter()
             .filter(|row| self.tags.contains(&row.key))
             .filter_map(|row| row.hostless())
-            .filter_map(|index| self.machine(self.unplaced[index].pid))
-            .find(|machine| machine.shared.is_some())
+            .filter_map(|index| self.sandbox(self.unplaced[index].pid))
+            .find(|sandbox| sandbox.shared.is_some())
     }
 
     /// Why `action` does nothing on what another person shares with this one,
@@ -1691,11 +1691,11 @@ impl App {
         )
         .then(|| self.tagged_received())
         .flatten();
-        let (machine, live) = match self.selected_received() {
+        let (sandbox, live) = match self.selected_received() {
             Some(found) => found,
             None => (tagged?, true),
         };
-        let shared = machine.shared.as_ref()?;
+        let shared = sandbox.shared.as_ref()?;
         let by = clean(&shared.by);
         let unreachable = shared.state == vendetta_protocol::SharedState::Unreachable;
         Some(match action {
@@ -1715,7 +1715,7 @@ impl App {
             Action::Trust => format!("{by}'s project file is theirs to trust."),
             Action::NewAgent if unreachable => format!("{by}'s Vendetta is not reachable."),
             Action::Confirm if live => format!(
-                "{by}'s agents run on their computer: the preview shows its screen, and the apps open its chat."
+                "{by}'s agents run on their host: the preview shows its screen, and the apps open its chat."
             ),
             Action::Confirm if self.selected_entry().is_none() => {
                 format!("{by}'s project has no session here; its agents are listed beneath it.")
@@ -1725,10 +1725,10 @@ impl App {
         })
     }
 
-    /// The selected live machine agent, in either view.
-    fn selected_machine(&self) -> Option<&crate::machines_ui::MachineAgent> {
+    /// The selected live sandbox agent, in either view.
+    fn selected_sandbox(&self) -> Option<&crate::sandboxes_ui::SandboxAgent> {
         self.selected_hostless()
-            .and_then(|found| self.machine(found.pid))
+            .and_then(|found| self.sandbox(found.pid))
     }
 
     /// The selected agent that runs outside tmux, in either view.
@@ -1769,22 +1769,22 @@ impl App {
             self.error = refusal;
             return None;
         }
-        // A container project has no session here to open until an agent
-        // starts in its machine: Enter starts one.
+        // A sandbox project has no session here to open until an agent
+        // starts in its sandbox: Enter starts one.
         if self.opens_new_agent() {
             self.new_agent_wanted = true;
             return None;
         }
-        // A collaborator resumes a shared conversation in its sharer's machine.
+        // A collaborator resumes a shared conversation in its sharer's sandbox.
         if let Some(entry) = self.selected_entry().filter(|entry| entry.exited)
-            && let Some(shared) = self.machine(entry.pid).and_then(|m| m.shared.clone())
+            && let Some(shared) = self.sandbox(entry.pid).and_then(|m| m.shared.clone())
         {
             if let Err(error) = resume_shared(hosts.socket(), entry) {
-                self.error = crate::machines_ui::refusal(&format!("{error:#}")).to_owned();
+                self.error = crate::sandboxes_ui::refusal(&format!("{error:#}")).to_owned();
                 return None;
             }
             self.notice = format!(
-                "Resumed in {}'s machine; it is listed here once it starts.",
+                "Resumed in {}'s sandbox; it is listed here once it starts.",
                 clean(&shared.by)
             );
             return None;
@@ -1801,15 +1801,15 @@ impl App {
                 .map(|entry| entry.pid),
         };
         if let Some(worker) = hostless
-            .and_then(|pid| self.machine(pid))
-            .and_then(|machine| machine.worker.clone())
+            .and_then(|pid| self.sandbox(pid))
+            .and_then(|sandbox| sandbox.worker.clone())
         {
             self.error = format!("This agent runs on {}", clean(&worker));
             return None;
         }
-        if let Some(machine) = hostless.and_then(|pid| self.machine(pid)) {
-            // The worker selects it inside its machine; tmux shows the attach pane.
-            match crate::machines_ui::focus(hosts.socket(), &self.server, &machine.process_key) {
+        if let Some(sandbox) = hostless.and_then(|pid| self.sandbox(pid)) {
+            // The worker selects it inside its sandbox; tmux shows the attach pane.
+            match crate::sandboxes_ui::focus(hosts.socket(), &self.server, &sandbox.process_key) {
                 Ok(target) => return Some(target),
                 Err(error) => self.error = format!("{error:#}"),
             }
@@ -1943,22 +1943,22 @@ impl App {
             self.error = "That conversation is no longer in the history.".into();
             return;
         };
-        if let Some(shared) = self.machine(found.pid).and_then(|m| m.shared.as_ref()) {
+        if let Some(shared) = self.sandbox(found.pid).and_then(|m| m.shared.as_ref()) {
             self.error = format!(
                 "{} stops and deletes their own agents; you can leave the share in the apps.",
                 clean(&shared.by)
             );
             return;
         }
-        if let Some(worker) = self.machine(found.pid).and_then(|m| m.worker.clone()) {
+        if let Some(worker) = self.sandbox(found.pid).and_then(|m| m.worker.clone()) {
             self.error = format!(
                 "That conversation runs on {}; delete it there.",
                 clean(&worker)
             );
             return;
         }
-        if self.machine(found.pid).is_some() {
-            return self.delete_machine_conversation(&found, socket);
+        if self.sandbox(found.pid).is_some() {
+            return self.delete_sandbox_conversation(&found, socket);
         }
         match planned(
             &self.server,
@@ -1971,31 +1971,31 @@ impl App {
                 self.help_scroll = 0;
                 self.mode = Mode::Kill {
                     deletion,
-                    machine_plan: None,
+                    sandbox_plan: None,
                 };
             }
             Err(error) => self.error = error.to_string(),
         }
     }
 
-    /// Asks to delete an exited machine conversation as the worker plans it:
-    /// its entry in the machine, with the topics and chats bound to it here.
-    fn delete_machine_conversation(
+    /// Asks to delete an exited sandbox conversation as the worker plans it:
+    /// its entry in the sandbox, with the topics and chats bound to it here.
+    fn delete_sandbox_conversation(
         &mut self,
         entry: &vendetta_protocol::history::Entry,
         socket: &std::path::Path,
     ) {
-        let Some(machine) = self.machine(entry.pid) else {
+        let Some(sandbox) = self.sandbox(entry.pid) else {
             return;
         };
-        let planned = crate::machines_ui::plan_deletion(socket, &machine.process_key)
-            .and_then(|planned| machine_deletion(&planned, entry));
+        let planned = crate::sandboxes_ui::plan_deletion(socket, &sandbox.process_key)
+            .and_then(|planned| sandbox_deletion(&planned, entry));
         match planned {
             Ok((deletion, plan)) => {
                 self.help_scroll = 0;
                 self.mode = Mode::Kill {
                     deletion,
-                    machine_plan: Some(plan),
+                    sandbox_plan: Some(plan),
                 };
             }
             Err(error) => self.error = format!("{error:#}"),
@@ -3268,8 +3268,8 @@ fn place_agents(panes: &mut [Pane], listed: &[serde_json::Value]) -> Vec<Agent> 
             continue;
         };
         let pane = value["pane"].as_str().unwrap_or_default();
-        // A machine agent is never a host pane's, whatever it says.
-        if pane.is_empty() || crate::machines_ui::is_handle(agent.pid) {
+        // A sandbox agent is never a host pane's, whatever it says.
+        if pane.is_empty() || crate::sandboxes_ui::is_handle(agent.pid) {
             unplaced.push(agent);
             continue;
         }
@@ -3375,14 +3375,14 @@ fn open_project(
 
 /// Restores an exited conversation through the worker's `resume_agent`, which
 /// revalidates the exact entry and claims it once before launching.
-/// What deleting a machine conversation shows, and the plan that goes back:
-/// the worker's `plan_history_deletion` answer is `{machine, inner, host}`,
-/// the machine's own plan with the host's topics and chats as a [`Deletion`].
-fn machine_deletion(
+/// What deleting a sandbox conversation shows, and the plan that goes back:
+/// the worker's `plan_history_deletion` answer is `{sandbox, inner, host}`,
+/// the sandbox's own plan with the host's topics and chats as a [`Deletion`].
+fn sandbox_deletion(
     planned: &vendetta_protocol::rpc::deletions::HistoryDeletionPlan,
     entry: &vendetta_protocol::history::Entry,
 ) -> Result<(Deletion, serde_json::Value)> {
-    let vendetta_protocol::rpc::deletions::HistoryPlan::Machine { host, .. } = &planned.plan else {
+    let vendetta_protocol::rpc::deletions::HistoryPlan::Sandbox { host, .. } = &planned.plan else {
         anyhow::bail!("The worker's plan has no host part to confirm");
     };
     let mut deletion: Deletion = host.clone();
@@ -3401,22 +3401,22 @@ fn machine_deletion(
     Ok((deletion, serde_json::to_value(&planned.plan)?))
 }
 
-/// The worker call a confirmed deletion makes. A machine conversation goes
+/// The worker call a confirmed deletion makes. A sandbox conversation goes
 /// only as the worker's own plan (`delete_history`), which deletes it inside
-/// its machine; `delete_selection` deletes only here, so it never carries one.
+/// its sandbox; `delete_selection` deletes only here, so it never carries one.
 fn deletion_request(
     deletion: &Deletion,
-    machine_plan: Option<&serde_json::Value>,
+    sandbox_plan: Option<&serde_json::Value>,
 ) -> Result<(&'static str, serde_json::Value)> {
-    match machine_plan {
+    match sandbox_plan {
         Some(plan) => Ok((<DeleteHistory>::METHOD, DeleteHistory { plan }.params()?)),
         None => {
             anyhow::ensure!(
                 !deletion
                     .entries
                     .iter()
-                    .any(|(entry, _)| crate::machines_ui::is_handle(entry.pid)),
-                "A machine's conversation is deleted on its own, inside its machine; select it alone."
+                    .any(|(entry, _)| crate::sandboxes_ui::is_handle(entry.pid)),
+                "A sandbox's conversation is deleted on its own, inside its sandbox; select it alone."
             );
             Ok((
                 <DeleteSelection>::METHOD,
@@ -3435,11 +3435,11 @@ fn restore(
     let id = history_id(&server, entry)?;
     let receipt = server.request(&ResumeAgent { id })?;
     restored(&receipt, |key| {
-        crate::machines_ui::focus(socket, server_key, key)
+        crate::sandboxes_ui::focus(socket, server_key, key)
     })
 }
 
-/// Resumes a conversation another person shares, in their machine, through
+/// Resumes a conversation another person shares, in their sandbox, through
 /// the worker, which forwards it to theirs. Nothing here shows it: it is
 /// listed once it starts.
 fn resume_shared(
@@ -3459,8 +3459,8 @@ fn history_id(
 ) -> Result<String> {
     let listed = server.call("list_history", serde_json::json!({}))?;
     let mut entries = listed["entries"].as_array().cloned().unwrap_or_default();
-    // Machine conversations match by their handles, as the chooser lists them.
-    crate::machines_ui::assign(&mut entries);
+    // Sandbox conversations match by their handles, as the chooser lists them.
+    crate::sandboxes_ui::assign(&mut entries);
     entries
         .iter()
         .find(|value| {
@@ -3477,21 +3477,21 @@ fn history_id(
 }
 
 /// Where a `resume_agent` receipt says the conversation resumed. One resumed
-/// in its machine opens through `open_machine`, the worker's
-/// `focus_machine_agent`: the receipt's `server_key`, `target`, and `pane`
-/// are the machine's own, never a place here.
+/// in its sandbox opens through `open_sandbox`, the worker's
+/// `focus_sandbox_agent`: the receipt's `server_key`, `target`, and `pane`
+/// are the sandbox's own, never a place here.
 fn restored(
     receipt: &vendetta_protocol::rpc::launch::Resumed,
-    open_machine: impl FnOnce(&str) -> Result<TerminalRef>,
+    open_sandbox: impl FnOnce(&str) -> Result<TerminalRef>,
 ) -> Result<TerminalRef> {
-    if receipt.machine.is_some() {
+    if receipt.sandbox.is_some() {
         if let Some(key) = &receipt.process_key {
-            return open_machine(key);
+            return open_sandbox(key);
         }
-        // Not listed yet: the host attach pane the receipt names, as the machine last selected it.
+        // Not listed yet: the host attach pane the receipt names, as the sandbox last selected it.
         anyhow::ensure!(
             !receipt.target.is_empty(),
-            "It resumed in its machine, which has no attach pane open here yet"
+            "It resumed in its sandbox, which has no attach pane open here yet"
         );
     }
     let field = |key: &str, value: &str| {

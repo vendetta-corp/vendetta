@@ -16,7 +16,7 @@ pub fn kit_constants() -> String {
     use crate::constants::*;
     serde_json::json!({
         "changedMessage": CHANGED_MESSAGE, "trustNote": TRUST_NOTE, "shareSummary": SHARE_SUMMARY,
-        "onlyContainers": ONLY_CONTAINERS, "noReply": NO_REPLY, "updateNote": UPDATE_NOTE,
+        "onlySandboxes": ONLY_SANDBOXES, "noReply": NO_REPLY, "updateNote": UPDATE_NOTE,
         "voiceSeconds": VOICE_SECONDS, "chats": CHATS,
     })
     .to_string()
@@ -601,28 +601,28 @@ pub fn sharing_instance_status(
     crate::sharing::instance_status(worker_running, linked, current, state)
 }
 
-#[wasm_bindgen(js_name = machineStateLabel)]
-pub fn machine_state_label(state: &str) -> String {
-    crate::sharing::container_state_label(state).to_owned()
+#[wasm_bindgen(js_name = sandboxStateLabel)]
+pub fn sandbox_state_label(state: &str) -> String {
+    crate::sharing::sandbox_project_state_label(state).to_owned()
 }
 
-#[wasm_bindgen(js_name = machineChangeLabel)]
-pub fn machine_change_label(change: &str) -> String {
-    crate::sharing::machine_change_label(change).to_owned()
+#[wasm_bindgen(js_name = sandboxChangeLabel)]
+pub fn sandbox_change_label(change: &str) -> String {
+    crate::sharing::sandbox_change_label(change).to_owned()
 }
 
-#[wasm_bindgen(js_name = machineShownError)]
-pub fn machine_shown_error(
+#[wasm_bindgen(js_name = sandboxShownError)]
+pub fn sandbox_shown_error(
     state: &str,
     error: Option<String>,
     change: Option<String>,
 ) -> Option<String> {
-    crate::sharing::machine_shown_error(state, error.as_deref(), change.as_deref())
+    crate::sharing::sandbox_shown_error(state, error.as_deref(), change.as_deref())
         .map(str::to_owned)
 }
 
-#[wasm_bindgen(js_name = machineFolderName)]
-pub fn machine_folder_name(path: &str) -> String {
+#[wasm_bindgen(js_name = sandboxFolderName)]
+pub fn sandbox_folder_name(path: &str) -> String {
     crate::sharing::folder_name(path).to_owned()
 }
 

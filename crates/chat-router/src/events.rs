@@ -68,8 +68,8 @@ pub(super) struct History {
     ephemeral: HashSet<String>,
     /// When auto-delete will remove each stopped conversation it would.
     deletes: HashMap<String, i64>,
-    /// The project machine of each conversation that ran in one.
-    machines: HashMap<String, crate::app_wire::AgentMachine>,
+    /// The project sandbox of each conversation that ran in one.
+    sandboxes: HashMap<String, crate::app_wire::AgentSandbox>,
     /// The worker of each conversation another worker of the coordinator ran.
     workers: HashMap<String, crate::app_wire::TopicWorker>,
     checkouts: HashMap<String, crate::app_wire::TopicCheckout>,
@@ -183,7 +183,7 @@ impl Router {
                 | Event::Projects
                 | Event::Teams
                 | Event::Actions
-                | Event::Machines
+                | Event::Sandboxes
                 | Event::ProjectFiles
                 | Event::Jobs
                 | Event::Sharing
@@ -242,7 +242,7 @@ impl Router {
             .chain(&history.kept)
             .chain(&history.ephemeral)
             .chain(history.deletes.keys())
-            .chain(history.machines.keys())
+            .chain(history.sandboxes.keys())
             .chain(history.workers.keys())
             .chain(history.checkouts.keys())
             .chain(history.declared.keys())
@@ -257,7 +257,7 @@ impl Router {
                     kept: history.kept.contains(key),
                     ephemeral: history.ephemeral.contains(key),
                     deletes_ms: history.deletes.get(key).copied(),
-                    machine: history.machines.get(key).cloned(),
+                    sandbox: history.sandboxes.get(key).cloned(),
                     worker: history.workers.get(key).cloned(),
                     local: history.listed.contains(key) && !history.workers.contains_key(key),
                     checkout: history.checkouts.get(key).cloned(),
@@ -314,10 +314,10 @@ impl Router {
                     .iter()
                     .filter_map(|entry| Some((key(entry)?, entry["deletes_ms"].as_i64()?)))
                     .collect(),
-                machines: entries
+                sandboxes: entries
                     .iter()
                     .filter_map(|entry| {
-                        Some((key(entry)?, crate::app_wire::machine_from_entry(entry)?))
+                        Some((key(entry)?, crate::app_wire::sandbox_from_entry(entry)?))
                     })
                     .collect(),
                 workers: entries

@@ -408,8 +408,8 @@ fn sweep(saved: &mut Saved, now: i64, temp: &Path) -> bool {
 
 /// Every record, Chats first, after a sweep of gone checkouts.
 pub(crate) fn records() -> Result<Vec<ProjectRecord>> {
-    // The places a checkout can be on: this worker and its configured machines.
-    let places = crate::people::machines::settings(
+    // The places a checkout can be on: this worker and its configured sandboxes.
+    let places = crate::people::sandboxes::settings(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
     )
     .ok()
@@ -464,7 +464,7 @@ fn records_in(
                     // Another worker's, kept only while this one is coordinated.
                     return coordinated;
                 }
-                // A machine no longer configured has no checkouts.
+                // A sandbox no longer configured has no checkouts.
                 checkout.place == HOST
                     || places.is_none_or(|places| places.contains(&checkout.place))
             });
@@ -571,10 +571,10 @@ pub(crate) fn change_in(
     Ok(record.clone())
 }
 
-/// Files what machine `place` reports of its projects (its own worker's
-/// records, made this place's by `machines::places`): each checkout of it on
+/// Files what sandbox `place` reports of its projects (its own worker's
+/// records, made this place's by `sandboxes::places`): each checkout of it on
 /// `place`, a record made for a project new here (by default on `place`),
-/// and every other checkout on `place` forgotten, since the machine says
+/// and every other checkout on `place` forgotten, since the sandbox says
 /// what it has.
 pub(crate) fn merge_place(place: &str, reported: &[ProjectRecord]) -> Result<()> {
     if merge_in(
@@ -590,7 +590,7 @@ pub(crate) fn merge_place(place: &str, reported: &[ProjectRecord]) -> Result<()>
 }
 
 fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Result<bool> {
-    ensure!(place != HOST, "A machine's checkouts are on its own place");
+    ensure!(place != HOST, "A sandbox's checkouts are on its own place");
     let mut changed = false;
     update_in(dir, |saved| {
         for record in reported.iter().filter(|record| !record.chats) {
@@ -627,9 +627,9 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
             else {
                 continue;
             };
-            // A machine holds only its own project's clone: once it first
-            // reports one, the project is a container project, which runs
-            // on its machine unless the owner picked another place since.
+            // A sandbox holds only its own project's clone: once it first
+            // reports one, the project is a sandbox project, which runs
+            // on its sandbox unless the owner picked another place since.
             let new_here = !known
                 .checkouts
                 .iter()
@@ -675,7 +675,7 @@ pub(crate) fn shown_name(cwd: &str) -> Option<String> {
 }
 
 /// Each record's name by its id, read again at most every two seconds: what
-/// a machine's wrapped entries show as their `project`.
+/// a sandbox's wrapped entries show as their `project`.
 pub(crate) fn name_of(id: &str) -> Option<String> {
     static NAMES: Mutex<Option<(HashMap<String, String>, Instant)>> = Mutex::new(None);
     let mut names = NAMES
@@ -702,13 +702,13 @@ pub(crate) fn name_of(id: &str) -> Option<String> {
     names.as_ref().and_then(|(names, _)| names.get(id).cloned())
 }
 
-/// Checks a place `project_set` may name: this worker, or one of its machines.
+/// Checks a place `project_set` may name: this worker, or one of its sandboxes.
 fn check_own_place(place: &str) -> Result<()> {
     if place == HOST {
         return Ok(());
     }
     let known =
-        crate::people::machines::link::links().is_some_and(|links| links.get(place).is_some());
+        crate::people::sandboxes::link::links().is_some_and(|links| links.get(place).is_some());
     if !known {
         bail!(
             "{}: no place is named {place}",
@@ -805,7 +805,7 @@ impl Projects for Coordinated {
         if check_own_place(place).is_ok() {
             return Ok(());
         }
-        // Another worker's, `WORKER` or `WORKER/MACHINE`: the coordinator checks it.
+        // Another worker's, `WORKER` or `WORKER/SANDBOX`: the coordinator checks it.
         let worker = place.split('/').next().unwrap_or_default();
         let known = read(&vendetta_protocol::state_directory())
             .map(|saved| {
@@ -941,7 +941,7 @@ pub(crate) fn sync_wanted() -> bool {
     WANTED.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
-/// The places this worker runs agents on: `host`, and its machines.
+/// The places this worker runs agents on: `host`, and its sandboxes.
 fn own_places() -> Vec<WorkerPlace> {
     let mut places = vec![WorkerPlace {
         place: HOST.into(),
@@ -952,13 +952,13 @@ fn own_places() -> Vec<WorkerPlace> {
             .unwrap_or_default(),
     }];
     places.extend(
-        crate::people::machines::project_file::places()
+        crate::people::sandboxes::project_file::places()
             .into_iter()
-            .map(|machine| WorkerPlace {
-                place: machine.name,
+            .map(|sandbox| WorkerPlace {
+                place: sandbox.name,
                 worker: String::new(),
-                os: machine.os,
-                tags: machine.tags,
+                os: sandbox.os,
+                tags: sandbox.tags,
             }),
     );
     places
@@ -1236,7 +1236,7 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_files_its_checkouts_on_its_place_and_nothing_else() {
+    fn a_sandbox_files_its_checkouts_on_its_place_and_nothing_else() {
         let temp = tempfile::tempdir().unwrap();
         let state = temp.path().canonicalize().unwrap().join("state");
         let repo = temp.path().canonicalize().unwrap().join("api");
@@ -1267,13 +1267,13 @@ mod tests {
             ..ProjectRecord::default()
         };
         let reports = vec![
-            // The host's project, cloned in its machine: a container project now.
+            // The host's project, cloned in its sandbox: a sandbox project now.
             reported(
                 &host.id,
                 "api",
                 vec![on("lab", "/s/lab/api"), on("host", "/x")],
             ),
-            // One only the machine has: named apart from the host's api.
+            // One only the sandbox has: named apart from the host's api.
             reported(
                 "git:https://other.dev/o/api",
                 "api",
@@ -1288,7 +1288,7 @@ mod tests {
         let places: Vec<&str> = api.checkouts.iter().map(|c| c.place.as_str()).collect();
         assert_eq!(places, ["host", "lab"]);
         assert_eq!(api.default_place, "lab");
-        // The owner's pick after that stays, as the machine reports again.
+        // The owner's pick after that stays, as the sandbox reports again.
         set_in(
             &state,
             &host.id,
@@ -1318,7 +1318,7 @@ mod tests {
             .find(|r| r.id == "git:https://other.dev/o/api")
             .unwrap();
         assert!(other.checkouts.is_empty());
-        // A machine no longer configured keeps nothing.
+        // A sandbox no longer configured keeps nothing.
         let records = records_in(&state, 12, Some(&[]), false, None, no_temp()).unwrap();
         assert!(
             records
@@ -1423,7 +1423,7 @@ mod tests {
             reported("git:git.example.dev/o/c", vec![on("/s/lab/c")]),
         ];
         assert!(merge_in(&state, "lab", &reports, 6).unwrap());
-        // The machine goes: none of them has a checkout left.
+        // The sandbox goes: none of them has a checkout left.
         let named = |id: &str| id == "local:host:bbbb";
         let records = records_in(&state, 8, Some(&[]), false, Some(&named), no_temp()).unwrap();
         let ids: Vec<&str> = records.iter().map(|r| r.id.as_str()).collect();

@@ -1,5 +1,5 @@
 //! The worker's half of the Claude proxy: which targets it serves (each of
-//! the admin's machines, and each person's machines once their link reports
+//! the admin's sandboxes, and each person's sandboxes once their link reports
 //! them or asks), and the status the plugin reports, read by
 //! `vendetta claude-proxy status`. Never a token: the plugin alone reads the
 //! admin's login.
@@ -17,7 +17,7 @@ use vendetta_protocol::rpc::ui::{
     CoordinatorProxy, LoginSetting, LoginSource, PluginState, ProxyReport, ProxyTargetList,
 };
 
-/// The admin's name as this person's directory has it; inside a machine, or
+/// The admin's name as this person's directory has it; inside a sandbox, or
 /// unknown, "the admin": what a shared server's bridge calls them.
 pub(crate) fn admin_name() -> String {
     crate::people::peers::identity::directory(&vendetta_protocol::state_directory(), None)
@@ -32,22 +32,22 @@ pub(crate) fn admin_name() -> String {
         .unwrap_or_else(|| "the admin".into())
 }
 
-/// Where a machine sees its target's folder: what the admin shares.
+/// Where a sandbox sees its target's folder: what the admin shares.
 pub const MOUNT: &str = "/run/vendetta-claude";
-/// Where a machine reaches the folder's sockets, `claude.sock` and the
-/// tools gateway's: its link serves them there (`people::machines::sockets`).
+/// Where a sandbox reaches the folder's sockets, `claude.sock` and the
+/// tools gateway's: its link serves them there (`people::sandboxes::sockets`).
 pub const LINK: &str = "/run/vendetta-link/claude";
-/// The `vendetta` a machine's processes run, which runs the MCP bridge there.
-pub const MACHINE_BRIDGE: &str = "/usr/local/bin/vendetta";
+/// The `vendetta` a sandbox's processes run, which runs the MCP bridge there.
+pub const SANDBOX_BRIDGE: &str = "/usr/local/bin/vendetta";
 pub const SOCKET: &str = "claude.sock";
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
-/// Token mode: the forwarder's loopback address inside a machine, and the
+/// Token mode: the forwarder's loopback address inside a sandbox, and the
 /// constant token Claude sends it (the socket names the target).
 pub const FORWARD: &str = "127.0.0.1:47111";
 pub const TOKEN_MODE_TOKEN: &str = "vendetta-proxy";
 
-/// `vendetta claude-forward`: token mode's forwarder inside a machine, from
+/// `vendetta claude-forward`: token mode's forwarder inside a sandbox, from
 /// a loopback port to the proxy's socket, byte for byte.
 pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     use std::net::TcpListener;
@@ -137,10 +137,10 @@ pub struct Target {
     pub id: String,
     pub kind: &'static str,
     pub instance: Option<String>,
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     pub dir: PathBuf,
     /// Where the target's processes reach the sockets in `dir`: [`LINK`]
-    /// in a machine, whose link serves them there.
+    /// in a sandbox, whose link serves them there.
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
@@ -153,33 +153,33 @@ pub struct Target {
     pub bridge: Option<PathBuf>,
 }
 
-/// An admin machine's target folder: `<state>/machines/NAME/claude`.
-pub fn machine_dir(machine_directory: &Path) -> PathBuf {
-    machine_directory.join("claude")
+/// An admin sandbox's target folder: `<state>/sandboxes/NAME/claude`.
+pub fn sandbox_dir(sandbox_directory: &Path) -> PathBuf {
+    sandbox_directory.join("claude")
 }
 
-/// A person's machine's target folder, in the admin's state directory.
-pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
-    crate::people::person::machine_target(
+/// A person's sandbox's target folder, in the admin's state directory.
+pub fn person_sandbox_dir(person: &str, sandbox: &str) -> PathBuf {
+    crate::people::person::sandbox_target(
         &crate::people::person::root(&vendetta_protocol::state_directory(), person),
-        machine,
+        sandbox,
     )
 }
 
-/// A machine's target folder on this side: the admin's under its machine
+/// A sandbox's target folder on this side: the admin's under its sandbox
 /// folder; a person's in their folder, always, served what the admin's
 /// resolver gives it.
-pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
+pub fn sandbox_target_dir(sandbox_directory: &Path, sandbox: &str) -> Option<PathBuf> {
     match crate::people::person::current() {
-        Some(person) => Some(person.machine_target(machine)),
-        None => Some(machine_dir(machine_directory)),
+        Some(person) => Some(person.sandbox_target(sandbox)),
+        None => Some(sandbox_dir(sandbox_directory)),
     }
 }
 
-/// Before a machine runs or starts: its target folder exists (Docker would
+/// Before a sandbox runs or starts: its target folder exists (Docker would
 /// make a missing bind source as root): the admin makes their own; a
 /// person's is the admin's proxy's to make.
-pub fn prepare_machine(dir: &Path, admin: bool) -> Result<()> {
+pub fn prepare_sandbox(dir: &Path, admin: bool) -> Result<()> {
     if admin {
         std::fs::create_dir_all(dir)?;
         std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
@@ -229,10 +229,10 @@ fn given(
     (claude, login, crate::tools::shared::shareable_now(shared))
 }
 
-/// Every target: the admin's machines (always the admin's Claude), and each
-/// person's reported machine, each with what the resolver gives it.
+/// Every target: the admin's sandboxes (always the admin's Claude), and each
+/// person's reported sandbox, each with what the resolver gives it.
 pub fn targets(
-    machines: &[(String, PathBuf)],
+    sandboxes: &[(String, PathBuf)],
     people: &[String],
     reported: &crate::proxies::Reported,
     store: &crate::people::sharing::Store,
@@ -240,7 +240,7 @@ pub fn targets(
 ) -> Vec<Target> {
     use crate::people::sharing::To;
     let mut targets = Vec::new();
-    for (name, directory) in machines {
+    for (name, directory) in sandboxes {
         let (_, login, shared) = given(
             store,
             &To::Project {
@@ -250,39 +250,39 @@ pub fn targets(
             default,
         );
         targets.push(Target {
-            id: format!("machine:{name}"),
-            kind: "machine",
+            id: format!("sandbox:{name}"),
+            kind: "sandbox",
             instance: None,
-            machine: Some(name.clone()),
-            dir: machine_dir(directory),
+            sandbox: Some(name.clone()),
+            dir: sandbox_dir(directory),
             inside: LINK.into(),
             claude: true,
             login,
             shared,
-            bridge: Some(MACHINE_BRIDGE.into()),
+            bridge: Some(SANDBOX_BRIDGE.into()),
         });
     }
     for person in people {
-        for machine in reported.get(person).into_iter().flatten() {
+        for sandbox in reported.get(person).into_iter().flatten() {
             let (claude, login, shared) = given(
                 store,
                 &To::Project {
                     owner: Some(person.clone()),
-                    name: machine.clone(),
+                    name: sandbox.clone(),
                 },
                 default,
             );
             targets.push(Target {
-                id: format!("instance:{person}/machine:{machine}"),
-                kind: "machine",
+                id: format!("instance:{person}/sandbox:{sandbox}"),
+                kind: "sandbox",
                 instance: Some(person.clone()),
-                machine: Some(machine.clone()),
-                dir: person_machine_dir(person, machine),
+                sandbox: Some(sandbox.clone()),
+                dir: person_sandbox_dir(person, sandbox),
                 inside: LINK.into(),
                 claude,
                 login,
                 shared,
-                bridge: Some(MACHINE_BRIDGE.into()),
+                bridge: Some(SANDBOX_BRIDGE.into()),
             });
         }
     }
@@ -295,28 +295,28 @@ pub fn current_targets() -> Result<Vec<Target>> {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
-    let settings = match crate::people::machines::link::links() {
+    let settings = match crate::people::sandboxes::link::links() {
         Some(links) => links.settings()?,
-        None => crate::people::machines::settings(None)?,
+        None => crate::people::sandboxes::settings(None)?,
     };
-    let machines = settings
+    let sandboxes = settings
         .projects
         .keys()
         .filter_map(|name| {
-            crate::people::machines::Machine::new(&settings, name, &state)
+            crate::people::sandboxes::Sandbox::new(&settings, name, &state)
                 .ok()
-                // An attached machine gets its box's proxies.
-                .filter(|machine| !machine.attached)
-                .map(|machine| (name.clone(), machine.directory))
+                // An attached sandbox gets its box's proxies.
+                .filter(|sandbox| !sandbox.attached)
+                .map(|sandbox| (name.clone(), sandbox.directory))
         })
         .collect::<Vec<_>>();
     let people = served_people(&state)?;
-    let reported = crate::proxies::reported_machines();
+    let reported = crate::proxies::reported_sandboxes();
     let store = crate::people::sharing::store::read(&state)?;
     let default = default_login();
-    let mut targets = targets(&machines, &people, &reported, &store, default);
+    let mut targets = targets(&sandboxes, &people, &reported, &store, default);
     let (_, host_login, host_shared) = given(&store, &crate::people::sharing::To::Host, default);
-    // The agents this worker starts on its own computer take the
+    // The agents this worker starts on its own host take the
     // coordinator's login through a socket of their own (`worker::proxies`);
     // with this worker's, their own Claude's login as it is.
     if host_login == Login::Coordinator {
@@ -325,7 +325,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
             id: crate::coordinator::proxies::HOST.into(),
             kind: "worker",
             instance: None,
-            machine: None,
+            sandbox: None,
             inside: dir.clone(),
             dir,
             claude: true,
@@ -334,7 +334,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
             bridge: None,
         });
     }
-    // The agents this worker starts on its own computer: what the owner
+    // The agents this worker starts on its own host: what the owner
     // picked for `host`, from the tools plugin alone.
     {
         let dir = host_tools_dir();
@@ -343,7 +343,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
             id: HOST_TOOLS.into(),
             kind: "host",
             instance: None,
-            machine: None,
+            sandbox: None,
             inside: dir.clone(),
             dir,
             claude: false,
@@ -352,15 +352,15 @@ pub fn current_targets() -> Result<Vec<Target>> {
             bridge: std::env::current_exe().ok(),
         });
     }
-    // A machine's own skill or server of a name wins: a person has their own only there.
+    // A sandbox's own skill or server of a name wins: a person has their own only there.
     for target in &mut targets {
-        if let Some(machine) = &target.machine {
+        if let Some(sandbox) = &target.sandbox {
             let person = target
                 .instance
                 .as_deref()
-                .unwrap_or(crate::tools::shared::MACHINES);
+                .unwrap_or(crate::tools::shared::SANDBOXES);
             target.shared =
-                crate::tools::shared::without_machine_clashes(&target.shared, person, machine);
+                crate::tools::shared::without_sandbox_clashes(&target.shared, person, sandbox);
         }
     }
     Ok(targets)
@@ -378,7 +378,7 @@ pub(crate) fn served_people(state: &Path) -> Result<Vec<String>> {
 
 /// The Claude proxy's targets from `login`: this worker's own plugin's, or
 /// those the coordinator's serves for it. It serves the login to those that
-/// get it, and makes every one's folder, which a machine mounts. The host's
+/// get it, and makes every one's folder, which a sandbox mounts. The host's
 /// agents' tools target is the tools plugin's alone.
 pub fn targets_value(login: Login) -> Result<ProxyTargetList> {
     let targets = current_targets()?
@@ -396,7 +396,7 @@ impl Target {
             id: self.id.clone(),
             kind: self.kind.to_owned(),
             instance: self.instance.clone(),
-            machine: self.machine.clone(),
+            sandbox: self.sandbox.clone(),
             dir: self.dir.clone(),
             inside: self.inside.clone(),
             claude: self.claude,
@@ -436,7 +436,7 @@ pub fn own_targets() -> bool {
     own
 }
 
-/// The tools target of the agents this worker starts on its own computer.
+/// The tools target of the agents this worker starts on its own host.
 pub const HOST_TOOLS: &str = "agents";
 
 /// Its folder: `<state>/tools/host`, whose `shared/plugin` their Claude loads.
@@ -471,7 +471,7 @@ fn valid(report: &Value) -> bool {
                             key.as_str(),
                             "id" | "kind"
                                 | "instance"
-                                | "machine"
+                                | "sandbox"
                                 | "state"
                                 | "last_used_ms"
                                 | "requests"
@@ -581,7 +581,7 @@ pub fn status_answer() -> ClaudeStatus {
                 ..std::default::Default::default()
             },
             login: LoginSource::Own,
-            detail: Some("Their own Claude login on this computer".into()),
+            detail: Some("Their own Claude login on this host".into()),
         });
     }
     for target in listed
@@ -607,7 +607,7 @@ pub fn status_answer() -> ClaudeStatus {
                 id: target.id.clone(),
                 kind: target.kind.into(),
                 instance: target.instance.clone(),
-                machine: target.machine.clone(),
+                sandbox: target.sandbox.clone(),
                 ..std::default::Default::default()
             },
             (None, None) => continue,
@@ -663,10 +663,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn targets_cover_machines_and_peoples_reported_machines() {
-        let machines = vec![(
+    fn targets_cover_sandboxes_and_peoples_reported_sandboxes() {
+        let sandboxes = vec![(
             "groceries".to_owned(),
-            PathBuf::from("/s/machines/groceries"),
+            PathBuf::from("/s/sandboxes/groceries"),
         )];
         let mut store = crate::people::sharing::Store::default();
         for (to, what) in [("person:ana", "claude"), ("project:eve/x", "skill:notes")] {
@@ -678,7 +678,7 @@ mod tests {
         reported.insert("eve".to_owned(), vec!["x".to_owned(), "y".to_owned()]);
         // Not in this registry: none.
         reported.insert("bo".to_owned(), vec!["lab".to_owned()]);
-        let targets = targets(&machines, &people, &reported, &store, Login::Own);
+        let targets = targets(&sandboxes, &people, &reported, &store, Login::Own);
         let ids: Vec<_> = targets
             .iter()
             .map(|t| (t.id.as_str(), t.inside.display().to_string(), t.claude))
@@ -686,18 +686,18 @@ mod tests {
         assert_eq!(
             ids,
             vec![
-                ("machine:groceries", LINK.into(), true),
-                ("instance:ana/machine:shop", LINK.into(), true),
+                ("sandbox:groceries", LINK.into(), true),
+                ("instance:ana/sandbox:shop", LINK.into(), true),
                 // No Claude for Eve: her folders come all the same, without it.
-                ("instance:eve/machine:x", LINK.into(), false),
-                ("instance:eve/machine:y", LINK.into(), false),
+                ("instance:eve/sandbox:x", LINK.into(), false),
+                ("instance:eve/sandbox:y", LINK.into(), false),
             ]
         );
-        assert_eq!(targets[0].dir, Path::new("/s/machines/groceries/claude"));
+        assert_eq!(targets[0].dir, Path::new("/s/sandboxes/groceries/claude"));
         assert!(
             targets[1]
                 .dir
-                .ends_with("vendetta/people/ana/targets/machines/shop"),
+                .ends_with("vendetta/people/ana/targets/sandboxes/shop"),
             "{}",
             targets[1].dir.display()
         );
@@ -705,12 +705,12 @@ mod tests {
 
     #[test]
     fn each_target_takes_its_named_source_else_the_default() {
-        let machines = vec![
+        let sandboxes = vec![
             (
                 "groceries".to_owned(),
-                PathBuf::from("/s/machines/groceries"),
+                PathBuf::from("/s/sandboxes/groceries"),
             ),
-            ("garden".to_owned(), PathBuf::from("/s/machines/garden")),
+            ("garden".to_owned(), PathBuf::from("/s/sandboxes/garden")),
         ];
         let mut store = crate::people::sharing::Store::default();
         for (to, what) in [
@@ -724,20 +724,20 @@ mod tests {
         let mut reported = std::collections::BTreeMap::new();
         reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
         reported.insert("eve".to_owned(), vec!["x".to_owned()]);
-        let sources: Vec<_> = targets(&machines, &people, &reported, &store, Login::Coordinator)
+        let sources: Vec<_> = targets(&sandboxes, &people, &reported, &store, Login::Coordinator)
             .into_iter()
             .map(|target| (target.id, target.claude, target.login))
             .collect();
         assert_eq!(
             sources,
             [
-                ("machine:groceries".into(), true, Login::Coordinator),
-                ("machine:garden".into(), true, Login::Coordinator),
-                ("instance:ana/machine:shop".into(), true, Login::Own),
-                ("instance:eve/machine:x".into(), true, Login::Coordinator),
+                ("sandbox:groceries".into(), true, Login::Coordinator),
+                ("sandbox:garden".into(), true, Login::Coordinator),
+                ("instance:ana/sandbox:shop".into(), true, Login::Own),
+                ("instance:eve/sandbox:x".into(), true, Login::Coordinator),
             ]
         );
-        let own: Vec<_> = targets(&machines, &people, &reported, &store, Login::Own)
+        let own: Vec<_> = targets(&sandboxes, &people, &reported, &store, Login::Own)
             .into_iter()
             .map(|target| target.login)
             .collect();
@@ -750,7 +750,7 @@ mod tests {
     #[test]
     fn reports_are_kept_only_in_their_shape_and_never_carry_more() {
         let good = json!({"source": {"present": true, "expires_ms": 5, "refreshed_ms": null, "refresh": null},
-                          "targets": [{"id": "machine:m", "kind": "machine", "instance": null, "machine": "m",
+                          "targets": [{"id": "sandbox:m", "kind": "sandbox", "instance": null, "sandbox": "m",
                                        "state": "ready", "last_used_ms": null, "requests": 0,
                                        "input_tokens": 0, "output_tokens": 0, "error": null}]});
         assert!(valid(&good));

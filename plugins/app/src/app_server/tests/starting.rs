@@ -317,8 +317,8 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
-        "create_agent" if params["project"] == "machine" => Some(Err(
-            "Documents cannot reach an agent in a project machine yet. Nothing was started.".into(),
+        "create_agent" if params["project"] == "sandbox" => Some(Err(
+            "Documents cannot reach an agent in a project sandbox yet. Nothing was started.".into(),
         )),
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
         // The launch never answers: the start stays launching.
@@ -335,7 +335,7 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
     write(
         &mut socket,
         json!({"type":"agents","request":"m","action":"create","args":{"cwd":"/tmp",
-            "project":"machine","attachments":[notes]}}),
+            "project":"sandbox","attachments":[notes]}}),
     );
     let refused = next_of(&mut socket, "agents_result");
     assert_eq!(refused["ok"], false, "{refused}");
@@ -351,7 +351,7 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
         0,
         "its files went"
     );
-    assert!(fixture.hub.lock().group_of("machine").is_none(), "no chat");
+    assert!(fixture.hub.lock().group_of("sandbox").is_none(), "no chat");
     write(
         &mut socket,
         json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",

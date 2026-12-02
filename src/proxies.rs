@@ -1,5 +1,5 @@
 //! What the admin's proxies (the Claude proxy and the git proxy) share: each
-//! person's machines they serve, as the person's link lists them and as the
+//! person's sandboxes they serve, as the person's link lists them and as the
 //! person asks before a container exists.
 
 use anyhow::Result;
@@ -34,84 +34,84 @@ impl Report {
     }
 }
 
-/// Each person's machines, as their link last reported them.
+/// Each person's sandboxes, as their link last reported them.
 pub type Reported = BTreeMap<String, Vec<String>>;
 
-/// Each person's machines: those their link last listed, and those they
+/// Each person's sandboxes: those their link last listed, and those they
 /// asked for (`proxy_target`) before the container exists.
 #[derive(Default)]
-struct PersonMachines {
+struct PersonSandboxes {
     listed: Reported,
     requested: Reported,
 }
 
-/// A person has at most this many machine targets, listed and requested
+/// A person has at most this many sandbox targets, listed and requested
 /// together.
-const MAX_PERSON_MACHINES: usize = 16;
+const MAX_PERSON_SANDBOXES: usize = 16;
 
-fn person_machines() -> &'static Mutex<PersonMachines> {
-    static MACHINES: OnceLock<Mutex<PersonMachines>> = OnceLock::new();
-    MACHINES.get_or_init(Mutex::default)
+fn person_sandboxes() -> &'static Mutex<PersonSandboxes> {
+    static SANDBOXES: OnceLock<Mutex<PersonSandboxes>> = OnceLock::new();
+    SANDBOXES.get_or_init(Mutex::default)
 }
 
-fn merged(known: &PersonMachines) -> Reported {
+fn merged(known: &PersonSandboxes) -> Reported {
     let mut merged = known.listed.clone();
-    for (person, machines) in &known.requested {
+    for (person, sandboxes) in &known.requested {
         let entry = merged.entry(person.clone()).or_default();
-        entry.extend(machines.iter().cloned());
+        entry.extend(sandboxes.iter().cloned());
         entry.sort();
         entry.dedup();
     }
     merged
 }
 
-/// Each person's machines the admin's proxies serve: listed and requested.
+/// Each person's sandboxes the admin's proxies serve: listed and requested.
 /// The git proxy's targets follow them too (`crate::git_proxy`).
-pub fn reported_machines() -> Reported {
-    merged(&person_machines().lock().unwrap())
+pub fn reported_sandboxes() -> Reported {
+    merged(&person_sandboxes().lock().unwrap())
 }
 
-/// The admin's link's listing of one person's machines. A requested
-/// machine that is listed is no longer only requested. Returns whether the
+/// The admin's link's listing of one person's sandboxes. A requested
+/// sandbox that is listed is no longer only requested. Returns whether the
 /// targets changed, so the caller publishes `proxy_targets`.
-pub fn set_instance_machines(person: &str, mut machines: Vec<String>) -> bool {
-    machines.retain(|machine| vendetta_protocol::valid_machine_name(machine));
-    machines.sort();
-    machines.dedup();
-    machines.truncate(MAX_PERSON_MACHINES);
-    let mut known = person_machines().lock().unwrap();
+pub fn set_instance_sandboxes(person: &str, mut sandboxes: Vec<String>) -> bool {
+    sandboxes.retain(|sandbox| vendetta_protocol::valid_sandbox_name(sandbox));
+    sandboxes.sort();
+    sandboxes.dedup();
+    sandboxes.truncate(MAX_PERSON_SANDBOXES);
+    let mut known = person_sandboxes().lock().unwrap();
     let before = merged(&known);
     if let Some(requested) = known.requested.get_mut(person) {
-        requested.retain(|machine| !machines.contains(machine));
+        requested.retain(|sandbox| !sandboxes.contains(sandbox));
     }
-    known.listed.insert(person.to_owned(), machines);
+    known.listed.insert(person.to_owned(), sandboxes);
     merged(&known) != before
 }
 
-/// A person asks for their machine's targets before the container exists
+/// A person asks for their sandbox's targets before the container exists
 /// (the peer method `proxy_target`, on their own socket): the Claude proxy's
 /// and the git proxy's. Returns whether the targets changed.
-pub fn request_instance_machine(person: &str, machine: &str) -> Result<bool> {
+pub fn request_instance_sandbox(person: &str, sandbox: &str) -> Result<bool> {
     anyhow::ensure!(
-        vendetta_protocol::valid_machine_name(machine),
-        "proxy_target: {machine:?} is not a machine name"
+        vendetta_protocol::valid_sandbox_name(sandbox),
+        "proxy_target: {sandbox:?} is not a sandbox name"
     );
-    let mut known = person_machines().lock().unwrap();
+    let mut known = person_sandboxes().lock().unwrap();
     let before = merged(&known);
     let total = before.get(person).map_or(0, Vec::len);
     let already = before
         .get(person)
-        .is_some_and(|machines| machines.iter().any(|name| name == machine));
+        .is_some_and(|sandboxes| sandboxes.iter().any(|name| name == sandbox));
     if !already {
         anyhow::ensure!(
-            total < MAX_PERSON_MACHINES,
-            "proxy_target: a person has at most {MAX_PERSON_MACHINES} machines"
+            total < MAX_PERSON_SANDBOXES,
+            "proxy_target: a person has at most {MAX_PERSON_SANDBOXES} sandboxes"
         );
         known
             .requested
             .entry(person.to_owned())
             .or_default()
-            .push(machine.to_owned());
+            .push(sandbox.to_owned());
     }
     Ok(merged(&known) != before)
 }
@@ -121,30 +121,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn person_machine_reports_say_when_they_change() {
-        assert!(set_instance_machines(
+    fn person_sandbox_reports_say_when_they_change() {
+        assert!(set_instance_sandboxes(
             "test-ana",
             vec!["b".into(), "a".into()]
         ));
-        assert!(!set_instance_machines(
+        assert!(!set_instance_sandboxes(
             "test-ana",
             vec!["a".into(), "b".into()]
         ));
-        assert!(set_instance_machines("test-ana", vec!["a".into()]));
+        assert!(set_instance_sandboxes("test-ana", vec!["a".into()]));
     }
 
     #[test]
-    fn a_person_gets_a_bounded_number_of_machines() {
+    fn a_person_gets_a_bounded_number_of_sandboxes() {
         let listed: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
-        set_instance_machines("test-many", listed);
+        set_instance_sandboxes("test-many", listed);
         for i in 0..6 {
-            request_instance_machine("test-many", &format!("r{i}")).unwrap();
+            request_instance_sandbox("test-many", &format!("r{i}")).unwrap();
         }
         // Listed and requested count together.
-        let refused = request_instance_machine("test-many", "r6").unwrap_err();
+        let refused = request_instance_sandbox("test-many", "r6").unwrap_err();
         assert!(refused.to_string().contains("at most 16"), "{refused}");
-        // One they already have is no new machine.
-        assert!(request_instance_machine("test-many", "l3").is_ok());
-        assert!(request_instance_machine("test-many", "r2").is_ok());
+        // One they already have is no new sandbox.
+        assert!(request_instance_sandbox("test-many", "l3").is_ok());
+        assert!(request_instance_sandbox("test-many", "r2").is_ok());
     }
 }

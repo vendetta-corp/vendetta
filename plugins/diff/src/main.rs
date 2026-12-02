@@ -104,10 +104,10 @@ struct Caller {
     cwd: Option<String>,
     #[serde(default)]
     owner: bool,
-    /// An agent in this machine: its work tree's top and branch, as the
-    /// machine claims them and its host checked them.
+    /// An agent in this sandbox: its work tree's top and branch, as the
+    /// sandbox claims them and its host checked them.
     #[serde(default)]
-    machine: Option<String>,
+    sandbox: Option<String>,
     #[serde(default)]
     top: Option<String>,
     #[serde(default)]
@@ -115,16 +115,16 @@ struct Caller {
 }
 
 impl Caller {
-    /// Where the caller works. A machine's work tree is read from files
+    /// Where the caller works. A sandbox's work tree is read from files
     /// alone: nothing runs in a container's clone.
     fn place(&self, cwd: &str) -> Result<git::Place> {
-        if self.machine.is_none() {
+        if self.sandbox.is_none() {
             return git::place(Path::new(cwd));
         }
         let top = self
             .top
             .as_deref()
-            .context("The machine did not say where its work tree is")?;
+            .context("The sandbox did not say where its work tree is")?;
         git::place_from_files(Path::new(top), self.branch.clone())
     }
 }
@@ -420,20 +420,20 @@ impl Plugin {
         Ok(())
     }
 
-    /// Where an agent works. A machine's agent: its machine says, and the
-    /// work tree must be inside that machine's clone, read from files alone;
+    /// Where an agent works. A sandbox's agent: its sandbox says, and the
+    /// work tree must be inside that sandbox's clone, read from files alone;
     /// its pid is the container's, never read here.
     fn agent_place(&self, key: &str, live: &Live) -> Option<git::Place> {
-        if let Some((machine, _)) = vendetta_protocol::machine_identity(key) {
+        if let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(key) {
             let said = self
                 .client
                 .call_timeout("agent_place", json!({"id": live.id}), CALL_TIME)
                 .ok()?;
             let top = PathBuf::from(said["top"].as_str()?);
             let clone = vendetta_protocol::state_directory()
-                .join("machines")
-                .join(machine)
-                .join(machine);
+                .join("sandboxes")
+                .join(sandbox)
+                .join(sandbox);
             if !top.starts_with(&clone)
                 || top
                     .components()
@@ -552,12 +552,12 @@ impl Plugin {
                 .map(|(title, _)| title.to_owned())
                 .unwrap_or_else(|| commits[0].subject.trim().to_owned());
             let title: String = title.chars().take(200).collect();
-            let machine =
-                vendetta_protocol::machine_identity(key).map(|(machine, _)| machine.to_owned());
+            let sandbox =
+                vendetta_protocol::sandbox_identity(key).map(|(sandbox, _)| sandbox.to_owned());
             let id = self.start(
                 key.to_owned(),
                 &place,
-                machine,
+                sandbox,
                 base,
                 Some(branch),
                 None,
@@ -1208,7 +1208,7 @@ impl Plugin {
         let id = self.start(
             owner,
             &place,
-            caller.machine.clone(),
+            caller.sandbox.clone(),
             base,
             branch,
             range,
@@ -1223,7 +1223,7 @@ impl Plugin {
         &mut self,
         owner: String,
         place: &git::Place,
-        machine: Option<String>,
+        sandbox: Option<String>,
         base: String,
         branch: Option<String>,
         range: Option<(String, String)>,
@@ -1242,7 +1242,7 @@ impl Plugin {
                 common: place.common.clone(),
                 top: place.top.clone(),
                 remote: git::origin_url(&place.common),
-                machine,
+                sandbox,
             },
             branch,
             base,

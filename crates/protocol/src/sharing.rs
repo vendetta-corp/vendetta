@@ -2,7 +2,7 @@
 //! and history read it (docs/protocol.md, "Shares").
 //!
 //! The worker begins every prompt of a shared conversation with its own line,
-//! and escapes, in every prompt to a machine agent, any line of the prompt's own
+//! and escapes, in every prompt to a sandbox agent, any line of the prompt's own
 //! text that could pass for one. So only the first line ever names a sender,
 //! and only the worker writes it.
 

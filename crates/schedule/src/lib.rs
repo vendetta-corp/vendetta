@@ -65,10 +65,10 @@ pub struct Placement {
     pub place: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subdir: Option<String>,
-    /// The box the project's own container place is made on, when a run
+    /// The host the project's own container place is made on, when a run
     /// makes it.
-    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
-    pub on_box: Option<String>,
+    #[serde(rename = "host", default, skip_serializing_if = "Option::is_none")]
+    pub on_host: Option<String>,
 }
 
 /// The service method a plugin's schedule asks before each submission.
@@ -152,7 +152,7 @@ pub struct Target {
     pub worker: String,
     pub epoch: u64,
     /// A project schedule's place as that worker names it (`host` or one
-    /// of its machines): its `place` without the worker. None: its default.
+    /// of its sandboxes): its `place` without the worker. None: its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
 }
@@ -257,7 +257,7 @@ pub struct Status {
     pub running: bool,
     pub worker: Option<Worker>,
     pub schedules: Vec<StatusRecord>,
-    /// Now, in UTC and in this computer's zone, RFC 3339.
+    /// Now, in UTC and in this host's zone, RFC 3339.
     pub now: String,
     pub local_now: String,
 }
@@ -467,7 +467,7 @@ impl Cron {
     }
 }
 
-/// This machine's IANA time zone, which new schedules start in so that a
+/// This sandbox's IANA time zone, which new schedules start in so that a
 /// typed hour is local: `TZ` when it names one, else where `/etc/localtime`
 /// links, on Linux and macOS alike.
 pub fn local_zone() -> Option<String> {

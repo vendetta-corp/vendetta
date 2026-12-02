@@ -60,12 +60,12 @@ pub enum Refusal {
     UnreadablePhoto,
     /// The agent takes no native photos.
     NoImages,
-    /// Documents for an agent in a project machine.
-    MachineDocuments,
+    /// Documents for an agent in a project sandbox.
+    SandboxDocuments,
     /// A reply whose message has no text to quote.
     EmptyQuote,
-    /// The worker refused it for a project machine.
-    MachineRefused,
+    /// The worker refused it for a project sandbox.
+    SandboxRefused,
     /// Reading what the input needs failed before anything was sent.
     Preflight,
     /// The prompts held for a resuming agent are full.
@@ -137,7 +137,7 @@ enum Cause {
     Connection,
     Io,
     Json,
-    /// The worker refused it for a project machine; nothing was sent.
+    /// The worker refused it for a project sandbox; nothing was sent.
     Refused,
     /// The worker answered with an error of its own, by its code: the
     /// harness was not reachable, refused the call, or its transcript
@@ -156,7 +156,7 @@ impl Cause {
             if let Some(control) = source.downcast_ref::<ControlFailure>() {
                 return control.cause;
             }
-            if source.is::<super::machines::MachineRefused>() {
+            if source.is::<super::sandboxes::SandboxRefused>() {
                 return Self::Refused;
             }
             if let Some(error) = source.downcast_ref::<std::io::Error>() {

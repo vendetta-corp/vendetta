@@ -346,9 +346,9 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         !control.master_conversation(&conversation)?,
         "The Master is always called {MASTER}"
     );
-    // Inside a machine its host's link names it as the file does.
+    // Inside a sandbox its host's link names it as the file does.
     ensure!(
-        control.machine_link || !crate::projects::file::is_declared(&conversation, ""),
+        control.sandbox_link || !crate::projects::file::is_declared(&conversation, ""),
         "named_in_file: its project's vendetta.toml names it; rename it there"
     );
     let name = crate::agents::names::set(&conversation, &args.name)?;
@@ -501,15 +501,15 @@ fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Resul
     Ok(serde_json::to_value(crate::projects::file::listing())?)
 }
 
-/// Inside a machine, which of its agents its host's project file declares,
+/// Inside a sandbox, which of its agents its host's project file declares,
 /// by this worker's own keys: its guards then keep them from its agents.
 fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     ensure!(
-        control.machine_link,
-        "{name} is only for this machine's host"
+        control.sandbox_link,
+        "{name} is only for this sandbox's host"
     );
     let args: SetDeclared = serde_json::from_value(arguments)?;
-    crate::projects::file::set_machine_declared(args.keys)?;
+    crate::projects::file::set_sandbox_declared(args.keys)?;
     Ok(serde_json::to_value(Done {})?)
 }
 
@@ -521,7 +521,7 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
         anyhow::anyhow!("owner_only: only the owner binds a declared agent to a running one: {why}")
     })?;
     let args: AdoptDeclared = serde_json::from_value(arguments)?;
-    // Machines' agents too: a nested call lists only this host's.
+    // Sandboxes' agents too: a nested call lists only this host's.
     let listing = control.call_local("list_agents", json!({}))?;
     let listed = listing["agents"]
         .as_array()
@@ -827,7 +827,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             deletes_ms: None,
             declared: None,
             annotations: Default::default(),
-            machine: None,
+            sandbox: None,
             worker: None,
             shared: None,
         };

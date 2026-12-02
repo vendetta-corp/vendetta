@@ -80,8 +80,8 @@ pub struct LaunchChoices {
     #[serde(default)]
     pub host: String,
     /// With a coordinator: every place a launch can name, `host`, this
-    /// worker's machines, then each other linked worker and
-    /// `WORKER/MACHINE` for its machines.
+    /// worker's sandboxes, then each other linked worker and
+    /// `WORKER/SANDBOX` for its sandboxes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<String>,
 }
@@ -220,7 +220,7 @@ request!(ProcessGone = "process_gone" => Gone);
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Gone {
     pub gone: bool,
-    /// Its machine's project was removed.
+    /// Its sandbox's project was removed.
     pub project_removed: bool,
 }
 
@@ -684,9 +684,9 @@ pub struct HistoryListing {
     /// Supervised plugins' annotations, by plugin, then key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub annotations: BTreeMap<String, BTreeMap<String, Value>>,
-    /// The project machine it ran in, set by the host's merge.
+    /// The project sandbox it ran in, set by the host's merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<crate::Machine>,
+    pub sandbox: Option<crate::Sandbox>,
     /// Another worker of the coordinator ran it, set by the merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<crate::AgentWorker>,
@@ -705,7 +705,7 @@ mod tests {
     fn a_listing_keeps_the_entries_it_can_read() {
         let list: AgentList = serde_json::from_value(json!({"agents": [
             {"provider": "claude", "pid": 1, "id": "a", "managed": false,
-                "shares": "odd", "machine": {"name": "m", "state": "later"}},
+                "shares": "odd", "sandbox": {"name": "m", "state": "later"}},
             {"provider": "Not An Id", "pid": 2},
             {"provider": "codex", "pid": 3, "declared": {"folder": 1}},
         ]}))
@@ -714,8 +714,8 @@ mod tests {
         let first = &list.agents[0];
         assert!(!first.managed && first.shares.is_empty());
         assert_eq!(
-            first.machine.as_ref().unwrap().state,
-            crate::MachineState::Unreachable
+            first.sandbox.as_ref().unwrap().state,
+            crate::SandboxState::Unreachable
         );
         let second = &list.agents[1];
         assert!(second.managed && second.declared.is_none());

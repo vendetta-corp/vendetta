@@ -19,7 +19,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{Event, machine_identity, peer_identity, peer_key};
+use vendetta_protocol::{Event, peer_identity, peer_key, sandbox_identity};
 
 /// What a handle for another person's agent or conversation names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -277,7 +277,7 @@ fn via(control: &mut Control, args: &Value) -> Result<Value> {
         .filter(|origin| !origin.is_null())
         .cloned();
     let origin: crate::agents::prompts::Origin =
-        serde_json::from_value(control.origin_for_machine(claimed)?)?;
+        serde_json::from_value(control.origin_for_sandbox(claimed)?)?;
     use crate::agents::prompts::OriginKind;
     Ok(match origin.kind {
         OriginKind::Agent => json!({"kind": "agent", "name": origin.name}),
@@ -364,7 +364,7 @@ fn peer_entry(
 ) -> Option<Value> {
     let process = text(&entry, "process_key").to_owned();
     let conversation = text(&entry, "conversation_key").to_owned();
-    machine_identity(&conversation)?;
+    sandbox_identity(&conversation)?;
     entry["share"]["id"].as_str()?;
     wrap(person, &mut entry);
     let key = if history {
@@ -391,8 +391,8 @@ fn peer_entry(
         entry["window_index"] = json!(0);
         entry["sessions"] = json!([]);
     }
-    if let Some(machine) = entry.get_mut("machine").and_then(Value::as_object_mut) {
-        machine.insert("host_pane".into(), Value::Null);
+    if let Some(sandbox) = entry.get_mut("sandbox").and_then(Value::as_object_mut) {
+        sandbox.insert("host_pane".into(), Value::Null);
     }
     let mutes = crate::agents::mutes::current();
     let muted = crate::agents::mutes::muted(
@@ -504,12 +504,12 @@ fn teams(control: &mut Control, args: &Value) -> Result<Value> {
     Ok(listing)
 }
 
-/// Adds a person's `teams` answer to `listing`: only their machines' keys,
+/// Adds a person's `teams` answer to `listing`: only their sandboxes' keys,
 /// each wrapped with their name; a team or member left with none is dropped.
 fn merge_teams(listing: &mut Value, person: &str, theirs: &Value) {
     let wrapped = |key: &Value| {
         key.as_str()
-            .filter(|key| machine_identity(key).is_some())
+            .filter(|key| sandbox_identity(key).is_some())
             .and_then(|key| peer_key(person, key))
     };
     let keys = |list: &Value| -> Vec<String> {
@@ -742,8 +742,8 @@ fn share(args: wire::Share) -> Result<Value> {
         "share_none: {project} is your Chats, which is not shared"
     );
     ensure!(
-        crate::people::machines::link::links().is_some_and(|links| links.get(&project).is_some()),
-        "not_container: {project} is not a container project"
+        crate::people::sandboxes::link::links().is_some_and(|links| links.get(&project).is_some()),
+        "not_sandbox: {project} is not a sandbox project"
     );
     let share = shares::update(|store| {
         store.add(Share {
@@ -767,7 +767,7 @@ fn unshare(args: wire::Unshare) -> Result<Value> {
     answer(wire::Unshared { unshared: id })
 }
 
-/// An instance's machine asks the admin's proxies for its folders.
+/// An instance's sandbox asks the admin's proxies for its folders.
 fn proxy_target(args: wire::ProxyTarget) -> Result<Value> {
     let peers = super::peers().context("proxy_unavailable: this worker links to no admin")?;
     let admin = peers
@@ -822,7 +822,7 @@ mod tests {
 
     fn conversation(session: &str) -> String {
         let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);
-        vendetta_protocol::machine_key("groceries", &inner).unwrap()
+        vendetta_protocol::sandbox_key("groceries", &inner).unwrap()
     }
 
     #[test]
@@ -831,7 +831,7 @@ mod tests {
         let mut value = json!({"conversation_key": mine, "managers": ["not a key"],
             "cwd": "/home/georgi/x", "image_refs": ["/x.png"],
             "members": [mine, "junk"],
-            "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "machine": "groceries"}});
+            "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "sandbox": "groceries"}});
         wrap("georgi", &mut value);
         assert_eq!(
             peer_identity(value["conversation_key"].as_str().unwrap()),

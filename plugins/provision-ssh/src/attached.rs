@@ -1,7 +1,7 @@
-//! A box that runs its own Vendetta (`vendetta = true`): its machines are
-//! attached to, never made. Each call asks the box's Vendetta over SSH
-//! (`vendetta machine attached …`, `start`, `stop`), which acts on its own
-//! machines through its own provisioner; the box decides what a name is.
+//! A host that runs its own Vendetta (`vendetta = true`): its sandboxes are
+//! attached to, never made. Each call asks the host's Vendetta over SSH
+//! (`vendetta sandbox attached …`, `start`, `stop`), which acts on its own
+//! sandboxes through its own provisioner; the host decides what a name is.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ impl Attached {
         let said = ran.stderr.trim().lines().last().unwrap_or_default();
         ensure!(
             ran.success(),
-            "{what} on the box {}: {}",
+            "{what} on the host {}: {}",
             self.ssh.destination,
             said.trim_start_matches("Error: ")
         );
@@ -57,28 +57,28 @@ impl Attached {
 
     pub fn call(&self, request: Request, deadline: Duration) -> Result<Value> {
         Ok(match request {
-            // The box's Vendetta has made what its machines need.
+            // The host's Vendetta has made what its sandboxes need.
             Request::Setup { .. } => Value::Null,
             Request::Describe => {
                 let out = self.checked(
-                    &strings(&["machine", "attached", "describe"]),
-                    "Asking what its machines run",
+                    &strings(&["sandbox", "attached", "describe"]),
+                    "Asking what its sandboxes run",
                     deadline,
                 )?;
-                json!(serde_json::from_str::<Description>(&out).context("The box's describe")?)
+                json!(serde_json::from_str::<Description>(&out).context("The host's describe")?)
             }
             Request::Containers { names } => {
-                let mut arguments = strings(&["machine", "attached", "containers", "--"]);
+                let mut arguments = strings(&["sandbox", "attached", "containers", "--"]);
                 arguments.extend(names);
-                let out = self.checked(&arguments, "Asking for its machines", deadline)?;
+                let out = self.checked(&arguments, "Asking for its sandboxes", deadline)?;
                 json!(
                     serde_json::from_str::<BTreeMap<String, Container>>(&out)
-                        .context("The box's machines")?
+                        .context("The host's sandboxes")?
                 )
             }
             Request::Start { name } => {
                 self.checked(
-                    &strings(&["machine", "start", "--", &name]),
+                    &strings(&["sandbox", "start", "--", &name]),
                     "Starting",
                     deadline,
                 )?;
@@ -86,7 +86,7 @@ impl Attached {
             }
             Request::Stop { name } => {
                 self.checked(
-                    &strings(&["machine", "stop", "--", &name]),
+                    &strings(&["sandbox", "stop", "--", &name]),
                     "Stopping",
                     deadline,
                 )?;
@@ -117,27 +117,28 @@ impl Attached {
             }
             Request::Endpoint => json!(Endpoint { socket: None }),
             Request::Stats { running, sized } => {
-                let mut arguments = strings(&["machine", "attached", "stats"]);
+                let mut arguments = strings(&["sandbox", "attached", "stats"]);
                 for name in sized {
                     arguments.extend(["--sized".to_owned(), name]);
                 }
                 arguments.push("--".into());
                 arguments.extend(running);
-                let out = self.checked(&arguments, "Asking for its machines' figures", deadline)?;
+                let out =
+                    self.checked(&arguments, "Asking for its sandboxes' figures", deadline)?;
                 json!(
                     serde_json::from_str::<BTreeMap<String, vendetta_provision::Stats>>(&out)
-                        .context("The box's figures")?
+                        .context("The host's figures")?
                 )
             }
             other => bail!(
-                "{}: the box's own Vendetta makes and changes its machines; this computer only attaches to them",
+                "{}: the host's own Vendetta makes and changes its sandboxes; this host only attaches to them",
                 other.method()
             ),
         })
     }
 }
 
-/// `vendetta machine attached exec`'s arguments on the box: the machine's
+/// `vendetta sandbox attached exec`'s arguments on the host: the sandbox's
 /// name one argument, and each terminal variable one ending `NAME=VALUE`, as
 /// the core finds an attach pane's.
 pub fn exec_arguments(
@@ -147,7 +148,7 @@ pub fn exec_arguments(
     terminal: Option<&[(String, String)]>,
     command: &[String],
 ) -> Vec<String> {
-    let mut arguments = strings(&["machine", "attached", "exec"]);
+    let mut arguments = strings(&["sandbox", "attached", "exec"]);
     if let Some(env) = terminal {
         arguments.push("--terminal".into());
         arguments.extend(
@@ -161,7 +162,7 @@ pub fn exec_arguments(
     if let Some(workdir) = workdir.map(PathBuf::from) {
         arguments.push(format!("--workdir={}", workdir.display()));
     }
-    // A machine's name never starts with '-'; the command follows `--`.
+    // A sandbox's name never starts with '-'; the command follows `--`.
     arguments.extend([name.into(), "--".into()]);
     arguments.extend(command.iter().cloned());
     arguments
@@ -183,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_on_an_attached_machine_names_it_and_its_tag() {
+    fn a_pane_on_an_attached_sandbox_names_it_and_its_tag() {
         let request = Request::ExecCommand {
             name: "groceries".into(),
             user: None,
@@ -201,7 +202,7 @@ mod tests {
             argv.argv[at + 1..],
             [
                 "/opt/v/vendetta",
-                "machine",
+                "sandbox",
                 "attached",
                 "exec",
                 "--terminal",
@@ -215,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_made_or_removed_on_an_attached_box() {
+    fn nothing_is_made_or_removed_on_an_attached_host() {
         for request in [
             Request::Remove {
                 name: "groceries".into(),

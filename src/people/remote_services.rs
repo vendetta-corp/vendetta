@@ -1,7 +1,7 @@
 //! Service calls across workers (docs/protocol.md, "Calls across workers"):
-//! `service_call` with `at` goes from a host to its machines over their links,
+//! `service_call` with `at` goes from a host to its sandboxes over their links,
 //! or from the admin to a person's worker over theirs, and nowhere else: a
-//! machine calls out to no one, and a person into no other person. The far
+//! sandbox calls out to no one, and a person into no other person. The far
 //! worker calls its own plugin as itself, on behalf of `host` or `admin`, and
 //! only a method that declares that `remote`. A call is written once: a link
 //! that ends after it is an uncertain error, never a retry.
@@ -32,7 +32,7 @@ fn wait(deadline: Option<Duration>) -> Duration {
 }
 
 /// Calls `service` `method` at `at`, from this worker. `Ok` is the plugin's
-/// result, or for `machines: "all"` `{results: [{machine, result|error}]}`.
+/// result, or for `sandboxes: "all"` `{results: [{sandbox, result|error}]}`.
 pub(crate) fn call(
     at: &At,
     service: &str,
@@ -40,7 +40,7 @@ pub(crate) fn call(
     args: Value,
     deadline: Option<Duration>,
 ) -> Result<Value> {
-    from_here(crate::people::machines::inside::inside())?;
+    from_here(crate::people::sandboxes::inside::inside())?;
     ensure!(
         args.is_null() || args.is_object(),
         "service_call args are an object"
@@ -54,18 +54,18 @@ pub(crate) fn call(
     let params = json!({"service": service, "method": method, "args": args,
         "deadline_ms": wait.as_millis() as u64});
     match at {
-        At::Machine(name) => machine(name, params, wait),
-        At::Machines(_) => Ok(every_machine(params, wait)),
+        At::Sandbox(name) => sandbox(name, params, wait),
+        At::Sandboxes(_) => Ok(every_sandbox(params, wait)),
         At::Person(name) => person(name, params, wait),
     }
 }
 
-/// A machine calls out to no one: its host calls into it, never the reverse
+/// A sandbox calls out to no one: its host calls into it, never the reverse
 /// or sideways.
-fn from_here(inside_a_machine: bool) -> Result<()> {
+fn from_here(inside_a_sandbox: bool) -> Result<()> {
     ensure!(
-        !inside_a_machine,
-        "service_refused: a machine calls no other worker's services"
+        !inside_a_sandbox,
+        "service_refused: a sandbox calls no other worker's services"
     );
     Ok(())
 }
@@ -84,27 +84,28 @@ fn outcome(target: &str, result: Result<Value>) -> Result<Value> {
     })
 }
 
-fn machine_links() -> Result<std::sync::Arc<crate::people::machines::link::Links>> {
-    crate::people::machines::link::links().context("machine_unknown: this worker links no machines")
+fn sandbox_links() -> Result<std::sync::Arc<crate::people::sandboxes::link::Links>> {
+    crate::people::sandboxes::link::links()
+        .context("sandbox_unknown: this worker links no sandboxes")
 }
 
-fn machine(name: &str, params: Value, wait: Duration) -> Result<Value> {
-    let link = machine_links()?
+fn sandbox(name: &str, params: Value, wait: Duration) -> Result<Value> {
+    let link = sandbox_links()?
         .get_fresh(name)
-        .with_context(|| format!("machine_unknown: no machine {name}"))?;
+        .with_context(|| format!("sandbox_unknown: no sandbox {name}"))?;
     outcome(name, link.call(METHOD, params, wait + LINK_SLACK))
 }
 
-/// Every linked machine at once, each answered or failed on its own.
-fn every_machine(params: Value, wait: Duration) -> Value {
-    let links = machine_links().map(|links| links.all()).unwrap_or_default();
+/// Every linked sandbox at once, each answered or failed on its own.
+fn every_sandbox(params: Value, wait: Duration) -> Value {
+    let links = sandbox_links().map(|links| links.all()).unwrap_or_default();
     let results: Vec<Value> = thread::scope(|scope| {
         let calls: Vec<_> = links
             .iter()
             .map(|link| {
                 let params = params.clone();
                 scope.spawn(move || {
-                    let name = &link.machine.name;
+                    let name = &link.sandbox.name;
                     (
                         name,
                         outcome(name, link.call(METHOD, params, wait + LINK_SLACK)),
@@ -116,17 +117,17 @@ fn every_machine(params: Value, wait: Duration) -> Value {
             .into_iter()
             .map(|call| match call.join() {
                 Ok((name, result)) => fanned(name, result),
-                Err(_) => json!({"error": "service_failed: a machine's call panicked"}),
+                Err(_) => json!({"error": "service_failed: a sandbox's call panicked"}),
             })
             .collect()
     });
     json!({ "results": results })
 }
 
-fn fanned(machine: &str, result: Result<Value>) -> Value {
+fn fanned(sandbox: &str, result: Result<Value>) -> Value {
     match result {
-        Ok(result) => json!({"machine": machine, "result": result}),
-        Err(error) => json!({"machine": machine, "error": format!("{error:#}")}),
+        Ok(result) => json!({"sandbox": sandbox, "result": result}),
+        Err(error) => json!({"sandbox": sandbox, "error": format!("{error:#}")}),
     }
 }
 
@@ -145,7 +146,7 @@ fn person(name: &str, params: Value, wait: Duration) -> Result<Value> {
     outcome(name, link.call(&peers, METHOD, params, wait + LINK_SLACK))
 }
 
-/// The far side: a call from `from`, the host of this machine or the admin of
+/// The far side: a call from `from`, the host of this sandbox or the admin of
 /// this person, as its link names it. Only a method declaring `from` runs, as
 /// this worker's own call on its behalf, within the deadline it was given.
 pub(crate) fn serve(from: Remote, params: Value, stop: &AtomicBool) -> Result<Value> {
@@ -173,22 +174,22 @@ mod tests {
     fn targets_read_as_the_protocol_names_them() {
         let at = |value: Value| serde_json::from_value::<At>(value);
         assert_eq!(
-            at(json!({"machine": "web"})).unwrap(),
-            At::Machine("web".into())
+            at(json!({"sandbox": "web"})).unwrap(),
+            At::Sandbox("web".into())
         );
         assert_eq!(
-            at(json!({"machines": "all"})).unwrap(),
-            At::Machines(vendetta_protocol::services::Every::All)
+            at(json!({"sandboxes": "all"})).unwrap(),
+            At::Sandboxes(vendetta_protocol::services::Every::All)
         );
         assert_eq!(
             at(json!({"person": "nora"})).unwrap(),
             At::Person("nora".into())
         );
         for bad in [
-            json!({"machines": "some"}),
-            json!({"machine": "a", "person": "b"}),
+            json!({"sandboxes": "some"}),
+            json!({"sandbox": "a", "person": "b"}),
             json!({"host": "x"}),
-            json!("machine"),
+            json!("sandbox"),
         ] {
             assert!(at(bad.clone()).is_err(), "{bad}");
         }
@@ -205,7 +206,7 @@ mod tests {
         assert_eq!(far.args, json!({"a": 1}));
         assert!(
             serde_json::from_value::<Far>(
-                json!({"service": "s", "method": "m", "deadline_ms": 1, "at": {"machine": "x"}})
+                json!({"service": "s", "method": "m", "deadline_ms": 1, "at": {"sandbox": "x"}})
             )
             .is_err(),
             "a far call carries no target of its own"
@@ -216,7 +217,7 @@ mod tests {
     fn a_link_ending_mid_call_is_uncertain_and_a_refusal_is_not() {
         let uncertain = outcome(
             "web",
-            Err(vendetta_protocol::Uncertain("The machine's link ended".into()).into()),
+            Err(vendetta_protocol::Uncertain("The sandbox's link ended".into()).into()),
         )
         .unwrap_err()
         .to_string();
@@ -229,19 +230,19 @@ mod tests {
         assert_eq!(refused.to_string(), "service_refused: no");
         assert_eq!(
             fanned("web", Ok(json!({"ok": true}))),
-            json!({"machine": "web", "result": {"ok": true}})
+            json!({"sandbox": "web", "result": {"ok": true}})
         );
         assert_eq!(
-            fanned("db", Err(anyhow!("machine_unreachable: db"))),
-            json!({"machine": "db", "error": "machine_unreachable: db"})
+            fanned("db", Err(anyhow!("sandbox_unreachable: db"))),
+            json!({"sandbox": "db", "error": "sandbox_unreachable: db"})
         );
     }
 
     #[test]
-    fn a_machine_calls_out_to_no_one() {
+    fn a_sandbox_calls_out_to_no_one() {
         let refused = from_here(true).unwrap_err();
         assert!(
-            refused.to_string().contains("a machine calls no other"),
+            refused.to_string().contains("a sandbox calls no other"),
             "{refused}"
         );
         from_here(false).unwrap();

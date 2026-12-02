@@ -237,16 +237,16 @@ pub struct ScheduleArgs {
     /// it has none.
     #[arg(long = "project", value_name = "ID")]
     pub project_id: Option<String>,
-    /// `host` or a machine.
+    /// `host` or a sandbox.
     #[arg(long, requires = "project_id")]
     pub place: Option<String>,
     /// A folder inside the checkout.
     #[arg(long, requires = "project_id")]
     pub subdir: Option<String>,
-    /// The box of [machines.boxes] a run makes the project's own container
+    /// The host of [hosts] a run makes the project's own container
     /// place on, when it has none yet.
-    #[arg(long = "box", value_name = "BOX", requires = "project_id")]
-    pub on_box: Option<String>,
+    #[arg(long = "host", value_name = "HOST", requires = "project_id")]
+    pub on_host: Option<String>,
 }
 
 impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
@@ -269,7 +269,7 @@ impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
             project_id: config.project_id,
             place: config.place,
             subdir: config.subdir,
-            on_box: config.on_box,
+            on_host: config.on_host,
         }
     }
 }
@@ -828,9 +828,9 @@ pub fn validate(schedule: &Schedule) -> Result<()> {
                     .as_deref()
                     .is_none_or(|place| word(place, 128))
                 && placement
-                    .on_box
+                    .on_host
                     .as_deref()
-                    .is_none_or(|on_box| word(on_box, 128))
+                    .is_none_or(|on_host| word(on_host, 128))
                 && placement.subdir.as_deref().is_none_or(|subdir| {
                     word(subdir, 512)
                         && Path::new(subdir)
@@ -1062,7 +1062,7 @@ fn request_at(
                         project_id,
                         place,
                         subdir,
-                        on_box,
+                        on_host,
                     } = args;
                     // A conversation to reuse from implies reusing.
                     let from = reuse_from
@@ -1123,7 +1123,7 @@ fn request_at(
                         project_id,
                         place,
                         subdir,
-                        on_box,
+                        on_host,
                     });
                     ensure!(
                         placement.is_none() || (cwd.is_none() && tmux_session.is_none()),

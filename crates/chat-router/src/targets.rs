@@ -51,13 +51,13 @@ impl Router {
             }
             let mut agent: Agent = serde_json::from_value(value.clone())
                 .ok()
-                // A machine it names must be one this plugin can read: it is
+                // A sandbox it names must be one this plugin can read: it is
                 // never matched by pane or process, as a host agent would be.
                 .filter(|agent: &Agent| {
                     agent
-                        .machine
+                        .sandbox
                         .as_ref()
-                        .is_none_or(|machine| vendetta_protocol::valid_machine_name(&machine.name))
+                        .is_none_or(|sandbox| vendetta_protocol::valid_sandbox_name(&sandbox.name))
                 })
                 .ok_or_else(|| anyhow::anyhow!("Invalid agent discovery metadata"))?;
             // Another person's agent: listed only with its sharer, in a
@@ -444,7 +444,7 @@ impl Router {
                     ),
                 };
                 if let Some(sentence) = sentence {
-                    return Err(machines::MachineRefused::new(&sentence).into());
+                    return Err(sandboxes::SandboxRefused::new(&sentence).into());
                 }
             }
             // Said plainly: what the person can do from here.
@@ -457,7 +457,7 @@ impl Router {
                     "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
                 }
             };
-            return Err(machines::MachineRefused::new(sentence).into());
+            return Err(sandboxes::SandboxRefused::new(sentence).into());
         };
         ensure!(
             matching.next().is_none(),
@@ -470,8 +470,8 @@ impl Router {
                 && entry["session_id"]
                     .as_str()
                     .is_some_and(|id| bounded(id, 8192))
-                // A machine's entry names no folder here; its machine resumes it.
-                && (vendetta_protocol::machine_identity(&key).is_some()
+                // A sandbox's entry names no folder here; its sandbox resumes it.
+                && (vendetta_protocol::sandbox_identity(&key).is_some()
                     || entry["cwd"]
                         .as_str()
                         .is_some_and(|cwd| Path::new(cwd).is_absolute()))
@@ -499,9 +499,9 @@ impl Router {
         self.save()?;
         // Control repeats history/liveness checks immediately before Tmux::restore.
         // Even an error leaves the claim durable; never retry an uncertain launch.
-        // A machine refusal reached nothing, so the topic is as it was.
+        // A sandbox refusal reached nothing, so the topic is as it was.
         let receipt = match self.call("resume_agent", json!({"id":id})) {
-            Err(error) if machines::refused(&error).is_some() => {
+            Err(error) if sandboxes::refused(&error).is_some() => {
                 (
                     self.state.topics[index].pending,
                     self.state.topics[index].retired_input,
@@ -511,16 +511,16 @@ impl Router {
             }
             receipt => receipt?,
         };
-        // A machine's terminal is its own: its agent is known by its machine
+        // A sandbox's terminal is its own: its agent is known by its sandbox
         // and the process the receipt names, never by a host pane.
-        let machine = vendetta_protocol::machine_identity(&key).map(|(name, _)| name.to_owned());
-        let resumed = match &machine {
+        let sandbox = vendetta_protocol::sandbox_identity(&key).map(|(name, _)| name.to_owned());
+        let resumed = match &sandbox {
             Some(name) => {
                 ensure!(
-                    receipt["machine"]["name"] == name.as_str(),
-                    "Resumed machine differs from the conversation's"
+                    receipt["sandbox"]["name"] == name.as_str(),
+                    "Resumed sandbox differs from the conversation's"
                 );
-                Resumed::Machine {
+                Resumed::Sandbox {
                     name: name.clone(),
                     process: receipt["process_key"]
                         .as_str()
@@ -545,7 +545,7 @@ impl Router {
         loop {
             self.active()?;
             let agents = self.discover()?;
-            // A machine's listing can lag its receipt: wait for the very
+            // A sandbox's listing can lag its receipt: wait for the very
             // process it names.
             if let Some(agent) = agents.iter().find(|agent| {
                 agent.conversation_key == key

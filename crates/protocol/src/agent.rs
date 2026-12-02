@@ -136,7 +136,7 @@ pub struct AgentInfo {
     pub title: String,
     #[serde(default)]
     pub state: State,
-    /// 0 for a machine's or another person's agent.
+    /// 0 for a sandbox's or another person's agent.
     #[serde(default)]
     pub pid: u32,
     #[serde(default)]
@@ -199,9 +199,9 @@ pub struct AgentInfo {
     /// An idle manager with an agent beneath it, at any depth, still at work.
     #[serde(default)]
     pub team_working: bool,
-    /// The project machine it runs in; absent for the host's own agents.
+    /// The project sandbox it runs in; absent for the host's own agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<Machine>,
+    pub sandbox: Option<Sandbox>,
     /// Another worker of the coordinator runs it (docs/protocol.md,
     /// "Routing"); absent for this worker's own. Its `pid` and panes are
     /// that worker's, never this one's: the top-level ones are empty.
@@ -358,12 +358,12 @@ pub struct ShareGiven {
     pub name: String,
 }
 
-/// Whether a project machine can be reached, as its agents' entries say.
+/// Whether a project sandbox can be reached, as its agents' entries say.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum MachineState {
+pub enum SandboxState {
     /// Its container runs and its link answers.
     #[default]
     Running,
@@ -396,17 +396,17 @@ pub struct AgentWorker {
     pub session: String,
 }
 
-/// A machine agent's place, in the machine's own terms. Its entry's `pid` is 0
+/// A sandbox agent's place, in the sandbox's own terms. Its entry's `pid` is 0
 /// and its host tmux fields are empty: `pid`, `pane`, `window`, and `session`
-/// here are the machine's own, meaningless on the host, and `host_pane` is the
-/// host pane attached to the machine's tmux, which navigation selects first.
+/// here are the sandbox's own, meaningless on the host, and `host_pane` is the
+/// host pane attached to the sandbox's tmux, which navigation selects first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct Machine {
+pub struct Sandbox {
     pub name: String,
     /// One this client does not know reads unreachable.
     #[serde(deserialize_with = "unknown_unreachable")]
-    pub state: MachineState,
+    pub state: SandboxState,
     pub pid: u32,
     pub pane: String,
     pub window: String,
@@ -416,9 +416,9 @@ pub struct Machine {
 
 fn unknown_unreachable<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<MachineState, D::Error> {
+) -> Result<SandboxState, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).unwrap_or(MachineState::Unreachable))
+    Ok(serde_json::from_value(value).unwrap_or(SandboxState::Unreachable))
 }
 
 /// The annotation key, from any plugin, that says a session reloads for new
@@ -503,31 +503,31 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_agent_entry_parses_with_pid_zero_and_no_host_pane() {
+    fn a_sandbox_agent_entry_parses_with_pid_zero_and_no_host_pane() {
         let entry = json!({
             "provider": "claude", "title": "groceries", "state": "idle", "pid": 0,
             "process_key": "vendetta:machine:v1/9:groceries/5:inner", "pane": "", "window": "",
             "tmux_session_id": "", "sessions": [],
-            "machine": {"name": "groceries", "state": "unreachable", "pid": 170,
+            "sandbox": {"name": "groceries", "state": "unreachable", "pid": 170,
                 "pane": "%1", "window": "@1", "session": "$0", "host_pane": null}
         });
         let agent: AgentInfo = serde_json::from_value(entry).unwrap();
-        let machine = agent.machine.clone().unwrap();
+        let sandbox = agent.sandbox.clone().unwrap();
         assert_eq!(agent.pid, 0);
-        assert_eq!(machine.state, MachineState::Unreachable);
-        assert_eq!(machine.pid, 170);
-        assert_eq!(machine.host_pane, None);
+        assert_eq!(sandbox.state, SandboxState::Unreachable);
+        assert_eq!(sandbox.pid, 170);
+        assert_eq!(sandbox.host_pane, None);
         let local: AgentInfo =
             serde_json::from_value(json!({"provider": "codex", "pid": 42})).unwrap();
-        assert_eq!(local.machine, None);
+        assert_eq!(local.sandbox, None);
         assert!(
             serde_json::to_value(&local)
                 .unwrap()
-                .get("machine")
+                .get("sandbox")
                 .is_none()
         );
         assert_eq!(
-            serde_json::to_value(&agent).unwrap()["machine"]["state"],
+            serde_json::to_value(&agent).unwrap()["sandbox"]["state"],
             "unreachable"
         );
     }

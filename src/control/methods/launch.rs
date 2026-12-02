@@ -147,7 +147,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
     super::projects::refuse_unplaced(&args)?;
     crate::people::person::refuse_host("an agent")?;
-    crate::people::machines::refuse_clone(&args.cwd)?;
+    crate::people::sandboxes::refuse_clone(&args.cwd)?;
     let provider = match (args.provider.take(), args.session_profile.as_ref()) {
         (Some(provider), _) => provider,
         (None, Some(profile)) => profile.provider.as_str().to_owned(),
@@ -316,7 +316,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         );
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
-            machine: None,
+            sandbox: None,
         }))?);
     }
     if args.placement == Placement::Terminal {
@@ -479,7 +479,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         brief_error: None,
         team: None,
         team_error: None,
-        machine: None,
+        sandbox: None,
         shared: None,
     };
     if let Some((conversation, sent)) = prompted {

@@ -462,7 +462,7 @@ mod tests {
             );
             assert!(heard.is_err());
         });
-        // The command runs 600 s: 10 s tells a stop apart on any machine.
+        // The command runs 600 s: 10 s tells a stop apart on any host.
         assert!(begun.elapsed() < Duration::from_secs(10));
     }
 

@@ -1,0 +1,306 @@
+//! Agents in project sandboxes: their files, pages, refusals, and resumes.
+
+use super::*;
+
+/// An agent in the project sandbox `groceries`, as the host worker lists
+/// it: wrapped keys, pid 0, no host tmux fields, and `sandbox`.
+fn sandbox_agent(state: &str, pid: u32) -> Value {
+    let process = vendetta_protocol::process_key("boot", "claude", pid, "9");
+    let conversation = vendetta_protocol::conversation_key("boot", "claude", 170, "9", "session-m");
+    json!({"id":format!("sandbox-{pid}"),"provider":"claude",
+            "conversation_key":vendetta_protocol::sandbox_key("groceries", &conversation).unwrap(),
+            "process_key":vendetta_protocol::sandbox_key("groceries", &process).unwrap(),
+            "session_id":"session-m","project":"groceries","title":"Shopping","state":state,
+            "pid":0,"server_key":"","tmux_session_id":"","window":"","pane":"","sessions":[],
+            "cwd":"/state/sandboxes/groceries/groceries",
+            "sandbox":{"name":"groceries","state":"running","pid":pid,"pane":"%3","window":"@1",
+                "session":"$0","host_pane":null}})
+}
+
+fn sandbox_fixture(state: &str, telegram: bool) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = platform_fixture(state, telegram);
+    harness.lock().agents = vec![sandbox_agent(state, 170)];
+    router.pages = directory.path().join("pages");
+    router.tick().unwrap();
+    (directory, harness, router)
+}
+
+const REFUSAL: &str = "sandbox_unreachable: The sandbox groceries cannot be reached.";
+
+#[test]
+fn a_sandbox_agents_chat_carries_its_sandbox() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    assert_eq!(router.state.topics.len(), 1);
+    let chats = harness.lock().chats.clone().unwrap();
+    assert_eq!(
+        chats[0].sandbox,
+        Some(crate::app_wire::AgentSandbox {
+            name: "groceries".into(),
+            state: crate::app_wire::SandboxState::Running,
+        })
+    );
+    // A listing whose sandbox this plugin cannot read is not a host agent:
+    // discovery refuses it.
+    let mut odd = sandbox_agent("idle", 170);
+    odd["sandbox"]["name"] = json!("Not A Name");
+    harness.lock().agents = vec![odd];
+    assert!(router.discover().is_err());
+}
+
+#[test]
+fn a_refused_prompt_is_rejected_with_its_reason_and_the_next_one_goes() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    harness.lock().sandbox_refusal = Some(REFUSAL.into());
+    update(&mut router, &harness, 1, "first", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text == "Nothing was submitted. The sandbox groceries cannot be reached."),
+        "{:?}",
+        sent_texts(&harness)
+    );
+    assert!(router.state.topics[0].pending.is_none());
+    harness.lock().sandbox_refusal = None;
+    update(&mut router, &harness, 2, "second", false);
+    router.tick().unwrap();
+    let sent = mutations(&harness);
+    assert_eq!(sent.last().unwrap().1["text"], "second");
+    assert_eq!(sent.last().unwrap().1["id"], "sandbox-170");
+}
+
+#[test]
+fn a_refused_stop_releases_its_claim_and_says_why() {
+    let (_directory, harness, mut router) = sandbox_fixture("running", false);
+    harness.lock().sandbox_refusal =
+        Some("sandbox_stopped: The sandbox groceries is stopped.".into());
+    update(&mut router, &harness, 1, "/stop", false);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text == "Nothing was sent. The sandbox groceries is stopped."),
+        "{:?}",
+        sent_texts(&harness)
+    );
+}
+
+#[test]
+fn a_sandbox_agents_photos_go_as_bytes_and_no_file_is_written_here() {
+    let (directory, harness, mut router) = sandbox_fixture("idle", false);
+    harness.lock().photos.insert("image".into(), image_bytes());
+    let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+    incoming.text = Some("Look".into());
+    incoming.photo = Some(super::super::super::RemotePhoto {
+        id: "image".into(),
+        unique_id: "unique".into(),
+        size: Some(image_bytes().len() as u64),
+    });
+    harness.lock().rich_updates.push(incoming);
+    router.tick().unwrap();
+    let sent: Vec<(String, Value)> = harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| matches!(name.as_str(), "send_message" | "send_image"))
+        .cloned()
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, "send_image");
+    assert_eq!(sent[0].1["text"], "Look");
+    assert!(!directory.path().join("state.media").exists());
+}
+
+#[test]
+fn photo_reads_a_sandbox_agents_file_inside_its_sandbox() {
+    let (directory, harness, mut router) = sandbox_fixture("idle", false);
+    // A host file at the same path is never opened.
+    let path = directory.path().join("shot.png");
+    fs::write(&path, b"not an image").unwrap();
+    harness
+        .lock()
+        .sandbox_files
+        .insert(path.display().to_string(), image_bytes());
+    update(
+        &mut router,
+        &harness,
+        1,
+        &format!("/photo {}", path.display()),
+        false,
+    );
+    router.tick().unwrap();
+    assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, args)| name == "read_agent_file_image"
+                && args["path"] == path.display().to_string())
+    );
+}
+
+fn sandbox_reference() -> Value {
+    json!({"provider":"claude","session_id":"session-m",
+            "conversation":vendetta_protocol::conversation_key("boot", "claude", 170, "9", "session-m"),
+            "path":"/agent/.claude/projects/x/session-m.jsonl","record_id":"r1",
+            "digest":"a".repeat(64),"offset":0,"device":1,"inode":2,"sandbox":"groceries"})
+}
+
+#[test]
+fn a_sandbox_reply_brings_its_images_and_never_names_a_file_here() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    let image = STANDARD.encode(image_bytes());
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        json!({"cursor":"next","supported":true,"has_more":false,"reset":false,"untrusted":true,
+            "local_root":"/home/owner/Pictures",
+        "messages":[
+            {"id":"r1","text":"Here it is.","images":[{"mime_type":"image/png","data":image}],
+             "final_reference":sandbox_reference()},
+            {"id":"r2","text":"Named a file.","image_refs":["/etc/passwd.png"]},
+            {"id":"r3","text":"Could not load.","images_error":"too large"},
+        ]}),
+    );
+    router.tick().unwrap();
+    assert_eq!(
+        replies(&harness),
+        ["Here it is.", "Named a file.", "Could not load."]
+    );
+    assert_eq!(harness.lock().sent_images.len(), 1);
+    assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+    let loaded = sent_texts(&harness)
+        .iter()
+        .filter(|text| text.starts_with("Image attachments could not be safely loaded"))
+        .count();
+    assert_eq!(loaded, 2);
+    let reference = router.state.topics[0].final_reference.clone().unwrap();
+    assert_eq!(reference.sandbox.as_deref(), Some("groceries"));
+    // A sandbox reference that names another sandbox is not this agent's.
+    let mut other: vendetta_protocol::FinalReference =
+        serde_json::from_value(sandbox_reference()).unwrap();
+    other.sandbox = Some("other".into());
+    let agent: Agent = serde_json::from_value(sandbox_agent("idle", 170)).unwrap();
+    assert!(sandboxes::final_belongs(&reference, &agent));
+    assert!(!sandboxes::final_belongs(&other, &agent));
+}
+
+#[test]
+fn a_sandbox_replys_pages_are_copied_here_under_its_name() {
+    let (directory, harness, mut router) = sandbox_fixture("idle", false);
+    harness
+        .lock()
+        .sandbox_pages
+        .insert("plan".into(), b"<html>plan</html>".to_vec());
+    let host_page = directory.path().join("pages").join("plan.html");
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "next",
+            &[(
+                "r1",
+                &format!(
+                    "See [the plan](file:///agent/.local/state/vendetta/pages/plan.html), \
+                         [mine](file://{}) and [gone](file:///p/missing.html).",
+                    host_page.display()
+                ),
+            )],
+            false,
+        ),
+    );
+    router.tick().unwrap();
+    let copied = directory.path().join("pages").join("groceries--plan.html");
+    assert_eq!(fs::read(&copied).unwrap(), b"<html>plan</html>");
+    let reply = replies(&harness).remove(0);
+    assert_eq!(
+        reply,
+        format!(
+            "See [the plan](file://{0}), [mine](file://{0}) and gone.",
+            copied.display()
+        )
+    );
+    assert!(!reply.contains("missing"));
+}
+
+#[test]
+fn a_sandbox_conversation_resumes_by_its_sandbox_and_a_refusal_leaves_it_open() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", true);
+    update(&mut router, &harness, 1, "/stop", false);
+    router.tick().unwrap();
+    harness.lock().history[0]["id"] = json!("archive-m");
+    // The worker blanks a sandbox entry's folder: it names nothing here.
+    harness.lock().history[0]["cwd"] = json!("");
+    // Refused: nothing started, and the topic takes the next prompt.
+    harness.lock().sandbox_refusal = Some(REFUSAL.into());
+    update(&mut router, &harness, 2, "continue", false);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text.ends_with("The sandbox groceries cannot be reached.")),
+        "{:?}",
+        sent_texts(&harness)
+    );
+    let resumed = sandbox_agent("idle", 171);
+    {
+        let mut h = harness.lock();
+        h.sandbox_refusal = None;
+        h.resume_receipt = Some(json!({"sandbox":{"name":"groceries","state":"running"},
+                "process_key":resumed["process_key"],"conversation_key":resumed["conversation_key"],
+                "target":"$0:@1.%3","server_key":"inner-server"}));
+        h.resumed_agents = Some(vec![resumed]);
+    }
+    update(&mut router, &harness, 3, "continue again", false);
+    router.tick().unwrap();
+    assert!(harness.lock().calls.iter().any(|(name, args)| {
+        name == "send_message" && args == &json!({"id":"sandbox-171","text":"continue again"})
+    }));
+}
+
+#[test]
+fn a_stopped_sandboxes_topic_waits_for_its_transcript_without_failing_ticks() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", false);
+    {
+        let mut h = harness.lock();
+        let mut exited = h.agents.remove(0);
+        exited["exited"] = json!(true);
+        h.history.push(exited);
+        h.refuse_reads = Some("sandbox_stopped: The sandbox groceries is stopped.".into());
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(
+        !router.state.topics[0].closed,
+        "closed before its transcript was read"
+    );
+    // Once the sandbox answers, the topic is closed as any exited agent's.
+    harness.lock().refuse_reads = None;
+    router.tick().unwrap();
+    assert!(router.state.topics[0].closed);
+}
+
+#[test]
+fn a_sandbox_resume_waits_for_the_process_its_receipt_names() {
+    let (_directory, harness, mut router) = sandbox_fixture("idle", true);
+    update(&mut router, &harness, 1, "/stop", false);
+    router.tick().unwrap();
+    harness.lock().history[0]["id"] = json!("archive-m");
+    harness.lock().history[0]["cwd"] = json!("");
+    let stale = sandbox_agent("idle", 172);
+    let resumed = sandbox_agent("idle", 171);
+    {
+        let mut h = harness.lock();
+        h.resume_receipt = Some(json!({"sandbox":{"name":"groceries","state":"running"},
+                "process_key":resumed["process_key"],"conversation_key":resumed["conversation_key"]}));
+        h.resumed_agents = Some(vec![resumed]);
+    }
+    update(&mut router, &harness, 2, "continue", false);
+    // The sandbox's listing lags the receipt by a few reads.
+    harness.lock().listings_after_resume = (0..4).map(|_| vec![stale.clone()]).collect();
+    router.tick().unwrap();
+    assert!(harness.lock().calls.iter().any(|(name, args)| {
+        name == "send_message" && args == &json!({"id":"sandbox-171","text":"continue"})
+    }));
+}

@@ -223,7 +223,7 @@ fn connect() -> Result<Client> {
     Client::connect(&socket, "vendetta-apps-cli").context("The Vendetta worker is not running")
 }
 
-/// Asks the plugin, which may run on this machine's host.
+/// Asks the plugin, which may run on this sandbox's host.
 fn call(client: &Client, action: &str, args: Value) -> Result<Value> {
     client
         .call_timeout(
@@ -527,11 +527,11 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("The page writes log; a write keeps it as the page last saved it.\n"));
-        // In a machine: no host paths, the commands alone.
-        let mut machine = answer.clone();
-        machine.as_object_mut().unwrap().remove("file");
-        machine.as_object_mut().unwrap().remove("state_file");
-        let out = words("use", &machine);
+        // In a sandbox: no host paths, the commands alone.
+        let mut sandbox = answer.clone();
+        sandbox.as_object_mut().unwrap().remove("file");
+        sandbox.as_object_mut().unwrap().remove("state_file");
+        let out = words("use", &sandbox);
         assert!(
             !out.contains("State: ") && out.contains("Write its state: "),
             "{out}"

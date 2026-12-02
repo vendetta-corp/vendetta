@@ -1,4 +1,4 @@
-//! Plugin UI, agent notes and annotations, and the proxies' methods: Claude, git, tools, exposure, Tailscale, shares' clashes, leases, and a machine's host calls.
+//! Plugin UI, agent notes and annotations, and the proxies' methods: Claude, git, tools, exposure, Tailscale, shares' clashes, leases, and a sandbox's host calls.
 
 use super::{off, request};
 use crate::schema::{Typed, typed};
@@ -472,13 +472,13 @@ pub struct ClaudeSource {
 #[serde(deny_unknown_fields)]
 pub struct ClaudeTargetState {
     pub id: String,
-    /// `machine`, or `worker` for a joined worker's own agents.
+    /// `sandbox`, or `worker` for a joined worker's own agents.
     #[serde(default)]
     pub kind: String,
     #[serde(default)]
     pub instance: Option<String>,
     #[serde(default)]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// Such as `ready`, `error`, or `unavailable`.
     #[serde(default)]
     pub state: String,
@@ -568,13 +568,13 @@ pub struct ProxyTargetList {
 /// A target of the Claude proxy and the tools plugin.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProxyTarget {
-    /// `machine:NAME`, `instance:PERSON/machine:NAME`, or `host` for a
+    /// `sandbox:NAME`, `instance:PERSON/sandbox:NAME`, or `host` for a
     /// joined worker's own agents.
     pub id: String,
-    /// `machine`, `worker`, or `host`.
+    /// `sandbox`, `worker`, or `host`.
     pub kind: String,
     pub instance: Option<String>,
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// Its socket folder.
     pub dir: PathBuf,
     /// Where its processes reach that folder's sockets.
@@ -655,7 +655,7 @@ pub struct GitTargetState {
     #[serde(default)]
     pub instance: Option<String>,
     #[serde(default)]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     #[serde(default)]
     pub state: String,
     #[serde(default)]
@@ -696,10 +696,10 @@ pub struct GitTargetList {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitTarget {
     pub id: String,
-    /// `machine`, or `worker` for a joined worker's own agents.
+    /// `sandbox`, or `worker` for a joined worker's own agents.
     pub kind: String,
     pub instance: Option<String>,
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// Its socket folder.
     pub dir: PathBuf,
     /// Where its processes reach `git.sock`.
@@ -743,7 +743,7 @@ pub struct ToolsTargetState {
     #[serde(default)]
     pub instance: Option<String>,
     #[serde(default)]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// `ready` or `error`.
     #[serde(default)]
     pub state: String,
@@ -890,8 +890,8 @@ request!(ShareClashNames = "share_clash_names" => ClashNames);
 pub struct ClashNames {
     /// By person: their targets together.
     pub people: BTreeMap<String, SharedNames>,
-    /// The admin's container projects.
-    pub machines: SharedNames,
+    /// The admin's sandbox projects.
+    pub sandboxes: SharedNames,
 }
 
 /// Which shared names each has of its own: theirs win. Entries not named
@@ -905,13 +905,13 @@ pub struct ShareClashesReport {
 
 request!(ShareClashesReport = "share_clashes_report" => Done);
 
-/// A person (`machine` null), one of their machines, or one of the admin's
-/// machines (`person` null).
+/// A person (`sandbox` null), one of their sandboxes, or one of the admin's
+/// sandboxes (`person` null).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Clash {
     pub person: Option<String>,
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     pub skills: Vec<String>,
     pub mcp: Vec<String>,
 }
@@ -951,7 +951,7 @@ pub struct ExposeReport {
 
 request!(ExposeReport = "expose_report" => Done);
 
-/// This computer on the tailnet.
+/// This host on the tailnet.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TailnetNode {
@@ -1079,7 +1079,7 @@ pub struct Address {
     pub port: Option<u16>,
 }
 
-// Leases and a machine's host calls.
+// Leases and a sandbox's host calls.
 
 /// Before a write its lease guards: refused while the calling plugin's
 /// lease is not this worker's. Supervised plugins only.
@@ -1089,7 +1089,7 @@ pub struct LeaseFence {}
 
 request!(LeaseFence = "lease_fence" => Done);
 
-/// In a machine: the plugin commands no host took. Its host's link only.
+/// In a sandbox: the plugin commands no host took. Its host's link only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostCalls {}
@@ -1101,7 +1101,7 @@ pub struct HostCallList {
     pub calls: Vec<u64>,
 }
 
-/// In a machine: reads a call held for the host, once. Its host's link only.
+/// In a sandbox: reads a call held for the host, once. Its host's link only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostTake {
@@ -1110,7 +1110,7 @@ pub struct HostTake {
 
 request!(HostTake = "host_take" => HostCall);
 
-/// A call a machine holds for its host: a plugin command (`plugin`,
+/// A call a sandbox holds for its host: a plugin command (`plugin`,
 /// `action`) or an agent's secret call (`secret`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HostCall {
@@ -1124,12 +1124,12 @@ pub struct HostCall {
     /// The command's or the method's arguments, as the caller gave them.
     #[serde(default)]
     pub args: Value,
-    /// Who asks, as the machine's worker found it.
+    /// Who asks, as the sandbox's worker found it.
     #[serde(default)]
     pub caller: Value,
 }
 
-/// In a machine: answers a call the host took. Its host's link only.
+/// In a sandbox: answers a call the host took. Its host's link only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostReply {
@@ -1143,7 +1143,7 @@ pub struct HostReply {
 
 request!(HostReply = "host_reply" => Done);
 
-/// In a machine, or a person's worker: a service call from its host or the
+/// In a sandbox, or a person's worker: a service call from its host or the
 /// admin, which this worker makes as itself to its own plugin, if the method
 /// declares that `remote`. Its host's or the admin's link only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

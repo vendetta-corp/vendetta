@@ -577,7 +577,7 @@ impl Router {
                         .change_links(strip_reminder_marker(&message.text, reminder))
                         .into_owned();
                     let text = self.outbound_references(&text).into_owned();
-                    let text = self.machine_pages(agent, &text);
+                    let text = self.sandbox_pages(agent, &text);
                     self.outbound_finals.insert(key.clone(), text);
                 }
                 let mut parts = self
@@ -744,7 +744,7 @@ impl Router {
                     {
                         reference.validate()?;
                         ensure!(
-                            machines::final_belongs(reference, agent),
+                            sandboxes::final_belongs(reference, agent),
                             "Final reference identity mismatch"
                         );
                         self.state.topics[index].final_reference = Some(reference.clone());

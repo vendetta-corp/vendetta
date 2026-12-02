@@ -247,7 +247,7 @@ fn agent(key: &str) -> AgentRef {
         title: Some("Release".into()),
         provider: Some("claude".into()),
         project: Some("vendetta".into()),
-        machine: None,
+        sandbox: None,
         person: None,
     }
 }

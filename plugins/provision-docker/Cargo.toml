@@ -2,7 +2,7 @@
 name = "vendetta-provision-docker"
 version = "0.1.0"
 edition = "2024"
-description = "Docker and rootless Podman as Vendetta machine provisioners"
+description = "Docker and rootless Podman as Vendetta sandbox provisioners"
 license = "AGPL-3.0-only"
 
 [lib]

@@ -1,4 +1,4 @@
-//! The admin's git login for every machine and instance, without a copy:
+//! The admin's git login for every sandbox and instance, without a copy:
 //! one `git.sock` per target, which the worker names (`git_targets`), and
 //! the `gitconfig` beside it that sends the target's git there. Only git's
 //! smart-HTTP requests to a host of `[plugins.git-proxy.hosts]` go on, with
@@ -31,7 +31,7 @@ const LIMITS: Limits = Limits {
     per_person: 24,
     in_all: 64,
 };
-/// Targets are read again on the worker's events (`proxy`, a machine's or a
+/// Targets are read again on the worker's events (`proxy`, a sandbox's or a
 /// person's change), and this often besides.
 const RESYNC: Duration = Duration::from_secs(10);
 const ACTIVE: u64 = 2 * 60 * 1000;
@@ -47,7 +47,7 @@ const COORDINATOR_LIMITS: Limits = Limits {
     name = "vendetta-git-proxy",
     bin_name = "vendetta git-proxy",
     version,
-    about = "The admin's git login for machines and instances; started by the notification worker"
+    about = "The admin's git login for sandboxes and instances; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
@@ -90,9 +90,9 @@ struct Target {
     id: String,
     kind: String,
     instance: Option<String>,
-    machine: Option<String>,
+    sandbox: Option<String>,
     dir: PathBuf,
-    /// `dir` as the target's own processes see it: the mount in a machine.
+    /// `dir` as the target's own processes see it: the mount in a sandbox.
     inside: PathBuf,
 }
 
@@ -197,7 +197,7 @@ fn report(targets: &BTreeMap<String, Live>, hosts: &[git::Host]) -> Value {
                 "id": live.target.id,
                 "kind": live.target.kind,
                 "instance": live.target.instance,
-                "machine": live.target.machine,
+                "sandbox": live.target.sandbox,
                 "state": state_of(live, now),
                 "last_used_ms": (used > 0).then_some(used),
                 "requests": live.stats.requests.load(Ordering::Relaxed),
@@ -240,7 +240,7 @@ fn run() -> Result<()> {
     } else {
         LIMITS
     });
-    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
+    client.subscribe(&[Topic::Proxy, Topic::Sandboxes, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut synced = Instant::now() - RESYNC;
@@ -340,10 +340,10 @@ mod tests {
     fn a_target_gets_its_socket_then_its_gitconfig_and_loses_them_when_gone() {
         let directory = tempfile::tempdir().unwrap();
         let target = Target {
-            id: "machine:m".into(),
-            kind: "machine".into(),
+            id: "sandbox:m".into(),
+            kind: "sandbox".into(),
             instance: None,
-            machine: Some("m".into()),
+            sandbox: Some("m".into()),
             dir: directory.path().join("m/git"),
             inside: "/run/vendetta-git".into(),
         };

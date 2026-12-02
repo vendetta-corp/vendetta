@@ -1,6 +1,6 @@
 //! The worker's half of the plugin that exposes (its manifest's `exposes`;
 //! Vendetta ships `tailscale`): the addresses it serves (this worker's app
-//! endpoint, each instance's, and this computer's coordinator when its table
+//! endpoint, each instance's, and this host's coordinator when its table
 //! names one, by port), the status it reports, and each
 //! address's switch to its own name once that name answers. The plugin alone
 //! runs `tailscale` or its like; without it, nothing here acts.
@@ -201,7 +201,7 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
     Ok(targets)
 }
 
-/// This computer's coordinator, at its `listen` port, and its app
+/// This host's coordinator, at its `listen` port, and its app
 /// (`coordinator-app`, at its `[plugins.app] listen`, default 8743) when it
 /// runs one, while the plugin that exposes has a `coordinator` key (its
 /// Service name) and `coordinator.toml` exists.

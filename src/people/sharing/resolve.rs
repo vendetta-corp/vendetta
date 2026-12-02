@@ -1,5 +1,5 @@
 //! The resolver (docs/dev/plans/sharing.md, "The resolver"): what a person
-//! or a container project gets, from Everyone's entries, then its owner
+//! or a sandbox project gets, from Everyone's entries, then its owner
 //! person's, then its own, each item with every source it came from. The
 //! proxies, Voice, secrets, and the overview read it; nothing else decides
 //! what a person or project gets.

@@ -229,8 +229,8 @@ fn inside(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> {
         .context("cwd must be UTF-8")
 }
 
-/// A folder inside a machine's clone, given relative to it: checked by its
-/// path alone, as the host never resolves one there; the machine's own
+/// A folder inside a sandbox's clone, given relative to it: checked by its
+/// path alone, as the host never resolves one there; the sandbox's own
 /// worker refuses one that is no folder when it starts an agent there.
 fn inside_clone(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> {
     let relative = Path::new(cwd.unwrap_or("."));
@@ -252,7 +252,7 @@ fn inside_clone(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> 
         .context("cwd must be UTF-8")
 }
 
-/// That `cwd` is still in `folder` by its path, for a machine's clone, which
+/// That `cwd` is still in `folder` by its path, for a sandbox's clone, which
 /// the host never resolves: the folder or one beneath it, with no `..`.
 pub(super) fn inside_by_path(folder: &str, cwd: &str) -> Result<()> {
     let path = Path::new(cwd);
@@ -267,14 +267,14 @@ pub(super) fn inside_by_path(folder: &str, cwd: &str) -> Result<()> {
     Ok(())
 }
 
-/// The project a container project's agents run in: always its machine's.
+/// The project a sandbox project's agents run in: always its sandbox's.
 /// A `project` naming another is ignored, and the note says so: the same
 /// file may also serve a host checkout.
-fn in_machine(named: Option<&str>, machine: &str) -> (String, Option<String>) {
-    let note = named.filter(|named| *named != machine).map(|named| {
-        format!("project = {named:?} is ignored: a container project's agents run in its machine, {machine}")
+fn in_sandbox(named: Option<&str>, sandbox: &str) -> (String, Option<String>) {
+    let note = named.filter(|named| *named != sandbox).map(|named| {
+        format!("project = {named:?} is ignored: a sandbox project's agents run in its sandbox, {sandbox}")
     });
-    (machine.to_owned(), note)
+    (sandbox.to_owned(), note)
 }
 
 /// That `cwd` is still a folder inside `folder`, as it was checked: a link
@@ -354,18 +354,18 @@ pub(super) fn check(
             })
             .context("Name the project with project = \"...\"; the folder's name will not do")?,
     };
-    // A container project's file is its machine's: what it declares runs
-    // there. A person's are theirs, as their agents run only in machines.
-    let link = crate::people::machines::project_file::machine_of(folder_text);
-    let machine = link.as_ref().map(|link| link.machine.name.clone());
+    // A sandbox project's file is its sandbox's: what it declares runs
+    // there. A person's are theirs, as their agents run only in sandboxes.
+    let link = crate::people::sandboxes::project_file::sandbox_of(folder_text);
+    let sandbox = link.as_ref().map(|link| link.sandbox.name.clone());
     // An agent naming no harness takes the one a launch there would: in a
-    // machine, its image's.
-    let unnamed = link.as_ref().and_then(|link| link.machine_provider());
-    let (project, note) = match &machine {
-        Some(machine) => in_machine(raw_project.as_deref(), machine),
+    // sandbox, its image's.
+    let unnamed = link.as_ref().and_then(|link| link.sandbox_provider());
+    let (project, note) = match &sandbox {
+        Some(sandbox) => in_sandbox(raw_project.as_deref(), sandbox),
         None => {
             crate::people::person::refuse_host("a project file's team")?;
-            crate::people::machines::refuse_clone(folder_text)?;
+            crate::people::sandboxes::refuse_clone(folder_text)?;
             (project, None)
         }
     };
@@ -373,8 +373,8 @@ pub(super) fn check(
         master.is_none_or(|master| master != project),
         "{project} is Vendetta's own project; a file there declares no agents or schedules"
     );
-    // The host never resolves a path in a machine's clone.
-    let inside = |folder: &Path, cwd: Option<&str>, what: &str| match machine {
+    // The host never resolves a path in a sandbox's clone.
+    let inside = |folder: &Path, cwd: Option<&str>, what: &str| match sandbox {
         Some(_) => inside_clone(folder, cwd, what),
         None => inside(folder, cwd, what),
     };
@@ -395,11 +395,11 @@ pub(super) fn check(
     for (id, agent) in &raw.agents {
         check_id("Agent", id)?;
         let what = format!("agents.{id}");
-        // In a machine that has not said what it runs, never the worker's
+        // In a sandbox that has not said what it runs, never the worker's
         // default: the file waits, its agents as recorded, until it has.
         ensure!(
             agent.provider.is_some() || link.is_none() || unnamed.is_some(),
-            "{what} names no provider, and its machine has not said what it runs yet"
+            "{what} names no provider, and its sandbox has not said what it runs yet"
         );
         let provider = resumable_provider(&what, agent.provider.as_deref().or(unnamed.as_deref()))?;
         if let Some(name) = &agent.name {
@@ -446,12 +446,12 @@ pub(super) fn check(
             },
         });
     }
-    // A machine's agents run on there: nothing stops them idle yet.
-    if machine.is_some() && agents.iter().any(|agent| agent.idle_stop.is_some()) {
+    // A sandbox's agents run on there: nothing stops them idle yet.
+    if sandbox.is_some() && agents.iter().any(|agent| agent.idle_stop.is_some()) {
         for agent in &mut agents {
             agent.idle_stop = None;
         }
-        let ignored = "idle_stop is ignored: a container project's agents keep running";
+        let ignored = "idle_stop is ignored: a sandbox project's agents keep running";
         note = Some(match note {
             Some(note) => format!("{note}; {ignored}"),
             None => ignored.to_owned(),
@@ -608,18 +608,18 @@ pub(super) fn read(folder: &Path) -> Result<Option<String>> {
     Ok(super::branch::read(folder)?.1.text)
 }
 
-/// A project root's file: a container project's from the repository its
-/// clone was made from, on this computer, whose default branch it shares;
+/// A project root's file: a sandbox project's from the repository its
+/// clone was made from, on this host, whose default branch it shares;
 /// the host never opens the clone.
 pub(super) fn read_folder(folder: &str) -> Result<Option<String>> {
     read(&repository_of(folder))
 }
 
-/// The repository a project root's file is read from: a container project's
-/// own repository on this computer, else the root itself.
+/// The repository a project root's file is read from: a sandbox project's
+/// own repository on this host, else the root itself.
 pub(super) fn repository_of(folder: &str) -> PathBuf {
-    match crate::people::machines::project_file::machine_of(folder) {
-        Some(link) => link.machine.repo.clone(),
+    match crate::people::sandboxes::project_file::sandbox_of(folder) {
+        Some(link) => link.sandbox.repo.clone(),
         None => PathBuf::from(folder),
     }
 }
@@ -652,12 +652,12 @@ pub(super) fn project_key(folder: &str) -> Option<String> {
     key
 }
 
-/// Inside a machine nothing of project files runs: its host reads the file,
+/// Inside a sandbox nothing of project files runs: its host reads the file,
 /// and only the owner trusts it there, from the chooser or the app.
 fn refuse_inside() -> Result<()> {
     ensure!(
-        !crate::people::machines::inside::inside(),
-        "machine_unsupported: a container project's vendetta.toml is trusted and run from its host, from the chooser or the Vendetta app"
+        !crate::people::sandboxes::inside::inside(),
+        "sandbox_unsupported: a sandbox project's vendetta.toml is trusted and run from its host, from the chooser or the Vendetta app"
     );
     Ok(())
 }
@@ -742,7 +742,7 @@ pub(super) struct Trusted {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) approved: BTreeSet<String>,
     /// Each approved item's content as last approved or applied, by its
-    /// digest ([`versions_in`]): in a shared container project, a changed
+    /// digest ([`versions_in`]): in a shared sandbox project, a changed
     /// one waits for the owner's approval of that version.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) versions: BTreeMap<String, String>,
@@ -908,11 +908,11 @@ pub(super) fn canonical(path: &str) -> Result<String> {
         "Give the project folder's absolute path"
     );
     let resolved = fs::canonicalize(path).ok().filter(|path| path.is_dir());
-    // A machine's clone on a box is no folder here; its root is its path.
+    // A sandbox's clone on a box is no folder here; its root is its path.
     let resolved = match resolved {
         Some(resolved) => resolved,
         None if path.to_str().is_some_and(|folder| {
-            crate::people::machines::project_file::machine_of(folder).is_some()
+            crate::people::sandboxes::project_file::sandbox_of(folder).is_some()
         }) =>
         {
             path.to_path_buf()
@@ -1067,7 +1067,7 @@ pub(crate) fn approve(
             "Too many approvals"
         );
         entry.approved.insert(item(kind, id));
-        // This version of it: in a shared container project, approving a
+        // This version of it: in a shared sandbox project, approving a
         // changed one is how it applies.
         if let Some(version) = versions_in(&text).remove(&item(kind, id)) {
             entry.versions.insert(item(kind, id), version);
@@ -1302,30 +1302,30 @@ pub(super) fn update<T>(change: impl FnOnce(&mut Store) -> Result<T>) -> Result<
     })
 }
 
-/// Inside a machine: its own keys of the agents its host's project file
+/// Inside a sandbox: its own keys of the agents its host's project file
 /// declares here, as the host last told it. In memory only: the host tells
 /// it again often.
-static MACHINE_DECLARED: Mutex<Option<BTreeSet<String>>> = Mutex::new(None);
-/// The most keys a machine is told: two for each agent a file may declare.
-const MAX_MACHINE_DECLARED: usize = 2 * MAX_DECLARED;
+static SANDBOX_DECLARED: Mutex<Option<BTreeSet<String>>> = Mutex::new(None);
+/// The most keys a sandbox is told: two for each agent a file may declare.
+const MAX_SANDBOX_DECLARED: usize = 2 * MAX_DECLARED;
 
-/// Inside a machine, its host's word of which agents are declared, so this
+/// Inside a sandbox, its host's word of which agents are declared, so this
 /// worker refuses its agents what the host refuses them.
-pub(crate) fn set_machine_declared(keys: Vec<String>) -> Result<()> {
+pub(crate) fn set_sandbox_declared(keys: Vec<String>) -> Result<()> {
     ensure!(
-        crate::people::machines::inside::inside(),
-        "set_declared is only answered inside a machine"
+        crate::people::sandboxes::inside::inside(),
+        "set_declared is only answered inside a sandbox"
     );
     ensure!(
-        keys.len() <= MAX_MACHINE_DECLARED && keys.iter().all(|key| key.len() <= 1024),
-        "set_declared: at most {MAX_MACHINE_DECLARED} keys"
+        keys.len() <= MAX_SANDBOX_DECLARED && keys.iter().all(|key| key.len() <= 1024),
+        "set_declared: at most {MAX_SANDBOX_DECLARED} keys"
     );
-    *MACHINE_DECLARED.lock().unwrap() = Some(keys.into_iter().collect());
+    *SANDBOX_DECLARED.lock().unwrap() = Some(keys.into_iter().collect());
     Ok(())
 }
 
-fn machine_declares(keys: &[&str]) -> bool {
-    MACHINE_DECLARED
+fn sandbox_declares(keys: &[&str]) -> bool {
+    SANDBOX_DECLARED
         .lock()
         .unwrap()
         .as_ref()
@@ -1336,9 +1336,9 @@ fn machine_declares(keys: &[&str]) -> bool {
 }
 
 /// Whether either key of an agent is a managed declared agent's: inside a
-/// machine, one its host declares.
+/// sandbox, one its host declares.
 pub(crate) fn is_declared(conversation: &str, process: &str) -> bool {
-    if machine_declares(&[conversation, process]) {
+    if sandbox_declares(&[conversation, process]) {
         return true;
     }
     let Ok(store) = current() else {
@@ -1547,7 +1547,7 @@ pub(crate) fn forget_conversations(keys: &[String]) -> Result<()> {
     })
 }
 
-/// A start found its conversation gone from its machine: it fails, and
+/// A start found its conversation gone from its sandbox: it fails, and
 /// forgets that conversation, so the owner's next start is a fresh one with
 /// its brief. Only while the start's claim holds.
 pub(crate) fn conversation_gone(folder: &str, id: &str, claimed: i64, detail: &str) -> Result<()> {
@@ -1659,7 +1659,7 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
 /// The owner binds a declared agent to a conversation already running, so
 /// trusting the folder, or its next pass, starts none beside it: `listed`,
 /// a live agent as `list_agents` gave it, of the declared provider, with its
-/// conversation named, in the folder's machine or, for a host folder, in the
+/// conversation named, in the folder's sandbox or, for a host folder, in the
 /// folder. Allowed before trust; the file is the one the owner was shown.
 pub(crate) fn adopt(
     folder: &str,
@@ -1702,14 +1702,14 @@ pub(crate) fn adopt(
         listed.get("shared").is_none_or(Value::is_null),
         "That agent is another person's"
     );
-    match crate::people::machines::project_file::machine_of(&folder) {
+    match crate::people::sandboxes::project_file::sandbox_of(&folder) {
         Some(link) => ensure!(
-            listed["machine"]["name"] == link.machine.name.as_str(),
-            "That agent does not run in {}'s machine",
-            link.machine.name
+            listed["sandbox"]["name"] == link.sandbox.name.as_str(),
+            "That agent does not run in {}'s sandbox",
+            link.sandbox.name
         ),
         None => ensure!(
-            listed["machine"].is_null()
+            listed["sandbox"].is_null()
                 && fs::canonicalize(text_of("cwd")).is_ok_and(|cwd| cwd.starts_with(&folder)),
             "That agent does not run in {folder}"
         ),
@@ -2153,44 +2153,44 @@ prompt = "Deps"
     }
 
     #[test]
-    fn a_machines_folders_are_checked_by_path_alone() {
-        let clone = Path::new("/state/machines/shop/shop");
+    fn a_sandboxes_folders_are_checked_by_path_alone() {
+        let clone = Path::new("/state/sandboxes/shop/shop");
         assert_eq!(
             inside_clone(clone, None, "agents.a").unwrap(),
-            "/state/machines/shop/shop"
+            "/state/sandboxes/shop/shop"
         );
         assert_eq!(
             inside_clone(clone, Some("./api/src"), "agents.a").unwrap(),
-            "/state/machines/shop/shop/api/src"
+            "/state/sandboxes/shop/shop/api/src"
         );
         for bad in ["..", "api/../../x", "/etc"] {
             assert!(inside_clone(clone, Some(bad), "agents.a").is_err(), "{bad}");
         }
-        let folder = "/state/machines/shop/shop";
+        let folder = "/state/sandboxes/shop/shop";
         inside_by_path(folder, folder).unwrap();
-        inside_by_path(folder, "/state/machines/shop/shop/api").unwrap();
-        assert!(inside_by_path(folder, "/state/machines/shop/shop/../x").is_err());
-        assert!(inside_by_path(folder, "/state/machines/shop/shopping").is_err());
+        inside_by_path(folder, "/state/sandboxes/shop/shop/api").unwrap();
+        assert!(inside_by_path(folder, "/state/sandboxes/shop/shop/../x").is_err());
+        assert!(inside_by_path(folder, "/state/sandboxes/shop/shopping").is_err());
     }
 
     #[test]
-    fn a_container_projects_agents_run_in_its_machine() {
-        assert_eq!(in_machine(None, "shop"), ("shop".into(), None));
-        assert_eq!(in_machine(Some("shop"), "shop"), ("shop".into(), None));
-        let (project, note) = in_machine(Some("Shop Company"), "shop");
+    fn a_sandbox_projects_agents_run_in_its_sandbox() {
+        assert_eq!(in_sandbox(None, "shop"), ("shop".into(), None));
+        assert_eq!(in_sandbox(Some("shop"), "shop"), ("shop".into(), None));
+        let (project, note) = in_sandbox(Some("Shop Company"), "shop");
         assert_eq!(project, "shop");
         assert!(note.unwrap().contains("\"Shop Company\" is ignored"));
     }
 
     #[test]
-    fn a_machine_knows_only_what_its_host_declares() {
-        assert!(!machine_declares(&["claude:abc"]));
-        // Only inside a machine.
-        assert!(set_machine_declared(vec!["claude:abc".into()]).is_err());
-        *MACHINE_DECLARED.lock().unwrap() = Some(["claude:abc".to_owned()].into());
-        assert!(machine_declares(&["", "claude:abc"]));
-        assert!(!machine_declares(&["claude:other", ""]));
-        *MACHINE_DECLARED.lock().unwrap() = None;
+    fn a_sandbox_knows_only_what_its_host_declares() {
+        assert!(!sandbox_declares(&["claude:abc"]));
+        // Only inside a sandbox.
+        assert!(set_sandbox_declared(vec!["claude:abc".into()]).is_err());
+        *SANDBOX_DECLARED.lock().unwrap() = Some(["claude:abc".to_owned()].into());
+        assert!(sandbox_declares(&["", "claude:abc"]));
+        assert!(!sandbox_declares(&["claude:other", ""]));
+        *SANDBOX_DECLARED.lock().unwrap() = None;
     }
 
     #[test]

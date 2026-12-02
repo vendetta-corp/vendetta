@@ -1,4 +1,4 @@
-//! Where machines and people meet the worker's secrets core
+//! Where sandboxes and people meet the worker's secrets core
 //! (`src/secrets/`): the calls they make there, in one place.
 
 use anyhow::{Result, anyhow};
@@ -6,8 +6,8 @@ use serde_json::Value;
 use std::{sync::atomic::AtomicBool, time::Duration};
 use vendetta_protocol::secrets::{AgentRef, AuditEntry, ErrorCode, SERVICE_PREFIX};
 
-/// The host serves a machine agent's `secret_*` call as it does a local
-/// agent's, for `agent` under its machine-wrapped key.
+/// The host serves a sandbox agent's `secret_*` call as it does a local
+/// agent's, for `agent` under its sandbox-wrapped key.
 pub(crate) fn serve_agent(
     method: &str,
     params: Value,

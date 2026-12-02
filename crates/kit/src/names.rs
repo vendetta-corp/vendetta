@@ -1,19 +1,19 @@
-//! Names people type: a project's machine name as the worker folds it, the
-//! names a person or machine can have, what a display name or a person's
-//! name on this computer must be, a clone's name, and who a chat is shared with.
+//! Names people type: a project's sandbox name as the worker folds it, the
+//! names a person or sandbox can have, what a display name or a person's
+//! name on this host must be, a clone's name, and who a chat is shared with.
 //! The worker (`vendetta_protocol`) uses these same rules.
 
 fn separator(c: char) -> bool {
     matches!(c, '_' | '.' | '-')
 }
 
-/// The machine name a typed project name becomes: lowercase ASCII letters,
+/// The sandbox name a typed project name becomes: lowercase ASCII letters,
 /// digits, `_`, `.`, and `-` kept; every run of anything else, spaces
 /// included, one `-`; trimmed of separators at either end; at most 63 bytes.
-/// `None` when nothing usable is left (`fixtures/machine-names.json`).
-#[cfg_attr(feature = "ffi", uniffi::export(name = "name_machine"))]
-#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = machineName))]
-pub fn machine_name(typed: &str) -> Option<String> {
+/// `None` when nothing usable is left (`fixtures/sandbox-names.json`).
+#[cfg_attr(feature = "ffi", uniffi::export(name = "name_sandbox"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sandboxName))]
+pub fn sandbox_name(typed: &str) -> Option<String> {
     let mut folded = String::new();
     for c in typed.chars() {
         let c = c.to_ascii_lowercase();
@@ -26,12 +26,12 @@ pub fn machine_name(typed: &str) -> Option<String> {
     let mut name = folded.trim_matches(separator).to_owned();
     name.truncate(63);
     let name = name.trim_end_matches(separator).to_owned();
-    valid_machine_name(&name).then_some(name)
+    valid_sandbox_name(&name).then_some(name)
 }
 
-/// Whether `name` can name a project machine: what a container name allows,
+/// Whether `name` can name a project sandbox: what a container name allows,
 /// lowercase, at most 63 bytes.
-pub fn valid_machine_name(name: &str) -> bool {
+pub fn valid_sandbox_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 63
@@ -53,7 +53,7 @@ pub fn valid_person_name(name: &str) -> bool {
         })
 }
 
-/// Why a person's name on this computer will not do, as `vendetta instance
+/// Why a person's name on this host will not do, as `vendetta instance
 /// add` takes it: lowercase letters, digits, `-` and `_`, starting with a
 /// letter, at most 31, never `root`. `None` when it is fine.
 pub fn instance_name_problem(name: &str) -> Option<&'static str> {
@@ -64,7 +64,7 @@ pub fn instance_name_problem(name: &str) -> Option<&'static str> {
         return Some("At most 31 characters.");
     }
     if name == "root" {
-        return Some("root is the computer's own.");
+        return Some("root is the host's own.");
     }
     if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
         return Some("Start with a lowercase letter.");

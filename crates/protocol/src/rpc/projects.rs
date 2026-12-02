@@ -1,6 +1,6 @@
 //! Projects as records (docs/protocol.md, "Projects"): one repository, its
 //! checkouts on the places this worker can run agents, and the agents in it.
-//! A place is [`HOST`], this worker, or a project machine's name.
+//! A place is [`HOST`], this worker, or a project sandbox's name.
 
 use super::request;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ pub mod refusals {
     /// No record has this id.
     pub const UNKNOWN: &str = "project_unknown";
     /// The project has no checkout there and cannot be cloned there: it has
-    /// no remote (a `local:` id), or the person's machine gets no git.
+    /// no remote (a `local:` id), or the person's sandbox gets no git.
     pub const NO_CHECKOUT: &str = "project_no_checkout";
     /// Its remote did not answer from there, or no proxy there serves its host.
     pub const UNREACHABLE: &str = "project_unreachable";
@@ -39,7 +39,7 @@ pub enum CheckoutState {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Checkout {
     /// On another worker of the coordinator's (#39), its id, its `place`
-    /// then `WORKER` or `WORKER/MACHINE` by that worker's name; empty for
+    /// then `WORKER` or `WORKER/SANDBOX` by that worker's name; empty for
     /// this worker's own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub worker: String,
@@ -118,7 +118,7 @@ fn host() -> String {
     HOST.into()
 }
 
-/// What a place is: a computer Vendetta runs on, or a project's sandbox.
+/// What a place is: a host Vendetta runs on, or a project's sandbox.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -127,7 +127,7 @@ pub enum PlaceKind {
     /// This worker, or another worker of the coordinator's.
     #[default]
     Host,
-    /// A project machine: a container that runs only its own project.
+    /// A project sandbox: a container that runs only its own project.
     Sandbox,
 }
 
@@ -151,10 +151,10 @@ pub struct PlaceChoice {
     /// With no checkout, whether a launch there would clone one.
     #[serde(default)]
     pub clonable: bool,
-    /// For the project's own container place not made yet: the boxes a
-    /// launch may make it on (`box`), besides this computer.
+    /// For the project's own container place not made yet: the hosts a
+    /// launch may make it on (`on_host`), besides this host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub boxes: Vec<String>,
+    pub hosts: Vec<String>,
     /// Why it cannot start there: one of [`refusals`] and its reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

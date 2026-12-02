@@ -262,7 +262,7 @@ fn the_same_agent_each_time_saves_as_reuse_for_resumable_providers() {
             project_id: None,
             place: None,
             subdir: None,
-            on_box: None,
+            on_host: None,
             expected: None,
         }),
         None,

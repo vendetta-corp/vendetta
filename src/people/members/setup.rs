@@ -17,8 +17,8 @@ pub(crate) struct Person<'a> {
     pub(crate) runtime: &'a Path,
     pub(crate) port: u16,
     pub(crate) public_url: &'a str,
-    /// The admin's `[machines]`, for the image, runtime, and Claude proxy mode.
-    pub(crate) machines: &'a crate::people::machines::Settings,
+    /// The admin's `[sandboxes]`, for the image, runtime, and Claude proxy mode.
+    pub(crate) sandboxes: &'a crate::people::sandboxes::Settings,
     pub(crate) limits: &'a crate::people::person::Limits,
     /// Settings their copies of the admin's plugins take, by plugin, as
     /// those plugins declare them (`inherit`, docs/protocol.md "Providers").
@@ -44,31 +44,31 @@ impl Person<'_> {
             root: self.root.into(),
             links: self.links.into(),
         };
-        let mut machines = toml::Table::new();
-        machines.insert("runtime".into(), "podman".into());
-        if self.machines.runtime == crate::people::machines::provisioner::PEOPLE
-            && let Some(path) = &self.machines.runtime_path
+        let mut sandboxes = toml::Table::new();
+        sandboxes.insert("runtime".into(), "podman".into());
+        if self.sandboxes.runtime == crate::people::sandboxes::provisioner::PEOPLE
+            && let Some(path) = &self.sandboxes.runtime_path
         {
-            machines.insert("runtime_path".into(), path.display().to_string().into());
+            sandboxes.insert("runtime_path".into(), path.display().to_string().into());
         }
-        machines.insert("image".into(), self.machines.image.clone().into());
-        machines.insert("prefix".into(), format!("vendetta.{}.", self.name).into());
-        machines.insert("memory".into(), self.limits.memory.clone().into());
-        machines.insert("cpus".into(), self.limits.cpus.into());
-        machines.insert("pids".into(), i64::from(self.limits.pids).into());
-        machines.insert("max_projects".into(), (self.limits.machines as i64).into());
-        machines.insert(
+        sandboxes.insert("image".into(), self.sandboxes.image.clone().into());
+        sandboxes.insert("prefix".into(), format!("vendetta.{}.", self.name).into());
+        sandboxes.insert("memory".into(), self.limits.memory.clone().into());
+        sandboxes.insert("cpus".into(), self.limits.cpus.into());
+        sandboxes.insert("pids".into(), i64::from(self.limits.pids).into());
+        sandboxes.insert("max_projects".into(), (self.limits.sandboxes as i64).into());
+        sandboxes.insert(
             "checkouts".into(),
             self.checkouts().display().to_string().into(),
         );
-        machines.insert(
+        sandboxes.insert(
             "claude_proxy".into(),
-            self.machines.claude_proxy.name().into(),
+            self.sandboxes.claude_proxy.name().into(),
         );
-        if !self.machines.instructions.trim().is_empty() {
-            machines.insert(
+        if !self.sandboxes.instructions.trim().is_empty() {
+            sandboxes.insert(
                 "instructions".into(),
-                self.machines.instructions.clone().into(),
+                self.sandboxes.instructions.clone().into(),
             );
         }
         let text = format!(
@@ -77,7 +77,7 @@ impl Person<'_> {
              [plugins.dashboard]\n\n\
              [plugins.apps]\n\n\
              [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
-            // Their Master runs in their Chats container project.
+            // Their Master runs in their Chats sandbox project.
             if self.master {
                 "[master.start]\n"
             } else {
@@ -90,7 +90,7 @@ impl Person<'_> {
         );
         let mut tables: toml::Table = toml::from_str(&text)?;
         tables.insert("person".into(), toml::Value::try_from(settings)?);
-        tables.insert("machines".into(), machines.into());
+        tables.insert("sandboxes".into(), sandboxes.into());
         let plugins = tables
             .get_mut("plugins")
             .and_then(toml::Value::as_table_mut)
@@ -122,7 +122,7 @@ pub(crate) fn config_with(current: Option<&str>, person: &Person) -> Result<Stri
         None => toml::Table::new(),
     };
     let tables = person.tables()?;
-    for key in ["person", "machines", "master"] {
+    for key in ["person", "sandboxes", "master"] {
         config.insert(key.into(), tables[key].clone());
     }
     let plugins = config
@@ -211,7 +211,7 @@ mod tests {
 
     fn person<'a>(
         root: &'a Path,
-        machines: &'a crate::people::machines::Settings,
+        sandboxes: &'a crate::people::sandboxes::Settings,
         limits: &'a crate::people::person::Limits,
         inherited: &'a toml::Table,
     ) -> Person<'a> {
@@ -223,7 +223,7 @@ mod tests {
             runtime: Path::new("/run/user/1000/vendetta/people/ana"),
             port: 8744,
             public_url: "wss://h.ts.net:8744/v1",
-            machines,
+            sandboxes,
             limits,
             inherited,
             apps: "chats",
@@ -235,8 +235,8 @@ mod tests {
     fn the_config_is_the_admins_and_keeps_the_rest() {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().join("people/ana");
-        let machines = crate::people::machines::Settings {
-            image: "vendetta-machine".into(),
+        let sandboxes = crate::people::sandboxes::Settings {
+            image: "vendetta-sandbox".into(),
             instructions: "Pull before you start.\nPush when done.".into(),
             ..Default::default()
         };
@@ -245,7 +245,7 @@ mod tests {
             "[github]\nclient_id = \"Iv1.abc\"\n[host-tmux]\nsocket = \"/elsewhere\"\n",
         )
         .unwrap();
-        let ana = person(&root, &machines, &limits, &inherited);
+        let ana = person(&root, &sandboxes, &limits, &inherited);
         assert!(write_person(&ana).unwrap());
         assert!(!write_person(&ana).unwrap(), "nothing changes twice");
         assert!(person_current(&ana));
@@ -257,10 +257,10 @@ mod tests {
             (settings.name.as_str(), settings.admin.as_str()),
             ("ana", "georgi")
         );
-        assert_eq!(config.machines.prefix, "vendetta.ana.");
-        assert_eq!(config.machines.checkouts, root.join("home/projects"));
+        assert_eq!(config.sandboxes.prefix, "vendetta.ana.");
+        assert_eq!(config.sandboxes.checkouts, root.join("home/projects"));
         assert_eq!(
-            config.machines.instructions,
+            config.sandboxes.instructions,
             "Pull before you start.\nPush when done."
         );
         assert!(config.master.on());
@@ -298,7 +298,7 @@ mod tests {
         // Without a Master, there is no `[master.start]`.
         let off = Person {
             master: false,
-            ..person(&root, &machines, &limits, &inherited)
+            ..person(&root, &sandboxes, &limits, &inherited)
         };
         assert!(!person_current(&off));
         assert!(write_person(&off).unwrap());
@@ -307,7 +307,7 @@ mod tests {
         assert!(!config.master.on());
         // Nothing is inherited that no plugin declares.
         let none = toml::Table::new();
-        let without = person(&root, &machines, &limits, &none);
+        let without = person(&root, &sandboxes, &limits, &none);
         let tables = without.tables().unwrap();
         assert!(tables["plugins"].get("github").is_none());
     }

@@ -1301,7 +1301,7 @@ fn request_reply(
     wire::tagged(&reply_type, &result)
 }
 
-/// A failure's `reason` and `message`: for a machine refusal its reason with
+/// A failure's `reason` and `message`: for a sandbox refusal its reason with
 /// the worker's sentence as the message, else no reason.
 pub(super) fn explain(error: &anyhow::Error) -> (Option<wire::Refusal>, String) {
     let text = error.to_string();

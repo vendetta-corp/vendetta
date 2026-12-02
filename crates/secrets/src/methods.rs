@@ -95,8 +95,8 @@ pub fn serve(
     serve_as(secrets, method, params, &who, stop)
 }
 
-/// As [`serve`] for a known caller: what a machine's host serves its agents
-/// with (`Who::Agent` by the machine-wrapped key).
+/// As [`serve`] for a known caller: what a sandbox's host serves its agents
+/// with (`Who::Agent` by the sandbox-wrapped key).
 pub fn serve_as(
     secrets: &Secrets,
     method: &str,
@@ -386,7 +386,7 @@ mod tests {
             title: None,
             provider: None,
             project: None,
-            machine: None,
+            sandbox: None,
             person: None,
         });
         for (method, params) in [

@@ -223,28 +223,28 @@ fn stale_sockets(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Every target folder on this worker: its machines', its people's
-/// machines', and its own agents'.
+/// Every target folder on this worker: its sandboxes', its people's
+/// sandboxes', and its own agents'.
 fn target_folders(state: &Path) -> Vec<PathBuf> {
     let mut folders = Vec::new();
-    for machine in std::fs::read_dir(state.join("machines"))
+    for sandbox in std::fs::read_dir(state.join("sandboxes"))
         .into_iter()
         .flatten()
         .flatten()
     {
-        folders.push(machine.path().join("claude"));
+        folders.push(sandbox.path().join("claude"));
     }
     for person in std::fs::read_dir(state.join("people"))
         .into_iter()
         .flatten()
         .flatten()
     {
-        for machine in std::fs::read_dir(person.path().join("targets/machines"))
+        for sandbox in std::fs::read_dir(person.path().join("targets/sandboxes"))
             .into_iter()
             .flatten()
             .flatten()
         {
-            folders.push(machine.path());
+            folders.push(sandbox.path());
         }
     }
     folders.push(state.join("coordinator/proxies"));

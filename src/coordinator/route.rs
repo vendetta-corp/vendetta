@@ -24,7 +24,7 @@ use vendetta_protocol::{Event, worker_identity, worker_key};
 pub const LISTINGS: &[&str] = &[
     "list_agents",
     "list_history",
-    "list_machines",
+    "list_sandboxes",
     "overview",
     "resources_snapshot",
     "list_projects",

@@ -548,12 +548,12 @@ impl Manager {
             Some(_) => (PathBuf::new(), String::new()),
             None => (cwd, tmux_session),
         };
-        let (project_id, place, subdir, on_box) = match placement {
+        let (project_id, place, subdir, on_host) = match placement {
             Some(placement) => (
                 Some(placement.project_id),
                 placement.place,
                 placement.subdir,
-                placement.on_box,
+                placement.on_host,
             ),
             None => (None, None, None, None),
         };
@@ -576,7 +576,7 @@ impl Manager {
                 project_id: project_id.clone(),
                 place: place.clone(),
                 subdir: subdir.clone(),
-                on_box: on_box.clone(),
+                on_host: on_host.clone(),
                 expected: None,
             })
         } else {
@@ -598,7 +598,7 @@ impl Manager {
                 project_id,
                 place,
                 subdir,
-                on_box,
+                on_host,
                 expected: None,
             })
         };
@@ -1091,8 +1091,8 @@ impl Manager {
                         .clone()
                         .unwrap_or_else(|| "its default".into()),
                 ));
-                if let Some(on_box) = &placement.on_box {
-                    lines.push(fact("Box", on_box.clone()));
+                if let Some(on_host) = &placement.on_host {
+                    lines.push(fact("Host", on_host.clone()));
                 }
                 if let Some(subdir) = &placement.subdir {
                     lines.push(fact("Folder", subdir.clone()));

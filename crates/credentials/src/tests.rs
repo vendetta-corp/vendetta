@@ -172,7 +172,7 @@ fn caller_deadline_rejects_buffered_token_and_reaps_helper() {
     );
     assert!(Instant::now() >= deadline);
     assert!(started.elapsed() < Duration::from_secs(5));
-    // A loaded machine may pass the deadline before the helper's first
+    // A loaded host may pass the deadline before the helper's first
     // line runs; it is reaped either way.
     if let Ok(pid) = fs::read_to_string(&pid_file)
         && let Ok(pid) = pid.trim().parse()

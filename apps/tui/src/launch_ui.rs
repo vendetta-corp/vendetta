@@ -32,12 +32,12 @@ pub(crate) struct Launched {
     warning: Option<String>,
 }
 
-/// Where a `create_agent` receipt says the agent started. A machine agent's
-/// `server_key`, `target`, and `pane` are the machine's own, never a place
-/// here: it opens through `open_machine`, the worker's `focus_machine_agent`.
+/// Where a `create_agent` receipt says the agent started. A sandbox agent's
+/// `server_key`, `target`, and `pane` are the sandbox's own, never a place
+/// here: it opens through `open_sandbox`, the worker's `focus_sandbox_agent`.
 fn launched(
     value: &serde_json::Value,
-    open_machine: impl FnOnce(&str) -> anyhow::Result<crate::host::TerminalRef>,
+    open_sandbox: impl FnOnce(&str) -> anyhow::Result<crate::host::TerminalRef>,
 ) -> anyhow::Result<Launched> {
     let warning = (value["briefed"] == false)
         .then(|| {
@@ -60,22 +60,22 @@ fn launched(
             warning,
         });
     }
-    // In another person's machine: nothing here opens it; it is listed once it starts.
+    // In another person's sandbox: nothing here opens it; it is listed once it starts.
     if value["shared"].is_object() {
         return Ok(Launched {
             receipt: None,
             warning: Some(
-                "It started in its sharer's machine; it is listed here once it runs, and the apps open its chat."
+                "It started in its sharer's sandbox; it is listed here once it runs, and the apps open its chat."
                     .into(),
             ),
         });
     }
-    if value["machine"].is_object() {
+    if value["sandbox"].is_object() {
         let key = value["process_key"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Launch receipt has no process_key"))?;
         // It started; only opening it failed, which is said, never a reason to launch again.
-        return Ok(match open_machine(key) {
+        return Ok(match open_sandbox(key) {
             Ok(opened) => Launched {
                 receipt: Some(LaunchReceipt {
                     target: opened.target,
@@ -87,8 +87,8 @@ fn launched(
             Err(error) => Launched {
                 receipt: None,
                 warning: Some(format!(
-                    "It started in its machine, which could not be opened: {}",
-                    crate::machines_ui::refusal(&format!("{error:#}"))
+                    "It started in its sandbox, which could not be opened: {}",
+                    crate::sandboxes_ui::refusal(&format!("{error:#}"))
                 )),
             },
         });
@@ -237,7 +237,7 @@ pub struct Dialog {
     host: Option<String>,
     /// Start a manager, which gets a brief, instead of an ordinary agent.
     manager: bool,
-    /// The host tmux server the chooser shows, where a machine agent's attach pane opens.
+    /// The host tmux server the chooser shows, where a sandbox agent's attach pane opens.
     server: String,
     /// The tagged agents the new manager manages; with any, it is a manager.
     members: Vec<Member>,
@@ -261,9 +261,9 @@ pub struct Dialog {
     place: Option<String>,
     /// The owner typed in the Folder: it stays theirs on any place.
     folder_edited: bool,
-    /// The container projects, as `list_machines` lists them: a project
-    /// named here starts in its machine.
-    machines: Vec<crate::machines_ui::Project>,
+    /// The sandbox projects, as `list_sandboxes` lists them: a project
+    /// named here starts in its sandbox.
+    sandboxes: Vec<crate::sandboxes_ui::Project>,
 }
 
 /// What a place offers a launch, in words: its os and tags, then its
@@ -271,7 +271,7 @@ pub struct Dialog {
 fn place_words(choice: &PlaceChoice) -> String {
     let sandbox = choice.kind == vendetta_protocol::rpc::projects::PlaceKind::Sandbox;
     let on = if choice.on.is_empty() {
-        "this computer"
+        "this host"
     } else {
         choice.on.as_str()
     };
@@ -312,7 +312,7 @@ fn refusal(reason: &str) -> String {
         refusals::UNREACHABLE => "its remote does not answer from there".into(),
         refusals::PLACE_UNKNOWN => "no such place".into(),
         refusals::UNKNOWN => "the worker has no such project".into(),
-        refusals::WORKER_UNREACHABLE => "that computer does not answer now".into(),
+        refusals::WORKER_UNREACHABLE => "that host does not answer now".into(),
         _ => reason.to_owned(),
     }
 }
@@ -357,29 +357,31 @@ impl Dialog {
             place: None,
             folder_edited: false,
             provisional: true,
-            machines: Vec::new(),
+            sandboxes: Vec::new(),
         }
     }
 
-    /// The container projects, whose agents start in their machines.
-    pub fn with_machines(mut self, machines: Vec<crate::machines_ui::Project>) -> Self {
-        self.machines = machines;
+    /// The sandbox projects, whose agents start in their sandboxes.
+    pub fn with_sandboxes(mut self, sandboxes: Vec<crate::sandboxes_ui::Project>) -> Self {
+        self.sandboxes = sandboxes;
         self
     }
 
-    /// The container project the launch starts in, if it names one.
-    fn machine(&self) -> Option<&crate::machines_ui::Project> {
+    /// The sandbox project the launch starts in, if it names one.
+    fn sandbox(&self) -> Option<&crate::sandboxes_ui::Project> {
         if self.terminal || self.shared.is_some() {
             return None;
         }
         let project = self.project.trim();
-        self.machines.iter().find(|machine| machine.name == project)
+        self.sandboxes
+            .iter()
+            .find(|sandbox| sandbox.name == project)
     }
 
     /// What the review says the launch does, before `confirm` confirms it.
     fn review(&self, provider: &str, confirm: &str) -> String {
-        // Where it starts: the place picked, a container project's machine
-        // (here or on a box, which the project's Agents window shows), or
+        // Where it starts: the place picked, a sandbox project's sandbox
+        // (here or on a host, which the project's Agents window shows), or
         // the project's Agents window here.
         let (place, shown) = self.whereabouts();
         let shown = if shown {
@@ -425,18 +427,18 @@ impl Dialog {
     }
 
     /// Where the launch starts other than here, in words, and whether that
-    /// is a machine the project's Agents window shows.
+    /// is a sandbox the project's Agents window shows.
     fn whereabouts(&self) -> (Option<String>, bool) {
         if self.terminal {
             return (None, false);
         }
         if let Some((_, choice)) = self.elsewhere() {
-            let machine = self
-                .machines
+            let sandbox = self
+                .sandboxes
                 .iter()
-                .find(|machine| machine.name == choice.place);
-            let at = match machine {
-                Some(machine) => format!("the place {}, {}", choice.place, machine.place()),
+                .find(|sandbox| sandbox.name == choice.place);
+            let at = match sandbox {
+                Some(sandbox) => format!("the place {}, {}", choice.place, sandbox.place()),
                 None => choice.place.clone(),
             };
             let words = if choice.checkout.is_some() {
@@ -444,10 +446,10 @@ impl Dialog {
             } else {
                 format!("a new clone on {at}, made first")
             };
-            return (Some(words), machine.is_some());
+            return (Some(words), sandbox.is_some());
         }
-        match self.machine() {
-            Some(machine) => (Some(machine.place()), true),
+        match self.sandbox() {
+            Some(sandbox) => (Some(sandbox.place()), true),
             None => (None, false),
         }
     }
@@ -537,7 +539,7 @@ impl Dialog {
     }
 
     /// Here, with a folder the owner did not type outside its checkout here
-    /// (a machine's pane's, say): that checkout.
+    /// (a sandbox's pane's, say): that checkout.
     fn here_instead(&self) -> Option<String> {
         if self.folder_edited || self.in_checkout_here() {
             return None;
@@ -620,7 +622,7 @@ impl Dialog {
             && self.cwd.trim().is_empty()
     }
 
-    /// Start in another person's shared project, in their machine: only the
+    /// Start in another person's shared project, in their sandbox: only the
     /// provider, model, and effort are this person's to choose.
     pub fn in_shared(mut self, shared: SharedProject) -> Self {
         self.shared = Some(shared);
@@ -633,7 +635,7 @@ impl Dialog {
         self
     }
 
-    /// Open what starts in a machine through its attach pane on `server`.
+    /// Open what starts in a sandbox through its attach pane on `server`.
     pub fn on_server(mut self, server: String) -> Self {
         self.server = server;
         self
@@ -806,13 +808,13 @@ impl Dialog {
                 anyhow::bail!("It cannot start on {}: {}", choice.place, refusal(reason));
             }
             // A worktree the owner typed: by its folder, which the worker
-            // files under the record; a name would route to a machine sharing it.
+            // files under the record; a name would route to a sandbox sharing it.
             if choice.place == HOST && self.typed_other_checkout() {
                 let value = serde_json::json!({"provider": self.provider, "cwd": self.cwd.trim()});
                 return self.launch_options(value);
             }
-            // Here too in its checkout: a folder launch by a name its machine
-            // shares would start in that machine.
+            // Here too in its checkout: a folder launch by a name its sandbox
+            // shares would start in that sandbox.
             if choice.place != HOST || self.in_checkout_here() || self.here_instead().is_some() {
                 let mut value = serde_json::json!({"provider": self.provider,
                     "project_id": record.record.id, "place": choice.place});
@@ -828,15 +830,15 @@ impl Dialog {
             chat || self.terminal || !self.project.trim().is_empty(),
             "Enter a project name, or clear the folder to start a chat"
         );
-        // A container project's agent starts in its machine's clone, which
+        // A sandbox project's agent starts in its sandbox's clone, which
         // the worker chooses: a folder here is not needed.
-        let in_machine = self.machine().is_some();
+        let in_sandbox = self.sandbox().is_some();
         anyhow::ensure!(
-            chat || in_machine || std::path::Path::new(&self.cwd).is_absolute(),
+            chat || in_sandbox || std::path::Path::new(&self.cwd).is_absolute(),
             "Give the folder's full path, starting with /"
         );
         anyhow::ensure!(
-            chat || in_machine || std::path::Path::new(&self.cwd).is_dir(),
+            chat || in_sandbox || std::path::Path::new(&self.cwd).is_dir(),
             "{} is not an existing folder",
             self.cwd
         );
@@ -1028,7 +1030,7 @@ impl Dialog {
                             let result = value
                                 .and_then(|value| {
                                     launched(&value, |key| {
-                                        crate::machines_ui::focus(hosts.socket(), &server, key)
+                                        crate::sandboxes_ui::focus(hosts.socket(), &server, key)
                                     })
                                 })
                                 .map_err(|error| error.to_string());
@@ -1143,7 +1145,7 @@ impl Dialog {
             vendetta_protocol::agent::project(&self.cwd)
         );
         let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
-            format!("{} · {}'s machine", shared.project, shared.by)
+            format!("{} · {}'s sandbox", shared.project, shared.by)
         });
         let place = self.place().map_or_else(String::new, |(record, choice)| {
             let words = place_words(choice);

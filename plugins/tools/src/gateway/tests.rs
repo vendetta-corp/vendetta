@@ -103,10 +103,10 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
     // One server whole, one tool of the other: both new at once, the clash
     // takes both their prefixes.
     let picks = (vec!["one".to_owned()], vec!["two/search".to_owned()]);
-    let view = gateway.view("machine:m", &picks.0, &picks.1);
+    let view = gateway.view("sandbox:m", &picks.0, &picks.1);
     let names: Vec<&str> = view.tools.iter().map(|tool| tool.name.as_str()).collect();
     assert_eq!(names, ["get", "one__search", "two__search"]);
-    let gate = Gate::new("machine:m");
+    let gate = Gate::new("sandbox:m");
     gate.set_view(view);
     let (near, far) = UnixStream::pair().unwrap();
     {
@@ -154,7 +154,7 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
         gateway.upkeep(&wanted, &BTreeSet::new(), None);
         gateway.listed()["one"].len() == 3
     });
-    gate.set_view(gateway.view("machine:m", &picks.0, &picks.1));
+    gate.set_view(gateway.view("sandbox:m", &picks.0, &picks.1));
     client.until(|message| message["method"] == "notifications/tools/list_changed");
     let listed = client.call(6, "tools/list", json!({}));
     let names: Vec<&str> = listed["result"]["tools"]
@@ -172,10 +172,10 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
         Failed::default(),
         dir.path(),
     );
-    let view = again.view("machine:m", &[], &["two/search".to_owned()]);
+    let view = again.view("sandbox:m", &[], &["two/search".to_owned()]);
     assert!(view.find("two__search").is_some(), "{view:?}");
     // Another target names its own: alone there, the tool is plain.
-    let other = again.view("machine:n", &[], &["two/search".to_owned()]);
+    let other = again.view("sandbox:n", &[], &["two/search".to_owned()]);
     assert!(other.find("search").is_some(), "{other:?}");
     gateway.stop();
 }

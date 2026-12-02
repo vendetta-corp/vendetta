@@ -114,7 +114,7 @@ impl Plugin for Claude {
                 ChangesModelLive,
                 SessionProfiles,
                 UsageLimits,
-                Machines,
+                Sandboxes,
                 Completes,
                 Master,
                 DefersBaseline,
@@ -481,7 +481,7 @@ fn trust_root(cwd: &Path) -> PathBuf {
 /// Accept Claude Code's workspace trust dialog for a Vendetta launch, the
 /// documented `projects[root].hasTrustDialogAccepted` entry in `~/.claude.json`,
 /// and, where Claude never ran, its first-run onboarding (`hasCompletedOnboarding`),
-/// whose theme picker would hold the launch before any prompt: a computer whose
+/// whose theme picker would hold the launch before any prompt: a host whose
 /// Claude login is the coordinator's never runs Claude by hand. A missing
 /// `~/.claude.json` is made, private. Writes under Claude's own `<file>.lock`
 /// directory; any failure leaves the dialogs to Claude.

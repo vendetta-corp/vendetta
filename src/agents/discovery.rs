@@ -97,7 +97,7 @@ pub(super) struct Signal {
 }
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
-/// machine's time: the day too when not today.
+/// host's time: the day too when not today.
 pub(crate) fn limited_detail(resets_ms: Option<i64>) -> String {
     use chrono::{Local, TimeZone};
     let Some(at) = resets_ms.and_then(|ms| Local.timestamp_millis_opt(ms).single()) else {
@@ -470,7 +470,7 @@ impl Monitor {
             }
             let provider = harness.plugin.id();
             // Bounded: an environment larger than this is not ours. Read only
-            // for agents: most runtimes on a machine are not one.
+            // for agents: most runtimes on a host are not one.
             let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
             if internal(&environment) {
                 continue;

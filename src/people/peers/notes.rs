@@ -2,7 +2,7 @@
 //! for the people who see the chat, never the agent. The sharer's worker keeps
 //! them, one private file per conversation (`person-notes/`, 0600), bounded,
 //! never logged, and removes them with the chat. Nothing here reaches an agent:
-//! no prompt, transcript, or machine sees them. Who wrote a note is the worker's
+//! no prompt, transcript, or sandbox sees them. Who wrote a note is the worker's
 //! own person, or the person a link's socket names, never what a caller says.
 
 use anyhow::{Context, Result, ensure};
@@ -15,8 +15,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use vendetta_protocol::machine_identity;
 use vendetta_protocol::rpc::people as wire;
+use vendetta_protocol::sandbox_identity;
 
 const DIRECTORY: &str = "person-notes";
 /// The most notes a chat keeps; the oldest go first.
@@ -205,7 +205,7 @@ fn forget_in(dir: &Path, conversation_key: &str) -> Result<bool> {
 /// and everyone its project is shared with. `None` when it is not shared.
 pub fn members(conversation_key: &str) -> Option<Vec<Member>> {
     let peers = super::peers()?;
-    machine_identity(conversation_key)?;
+    sandbox_identity(conversation_key)?;
     let shares = super::shares::current();
     let given = shares.given(&[conversation_key]);
     if given.is_empty() {
@@ -334,7 +334,7 @@ mod tests {
         list.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    const KEY: &str = "machine:proj:claude:conversation:abc";
+    const KEY: &str = "sandbox:proj:claude:conversation:abc";
 
     #[test]
     fn a_note_is_kept_privately_and_listed_in_order() {
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(mode(&notes), 0o700);
         assert_eq!(mode(&file(&notes, KEY)), 0o600);
         assert!(
-            read(&notes, "machine:proj:claude:conversation:other")
+            read(&notes, "sandbox:proj:claude:conversation:other")
                 .unwrap()
                 .is_empty()
         );

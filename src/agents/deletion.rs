@@ -233,8 +233,8 @@ impl Carry for Deletion {
                 "Local close was not confirmed; topic and chat cleanup remains blocked"
             );
             for (entry, _) in &self.entries {
-                // A machine's entry is in its own history, which it deleted.
-                if crate::people::machines::route::entry_machine(entry).is_some() {
+                // A sandbox's entry is in its own history, which it deleted.
+                if crate::people::sandboxes::route::entry_sandbox(entry).is_some() {
                     continue;
                 }
                 let mut exited = entry.clone();

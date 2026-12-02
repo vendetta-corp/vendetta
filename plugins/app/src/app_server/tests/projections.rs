@@ -1,4 +1,4 @@
-//! The worker's answers as wire shapes: overview, colours, references, teams, and machines.
+//! The worker's answers as wire shapes: overview, colours, references, teams, and sandboxes.
 use super::*;
 
 #[test]
@@ -242,52 +242,52 @@ fn team_places_map_conversations_to_bound_chats() {
     assert_eq!(places.len(), 3);
 }
 
-/// A worker entry of a machine agent: pid 0, empty host tmux fields, and
-/// `machine` with the machine's own place.
-fn machine_entry(state: &str) -> Value {
+/// A worker entry of a sandbox agent: pid 0, empty host tmux fields, and
+/// `sandbox` with the sandbox's own place.
+fn sandbox_entry(state: &str) -> Value {
     json!({
         "id": "h1", "provider": "claude", "title": "Groceries", "project": "groceries",
         "state": "idle", "pid": 0, "pane": "", "window": "", "tmux_session_id": "",
         "sessions": [], "updated_ms": 5,
         "conversation_key": "vendetta:machine:v1/9:groceries/4:abcd",
-        "machine": {"name": "groceries", "state": state, "pid": 170, "pane": "%3",
+        "sandbox": {"name": "groceries", "state": state, "pid": 170, "pane": "%3",
                     "window": "@1", "session": "$0", "host_pane": null},
     })
 }
 
 #[test]
-fn machine_agents_carry_their_machine() {
-    let entries = history_entries(&json!([machine_entry("stopped"), {
+fn sandbox_agents_carry_their_sandbox() {
+    let entries = history_entries(&json!([sandbox_entry("stopped"), {
         "id": "h2", "provider": "omp", "title": "Local", "project": "vendetta",
         "state": "idle", "updated_ms": 4, "conversation_key": "local", "pane": "%1",
     }]));
     assert_eq!(
-        entries[0].machine,
-        Some(wire::AgentMachine {
+        entries[0].sandbox,
+        Some(wire::AgentSandbox {
             name: "groceries".into(),
-            state: wire::MachineState::Stopped
+            state: wire::SandboxState::Stopped
         })
     );
-    assert_eq!(entries[1].machine, None);
+    assert_eq!(entries[1].sandbox, None);
     let value = serde_json::to_value(&entries[1]).unwrap();
-    assert!(value.get("machine").is_none(), "absent for local agents");
+    assert!(value.get("sandbox").is_none(), "absent for local agents");
 
-    // A name no machine can have is not a machine.
-    let mut bad = machine_entry("running");
-    bad["machine"]["name"] = json!("Not A Name");
-    assert_eq!(crate::app_wire::machine_from_entry(&bad), None);
+    // A name no sandbox can have is not a sandbox.
+    let mut bad = sandbox_entry("running");
+    bad["sandbox"]["name"] = json!("Not A Name");
+    assert_eq!(crate::app_wire::sandbox_from_entry(&bad), None);
     // A state this plugin does not know reads unreachable, never running.
-    let mut unknown = machine_entry("running");
-    unknown["machine"]["state"] = json!("rebooting");
+    let mut unknown = sandbox_entry("running");
+    unknown["sandbox"]["state"] = json!("rebooting");
     assert_eq!(
-        crate::app_wire::machine_from_entry(&unknown).unwrap().state,
-        wire::MachineState::Unreachable
+        crate::app_wire::sandbox_from_entry(&unknown).unwrap().state,
+        wire::SandboxState::Unreachable
     );
 
-    let ended = overview_agent(&machine_entry("stopped"));
+    let ended = overview_agent(&sandbox_entry("stopped"));
     assert_eq!(
-        ended.machine.as_ref().unwrap().state,
-        wire::MachineState::Stopped
+        ended.sandbox.as_ref().unwrap().state,
+        wire::SandboxState::Stopped
     );
 }
 

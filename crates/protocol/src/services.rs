@@ -129,33 +129,33 @@ pub struct MethodDeclaration {
 }
 
 /// A worker that may call another's copy of a method, one way only: a host
-/// into its machines, the admin into a person's worker. Never sideways.
+/// into its sandboxes, the admin into a person's worker. Never sideways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Remote {
-    /// The host worker of the machine this worker runs in; the plugin sees
+    /// The host worker of the sandbox this worker runs in; the plugin sees
     /// the call as the worker's, `on_behalf` [`ON_BEHALF_HOST`].
     Host,
     /// The admin's worker, calling a person's; `on_behalf` [`ON_BEHALF_ADMIN`].
     Admin,
 }
 
-/// `on_behalf` of a call a machine's host made.
+/// `on_behalf` of a call a sandbox's host made.
 pub const ON_BEHALF_HOST: &str = "host";
 /// `on_behalf` of a call the admin's worker made into a person's.
 pub const ON_BEHALF_ADMIN: &str = "admin";
 
 /// Where a `service_call` goes when not to this worker's own plugins:
-/// `{"machine": NAME}`, `{"machines": "all"}`, or `{"person": NAME}`.
+/// `{"sandbox": NAME}`, `{"sandboxes": "all"}`, or `{"person": NAME}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum At {
-    Machine(String),
-    Machines(Every),
+    Sandbox(String),
+    Sandboxes(Every),
     Person(String),
 }
 
-/// `"all"`: every machine this worker links.
+/// `"all"`: every sandbox this worker links.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Every {

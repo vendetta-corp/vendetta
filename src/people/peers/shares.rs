@@ -1,4 +1,4 @@
-//! Which container projects this person shares, and with whom: `shares.json`
+//! Which sandbox projects this person shares, and with whom: `shares.json`
 //! in the state directory, kept like mutes. A share is the whole project, in
 //! full; the sharer's worker checks every call a peer makes against these.
 
@@ -6,7 +6,7 @@ use crate::agents::kept::Store;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use vendetta_protocol::machine_identity;
+use vendetta_protocol::sandbox_identity;
 
 /// The most shares the store keeps.
 const LIMIT: usize = 1024;
@@ -15,7 +15,7 @@ const LIMIT: usize = 1024;
 #[serde(deny_unknown_fields)]
 pub struct Share {
     pub id: String,
-    /// The container project shared, every conversation of it, now and later.
+    /// The sandbox project shared, every conversation of it, now and later.
     pub project: String,
     /// The person's name.
     pub person: String,
@@ -30,15 +30,15 @@ pub struct Shares {
 }
 
 impl Shares {
-    /// The share that lets `person` see a conversation of a machine, by its
+    /// The share that lets `person` see a conversation of a sandbox, by its
     /// conversation or process key: its project's.
     pub fn covering(&self, person: &str, keys: &[&str]) -> Option<&Share> {
-        let machine = keys
+        let sandbox = keys
             .iter()
-            .find_map(|key| machine_identity(key).map(|(name, _)| name))?;
+            .find_map(|key| sandbox_identity(key).map(|(name, _)| name))?;
         self.shares
             .iter()
-            .find(|share| share.person == person && share.project == machine)
+            .find(|share| share.person == person && share.project == sandbox)
     }
 
     /// Each person who sees a conversation, with the share that lets them.
@@ -63,8 +63,8 @@ impl Shares {
             "Invalid person name"
         );
         ensure!(
-            vendetta_protocol::valid_machine_name(&share.project),
-            "not_container: only container projects can be shared"
+            vendetta_protocol::valid_sandbox_name(&share.project),
+            "not_sandbox: only sandbox projects can be shared"
         );
         if let Some(existing) = self
             .shares
@@ -114,9 +114,9 @@ pub fn update<T>(change: impl FnOnce(&mut Shares) -> Result<T>) -> Result<T> {
 mod tests {
     use super::*;
 
-    fn conversation(machine: &str, session: &str) -> String {
+    fn conversation(sandbox: &str, session: &str) -> String {
         let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);
-        vendetta_protocol::machine_key(machine, &inner).unwrap()
+        vendetta_protocol::sandbox_key(sandbox, &inner).unwrap()
     }
 
     fn share(id: &str, project: &str) -> Share {
@@ -145,10 +145,10 @@ mod tests {
         assert_eq!(shares.given(&[&a]).len(), 1);
         assert!(
             shares
-                .add(share("s3", "not a machine"))
+                .add(share("s3", "not a sandbox"))
                 .unwrap_err()
                 .to_string()
-                .starts_with("not_container")
+                .starts_with("not_sandbox")
         );
     }
 

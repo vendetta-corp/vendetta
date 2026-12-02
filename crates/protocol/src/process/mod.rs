@@ -71,9 +71,9 @@ pub fn terminal_holders(pid: u32) -> Vec<u32> {
 /// from, as `sshd` set it up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SshClient {
-    /// From another machine, or a network namespace this one cannot see.
+    /// From another host, or a network namespace this one cannot see.
     Remote,
-    /// From this machine: the `ssh` process holding its end, when found.
+    /// From this host: the `ssh` process holding its end, when found.
     Local(Option<u32>),
 }
 

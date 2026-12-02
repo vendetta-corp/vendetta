@@ -1,4 +1,4 @@
-//! People, container projects, jobs, and shares,
+//! People, sandbox projects, jobs, and shares,
 //! as both apps word them (docs/app-protocol.md, "People", "Container
 //! projects", "Shares"), following the iOS kit.
 use crate::fold;
@@ -68,8 +68,8 @@ pub fn job_title(kind: &str, target: &str) -> String {
         "people_update" => format!("Updating {target}"),
         "people_remove" | "project_remove" => format!("Removing {target}"),
         "project_create" => format!("Creating {target}"),
-        "machine_recreate" => format!("Recreating {target}"),
-        "machines_update" => "Updating the machines".to_owned(),
+        "sandbox_recreate" => format!("Recreating {target}"),
+        "sandboxes_update" => "Updating the sandboxes".to_owned(),
         _ => target.to_owned(),
     }
 }
@@ -173,8 +173,8 @@ pub fn person_name_taken(typed: &str, taken: &[&str]) -> bool {
     taken.iter().any(|other| fold::fold(other) == name)
 }
 
-/// A container project's state in words.
-pub fn container_state_label(state: &str) -> &'static str {
+/// A sandbox project's state in words.
+pub fn sandbox_project_state_label(state: &str) -> &'static str {
     match state {
         "running" => "Running",
         "stopped" => "Stopped",
@@ -185,8 +185,8 @@ pub fn container_state_label(state: &str) -> &'static str {
     }
 }
 
-/// The words of a start (`starting`) or stop the machine panel asked for.
-pub fn machine_change_label(change: &str) -> &'static str {
+/// The words of a start (`starting`) or stop the sandbox panel asked for.
+pub fn sandbox_change_label(change: &str) -> &'static str {
     if change == "starting" {
         "Starting…"
     } else {
@@ -194,10 +194,10 @@ pub fn machine_change_label(change: &str) -> &'static str {
     }
 }
 
-/// Whether the listed state shows the change done. A machine being stopped
+/// Whether the listed state shows the change done. A sandbox being stopped
 /// reads unreachable first, as its link ends: still stopping.
 #[cfg_attr(feature = "ffi", uniffi::export)]
-pub fn machine_change_settled(change: &str, state: &str) -> bool {
+pub fn sandbox_change_settled(change: &str, state: &str) -> bool {
     if change == "starting" {
         matches!(state, "running" | "unavailable")
     } else {
@@ -205,19 +205,19 @@ pub fn machine_change_settled(change: &str, state: &str) -> bool {
     }
 }
 
-/// The state the machine panel shows: a change it asked for until it settles,
+/// The state the sandbox panel shows: a change it asked for until it settles,
 /// else the listed state.
-pub fn machine_shown_state(state: &str, change: Option<&str>) -> &'static str {
+pub fn sandbox_shown_state(state: &str, change: Option<&str>) -> &'static str {
     match change {
-        Some(change) if !machine_change_settled(change, state) => machine_change_label(change),
-        _ => container_state_label(state),
+        Some(change) if !sandbox_change_settled(change, state) => sandbox_change_label(change),
+        _ => sandbox_project_state_label(state),
     }
 }
 
 /// The error worth showing beside the state: none while a change settles or
-/// the machine is being made again, and none for a link that merely ended,
+/// the sandbox is being made again, and none for a link that merely ended,
 /// which the state already says.
-pub fn machine_shown_error<'a>(
+pub fn sandbox_shown_error<'a>(
     state: &str,
     error: Option<&'a str>,
     change: Option<&str>,
@@ -226,7 +226,7 @@ pub fn machine_shown_error<'a>(
     if state == "updating" {
         return None;
     }
-    if change.is_some_and(|change| !machine_change_settled(change, state)) {
+    if change.is_some_and(|change| !sandbox_change_settled(change, state)) {
         return None;
     }
     if state == "unreachable" && fold::fold(error).contains("channel closed") {
@@ -235,9 +235,9 @@ pub fn machine_shown_error<'a>(
     Some(error)
 }
 
-/// What the machine panel offers in a state: Start, Stop, and Fetch. One
-/// never finished has no machine to start.
-pub fn machine_offers(state: &str) -> (bool, bool, bool) {
+/// What the sandbox panel offers in a state: Start, Stop, and Fetch. One
+/// never finished has no sandbox to start.
+pub fn sandbox_offers(state: &str) -> (bool, bool, bool) {
     (
         state == "stopped",
         matches!(state, "running" | "unreachable"),
@@ -245,8 +245,8 @@ pub fn machine_offers(state: &str) -> (bool, bool, bool) {
     )
 }
 
-/// Where a container project came from, in words.
-pub fn container_origin_label(origin: &str) -> &'static str {
+/// Where a sandbox project came from, in words.
+pub fn sandbox_origin_label(origin: &str) -> &'static str {
     match origin {
         "new" => "New repository",
         "clone" => "Cloned",
@@ -254,7 +254,7 @@ pub fn container_origin_label(origin: &str) -> &'static str {
     }
 }
 
-/// A folder's last part, as an existing project's machine is named from it.
+/// A folder's last part, as an existing project's sandbox is named from it.
 pub fn folder_name(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
@@ -282,14 +282,14 @@ pub fn plain_job_failure(kind: &str, error: &str) -> &'static str {
     } else if has(&["already exists"]) {
         "A project with that name already exists."
     } else if has(&["no space left"]) {
-        "This computer is out of disk space."
+        "This host is out of disk space."
     } else {
         "Making the project didn't work."
     }
 }
 
-/// Simple mode's confirmation of updating a machine: its title, message, and button.
-pub fn machine_update_confirm(project: &str, running: bool) -> (String, String, &'static str) {
+/// Simple mode's confirmation of updating a sandbox: its title, message, and button.
+pub fn sandbox_update_confirm(project: &str, running: bool) -> (String, String, &'static str) {
     let lead = if running {
         "It stops first, so its agents end. "
     } else {
@@ -306,4 +306,4 @@ pub fn machine_update_confirm(project: &str, running: bool) -> (String, String, 
 pub const SHARE_SUMMARY: &str = "They see every chat of this project, now and later, and can prompt, answer, interrupt, resume, and start agents in it. Stopping, deleting, and its container stay yours.";
 
 /// Said in place of Share for a host project.
-pub const ONLY_CONTAINERS: &str = "Only container projects can be shared.";
+pub const ONLY_SANDBOXES: &str = "Only sandbox projects can be shared.";

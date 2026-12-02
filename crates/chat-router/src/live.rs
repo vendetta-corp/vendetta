@@ -88,8 +88,8 @@ pub(crate) fn shown_usage(
 
 /// Whose `agent_info` says each provider's usage: the Master's conversation
 /// for its provider, as the apps' strip reads it, else the provider's first
-/// agent of the lanes (needing the owner, working, ready), this machine's
-/// before a project machine's; never another person's. One per harness with
+/// agent of the lanes (needing the owner, working, ready), this sandbox's
+/// before a project sandbox's; never another person's. One per harness with
 /// `usage_limits`, the Master's first, then in the worker's order.
 pub(crate) fn usage_targets(
     overview: &serde_json::Value,
@@ -101,9 +101,9 @@ pub(crate) fn usage_targets(
         .flat_map(|lane| overview[*lane].as_array().into_iter().flatten())
         .filter(|agent| agent["person"].is_null())
         .collect();
-    // A machine's agents use the owner's account through its proxy; this
-    // machine's own come first.
-    agents.sort_by_key(|agent| !agent["machine"].is_null());
+    // A sandbox's agents use the owner's account through its proxy; this
+    // sandbox's own come first.
+    agents.sort_by_key(|agent| !agent["sandbox"].is_null());
     let key = |agent: &serde_json::Value| {
         agent["conversation_key"]
             .as_str()
@@ -476,14 +476,14 @@ mod tests {
         };
         assert_eq!(pairs(Some("master")), ["claude:master", "codex:asks"]);
         assert_eq!(pairs(None), ["codex:asks", "claude:member"]);
-        let machine = json!({"running": [{"conversation_key": "box", "provider": "claude", "machine": {"name": "box"}},
+        let sandbox = json!({"running": [{"conversation_key": "box", "provider": "claude", "sandbox": {"name": "box"}},
                                           {"conversation_key": "here", "provider": "claude"}],
                              "ended": [{"conversation_key": "old", "provider": "claude"}]});
         assert_eq!(
-            usage_targets(&machine, None, &harnesses),
+            usage_targets(&sandbox, None, &harnesses),
             [("claude".to_owned(), "here".to_owned())]
         );
-        let away = json!({"running": [{"conversation_key": "box", "provider": "claude", "machine": {"name": "box"}}],
+        let away = json!({"running": [{"conversation_key": "box", "provider": "claude", "sandbox": {"name": "box"}}],
                           "ended": [{"conversation_key": "old", "provider": "claude"}]});
         assert_eq!(
             usage_targets(&away, None, &harnesses),

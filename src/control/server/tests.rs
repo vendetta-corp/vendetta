@@ -167,7 +167,7 @@ fn subscribers_get_their_topics_in_order_and_resync_after_overflow() {
 }
 
 #[test]
-fn lifecycle_events_tell_of_this_machines_agents_starting_and_exiting() {
+fn lifecycle_events_tell_of_this_sandboxes_agents_starting_and_exiting() {
     let mut hub = Hub::default();
     let (queue, events) = mpsc::sync_channel(16);
     hub.subscribers.insert(
@@ -191,7 +191,7 @@ fn lifecycle_events_tell_of_this_machines_agents_starting_and_exiting() {
         .spawn()
         .unwrap();
     let child_start = vendetta_protocol::process::process_start(child.id());
-    // Another machine's process, or a recycled pid, is never told of.
+    // Another host's process, or a recycled pid, is never told of.
     hub.deliver(&Arc::new(vec![
         entry(own, &start, "%1"),
         entry(child.id(), &child_start, ""),

@@ -98,7 +98,7 @@ impl State {
                 .is_none()
                 .then(|| self.deletes.get(&topic.id).copied())
                 .flatten(),
-            machine: self.machines.get(&topic.id).cloned(),
+            sandbox: self.sandboxes.get(&topic.id).cloned(),
             worker: self.topic_worker(&topic.id),
             checkout: self.checkouts.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
@@ -214,7 +214,7 @@ impl State {
 
     /// A project group as clients get it: a received shared project is its
     /// own group, named by its project, with its sharer's display name, and
-    /// a container project carries its machine, as its chats report them.
+    /// a sandbox project carries its sandbox, as its chats report them.
     pub(crate) fn wire_group(&self, id: &str, project: &str) -> wire::Group {
         let shared = crate::split_shared_project(project);
         let chats: Vec<&String> = self
@@ -242,16 +242,16 @@ impl State {
                 .get(id)
                 .map_or(project, String::as_str),
         };
-        let machine = chats
+        let sandbox = chats
             .iter()
-            .filter_map(|topic| self.machines.get(*topic))
-            .find(|machine| machine.name == name)
+            .filter_map(|topic| self.sandboxes.get(*topic))
+            .find(|sandbox| sandbox.name == name)
             .cloned();
         wire::Group {
             id: id.to_owned(),
             name: name.to_owned(),
             shared_by,
-            machine,
+            sandbox,
             project_id: if project == vendetta_protocol::CHATS {
                 Some(vendetta_protocol::rpc::projects::CHATS_ID.to_owned())
             } else {
@@ -370,7 +370,7 @@ impl State {
         let mut turns = HashMap::new();
         let mut stopping = HashMap::new();
         let mut stale_builds = HashMap::new();
-        let mut machines = HashMap::new();
+        let mut sandboxes = HashMap::new();
         let mut workers = HashMap::new();
         let mut key_workers = HashMap::new();
         let mut checkouts = HashMap::new();
@@ -414,8 +414,8 @@ impl State {
             if chat.local {
                 locals.insert(chat.topic.clone());
             }
-            if let Some(machine) = chat.machine {
-                machines.insert(chat.topic.clone(), machine);
+            if let Some(sandbox) = chat.sandbox {
+                sandboxes.insert(chat.topic.clone(), sandbox);
             }
             if let Some(worker) = chat.worker {
                 workers.insert(chat.topic.clone(), worker);
@@ -474,10 +474,10 @@ impl State {
                 .cloned(),
         );
         changed.extend(
-            self.machines
+            self.sandboxes
                 .keys()
-                .chain(machines.keys())
-                .filter(|topic| self.machines.get(*topic) != machines.get(*topic))
+                .chain(sandboxes.keys())
+                .filter(|topic| self.sandboxes.get(*topic) != sandboxes.get(*topic))
                 .cloned(),
         );
         changed.extend(
@@ -581,11 +581,11 @@ impl State {
         self.conversations = conversations;
         self.conversation_keys = conversation_keys;
         self.remember_fleet_keys();
-        self.machines = machines;
+        self.sandboxes = sandboxes;
         self.declared = declared;
         self.shared = shared;
         self.shares = shares;
-        // A group's sharer or machine follows its chats.
+        // A group's sharer or sandbox follows its chats.
         for group in self.wire_groups() {
             if !groups_before.contains(&group) {
                 self.emit(json!({"type": "group", "group": group}));

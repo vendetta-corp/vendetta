@@ -194,7 +194,7 @@ mod tests {
             manager: false,
             managers: Vec::new(),
             team_working: false,
-            machine: None,
+            sandbox: None,
             worker: None,
             shared: None,
             shares: Vec::new(),

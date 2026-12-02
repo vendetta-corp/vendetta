@@ -44,7 +44,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// A worker's name names its places to the others (`WORKER`,
-/// `WORKER/MACHINE`): never `host`, each worker's own, nor with a `/`.
+/// `WORKER/SANDBOX`): never `host`, each worker's own, nor with a `/`.
 pub fn valid_worker_name(name: &str) -> bool {
     valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains('/')
 }
@@ -167,7 +167,7 @@ pub fn invite_command(name: Option<String>) -> Result<()> {
 }
 
 /// What to run on the worker: the coordinator's `public_url`, else its
-/// `listen` address, which only this computer reaches.
+/// `listen` address, which only this host reaches.
 fn join_hint(settings: &super::Settings, code: &str) -> String {
     match &settings.public_url {
         Some(url) => {
@@ -175,7 +175,7 @@ fn join_hint(settings: &super::Settings, code: &str) -> String {
         }
         None => format!(
             "On the worker, within 10 minutes: vendetta coordinator join http://{} {code}\n\
-             (that address is this computer's alone: set [coordinator] public_url to the URL other computers reach)",
+             (that address is this host's alone: set [coordinator] public_url to the URL other hosts reach)",
             settings.listen
         ),
     }

@@ -29,7 +29,7 @@ pub fn describe(status: &Value, now: u64) -> String {
     }
     let targets = status["targets"].as_array().cloned().unwrap_or_default();
     if targets.is_empty() {
-        out.push_str("No targets: no machines or instances use it yet.\n");
+        out.push_str("No targets: no sandboxes or instances use it yet.\n");
     }
     for target in targets {
         let used = target["last_used_ms"]
@@ -62,7 +62,7 @@ mod tests {
     fn the_status_reads_as_text() {
         let now = 10_000_000;
         let status = json!({"plugin": "running", "source": {"hosts": ["git.example.dev"]},
-            "targets": [{"id": "machine:groceries", "state": "active", "last_used_ms": now - 60_000,
+            "targets": [{"id": "sandbox:groceries", "state": "active", "last_used_ms": now - 60_000,
                          "requests": 4, "refused": 1, "error": null}]});
         let text = describe(&status, now);
         assert!(

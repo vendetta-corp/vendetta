@@ -100,10 +100,10 @@ impl Recorded for Entry {
         true
     }
     // A filtered or temporarily unreadable process is not an exited session.
-    /// A machine's process is never looked for here: its machine said it
+    /// A sandbox's process is never looked for here: its sandbox said it
     /// exited, and checks again as it deletes.
     fn process_exited(&self) -> bool {
-        crate::people::machines::route::entry_machine(self).is_some()
+        crate::people::sandboxes::route::entry_sandbox(self).is_some()
             || self.boot != boot_id()
             || process_exited(self.pid, &self.process_start)
     }

@@ -185,9 +185,9 @@ pub struct ScheduleConfig {
     pub place: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subdir: Option<String>,
-    /// The box a run makes the project's own container place on.
-    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
-    pub on_box: Option<String>,
+    /// The host a run makes the project's own container place on.
+    #[serde(rename = "host", default, skip_serializing_if = "Option::is_none")]
+    pub on_host: Option<String>,
     /// `update_schedule`: the schedule as the person confirming saw it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<Schedule>,

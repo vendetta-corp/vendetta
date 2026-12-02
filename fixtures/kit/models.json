@@ -7277,7 +7277,7 @@
     "id": "2",
     "kept": false,
     "ephemeral": false,
-    "machine": {
+    "sandbox": {
      "name": "box",
      "state": "stopped"
     },

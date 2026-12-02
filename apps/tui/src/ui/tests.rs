@@ -4201,35 +4201,35 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
     assert!(app.rows.iter().any(|row| row.hostless() == Some(1)));
 }
 
-/// A machine agent as the worker lists it: pid 0, no host pane, and its
-/// wrapped keys, with `machine`.
-fn machine_value(inner_pid: u32, state: &str, machine_state: &str) -> serde_json::Value {
+/// A sandbox agent as the worker lists it: pid 0, no host pane, and its
+/// wrapped keys, with `sandbox`.
+fn sandbox_value(inner_pid: u32, state: &str, sandbox_state: &str) -> serde_json::Value {
     let inner = vendetta_protocol::process_key("boot", "claude", inner_pid, "1");
     serde_json::json!({
         "id": format!("a{inner_pid}"), "provider": "claude",
-        "title": format!("Machine task {inner_pid}"), "pid": 0, "session_id": "s",
+        "title": format!("Sandbox task {inner_pid}"), "pid": 0, "session_id": "s",
         "state": state, "question_pending": false, "detail": "", "updated_ms": 1,
-        "source": "hook", "cwd": "/home/me/.local/state/vendetta/machines/project/repo",
+        "source": "hook", "cwd": "/home/me/.local/state/vendetta/sandboxes/project/repo",
         "project": "project", "pane": "", "window": "", "tmux_session_id": "",
         "sessions": [],
-        "process_key": vendetta_protocol::machine_key("project", &inner).unwrap(),
-        "conversation_key": vendetta_protocol::machine_key(
+        "process_key": vendetta_protocol::sandbox_key("project", &inner).unwrap(),
+        "conversation_key": vendetta_protocol::sandbox_key(
             "project",
             &format!("{inner}-conversation"),
         ),
-        "machine": {"name": "project", "state": machine_state, "pid": inner_pid,
+        "sandbox": {"name": "project", "state": sandbox_state, "pid": inner_pid,
                     "pane": "%3", "window": "@1", "session": "$0", "host_pane": "%41"},
     })
 }
 
-/// `value`, a machine entry, as another person's worker lists it to this
+/// `value`, a sandbox entry, as another person's worker lists it to this
 /// one: its keys wrapped with their name, and `shared`.
 fn received_value(mut value: serde_json::Value, state: &str) -> serde_json::Value {
     let wrap = |key: &serde_json::Value| {
         vendetta_protocol::peer_key("georgi", key.as_str().unwrap()).unwrap()
     };
-    let session = format!("s{}", value["machine"]["pid"]);
-    let inner: serde_json::Value = vendetta_protocol::machine_key(
+    let session = format!("s{}", value["sandbox"]["pid"]);
+    let inner: serde_json::Value = vendetta_protocol::sandbox_key(
         "project",
         &vendetta_protocol::serialized_key("conversation", &["claude", &session]),
     )
@@ -4247,15 +4247,15 @@ fn received_value(mut value: serde_json::Value, state: &str) -> serde_json::Valu
 fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     let mut app = App::new(tree());
     let mut panes = tracked_panes();
-    // This person's own machine project of the same name, shared with Ana.
-    let mut own = machine_value(170, "running", "running");
+    // This person's own sandbox project of the same name, shared with Ana.
+    let mut own = sandbox_value(170, "running", "running");
     own["shares"] = serde_json::json!([{"id": "s-1", "person": "ana", "name": "Ana"}]);
     let mut listed = vec![
         own,
-        received_value(machine_value(171, "running", "running"), "linked"),
+        received_value(sandbox_value(171, "running", "running"), "linked"),
     ];
-    let mut machines = crate::machines_ui::assign(&mut listed);
-    let mut ended = machine_value(160, "idle", "running");
+    let mut sandboxes = crate::sandboxes_ui::assign(&mut listed);
+    let mut ended = sandbox_value(160, "idle", "running");
     ended["id"] = "history-1".into();
     ended["exited"] = true.into();
     ended["tab"] = "0: Agents".into();
@@ -4263,11 +4263,11 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
         ended[field] = "".into();
     }
     let mut recorded = vec![received_value(ended, "linked")];
-    machines.extend(crate::machines_ui::assign(&mut recorded));
+    sandboxes.extend(crate::sandboxes_ui::assign(&mut recorded));
     app.unplaced = place_agents(&mut panes, &listed);
     app.panes = panes;
     app.teams = Teams::listed(&listed, &recorded);
-    app.teams.machines = machines;
+    app.teams.sandboxes = sandboxes;
     let mut entry: vendetta_protocol::history::Entry =
         serde_json::from_value(recorded[0].clone()).unwrap();
     entry.exited = true;
@@ -4317,7 +4317,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     assert!(screen.contains("shared by Georgi"), "{screen}");
     assert!(
         process_label(app.unplaced[1].pid, listed[1]["process_key"].as_str())
-            .contains("georgi's machine project")
+            .contains("georgi's sandbox project")
     );
 
     // What the sharer keeps says why.
@@ -4345,7 +4345,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     assert!(
         app.share_refusal(Action::Confirm)
             .unwrap()
-            .contains("run on their computer")
+            .contains("run on their host")
     );
     // This person's own agent is unaffected.
     app.selected = agent_row(&app, 0);
@@ -4366,8 +4366,8 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     app.history_selected = 0;
     assert_eq!(app.share_refusal(Action::Confirm), None);
     assert!(app.share_refusal(Action::Close).is_some());
-    for machine in app.teams.machines.values_mut() {
-        if let Some(shared) = machine.shared.as_mut() {
+    for sandbox in app.teams.sandboxes.values_mut() {
+        if let Some(shared) = sandbox.shared.as_mut() {
             shared.state = vendetta_protocol::SharedState::Unreachable;
         }
     }
@@ -4387,31 +4387,31 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
 }
 
 #[test]
-fn machine_agents_join_their_project_apart_from_every_host_pane() {
+fn sandbox_agents_join_their_project_apart_from_every_host_pane() {
     let mut app = App::new(tree());
     let mut panes = tracked_panes();
     let host_agents: Vec<usize> = panes.iter().map(|pane| pane.agents.len()).collect();
-    // Both machine agents have pid 0 and no pane; a host pane with an empty
+    // Both sandbox agents have pid 0 and no pane; a host pane with an empty
     // ID or PID 0 must not take them.
     panes[0].id.clear();
     let mut listed = vec![
-        machine_value(170, "running", "running"),
-        machine_value(171, "idle", "stopped"),
+        sandbox_value(170, "running", "running"),
+        sandbox_value(171, "idle", "stopped"),
     ];
-    let mut machines = crate::machines_ui::assign(&mut listed);
+    let mut sandboxes = crate::sandboxes_ui::assign(&mut listed);
     let mut recorded = vec![serde_json::json!({
         "id": "history-1", "boot": "", "server": "", "pane": "", "tmux_session": "",
         "provider": "claude", "pid": 0, "process_start": "", "session_id": "old",
-        // A stopped machine's entries, from the host's copy, have no detail.
-        "state": "idle", "updated_ms": 1, "title": "Ended in machine",
+        // A stopped sandbox's entries, from the host's copy, have no detail.
+        "state": "idle", "updated_ms": 1, "title": "Ended in sandbox",
         "project": "project", "tab": "0: Agents", "exited": true,
-        "process_key": vendetta_protocol::machine_key(
+        "process_key": vendetta_protocol::sandbox_key(
             "project",
             &vendetta_protocol::process_key("boot", "claude", 160, "1"),
         ),
-        "machine": {"name": "project", "state": "running", "pid": 160},
+        "sandbox": {"name": "project", "state": "running", "pid": 160},
     })];
-    machines.extend(crate::machines_ui::assign(&mut recorded));
+    sandboxes.extend(crate::sandboxes_ui::assign(&mut recorded));
     app.unplaced = place_agents(&mut panes, &listed);
     assert_eq!(
         panes
@@ -4422,7 +4422,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
     );
     app.panes = panes;
     app.teams = Teams::listed(&listed, &recorded);
-    app.teams.machines = machines;
+    app.teams.sandboxes = sandboxes;
     let mut entry: vendetta_protocol::history::Entry =
         serde_json::from_value(recorded[0].clone()).unwrap();
     entry.exited = true;
@@ -4452,13 +4452,13 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         assert_eq!(app.rows[row].target(&app.panes), None);
         app.selected = row;
         assert_eq!(
-            app.selected_machine().map(|machine| &machine.process_key),
+            app.selected_sandbox().map(|sandbox| &sandbox.process_key),
             listed[index]["process_key"]
                 .as_str()
                 .map(str::to_owned)
                 .as_ref()
         );
-        // Each names its own conversation, not another machine agent's.
+        // Each names its own conversation, not another sandbox agent's.
         assert_eq!(
             app.name_subject().map(|(key, _)| key),
             listed[index]["conversation_key"]
@@ -4467,7 +4467,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         );
     }
     // The running one shows its state, the stopped one that it is stopped,
-    // both with the machine badge, as does their project.
+    // both with the sandbox badge, as does their project.
     let badge = |row: usize| {
         summary(
             &app.rows[row],
@@ -4478,9 +4478,9 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
             &LargeIcons::new(),
         )
     };
-    let machine = app.icons.get(Icon::Machine);
+    let sandbox = app.icons.get(Icon::Sandbox);
     let running = badge(rows[0]).to_string();
-    assert!(running.contains(machine), "{running}");
+    assert!(running.contains(sandbox), "{running}");
     assert!(
         running.contains(app.icons.state(State::Running)),
         "{running}"
@@ -4495,32 +4495,32 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
             .any(|span| span.content.contains(app.icons.get(Icon::Stopped))
                 && span.style.fg == Some(MUTED))
     );
-    assert!(badge(project).to_string().contains(machine));
-    assert!(app.row_has_machine(&app.rows[project]));
+    assert!(badge(project).to_string().contains(sandbox));
+    assert!(app.row_has_sandbox(&app.rows[project]));
 
     // The ended conversation is in the history, never at a host tab.
     assert!(app.rows.iter().all(|row| row.archive.is_none()));
     assert!(archive_location(&app.history[0], &app.panes, &app.server).is_none());
     assert_eq!(
         app.conversation(&app.history[0]),
-        app.teams.machines[&app.history[0].pid].conversation_key
+        app.teams.sandboxes[&app.history[0].pid].conversation_key
     );
 
-    // Gone from the listing, its entry is exited before the machine's history says so.
-    let exited: Vec<bool> = machine_entries_exited(&recorded, &listed)
+    // Gone from the listing, its entry is exited before the sandbox's history says so.
+    let exited: Vec<bool> = sandbox_entries_exited(&recorded, &listed)
         .map(|(_, exited)| exited)
         .collect();
     assert_eq!(exited, [true]);
     let mut still = recorded.clone();
     still[0]["exited"] = false.into();
     still[0]["process_key"] = listed[0]["process_key"].clone();
-    let exited: Vec<bool> = machine_entries_exited(&still, &listed)
+    let exited: Vec<bool> = sandbox_entries_exited(&still, &listed)
         .map(|(_, e)| e)
         .collect();
     assert_eq!(exited, [false]);
-    still[0]["machine"] = serde_json::Value::Null;
+    still[0]["sandbox"] = serde_json::Value::Null;
     still[0]["process_key"] = "vendetta:process:v1/elsewhere".into();
-    let exited: Vec<bool> = machine_entries_exited(&still, &listed)
+    let exited: Vec<bool> = sandbox_entries_exited(&still, &listed)
         .map(|(_, e)| e)
         .collect();
     assert_eq!(
@@ -4529,40 +4529,40 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         "a host entry is the worker's to call exited"
     );
 
-    // A live machine agent's history entry names its machine as its server,
+    // A live sandbox agent's history entry names its sandbox as its server,
     // and is still the live agent, never an exited one.
     let mut live = app.history[0].clone();
     live.exited = false;
     live.pid = app.unplaced[0].pid;
-    live.server = "vendetta-machine:project".into();
+    live.server = "vendetta-sandbox:project".into();
     let label = app.history_label(&live, false);
     assert!(
-        !label.contains("(exited)") && label.contains("Machine task 170"),
+        !label.contains("(exited)") && label.contains("Sandbox task 170"),
         "{label}"
     );
 
-    // The preview names the machine; typing in it is not offered.
+    // The preview names the sandbox; typing in it is not offered.
     app.selected = rows[0];
     let screen = rendered(&mut app, 160, 30);
-    assert!(screen.contains("machine project"), "{screen}");
+    assert!(screen.contains("sandbox project"), "{screen}");
     assert!(!screen.contains("Runs outside tmux"), "{screen}");
-    assert!(machine_typing(&app.config.keys).contains("not in machines yet"));
+    assert!(sandbox_typing(&app.config.keys).contains("not in sandboxes yet"));
     assert_eq!(
         process_label(app.unplaced[0].pid, listed[0]["process_key"].as_str()),
-        "in machine project"
+        "in sandbox project"
     );
     assert_eq!(process_label(4242, None), "PID 4242");
 
     // A refusal shows its sentence, not its code.
-    app.error = "machine_stopped: The machine project is stopped.".into();
+    app.error = "sandbox_stopped: The sandbox project is stopped.".into();
     let screen = rendered(&mut app, 160, 30);
     assert!(
-        screen.contains("The machine project is stopped."),
+        screen.contains("The sandbox project is stopped."),
         "{screen}"
     );
-    assert!(!screen.contains("machine_stopped"), "{screen}");
+    assert!(!screen.contains("sandbox_stopped"), "{screen}");
 
-    // A new session never starts in a machine conversation's folder.
+    // A new session never starts in a sandbox conversation's folder.
     app.history[0].cwd = "/srv/project".into();
     app.focus = Focus::History;
     app.history_selected = app
@@ -4576,7 +4576,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
     );
     assert_eq!(app.session_cwd(), None);
 
-    // Deleting it goes only as the worker's plan, which deletes it in the machine.
+    // Deleting it goes only as the worker's plan, which deletes it in the sandbox.
     let deletion = Deletion::new(
         &app.server,
         Vec::new(),
@@ -4584,14 +4584,14 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         vec![(app.history[0].clone(), Vec::new())],
     );
     let refused = deletion_request(&deletion, None).unwrap_err().to_string();
-    assert!(refused.contains("inside its machine"), "{refused}");
-    // The worker's plan, as it answers plan_history_deletion for a machine's.
+    assert!(refused.contains("inside its sandbox"), "{refused}");
+    // The worker's plan, as it answers plan_history_deletion for a sandbox's.
     let planned = serde_json::json!({
-        "plan": {"machine": "project", "inner": {"entries": [], "opaque": 1},
+        "plan": {"sandbox": "project", "inner": {"entries": [], "opaque": 1},
                  "host": serde_json::to_value(&deletion).unwrap()},
         "topics": [], "conversation_key": "k",
     });
-    let (shown, plan) = machine_deletion(
+    let (shown, plan) = sandbox_deletion(
         &serde_json::from_value(planned.clone()).unwrap(),
         &app.history[0],
     )
@@ -4602,15 +4602,15 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         "the plan goes back exactly as planned"
     );
     let here = serde_json::json!({"plan": serde_json::to_value(&deletion).unwrap()});
-    assert!(machine_deletion(&serde_json::from_value(here).unwrap(), &app.history[0]).is_err());
+    assert!(sandbox_deletion(&serde_json::from_value(here).unwrap(), &app.history[0]).is_err());
     let (method, arguments) = deletion_request(&shown, Some(&plan)).unwrap();
     assert_eq!((method, &arguments["plan"]), ("delete_history", &plan));
 }
 
 #[test]
-fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place() {
+fn a_sandbox_conversation_resumes_into_its_attach_pane_never_the_receipts_place() {
     let receipt = resumed(serde_json::json!({
-        "machine": {"name": "project", "state": "running"},
+        "sandbox": {"name": "project", "state": "running"},
         "process_key": "vendetta:machine:v1/7:project/5:inner",
         "server_key": "inside,9", "target": "$9:@9.%9", "pane": "%9",
     }));
@@ -4630,20 +4630,20 @@ fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
     );
     let host = restored(
         &resumed(serde_json::json!({"server_key": "host,1", "target": "$1:@1.%1"})),
-        |_| panic!("a host conversation never opens through a machine"),
+        |_| panic!("a host conversation never opens through a sandbox"),
     )
     .unwrap();
     assert_eq!(host.target, "$1:@1.%1");
 
     // Resumed but not listed yet: the host attach pane its receipt names.
     let unlisted = resumed(serde_json::json!({
-        "machine": {"name": "project", "target": "$9:@9.%9"},
+        "sandbox": {"name": "project", "target": "$9:@9.%9"},
         "process_key": null, "server_key": "host,1", "target": "$1:@2.%41",
     }));
     let opened = restored(&unlisted, |_| panic!("no key to focus")).unwrap();
     assert_eq!(opened.target, "$1:@2.%41");
     let detached = resumed(serde_json::json!({
-        "machine": {"name": "project"}, "process_key": null,
+        "sandbox": {"name": "project"}, "process_key": null,
         "server_key": "", "target": "",
     }));
     assert!(restored(&detached, |_| panic!("no key to focus")).is_err());
@@ -4654,12 +4654,12 @@ fn resumed(receipt: serde_json::Value) -> vendetta_protocol::rpc::launch::Resume
 }
 
 #[test]
-fn a_new_session_never_starts_in_a_machines_folder() {
+fn a_new_session_never_starts_in_a_sandboxes_folder() {
     let mut app = App::new(tree());
     let mut panes = tracked_panes();
     let state = vendetta_protocol::state_directory();
     panes[0].cwd = state
-        .join("machines/project/project")
+        .join("sandboxes/project/project")
         .to_string_lossy()
         .into_owned();
     app.panes = panes;
@@ -4667,7 +4667,7 @@ fn a_new_session_never_starts_in_a_machines_folder() {
     app.selected = app.rows.iter().position(|row| row.pane == Some(0)).unwrap();
     assert!(
         app.selected_pane()
-            .is_some_and(|pane| pane.cwd.contains("/machines/"))
+            .is_some_and(|pane| pane.cwd.contains("/sandboxes/"))
     );
     assert_eq!(app.session_cwd(), None);
     app.panes[0].cwd = "/srv/project".into();
@@ -5041,7 +5041,7 @@ fn the_project_editor_opens_on_a_records_header_only() {
 }
 
 #[test]
-fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine() {
+fn sandbox_projects_with_no_agents_are_listed_and_start_one_in_their_sandbox() {
     let hosts = &crate::host::tests::hosts("/unused".into());
     let mut app = App::new(Config {
         view: View::All,
@@ -5050,12 +5050,12 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
     });
     app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     app.panes = panes();
-    app.teams.container_projects = crate::machines_ui::projects(&serde_json::json!({
-        "machines": [
+    app.teams.sandbox_projects = crate::sandboxes_ui::projects(&serde_json::json!({
+        "sandboxes": [
             {"name": "groceries", "project": "groceries", "state": "stopped",
-             "repo": "/srv/groceries", "box": "lab"},
+             "repo": "/srv/groceries", "host": "lab"},
             {"name": "pantry", "project": "pantry", "state": "running",
-             "repo": "/srv/pantry", "box": null},
+             "repo": "/srv/pantry", "host": null},
         ],
         "host": {"os": "linux", "tags": []},
     }));
@@ -5064,7 +5064,7 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
         labels(&app, app.project_rows()),
         ["project", "groceries", "pantry"]
     );
-    let machine = app.icons.get(Icon::Machine).to_owned();
+    let sandbox = app.icons.get(Icon::Sandbox).to_owned();
     let screen = rendered(&mut app, 120, 30);
     let line = |screen: &str, name: &str| {
         screen
@@ -5074,11 +5074,11 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
             .to_owned()
     };
     assert!(
-        line(&screen, "groceries").contains(&format!("groceries {machine} stopped")),
+        line(&screen, "groceries").contains(&format!("groceries {sandbox} stopped")),
         "{screen}"
     );
     let pantry = line(&screen, "pantry");
-    assert!(pantry.contains(&format!("pantry {machine}")), "{screen}");
+    assert!(pantry.contains(&format!("pantry {sandbox}")), "{screen}");
     assert!(!pantry.contains("running"), "{screen}");
     // Search finds them as any project.
     app.search_scope = Some(SearchScope::Projects);
@@ -5112,17 +5112,17 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
     app.rebuild();
     let screen = rendered(&mut app, 120, 30);
     assert!(
-        line(&screen, "groceries").contains(&format!("{machine} stopped")),
+        line(&screen, "groceries").contains(&format!("{sandbox} stopped")),
         "{screen}"
     );
     // A project with a host session opens it, as before.
     app.selected = row_of(&app, "project");
     assert!(!app.opens_new_agent());
-    // A container project with a pane open here: its badge before its folder,
+    // A sandbox project with a pane open here: its badge before its folder,
     // and Enter opens that session.
     app.teams
-        .container_projects
-        .push(crate::machines_ui::Project {
+        .sandbox_projects
+        .push(crate::sandboxes_ui::Project {
             name: "project".into(),
             state: "running".into(),
             ..Default::default()
@@ -5131,7 +5131,7 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
     let screen = rendered(&mut app, 120, 30);
     let project = line(&screen, "▾ project");
     assert!(
-        project.contains(&format!("{machine}  /tmp/project")),
+        project.contains(&format!("{sandbox}  /tmp/project")),
         "{screen}"
     );
     app.selected = row_of(&app, "project");

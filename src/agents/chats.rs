@@ -38,7 +38,7 @@ pub(crate) fn new_folder(name: Option<&str>) -> Result<String> {
 }
 
 /// Makes `ROOT/YYYY-MM-DD-SLUG`, as [`new_folder`] does in `chats/`: a
-/// person's Chats machine keeps its chats in its own clone.
+/// person's Chats sandbox keeps its chats in its own clone.
 pub(crate) fn new_folder_in(root: &Path, name: Option<&str>) -> Result<String> {
     std::fs::DirBuilder::new()
         .recursive(true)

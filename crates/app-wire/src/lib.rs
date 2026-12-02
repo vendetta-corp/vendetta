@@ -519,9 +519,9 @@ pub struct SecretRequester {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// The container machine the agent runs in.
+    /// The container sandbox the agent runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// The person whose agent it is, for a vault the admin shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
@@ -905,7 +905,7 @@ pub struct Note {
     pub mentions: Vec<NotePerson>,
 }
 
-/// A person of a shared chat: their name on this computer, what a note's
+/// A person of a shared chat: their name on this host, what a note's
 /// `mentions` name, and their display name.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1113,9 +1113,9 @@ pub struct Group {
     /// A project another person shares: their display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_by: Option<String>,
-    /// The project's machine, when it is a container project.
+    /// The project's sandbox, when it is a sandbox project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<AgentMachine>,
+    pub sandbox: Option<AgentSandbox>,
     /// The project record this group is (`agents projects`' `id`), by which
     /// groups are keyed; absent for another person's shared project, whose
     /// ids are theirs.
@@ -1156,7 +1156,7 @@ pub struct ShareTo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Share {
     pub id: String,
-    /// The container project shared.
+    /// The sandbox project shared.
     pub project: String,
     /// The person's name and display name.
     pub person: String,
@@ -1188,11 +1188,11 @@ pub struct Shares {
     pub received: Vec<ReceivedShare>,
 }
 
-/// A person on this computer: one the admin added, or the admin.
+/// A person on this host: one the admin added, or the admin.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Person {
-    /// Their name on this computer; what shares name.
+    /// Their name on this host; what shares name.
     pub name: String,
     pub display_name: String,
     pub admin: bool,
@@ -1201,7 +1201,7 @@ pub struct Person {
     pub state: PeerState,
 }
 
-/// A slow step's job: a person or a container project being added,
+/// A slow step's job: a person or a sandbox project being added,
 /// updated, or removed.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1246,23 +1246,23 @@ impl Job {
     /// A step's name in words, as its job means it: `image` is "Build the
     /// image", `restart` "Start it after a reboot" in a new project and
     /// "Restart their Vendetta" in an update. The worker's step names are in
-    /// src/people and src/people/machines/container.rs.
+    /// src/people and src/people/sandboxes/container.rs.
     pub fn step_title(step: &str, kind: JobKind) -> String {
         use JobKind::*;
         let removing = matches!(kind, PeopleRemove | ProjectRemove);
         let person = matches!(kind, PeopleAdd | PeopleUpdate | PeopleRemove);
         match step {
-            // Every machine moved onto a new install's image.
-            "image" if kind == MachinesUpdate => "Get the new image",
-            "machines" if kind == MachinesUpdate => "Update each machine when it is idle",
+            // Every sandbox moved onto a new install's image.
+            "image" if kind == SandboxesUpdate => "Get the new image",
+            "sandboxes" if kind == SandboxesUpdate => "Update each sandbox when it is idle",
             "cleanup" => "Remove old images",
-            // A container project made or recreated.
+            // A sandbox project made or recreated.
             "config" => "Write the configuration",
             "image" => "Build the image",
             "clone" => "Clone the repository",
             "claude" => "Connect Claude",
-            "create" => "Create the machine",
-            "recreate" => "Recreate the machine",
+            "create" => "Create the sandbox",
+            "recreate" => "Recreate the sandbox",
             "restart" if person => "Restart their Vendetta",
             "restart" => "Start it after a reboot",
             "ready" if kind == PeopleAdd => "Mark them ready",
@@ -1278,12 +1278,12 @@ impl Job {
             "serve" if removing => "Take back their address",
             "serve" => "Give them their address",
             "master" => "Make their Master",
-            "machines" if removing => "Remove their containers and volumes",
-            "machines" => "Move their stopped machines to the new image",
+            "sandboxes" if removing => "Remove their containers and volumes",
+            "sandboxes" => "Move their stopped sandboxes to the new image",
             "targets" => "Remove their Claude and git access",
-            // A container project removed.
+            // A sandbox project removed.
             "shares" => "End the shares",
-            "container" => "Remove the container",
+            "sandbox" => "Remove the sandbox",
             "volumes" => "Delete the volumes",
             "forget" if kind == ProjectRemove => "Forget the project",
             "forget" => "Forget them",
@@ -1323,8 +1323,8 @@ pub enum JobKind {
     PeopleRemove,
     ProjectCreate,
     ProjectRemove,
-    MachineRecreate,
-    MachinesUpdate,
+    SandboxRecreate,
+    SandboxesUpdate,
 }
 
 #[typeshare]
@@ -1346,11 +1346,11 @@ pub struct PeopleOverview {
     pub me: OverviewMe,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub everyone: Option<EveryoneSharing>,
-    /// The agents this worker starts on its own computer.
+    /// The agents this worker starts on its own host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<HostSharing>,
     pub people: Vec<OverviewPerson>,
-    /// Each of the admin's container projects' resolved list.
+    /// Each of the admin's sandbox projects' resolved list.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub projects: std::collections::HashMap<String, Vec<SharingItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1370,7 +1370,7 @@ pub struct OverviewMe {
     pub admin: bool,
     /// "3 projects · 1 shared with Ana".
     pub line: String,
-    /// Container projects first; never the Master's.
+    /// Sandbox projects first; never the Master's.
     pub projects: Vec<MyProject>,
 }
 
@@ -1379,11 +1379,11 @@ pub struct OverviewMe {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MyProject {
     pub name: String,
-    pub container: bool,
-    /// A container project's machine.
+    pub sandbox: bool,
+    /// A sandbox project's sandbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<ContainerState>,
-    /// A host project's folder, which "Move into a container" passes to
+    pub state: Option<SandboxProjectState>,
+    /// A host project's folder, which "Move into a sandbox" passes to
     /// `projects` `create {from: {existing}}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
@@ -1399,7 +1399,7 @@ pub struct SharedWith {
     pub share: String,
 }
 
-/// The Everyone row: what every person and container project gets.
+/// The Everyone row: what every person and sandbox project gets.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EveryoneSharing {
@@ -1516,7 +1516,7 @@ pub struct PersonProject {
     /// The share's id: received for theirs, given for this person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<String>,
-    pub state: ContainerState,
+    pub state: SandboxProjectState,
 }
 
 #[typeshare]
@@ -1591,7 +1591,7 @@ pub enum SharingSource {
 #[serde(rename_all = "snake_case")]
 pub enum SharingState {
     Ok,
-    /// Their machine has its own of that name, which wins.
+    /// Their sandbox has its own of that name, which wins.
     Own,
     /// The admin's side has none now.
     Unavailable,
@@ -1614,7 +1614,7 @@ pub struct SharingItem {
     /// One that is not is dimmed ("From Everyone").
     pub here: bool,
     pub state: SharingState,
-    /// Running machines that take it when next restarted.
+    /// Running sandboxes that take it when next restarted.
     #[serde(default)]
     pub restart: Vec<String>,
     /// Your own agents' or project's Claude, which they always have: no
@@ -1817,15 +1817,15 @@ pub struct ProviderItem {
     pub clone_url: String,
 }
 
-/// A container project (`projects` `list`).
+/// A sandbox project (`projects` `list`).
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ContainerProject {
+pub struct SandboxProject {
     pub name: String,
-    pub state: ContainerState,
+    pub state: SandboxProjectState,
     /// The person's checkout it was cloned from.
     pub repo: String,
-    pub origin: ContainerOrigin,
+    pub origin: SandboxOrigin,
     /// It runs the image the person's Vendetta builds now.
     pub image_current: bool,
     pub memory: String,
@@ -1838,15 +1838,15 @@ pub struct ContainerProject {
     pub shares: Vec<ShareTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// The box it runs on (`[machines.boxes]`); none for this computer.
-    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
-    pub on_box: Option<String>,
+    /// The host it runs on (`[hosts]`); none for this host.
+    #[serde(default, rename = "host", skip_serializing_if = "Option::is_none")]
+    pub on_host: Option<String>,
 }
 
-/// A box a new container project can run on (`projects` `list`'s `boxes`).
+/// A host a new sandbox project can run on (`projects` `list`'s `hosts`).
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ContainerBox {
+pub struct SandboxHost {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -1855,7 +1855,7 @@ pub struct ContainerBox {
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum ContainerState {
+pub enum SandboxProjectState {
     Running,
     Stopped,
     Unreachable,
@@ -1866,21 +1866,21 @@ pub enum ContainerState {
     Updating,
 }
 
-/// How a container project began.
+/// How a sandbox project began.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum ContainerOrigin {
+pub enum SandboxOrigin {
     Existing,
     New,
     Clone,
 }
 
-/// Whether a project machine can be reached (docs/machines.md).
+/// Whether a project sandbox can be reached (docs/sandboxes.md).
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum MachineState {
+pub enum SandboxState {
     Running,
     /// Its container is stopped: its conversations are exited until resumed.
     Stopped,
@@ -2055,38 +2055,38 @@ pub struct TopicWorker {
     pub name: String,
 }
 
-/// The project machine an agent runs in; absent for the computer's own.
+/// The project sandbox an agent runs in; absent for the host's own.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AgentMachine {
+pub struct AgentSandbox {
     pub name: String,
-    pub state: MachineState,
+    pub state: SandboxState,
 }
 
-/// Why the worker refused a request about a project machine, before
+/// Why the worker refused a request about a project sandbox, before
 /// anything reached it: `send_failed` and `*_result` carry it as `reason`
 /// beside a `message` for people.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum Refusal {
-    #[serde(rename = "machine_stopped")]
+    #[serde(rename = "sandbox_stopped")]
     Stopped,
-    #[serde(rename = "machine_unreachable")]
+    #[serde(rename = "sandbox_unreachable")]
     Unreachable,
-    #[serde(rename = "machine_unavailable")]
+    #[serde(rename = "sandbox_unavailable")]
     Unavailable,
-    #[serde(rename = "machine_unsupported")]
+    #[serde(rename = "sandbox_unsupported")]
     Unsupported,
-    /// Too many calls into the machine at once: nothing reached it.
-    #[serde(rename = "machine_busy")]
+    /// Too many calls into the sandbox at once: nothing reached it.
+    #[serde(rename = "sandbox_busy")]
     Busy,
-    /// The machine is being made again on a new image: try once it runs.
-    #[serde(rename = "machine_updating")]
+    /// The sandbox is being made again on a new image: try once it runs.
+    #[serde(rename = "sandbox_updating")]
     Updating,
     /// The project is not shared with this person.
     #[serde(rename = "share_none")]
     ShareNone,
-    /// Only the sharer does this: stop, delete, and the machine's own.
+    /// Only the sharer does this: stop, delete, and the sandbox's own.
     #[serde(rename = "sharer_only")]
     SharerOnly,
     #[serde(rename = "share_revoked")]
@@ -2097,9 +2097,9 @@ pub enum Refusal {
     /// What shares do not do: teams or schedules across people, and the like.
     #[serde(rename = "peer_unsupported")]
     PeerUnsupported,
-    /// Only container projects and their chats can be shared.
-    #[serde(rename = "not_container")]
-    NotContainer,
+    /// Only sandbox projects and their chats can be shared.
+    #[serde(rename = "not_sandbox")]
+    NotSandbox,
     /// The folder is not a git repository; `make_git` makes it one.
     #[serde(rename = "not_git")]
     NotGit,
@@ -2129,22 +2129,22 @@ pub enum Refusal {
 
 impl Refusal {
     /// The reason and sentence of a worker error whose text starts with a
-    /// refusal code and `: ` (docs/protocol.md, "Project machines").
+    /// refusal code and `: ` (docs/protocol.md, "Project sandboxes").
     pub fn parse(text: &str) -> Option<(Self, &str)> {
         let (code, sentence) = text.split_once(": ")?;
         let reason = match code {
-            "machine_stopped" => Self::Stopped,
-            "machine_unreachable" => Self::Unreachable,
-            "machine_unavailable" => Self::Unavailable,
-            "machine_unsupported" => Self::Unsupported,
-            "machine_busy" => Self::Busy,
-            "machine_updating" => Self::Updating,
+            "sandbox_stopped" => Self::Stopped,
+            "sandbox_unreachable" => Self::Unreachable,
+            "sandbox_unavailable" => Self::Unavailable,
+            "sandbox_unsupported" => Self::Unsupported,
+            "sandbox_busy" => Self::Busy,
+            "sandbox_updating" => Self::Updating,
             "share_none" => Self::ShareNone,
             "sharer_only" => Self::SharerOnly,
             "share_revoked" => Self::ShareRevoked,
             "peer_unreachable" => Self::PeerUnreachable,
             "peer_unsupported" => Self::PeerUnsupported,
-            "not_container" => Self::NotContainer,
+            "not_sandbox" => Self::NotSandbox,
             "not_git" => Self::NotGit,
             "admin_only" => Self::AdminOnly,
             "starting" => Self::Starting,
@@ -2169,20 +2169,20 @@ impl Refusal {
     /// What to tell people when the worker gave no sentence.
     pub fn sentence(self) -> &'static str {
         match self {
-            Self::Stopped => "This agent's machine is stopped.",
-            Self::Unreachable => "This agent's machine cannot be reached right now.",
-            Self::Unavailable => "The container runtime for this machine cannot be used.",
-            Self::Unsupported => "Project machines do not support this.",
-            Self::Busy => "This machine is busy; nothing was sent. Try again shortly.",
+            Self::Stopped => "This agent's sandbox is stopped.",
+            Self::Unreachable => "This agent's sandbox cannot be reached right now.",
+            Self::Unavailable => "The container runtime on this host cannot be used.",
+            Self::Unsupported => "Project sandboxes do not support this.",
+            Self::Busy => "This sandbox is busy; nothing was sent. Try again shortly.",
             Self::Updating => {
-                "This machine is being updated; nothing was sent. Try again once it runs."
+                "This sandbox is being updated; nothing was sent. Try again once it runs."
             }
             Self::ShareNone => "This is not shared with you.",
             Self::SharerOnly => "Only the person who shares it can do this.",
             Self::ShareRevoked => "This is no longer shared with you.",
             Self::PeerUnreachable => "Their Vendetta cannot be reached right now.",
             Self::PeerUnsupported => "Shares do not support this.",
-            Self::NotContainer => "Only container projects and their chats can be shared.",
+            Self::NotSandbox => "Only sandbox projects and their chats can be shared.",
             Self::NotGit => "This folder is not a git repository.",
             Self::AdminOnly => "Only the admin's devices can do this.",
             Self::Starting => {
@@ -2279,9 +2279,9 @@ pub struct Topic {
     /// it is live, kept, otherwise exempt, or auto-delete is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
-    /// The project machine the agent runs in; absent for the computer's own.
+    /// The project sandbox the agent runs in; absent for the host's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<AgentMachine>,
+    pub sandbox: Option<AgentSandbox>,
     /// Another worker of the coordinator runs the agent; absent for the
     /// server's own (docs/app-protocol.md, "Workers").
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2676,9 +2676,9 @@ pub struct HistoryEntry {
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
-    /// The project machine the agent runs in; absent for the computer's own.
+    /// The project sandbox the agent runs in; absent for the host's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<AgentMachine>,
+    pub sandbox: Option<AgentSandbox>,
     /// The project file that declares the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<Declared>,
@@ -2719,18 +2719,18 @@ pub struct ProjectChoice {
     pub checkouts: Vec<ProjectCheckout>,
 }
 
-/// A place a new agent could start on: `host`, this computer, or a project
-/// machine's name. It starts in its `checkout`, or with none, in a clone
+/// A place a new agent could start on: `host`, this host, or a project
+/// sandbox's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectPlace {
     pub place: String,
-    /// A computer (`host`: this one or another worker; also when absent) or
-    /// a project's sandbox; pickers list computers first.
+    /// A host (`host`: this one or another worker; also when absent) or
+    /// a project's sandbox; pickers list hosts first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<PlaceKind>,
-    /// A sandbox's computer by its worker's name; none for this computer.
+    /// A sandbox's host by its worker's name; none for this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
     /// `linux` or `macos`; empty when the place did not say.
@@ -2755,10 +2755,10 @@ pub struct ProjectPlace {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum PlaceKind {
-    /// This computer, or another worker of the coordinator's.
+    /// This host, or another worker of the coordinator's.
     #[default]
     Host,
-    /// A project machine: a container that runs only its own project.
+    /// A project sandbox: a container that runs only its own project.
     Sandbox,
 }
 
@@ -2772,7 +2772,7 @@ pub enum ProjectRefusal {
     /// No place has that name.
     PlaceUnknown,
     /// No checkout there and none can be cloned: the repository has no
-    /// remote, or the person's machine gets no git.
+    /// remote, or the person's sandbox gets no git.
     ProjectNoCheckout,
     /// Its remote does not answer from there.
     ProjectUnreachable,
@@ -2810,7 +2810,7 @@ pub struct StaleBuild {
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TopicCheckout {
-    /// `host` or a project machine's name.
+    /// `host` or a project sandbox's name.
     pub place: String,
     pub path: String,
     /// Its folder's name, as lists show it.
@@ -3045,9 +3045,9 @@ pub struct OverviewAgent {
     /// When auto-delete will remove this stopped conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletes_ms: Option<Millis>,
-    /// The project machine the agent runs in; absent for the computer's own.
+    /// The project sandbox the agent runs in; absent for the host's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<AgentMachine>,
+    pub sandbox: Option<AgentSandbox>,
     /// The project file that declares the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<Declared>,
@@ -3333,7 +3333,7 @@ mod tests {
     }
 
     /// Regenerates the clients' wire types; `UPDATE_WIRE=1` writes them.
-    /// Every step the worker names (src/admin, src/machines/container.rs)
+    /// Every step the worker names (src/admin, src/sandboxes/container.rs)
     /// has its own words for its job, and a person's removal never reads
     /// as adding them.
     #[test]
@@ -3346,9 +3346,9 @@ mod tests {
                     "config", "image", "clone", "claude", "create", "restart", "ready",
                 ][..],
             ),
-            (ProjectRemove, &["shares", "container", "forget"]),
-            (MachineRecreate, &["recreate"]),
-            (MachinesUpdate, &["image", "machines", "cleanup"]),
+            (ProjectRemove, &["shares", "sandbox", "forget"]),
+            (SandboxRecreate, &["recreate"]),
+            (SandboxesUpdate, &["image", "sandboxes", "cleanup"]),
             (
                 PeopleAdd,
                 &[
@@ -3357,12 +3357,18 @@ mod tests {
             ),
             (
                 PeopleUpdate,
-                &["image", "units", "folder", "restart", "machines"],
+                &["image", "units", "folder", "restart", "sandboxes"],
             ),
             (
                 PeopleRemove,
                 &[
-                    "removing", "serve", "machines", "worker", "targets", "folder", "forget",
+                    "removing",
+                    "serve",
+                    "sandboxes",
+                    "worker",
+                    "targets",
+                    "folder",
+                    "forget",
                 ],
             ),
         ];
@@ -3394,7 +3400,7 @@ mod tests {
             Job::step_title("some_new_step", ProjectCreate),
             "Some new step"
         );
-        for step in ["serve", "machines", "worker", "folder"] {
+        for step in ["serve", "sandboxes", "worker", "folder"] {
             assert_ne!(
                 Job::step_title(step, PeopleRemove),
                 Job::step_title(step, PeopleAdd)
@@ -3527,7 +3533,7 @@ mod tests {
         assert_eq!(job.state, JobState::Running);
         for (code, reason) in [
             ("sharer_only", Refusal::SharerOnly),
-            ("machine_busy", Refusal::Busy),
+            ("sandbox_busy", Refusal::Busy),
             ("not_git", Refusal::NotGit),
         ] {
             assert_eq!(Refusal::parse(&format!("{code}: x")), Some((reason, "x")));
@@ -3540,11 +3546,11 @@ mod tests {
                 me: true,
                 state: PeerState::Linked,
             },
-            ContainerState::Absent,
-            ContainerOrigin::Clone,
+            SandboxProjectState::Absent,
+            SandboxOrigin::Clone,
             JobKind::PeopleAdd,
         );
-        let _: Option<(Connect, ContainerProject, ContainerBox)> = None;
+        let _: Option<(Connect, SandboxProject, SandboxHost)> = None;
     }
 
     #[test]

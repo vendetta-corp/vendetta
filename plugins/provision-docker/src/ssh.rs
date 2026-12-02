@@ -1,6 +1,6 @@
-//! A box's runtime, reached over SSH with the owner's agent, keys, and
+//! A host's runtime, reached over SSH with the owner's agent, keys, and
 //! known hosts: nothing is written to `~/.ssh`, an unknown or changed host
-//! key is refused, and one master connection per box is kept under the
+//! key is refused, and one master connection per host is kept under the
 //! runtime folder, so each call costs a round trip, not a handshake.
 
 use anyhow::{Result, ensure};
@@ -10,22 +10,22 @@ use std::{
     process::Command,
 };
 
-/// A box's `[machines.boxes.NAME]`, as the core passes it.
+/// A host's `[hosts.NAME]`, as the core passes it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     /// The SSH destination: `user@host`, or a host from `ssh_config`.
     pub ssh: String,
-    /// `docker` or `podman` on the box.
+    /// `docker` or `podman` on the host.
     #[serde(default = "podman")]
     pub runtime: String,
-    /// The runtime's program on the box, else found on its `PATH`.
+    /// The runtime's program on the host, else found on its `PATH`.
     #[serde(default)]
     pub runtime_path: Option<String>,
     /// An SSH config file of the owner's, read in place of `~/.ssh/config`.
     #[serde(default)]
     pub ssh_config: Option<PathBuf>,
-    /// The box runs its own Vendetta, whose machines are attached to.
+    /// The host runs its own Vendetta, whose sandboxes are attached to.
     #[serde(default)]
     pub vendetta: bool,
     /// Its `vendetta` there, else found on its `PATH`.
@@ -49,7 +49,7 @@ impl Ssh {
     pub fn new(settings: &Settings) -> Result<Self> {
         ensure!(
             !settings.ssh.is_empty() && !settings.ssh.starts_with('-'),
-            "A box's ssh must be a destination such as user@host"
+            "A host's ssh must be a destination such as user@host"
         );
         Ok(Self {
             destination: settings.ssh.clone(),
@@ -86,7 +86,7 @@ impl Ssh {
         options
     }
 
-    /// The whole argv that runs `program arguments` on the box, with a
+    /// The whole argv that runs `program arguments` on the host, with a
     /// terminal or as a binary-safe pipe.
     pub fn argv(&self, program: &Path, arguments: &[String], terminal: bool) -> Vec<String> {
         let mut argv = vec!["ssh".to_owned()];
@@ -118,9 +118,9 @@ fn control_folder() -> Option<PathBuf> {
     Some(folder)
 }
 
-/// One word for the box's shell: as it is when nothing in it is special, so
+/// One word for the host's shell: as it is when nothing in it is special, so
 /// a pane's argv still names its container and tag plainly.
-/// Fails, naming the box, when SSH itself could not reach it: ssh exits 255
+/// Fails, naming the host, when SSH itself could not reach it: ssh exits 255
 /// then, and says why on its last line.
 pub fn reached(ssh: &Ssh, ran: &vendetta_provision::Ran) -> Result<()> {
     let said = ran.stderr.trim().lines().last().unwrap_or_default();
@@ -129,7 +129,7 @@ pub fn reached(ssh: &Ssh, ran: &vendetta_provision::Ran) -> Result<()> {
         || said.contains("Host key verification failed");
     ensure!(
         ran.code != 255 || !unreached,
-        "The box {} cannot be reached over SSH: {}",
+        "The host {} cannot be reached over SSH: {}",
         ssh.destination,
         said.trim_start_matches("ssh: ")
     );
@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn a_box_is_reached_with_known_hosts_only_and_nothing_written() {
+    fn a_host_is_reached_with_known_hosts_only_and_nothing_written() {
         let ssh = Ssh {
             destination: "me@lab".into(),
             config: Some("/c/ssh_config".into()),
@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreached_box_is_named() {
+    fn an_unreached_host_is_named() {
         let ssh = Ssh {
             destination: "lab".into(),
             config: None,
@@ -224,7 +224,7 @@ mod tests {
         .to_string();
         assert_eq!(
             error,
-            "The box lab cannot be reached over SSH: connect to host 10.0.0.2 port 22: Connection refused"
+            "The host lab cannot be reached over SSH: connect to host 10.0.0.2 port 22: Connection refused"
         );
         assert!(reached(&ssh, &ran(255, "Host key verification failed.\n")).is_err());
         // The runtime's own failures, and a command's 255 inside, pass through.

@@ -367,7 +367,7 @@ mod tests {
             std::fs::write(&temporary, text).unwrap();
             std::fs::rename(&temporary, &path).unwrap();
         };
-        // However late the watcher starts on a loaded machine: it reads the file
+        // However late the watcher starts on a loaded host: it reads the file
         // when it starts, so saves go on until one is told, and whatever else it
         // tells of them is drained before the burst.
         let seen = BACKSTOP + DEBOUNCE + Duration::from_secs(3);

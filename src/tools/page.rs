@@ -770,7 +770,7 @@ pub fn add_server(path: &Path, name: &str, url: &str, token: &str) -> Result<()>
         url.starts_with("https://")
             || url.starts_with("http://127.0.0.1")
             || url.starts_with("http://localhost"),
-        "A server's URL is https:// (or http:// to this computer)"
+        "A server's URL is https:// (or http:// to this host)"
     );
     ensure!(
         url.len() <= 1000 && !url.contains(char::is_whitespace),

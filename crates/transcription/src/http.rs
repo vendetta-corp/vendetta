@@ -263,7 +263,7 @@ pub(crate) mod tests {
     }
 
     /// As [`serve`], waiting up to `wait` for each request: for callers that
-    /// do much work between requests on a slow machine.
+    /// do much work between requests on a slow host.
     pub(crate) fn serve_within(
         count: usize,
         status: u16,

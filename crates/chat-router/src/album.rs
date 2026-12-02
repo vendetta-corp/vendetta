@@ -7,7 +7,7 @@ const DEADLINE: Duration = Duration::from_secs(10);
 
 /// An album's quiet window and longest collection, lengthened for an owned
 /// test by `VENDETTA_TEST_ALBUM_QUIET_MS` and `VENDETTA_TEST_ALBUM_DEADLINE_MS`,
-/// so a loaded machine's slow polls never split an album.
+/// so a loaded host's slow polls never split an album.
 fn timer(name: &str, real: Duration) -> Duration {
     crate::timer(&format!("ALBUM_{name}"), real)
 }

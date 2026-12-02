@@ -3,8 +3,8 @@
 use crate::{State, agent::Agent, pane::Pane};
 use serde::{Deserialize, Serialize};
 
-/// How a project machine's entries name their server: this, then the machine.
-pub const MACHINE_SERVER: &str = "vendetta-machine:";
+/// How a project sandbox's entries name their server: this, then the sandbox.
+pub const SANDBOX_SERVER: &str = "vendetta-sandbox:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -60,7 +60,7 @@ impl Activity {
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Entry {
-    /// The machine boot the process ran in.
+    /// The sandbox boot the process ran in.
     pub boot: String,
     /// The tmux server that showed it, empty outside tmux.
     pub server: String,
@@ -84,7 +84,7 @@ pub struct Entry {
     pub state: State,
     #[serde(default)]
     pub activity: Option<Activity>,
-    /// Absent from a stopped machine's entries, which the host keeps as metadata only.
+    /// Absent from a stopped sandbox's entries, which the host keeps as metadata only.
     #[serde(default)]
     pub detail: String,
     /// Work its ended turn left running in the background, as a harness that
@@ -175,11 +175,11 @@ impl Entry {
         }
     }
 
-    /// The project machine this conversation ran in, when it ran in one.
-    pub fn machine(&self) -> Option<&str> {
+    /// The project sandbox this conversation ran in, when it ran in one.
+    pub fn sandbox(&self) -> Option<&str> {
         self.server
-            .strip_prefix(MACHINE_SERVER)
-            .filter(|name| crate::valid_machine_name(name))
+            .strip_prefix(SANDBOX_SERVER)
+            .filter(|name| crate::valid_sandbox_name(name))
     }
 
     /// The conversation key teams, mutes, and chats name it by.
@@ -191,18 +191,18 @@ impl Entry {
             &self.process_start,
             &self.session_id,
         );
-        self.in_machine(key)
+        self.in_sandbox(key)
     }
 
-    /// The process key; a machine's entry's, wrapped with its name.
+    /// The process key; a sandbox's entry's, wrapped with its name.
     pub fn process(&self) -> String {
         let key = crate::process_key(&self.boot, &self.provider, self.pid, &self.process_start);
-        self.in_machine(key)
+        self.in_sandbox(key)
     }
 
-    fn in_machine(&self, key: String) -> String {
-        match self.machine() {
-            Some(name) => crate::machine_key(name, &key).unwrap_or(key),
+    fn in_sandbox(&self, key: String) -> String {
+        match self.sandbox() {
+            Some(name) => crate::sandbox_key(name, &key).unwrap_or(key),
             None => key,
         }
     }

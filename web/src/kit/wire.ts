@@ -224,8 +224,8 @@ export interface SecretRequester {
 	name: string;
 	provider?: string;
 	project?: string;
-	/** The container machine the agent runs in. */
-	machine?: string;
+	/** The container sandbox the agent runs in. */
+	sandbox?: string;
 	/** The person whose agent it is, for a vault the admin shares. */
 	person?: string;
 }
@@ -484,7 +484,7 @@ export interface Spoken {
 }
 
 /**
- * A person of a shared chat: their name on this computer, what a note's
+ * A person of a shared chat: their name on this host, what a note's
  * `mentions` name, and their display name.
  */
 export interface NotePerson {
@@ -659,13 +659,13 @@ export interface MessageCopy {
 	message?: Message;
 }
 
-/** Whether a project machine can be reached (docs/machines.md). */
-export type MachineState = "running" | "stopped" | "unreachable" | "unavailable" | "updating";
+/** Whether a project sandbox can be reached (docs/sandboxes.md). */
+export type SandboxState = "running" | "stopped" | "unreachable" | "unavailable" | "updating";
 
-/** The project machine an agent runs in; absent for the computer's own. */
-export interface AgentMachine {
+/** The project sandbox an agent runs in; absent for the host's own. */
+export interface AgentSandbox {
 	name: string;
-	state: MachineState;
+	state: SandboxState;
 }
 
 export interface Group {
@@ -673,8 +673,8 @@ export interface Group {
 	name: string;
 	/** A project another person shares: their display name. */
 	shared_by?: string;
-	/** The project's machine, when it is a container project. */
-	machine?: AgentMachine;
+	/** The project's sandbox, when it is a sandbox project. */
+	sandbox?: AgentSandbox;
 	/**
 	 * The project record this group is (`agents projects`' `id`), by which
 	 * groups are keyed; absent for another person's shared project, whose
@@ -703,7 +703,7 @@ export interface ShareTo {
 /** A share this person gave (`shares` `list`). */
 export interface Share {
 	id: string;
-	/** The container project shared. */
+	/** The sandbox project shared. */
 	project: string;
 	/** The person's name and display name. */
 	person: string;
@@ -730,9 +730,9 @@ export interface Shares {
 	received: ReceivedShare[];
 }
 
-/** A person on this computer: one the admin added, or the admin. */
+/** A person on this host: one the admin added, or the admin. */
 export interface Person {
-	/** Their name on this computer; what shares name. */
+	/** Their name on this host; what shares name. */
 	name: string;
 	display_name: string;
 	admin: boolean;
@@ -741,7 +741,7 @@ export interface Person {
 	state: PeerState;
 }
 
-export type JobKind = "people_add" | "people_update" | "people_remove" | "project_create" | "project_remove" | "machine_recreate" | "machines_update";
+export type JobKind = "people_add" | "people_update" | "people_remove" | "project_create" | "project_remove" | "sandbox_recreate" | "sandboxes_update";
 
 export type JobState = "running" | "done" | "failed";
 
@@ -759,7 +759,7 @@ export interface Connect {
 }
 
 /**
- * A slow step's job: a person or a container project being added,
+ * A slow step's job: a person or a sandbox project being added,
  * updated, or removed.
  */
 export interface Job {
@@ -799,7 +799,7 @@ export interface Job {
 	connect?: Connect;
 }
 
-export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent" | "updating";
+export type SandboxProjectState = "running" | "stopped" | "unreachable" | "unavailable" | "absent" | "updating";
 
 /** Someone a project is shared with, and the share's id. */
 export interface SharedWith {
@@ -811,11 +811,11 @@ export interface SharedWith {
 /** One of this person's projects. */
 export interface MyProject {
 	name: string;
-	container: boolean;
-	/** A container project's machine. */
-	state?: ContainerState;
+	sandbox: boolean;
+	/** A sandbox project's sandbox. */
+	state?: SandboxProjectState;
 	/**
-	 * A host project's folder, which "Move into a container" passes to
+	 * A host project's folder, which "Move into a sandbox" passes to
 	 * `projects` `create {from: {existing}}`.
 	 */
 	folder?: string;
@@ -829,7 +829,7 @@ export interface OverviewMe {
 	admin: boolean;
 	/** "3 projects · 1 shared with Ana". */
 	line: string;
-	/** Container projects first; never the Master's. */
+	/** Sandbox projects first; never the Master's. */
 	projects: MyProject[];
 }
 
@@ -869,7 +869,7 @@ export interface SharingItem {
 	 */
 	here: boolean;
 	state: SharingState;
-	/** Running machines that take it when next restarted. */
+	/** Running sandboxes that take it when next restarted. */
 	restart?: string[];
 	/**
 	 * Your own agents' or project's Claude, which they always have: no
@@ -880,7 +880,7 @@ export interface SharingItem {
 	login?: SharingLogin;
 }
 
-/** The Everyone row: what every person and container project gets. */
+/** The Everyone row: what every person and sandbox project gets. */
 export interface EveryoneSharing {
 	sharing: SharingItem[];
 	line: string;
@@ -936,7 +936,7 @@ export interface PersonProject {
 	shared_with_me?: boolean;
 	/** The share's id: received for theirs, given for this person's. */
 	share?: string;
-	state: ContainerState;
+	state: SandboxProjectState;
 }
 
 /**
@@ -998,10 +998,10 @@ export interface AdminSharing {
 export interface PeopleOverview {
 	me: OverviewMe;
 	everyone?: EveryoneSharing;
-	/** The agents this worker starts on its own computer. */
+	/** The agents this worker starts on its own host. */
 	host?: HostSharing;
 	people: OverviewPerson[];
-	/** Each of the admin's container projects' resolved list. */
+	/** Each of the admin's sandbox projects' resolved list. */
 	projects?: Record<string, SharingItem[]>;
 	available?: SharingAvailable;
 	jobs?: Job[];
@@ -1107,16 +1107,16 @@ export interface ProviderItem {
 	clone_url: string;
 }
 
-/** How a container project began. */
-export type ContainerOrigin = "existing" | "new" | "clone";
+/** How a sandbox project began. */
+export type SandboxOrigin = "existing" | "new" | "clone";
 
-/** A container project (`projects` `list`). */
-export interface ContainerProject {
+/** A sandbox project (`projects` `list`). */
+export interface SandboxProject {
 	name: string;
-	state: ContainerState;
+	state: SandboxProjectState;
 	/** The person's checkout it was cloned from. */
 	repo: string;
-	origin: ContainerOrigin;
+	origin: SandboxOrigin;
 	/** It runs the image the person's Vendetta builds now. */
 	image_current: boolean;
 	memory: string;
@@ -1126,12 +1126,12 @@ export interface ContainerProject {
 	unfetched?: string[];
 	shares?: ShareTo[];
 	error?: string;
-	/** The box it runs on (`[machines.boxes]`); none for this computer. */
-	box?: string;
+	/** The host it runs on (`[hosts]`); none for this host. */
+	host?: string;
 }
 
-/** A box a new container project can run on (`projects` `list`'s `boxes`). */
-export interface ContainerBox {
+/** A host a new sandbox project can run on (`projects` `list`'s `hosts`). */
+export interface SandboxHost {
 	name: string;
 	tags?: string[];
 }
@@ -1322,7 +1322,7 @@ export interface StaleBuild {
  * by it.
  */
 export interface TopicCheckout {
-	/** `host` or a project machine's name. */
+	/** `host` or a project sandbox's name. */
 	place: string;
 	path: string;
 	/** Its folder's name, as lists show it. */
@@ -1440,8 +1440,8 @@ export interface Topic {
 	 * it is live, kept, otherwise exempt, or auto-delete is off.
 	 */
 	deletes_ms?: number;
-	/** The project machine the agent runs in; absent for the computer's own. */
-	machine?: AgentMachine;
+	/** The project sandbox the agent runs in; absent for the host's own. */
+	sandbox?: AgentSandbox;
 	/**
 	 * Another worker of the coordinator runs the agent; absent for the
 	 * server's own (docs/app-protocol.md, "Workers").
@@ -1713,8 +1713,8 @@ export interface HistoryEntry {
 	ephemeral: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
-	/** The project machine the agent runs in; absent for the computer's own. */
-	machine?: AgentMachine;
+	/** The project sandbox the agent runs in; absent for the host's own. */
+	sandbox?: AgentSandbox;
 	/** The project file that declares the agent. */
 	declared?: Declared;
 	/** Another person shares this conversation. */
@@ -1728,18 +1728,18 @@ export type PlaceKind = "host" | "sandbox";
 export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable" | "worker_unreachable";
 
 /**
- * A place a new agent could start on: `host`, this computer, or a project
- * machine's name. It starts in its `checkout`, or with none, in a clone
+ * A place a new agent could start on: `host`, this host, or a project
+ * sandbox's name. It starts in its `checkout`, or with none, in a clone
  * when `clonable`; else it is refused, as `refused` and `reason` say.
  */
 export interface ProjectPlace {
 	place: string;
 	/**
-	 * A computer (`host`: this one or another worker; also when absent) or
-	 * a project's sandbox; pickers list computers first.
+	 * A host (`host`: this one or another worker; also when absent) or
+	 * a project's sandbox; pickers list hosts first.
 	 */
 	kind?: PlaceKind;
-	/** A sandbox's computer by its worker's name; none for this computer. */
+	/** A sandbox's host by its worker's name; none for this host. */
 	on?: string;
 	/** `linux` or `macos`; empty when the place did not say. */
 	os: string;
@@ -1966,8 +1966,8 @@ export interface OverviewAgent {
 	ephemeral: boolean;
 	/** When auto-delete will remove this stopped conversation. */
 	deletes_ms?: number;
-	/** The project machine the agent runs in; absent for the computer's own. */
-	machine?: AgentMachine;
+	/** The project sandbox the agent runs in; absent for the host's own. */
+	sandbox?: AgentSandbox;
 	/** The project file that declares the agent. */
 	declared?: Declared;
 	/** Another person shares this conversation. */
@@ -2011,9 +2011,9 @@ export interface ProjectColors {
 }
 
 /**
- * Why the worker refused a request about a project machine, before
+ * Why the worker refused a request about a project sandbox, before
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "machine_busy" | "machine_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy";
+export type Refusal = "sandbox_stopped" | "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_unsupported" | "sandbox_busy" | "sandbox_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_sandbox" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy";
 

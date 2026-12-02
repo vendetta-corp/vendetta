@@ -66,7 +66,7 @@ pub fn describe(status: &Value, now: u64) -> String {
     }
     let targets = status["targets"].as_array().cloned().unwrap_or_default();
     if targets.is_empty() {
-        out.push_str("No targets: no machines or instances use it yet.\n");
+        out.push_str("No targets: no sandboxes or instances use it yet.\n");
     }
     for target in targets {
         let used = target["last_used_ms"]
@@ -110,7 +110,7 @@ mod tests {
             "sources": {"own": {"present": true, "expires_ms": now + 3_600_000,
                                 "refreshed_ms": now - 120_000, "refresh": "ok"},
                         "coordinator": null},
-            "targets": [{"id": "machine:groceries", "login": "own", "state": "active",
+            "targets": [{"id": "sandbox:groceries", "login": "own", "state": "active",
                          "last_used_ms": now - 5000, "requests": 3, "input_tokens": 10,
                          "output_tokens": 2, "error": null},
                         {"id": "host", "login": "coordinator", "state": "unavailable",
@@ -120,7 +120,7 @@ mod tests {
             text.starts_with("Default source: auto (the coordinator)\nThis worker's Claude login: present, expires in 60m; last refresh ok 2m ago\nCoordinator: unreachable\n"),
             "{text}"
         );
-        assert!(text.contains("machine:groceries"), "{text}");
+        assert!(text.contains("sandbox:groceries"), "{text}");
         assert!(
             text.contains("own          active      used 5s ago, 3 requests, 10 in / 2 out tokens"),
             "{text}"

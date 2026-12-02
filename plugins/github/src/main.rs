@@ -659,7 +659,7 @@ fn run() -> Result<()> {
     }
     let client = Arc::new(Client::from_env("github")?);
     let heartbeat = Heartbeat::new("GitHub", Duration::from_secs(120));
-    client.subscribe(&[Topic::UiCalls, Topic::Machines, Topic::ServiceCalls])?;
+    client.subscribe(&[Topic::UiCalls, Topic::Sandboxes, Topic::ServiceCalls])?;
     client.call(
         "set_services",
         json!({"services": [{"name": SERVICE, "methods": [{"name": "token",
@@ -749,7 +749,7 @@ fn run() -> Result<()> {
                     })
                     .map_err(|error| anyhow!("Start a call: {error}"))?;
             }
-            Some(Event::Machines) => synced = Instant::now() - RESYNC,
+            Some(Event::Sandboxes) => synced = Instant::now() - RESYNC,
             _ => {}
         }
     }

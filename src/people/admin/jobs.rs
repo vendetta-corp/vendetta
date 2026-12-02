@@ -1,5 +1,5 @@
 //! Slow work the apps start: a person's add, update, or removal, and a
-//! container project's creation, removal, or recreation. Each job runs the
+//! sandbox project's creation, removal, or recreation. Each job runs the
 //! CLI command that does the same in a terminal, in a process of its own,
 //! and follows its `== TARGET: STEP` lines. The newest 32 are kept in memory;
 //! a failed job is never retried on its own.
@@ -276,7 +276,7 @@ fn follow(
 /// Runs `argv` to its end, for a quick command: its standard output, or
 /// an error with what it said.
 pub fn run_now(argv: &[OsString], limit: Duration) -> Result<String> {
-    let output = crate::people::machines::provisioner::bounded(command(argv)?, limit)?;
+    let output = crate::people::sandboxes::provisioner::bounded(command(argv)?, limit)?;
     let stdout = output.stdout.clone();
     if output.success() {
         return Ok(stdout);

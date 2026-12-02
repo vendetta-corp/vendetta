@@ -23,11 +23,11 @@ const WAIT: Duration = Duration::from_secs(3);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum To {
     Everyone,
-    /// The agents this worker starts on its own computer: skills and tools
+    /// The agents this worker starts on its own host: skills and tools
     /// only, never Everyone's (owner, 2026-12-01).
     Host,
     Person(String),
-    /// A container project: the admin's (`owner` none) or a person's.
+    /// A sandbox project: the admin's (`owner` none) or a person's.
     Project {
         owner: Option<String>,
         name: String,
@@ -61,7 +61,7 @@ impl To {
                 None => (None, project),
             };
             ensure!(
-                vendetta_protocol::valid_machine_name(name),
+                vendetta_protocol::valid_sandbox_name(name),
                 "sharing_unknown: {name:?} is not a project's name"
             );
             return Ok(Self::Project {
@@ -440,7 +440,7 @@ impl Store {
         self.entries.len() != before
     }
 
-    /// A removed container project's entries.
+    /// A removed sandbox project's entries.
     pub(crate) fn forget_project(&mut self, owner: Option<&str>, name: &str) -> bool {
         let project = To::Project {
             owner: owner.map(str::to_owned),

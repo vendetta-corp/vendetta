@@ -41,12 +41,12 @@ pub fn command(setup: Setup) -> Result<()> {
         None => println!("No user service manager here; start it with `vendetta coordinator run`."),
     }
     let url = setup.public_url.as_deref().map_or_else(
-        || format!("https://THIS-COMPUTER:{}", setup.listen.port()),
+        || format!("https://THIS-HOST:{}", setup.listen.port()),
         |url| url.trim_end_matches('/').to_owned(),
     );
     println!(
         "\nNext:\n\
-         \x20 Reach it from your other computers over TLS: on this computer's worker, set\n\
+         \x20 Reach it from your other hosts over TLS: on this host's worker, set\n\
          \x20 [plugins.tailscale] coordinator = \"vendetta-coordinator\", or use your own proxy.\n\
          \x20 vendetta coordinator invite             here, once for each worker\n\
          \x20 vendetta coordinator join {url} CODE    on that worker\n\

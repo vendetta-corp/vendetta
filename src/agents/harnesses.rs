@@ -1,6 +1,6 @@
 //! Process-local overrides for managed native launches, never running agents,
 //! and what a launch asks its harness for: the flags of a model, an effort,
-//! a profile, or a name, a machine's unattended start, live model commands,
+//! a profile, or a name, a sandbox's unattended start, live model commands,
 //! and the models its picker offers.
 use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, de::Error};
@@ -27,7 +27,7 @@ pub(super) struct Harness {
     models: Option<Vec<String>>,
     /// What agents a manager creates run with, unless its create names one.
     team: Choice,
-    /// Start without approval prompts: a machine's agents, unless its
+    /// Start without approval prompts: a sandbox's agents, unless its
     /// config names the arguments or environment itself.
     unattended: bool,
 }
@@ -63,8 +63,8 @@ pub(crate) struct Settings {
     /// Each configured `[harnesses.ID]`; any other harness launches as its
     /// default does.
     harnesses: BTreeMap<vendetta_protocol::ProviderId, Harness>,
-    /// A machine's worker: harnesses start without approval prompts.
-    machine: bool,
+    /// A sandbox's worker: harnesses start without approval prompts.
+    sandbox: bool,
     /// `[harnesses] resume_after_limit`: an agent whose turn ended on its
     /// usage limit is prompted to continue once the limit resets.
     resume_after_limit: bool,
@@ -74,20 +74,20 @@ pub(crate) struct Settings {
 }
 
 impl Default for Settings {
-    /// A machine's worker keeps YOLO; the host's asks for approval.
+    /// A sandbox's worker keeps YOLO; the host's asks for approval.
     fn default() -> Self {
-        Self::defaults(crate::people::machines::inside::inside())
+        Self::defaults(crate::people::sandboxes::inside::inside())
     }
 }
 
 impl Settings {
     /// The host's agents use each harness's own approvals and sandbox.
-    /// A machine's run without prompts: the container is their boundary.
-    fn defaults(machine: bool) -> Self {
+    /// A sandbox's run without prompts: the container is their boundary.
+    fn defaults(sandbox: bool) -> Self {
         Self {
             default: None,
             harnesses: BTreeMap::new(),
-            machine,
+            sandbox,
             resume_after_limit: false,
             restart_stale_when_idle: false,
         }
@@ -247,7 +247,7 @@ impl Harness {
 }
 
 /// The configuration's literal argv and environment assignments for a
-/// launch, with a machine's unattended start.
+/// launch, with a sandbox's unattended start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LaunchPolicy {
     pub(crate) arguments: Vec<String>,
@@ -263,7 +263,7 @@ impl Settings {
             environment: Vec::new(),
             models: None,
             team: Choice::default(),
-            unattended: self.machine,
+            unattended: self.sandbox,
         }
     }
 
@@ -741,17 +741,17 @@ mod tests {
     }
 
     #[test]
-    fn host_defaults_ask_for_approval_and_a_machine_keeps_yolo() {
+    fn host_defaults_ask_for_approval_and_a_sandbox_keeps_yolo() {
         let host = Settings::defaults(false);
-        let machine = Settings::defaults(true);
+        let sandbox = Settings::defaults(true);
         let policy = host.policy("fixture").unwrap();
         assert!(policy.arguments.is_empty());
         assert!(policy.environment.is_empty());
-        let policy = machine.policy("fixture").unwrap();
+        let policy = sandbox.policy("fixture").unwrap();
         assert_eq!(policy.arguments, ["--approval-mode=yolo"]);
         assert!(policy.environment.is_empty());
         // Tests run on the host.
-        assert!(!crate::people::machines::inside::inside());
+        assert!(!crate::people::sandboxes::inside::inside());
         assert!(
             Settings::default()
                 .policy("fixture")

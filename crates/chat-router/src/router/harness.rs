@@ -39,7 +39,7 @@ fn fixture_harnesses_json() -> Value {
             "changes_model_live",
             "session_profiles",
             "usage_limits",
-            "machines",
+            "sandboxes",
         ],
         true,
     );
@@ -107,16 +107,16 @@ pub fn enable_hub(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: &m
 pub struct Harness {
     /// Voice downloads fail as too large for the transport to fetch.
     pub oversized_voice: bool,
-    /// The worker refuses every mutation with this text, for a machine.
-    pub machine_refusal: Option<String>,
-    /// Pages a machine serves by name, and image files by path inside it.
-    pub machine_pages: HashMap<String, Vec<u8>>,
-    pub machine_files: HashMap<String, Vec<u8>>,
+    /// The worker refuses every mutation with this text, for a sandbox.
+    pub sandbox_refusal: Option<String>,
+    /// Pages a sandbox serves by name, and image files by path inside it.
+    pub sandbox_pages: HashMap<String, Vec<u8>>,
+    pub sandbox_files: HashMap<String, Vec<u8>>,
     /// The receipt `resume_agent` gives instead of a host terminal's.
     pub resume_receipt: Option<Value>,
     /// Listings `list_agents` gives first, one per call, before `agents`.
     pub listings: std::collections::VecDeque<Vec<Value>>,
-    /// Listings queued once `resume_agent` runs, as a lagging machine's.
+    /// Listings queued once `resume_agent` runs, as a lagging sandbox's.
     pub listings_after_resume: Vec<Vec<Value>>,
     /// The worker refuses reading transcripts with this text.
     pub refuse_reads: Option<String>,
@@ -1165,7 +1165,7 @@ pub fn open_with(
         {
             bail!("{refusal}");
         }
-        if let Some(refusal) = &harness.machine_refusal
+        if let Some(refusal) = &harness.sandbox_refusal
             && matches!(
                 name,
                 "send_message"
@@ -1183,14 +1183,14 @@ pub fn open_with(
             "read_agent_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness
-                    .machine_pages
+                    .sandbox_pages
                     .get(page)
-                    .context("machine_unsupported: No such page in the machine.")?;
+                    .context("sandbox_unsupported: No such page in the sandbox.")?;
                 Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
             }
             "read_agent_file_image" => {
                 let path = args["path"].as_str().unwrap_or_default();
-                let data = harness.machine_files.get(path).context("No such image")?;
+                let data = harness.sandbox_files.get(path).context("No such image")?;
                 Ok(
                     json!({"id":args["id"],"image":{"mime_type":"image/png","data":STANDARD.encode(data)}}),
                 )
@@ -2166,7 +2166,7 @@ pub fn final_reference(directory: &Path, name: &str) -> vendetta_protocol::Final
         offset: 0,
         device: 0,
         inode: 0,
-        machine: None,
+        sandbox: None,
         peer: None,
         worker: None,
     }

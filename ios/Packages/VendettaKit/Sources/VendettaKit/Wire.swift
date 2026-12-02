@@ -383,16 +383,16 @@ public struct WireSecretRequester: Codable, Equatable, Sendable {
 	public let name: String
 	public let provider: String?
 	public let project: String?
-	/// The container machine the agent runs in.
-	public let machine: String?
+	/// The container sandbox the agent runs in.
+	public let sandbox: String?
 	/// The person whose agent it is, for a vault the admin shares.
 	public let person: String?
 
-	public init(name: String, provider: String?, project: String?, machine: String?, person: String?) {
+	public init(name: String, provider: String?, project: String?, sandbox: String?, person: String?) {
 		self.name = name
 		self.provider = provider
 		self.project = project
-		self.machine = machine
+		self.sandbox = sandbox
 		self.person = person
 	}
 }
@@ -881,7 +881,7 @@ public struct WireSpoken: Codable, Equatable, Sendable {
 	}
 }
 
-/// A person of a shared chat: their name on this computer, what a note's
+/// A person of a shared chat: their name on this host, what a note's
 /// `mentions` name, and their display name.
 public struct WireNotePerson: Codable, Equatable, Sendable {
 	public let name: String
@@ -1110,8 +1110,8 @@ public struct WireMessageCopy: Codable, Equatable, Sendable {
 	}
 }
 
-/// Whether a project machine can be reached (docs/machines.md).
-public enum WireMachineState: String, Codable, Equatable, Sendable {
+/// Whether a project sandbox can be reached (docs/sandboxes.md).
+public enum WireSandboxState: String, Codable, Equatable, Sendable {
 	case running
 	/// Its container is stopped: its conversations are exited until resumed.
 	case stopped
@@ -1124,12 +1124,12 @@ public enum WireMachineState: String, Codable, Equatable, Sendable {
 	case updating
 }
 
-/// The project machine an agent runs in; absent for the computer's own.
-public struct WireAgentMachine: Codable, Equatable, Sendable {
+/// The project sandbox an agent runs in; absent for the host's own.
+public struct WireAgentSandbox: Codable, Equatable, Sendable {
 	public let name: String
-	public let state: WireMachineState
+	public let state: WireSandboxState
 
-	public init(name: String, state: WireMachineState) {
+	public init(name: String, state: WireSandboxState) {
 		self.name = name
 		self.state = state
 	}
@@ -1140,18 +1140,18 @@ public struct WireGroup: Codable, Equatable, Sendable {
 	public let name: String
 	/// A project another person shares: their display name.
 	public let shared_by: String?
-	/// The project's machine, when it is a container project.
-	public let machine: WireAgentMachine?
+	/// The project's sandbox, when it is a sandbox project.
+	public let sandbox: WireAgentSandbox?
 	/// The project record this group is (`agents projects`' `id`), by which
 	/// groups are keyed; absent for another person's shared project, whose
 	/// ids are theirs.
 	public let project_id: String?
 
-	public init(id: String, name: String, shared_by: String?, machine: WireAgentMachine?, project_id: String?) {
+	public init(id: String, name: String, shared_by: String?, sandbox: WireAgentSandbox?, project_id: String?) {
 		self.id = id
 		self.name = name
 		self.shared_by = shared_by
-		self.machine = machine
+		self.sandbox = sandbox
 		self.project_id = project_id
 	}
 }
@@ -1190,7 +1190,7 @@ public struct WireShareTo: Codable, Equatable, Sendable {
 /// A share this person gave (`shares` `list`).
 public struct WireShare: Codable, Equatable, Sendable {
 	public let id: String
-	/// The container project shared.
+	/// The sandbox project shared.
 	public let project: String
 	/// The person's name and display name.
 	public let person: String
@@ -1239,9 +1239,9 @@ public struct WireShares: Codable, Equatable, Sendable {
 	}
 }
 
-/// A person on this computer: one the admin added, or the admin.
+/// A person on this host: one the admin added, or the admin.
 public struct WirePerson: Codable, Equatable, Sendable {
-	/// Their name on this computer; what shares name.
+	/// Their name on this host; what shares name.
 	public let name: String
 	public let display_name: String
 	public let admin: Bool
@@ -1264,8 +1264,8 @@ public enum WireJobKind: String, Codable, Equatable, Sendable {
 	case peopleRemove = "people_remove"
 	case projectCreate = "project_create"
 	case projectRemove = "project_remove"
-	case machineRecreate = "machine_recreate"
-	case machinesUpdate = "machines_update"
+	case sandboxRecreate = "sandbox_recreate"
+	case sandboxesUpdate = "sandboxes_update"
 }
 
 public enum WireJobState: String, Codable, Equatable, Sendable {
@@ -1296,7 +1296,7 @@ public struct WireConnect: Codable, Equatable, Sendable {
 	}
 }
 
-/// A slow step's job: a person or a container project being added,
+/// A slow step's job: a person or a sandbox project being added,
 /// updated, or removed.
 public struct WireJob: Codable, Equatable, Sendable {
 	public let id: String
@@ -1344,7 +1344,7 @@ public struct WireJob: Codable, Equatable, Sendable {
 	}
 }
 
-public enum WireContainerState: String, Codable, Equatable, Sendable {
+public enum WireSandboxProjectState: String, Codable, Equatable, Sendable {
 	case running
 	case stopped
 	case unreachable
@@ -1371,17 +1371,17 @@ public struct WireSharedWith: Codable, Equatable, Sendable {
 /// One of this person's projects.
 public struct WireMyProject: Codable, Equatable, Sendable {
 	public let name: String
-	public let container: Bool
-	/// A container project's machine.
-	public let state: WireContainerState?
-	/// A host project's folder, which "Move into a container" passes to
+	public let sandbox: Bool
+	/// A sandbox project's sandbox.
+	public let state: WireSandboxProjectState?
+	/// A host project's folder, which "Move into a sandbox" passes to
 	/// `projects` `create {from: {existing}}`.
 	public let folder: String?
 	public let shared_with: [WireSharedWith]
 
-	public init(name: String, container: Bool, state: WireContainerState?, folder: String?, shared_with: [WireSharedWith]) {
+	public init(name: String, sandbox: Bool, state: WireSandboxProjectState?, folder: String?, shared_with: [WireSharedWith]) {
 		self.name = name
-		self.container = container
+		self.sandbox = sandbox
 		self.state = state
 		self.folder = folder
 		self.shared_with = shared_with
@@ -1395,7 +1395,7 @@ public struct WireOverviewMe: Codable, Equatable, Sendable {
 	public let admin: Bool
 	/// "3 projects · 1 shared with Ana".
 	public let line: String
-	/// Container projects first; never the Master's.
+	/// Sandbox projects first; never the Master's.
 	public let projects: [WireMyProject]
 
 	public init(name: String, display_name: String, admin: Bool, line: String, projects: [WireMyProject]) {
@@ -1429,7 +1429,7 @@ public enum WireSharingSource: String, Codable, Equatable, Sendable {
 
 public enum WireSharingState: String, Codable, Equatable, Sendable {
 	case ok
-	/// Their machine has its own of that name, which wins.
+	/// Their sandbox has its own of that name, which wins.
 	case own
 	/// The admin's side has none now.
 	case unavailable
@@ -1474,7 +1474,7 @@ public struct WireSharingItem: Codable, Equatable, Sendable {
 	/// One that is not is dimmed ("From Everyone").
 	public let here: Bool
 	public let state: WireSharingState
-	/// Running machines that take it when next restarted.
+	/// Running sandboxes that take it when next restarted.
 	public let restart: [String]?
 	/// Your own agents' or project's Claude, which they always have: no
 	/// switch, only its source.
@@ -1496,7 +1496,7 @@ public struct WireSharingItem: Codable, Equatable, Sendable {
 	}
 }
 
-/// The Everyone row: what every person and container project gets.
+/// The Everyone row: what every person and sandbox project gets.
 public struct WireEveryoneSharing: Codable, Equatable, Sendable {
 	public let sharing: [WireSharingItem]
 	public let line: String
@@ -1597,9 +1597,9 @@ public struct WirePersonProject: Codable, Equatable, Sendable {
 	public let shared_with_me: Bool?
 	/// The share's id: received for theirs, given for this person's.
 	public let share: String?
-	public let state: WireContainerState
+	public let state: WireSandboxProjectState
 
-	public init(name: String, owner: String, shared_with_me: Bool?, share: String?, state: WireContainerState) {
+	public init(name: String, owner: String, shared_with_me: Bool?, share: String?, state: WireSandboxProjectState) {
 		self.name = name
 		self.owner = owner
 		self.shared_with_me = shared_with_me
@@ -1693,10 +1693,10 @@ public struct WireAdminSharing: Codable, Equatable, Sendable {
 public struct WirePeopleOverview: Codable, Equatable, Sendable {
 	public let me: WireOverviewMe
 	public let everyone: WireEveryoneSharing?
-	/// The agents this worker starts on its own computer.
+	/// The agents this worker starts on its own host.
 	public let host: WireHostSharing?
 	public let people: [WireOverviewPerson]
-	/// Each of the admin's container projects' resolved list.
+	/// Each of the admin's sandbox projects' resolved list.
 	public let projects: [String: [WireSharingItem]]?
 	public let available: WireSharingAvailable?
 	public let jobs: [WireJob]?
@@ -1891,20 +1891,20 @@ public struct WireProviderItem: Codable, Equatable, Sendable {
 	}
 }
 
-/// How a container project began.
-public enum WireContainerOrigin: String, Codable, Equatable, Sendable {
+/// How a sandbox project began.
+public enum WireSandboxOrigin: String, Codable, Equatable, Sendable {
 	case existing
 	case new
 	case clone
 }
 
-/// A container project (`projects` `list`).
-public struct WireContainerProject: Codable, Equatable, Sendable {
+/// A sandbox project (`projects` `list`).
+public struct WireSandboxProject: Codable, Equatable, Sendable {
 	public let name: String
-	public let state: WireContainerState
+	public let state: WireSandboxProjectState
 	/// The person's checkout it was cloned from.
 	public let repo: String
-	public let origin: WireContainerOrigin
+	public let origin: WireSandboxOrigin
 	/// It runs the image the person's Vendetta builds now.
 	public let image_current: Bool
 	public let memory: String
@@ -1914,10 +1914,10 @@ public struct WireContainerProject: Codable, Equatable, Sendable {
 	public let unfetched: [String]?
 	public let shares: [WireShareTo]?
 	public let error: String?
-	/// The box it runs on (`[machines.boxes]`); none for this computer.
-	public let box: String?
+	/// The host it runs on (`[hosts]`); none for this host.
+	public let host: String?
 
-	public init(name: String, state: WireContainerState, repo: String, origin: WireContainerOrigin, image_current: Bool, memory: String, agents: UInt32, unfetched: [String]?, shares: [WireShareTo]?, error: String?, box: String?) {
+	public init(name: String, state: WireSandboxProjectState, repo: String, origin: WireSandboxOrigin, image_current: Bool, memory: String, agents: UInt32, unfetched: [String]?, shares: [WireShareTo]?, error: String?, host: String?) {
 		self.name = name
 		self.state = state
 		self.repo = repo
@@ -1928,12 +1928,12 @@ public struct WireContainerProject: Codable, Equatable, Sendable {
 		self.unfetched = unfetched
 		self.shares = shares
 		self.error = error
-		self.box = box
+		self.host = host
 	}
 }
 
-/// A box a new container project can run on (`projects` `list`'s `boxes`).
-public struct WireContainerBox: Codable, Equatable, Sendable {
+/// A host a new sandbox project can run on (`projects` `list`'s `hosts`).
+public struct WireSandboxHost: Codable, Equatable, Sendable {
 	public let name: String
 	public let tags: [String]?
 
@@ -2249,7 +2249,7 @@ public struct WireStaleBuild: Codable, Equatable, Sendable {
 /// The checkout a chat's agent works in: its project's chats are grouped
 /// by it.
 public struct WireTopicCheckout: Codable, Equatable, Sendable {
-	/// `host` or a project machine's name.
+	/// `host` or a project sandbox's name.
 	public let place: String
 	public let path: String
 	/// Its folder's name, as lists show it.
@@ -2367,8 +2367,8 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// When auto-delete will remove this stopped conversation; absent while
 	/// it is live, kept, otherwise exempt, or auto-delete is off.
 	public let deletes_ms: Int64?
-	/// The project machine the agent runs in; absent for the computer's own.
-	public let machine: WireAgentMachine?
+	/// The project sandbox the agent runs in; absent for the host's own.
+	public let sandbox: WireAgentSandbox?
 	/// Another worker of the coordinator runs the agent; absent for the
 	/// server's own (docs/app-protocol.md, "Workers").
 	public let worker: WireTopicWorker?
@@ -2394,7 +2394,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2419,7 +2419,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
 		self.deletes_ms = deletes_ms
-		self.machine = machine
+		self.sandbox = sandbox
 		self.worker = worker
 		self.checkout = checkout
 		self.declared = declared
@@ -2738,14 +2738,14 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let ephemeral: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
-	/// The project machine the agent runs in; absent for the computer's own.
-	public let machine: WireAgentMachine?
+	/// The project sandbox the agent runs in; absent for the host's own.
+	public let sandbox: WireAgentSandbox?
 	/// The project file that declares the agent.
 	public let declared: WireDeclared?
 	/// Another person shares this conversation.
 	public let shared: WireSharedFrom?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, sandbox: WireAgentSandbox?, declared: WireDeclared?, shared: WireSharedFrom?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -2757,7 +2757,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.kept = kept
 		self.ephemeral = ephemeral
 		self.deletes_ms = deletes_ms
-		self.machine = machine
+		self.sandbox = sandbox
 		self.declared = declared
 		self.shared = shared
 	}
@@ -2765,9 +2765,9 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 
 /// What a place is (docs/protocol.md, "Projects").
 public enum WirePlaceKind: String, Codable, Equatable, Sendable {
-	/// This computer, or another worker of the coordinator's.
+	/// This host, or another worker of the coordinator's.
 	case host
-	/// A project machine: a container that runs only its own project.
+	/// A project sandbox: a container that runs only its own project.
 	case sandbox
 }
 
@@ -2778,7 +2778,7 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 	/// No place has that name.
 	case placeUnknown = "place_unknown"
 	/// No checkout there and none can be cloned: the repository has no
-	/// remote, or the person's machine gets no git.
+	/// remote, or the person's sandbox gets no git.
 	case projectNoCheckout = "project_no_checkout"
 	/// Its remote does not answer from there.
 	case projectUnreachable = "project_unreachable"
@@ -2787,15 +2787,15 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 	case workerUnreachable = "worker_unreachable"
 }
 
-/// A place a new agent could start on: `host`, this computer, or a project
-/// machine's name. It starts in its `checkout`, or with none, in a clone
+/// A place a new agent could start on: `host`, this host, or a project
+/// sandbox's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
 public struct WireProjectPlace: Codable, Equatable, Sendable {
 	public let place: String
-	/// A computer (`host`: this one or another worker; also when absent) or
-	/// a project's sandbox; pickers list computers first.
+	/// A host (`host`: this one or another worker; also when absent) or
+	/// a project's sandbox; pickers list hosts first.
 	public let kind: WirePlaceKind?
-	/// A sandbox's computer by its worker's name; none for this computer.
+	/// A sandbox's host by its worker's name; none for this host.
 	public let on: String?
 	/// `linux` or `macos`; empty when the place did not say.
 	public let os: String
@@ -3129,8 +3129,8 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	public let ephemeral: Bool
 	/// When auto-delete will remove this stopped conversation.
 	public let deletes_ms: Int64?
-	/// The project machine the agent runs in; absent for the computer's own.
-	public let machine: WireAgentMachine?
+	/// The project sandbox the agent runs in; absent for the host's own.
+	public let sandbox: WireAgentSandbox?
 	/// The project file that declares the agent.
 	public let declared: WireDeclared?
 	/// Another person shares this conversation.
@@ -3143,7 +3143,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 	/// The schedule that started this live agent.
 	public let schedule: String?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, peek: [WireOverviewMessage]?, todo: WireTodoProgress?, schedule: String?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, detail: String, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, sandbox: WireAgentSandbox?, declared: WireDeclared?, shared: WireSharedFrom?, peek: [WireOverviewMessage]?, todo: WireTodoProgress?, schedule: String?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -3156,7 +3156,7 @@ public struct WireOverviewAgent: Codable, Equatable, Sendable {
 		self.kept = kept
 		self.ephemeral = ephemeral
 		self.deletes_ms = deletes_ms
-		self.machine = machine
+		self.sandbox = sandbox
 		self.declared = declared
 		self.shared = shared
 		self.peek = peek
@@ -3210,29 +3210,29 @@ public struct WireProjectColors: Codable, Equatable, Sendable {
 	}
 }
 
-/// Why the worker refused a request about a project machine, before
+/// Why the worker refused a request about a project sandbox, before
 /// anything reached it: `send_failed` and `*_result` carry it as `reason`
 /// beside a `message` for people.
 public enum WireRefusal: String, Codable, Equatable, Sendable {
-	case stopped = "machine_stopped"
-	case unreachable = "machine_unreachable"
-	case unavailable = "machine_unavailable"
-	case unsupported = "machine_unsupported"
-	/// Too many calls into the machine at once: nothing reached it.
-	case busy = "machine_busy"
-	/// The machine is being made again on a new image: try once it runs.
-	case updating = "machine_updating"
+	case stopped = "sandbox_stopped"
+	case unreachable = "sandbox_unreachable"
+	case unavailable = "sandbox_unavailable"
+	case unsupported = "sandbox_unsupported"
+	/// Too many calls into the sandbox at once: nothing reached it.
+	case busy = "sandbox_busy"
+	/// The sandbox is being made again on a new image: try once it runs.
+	case updating = "sandbox_updating"
 	/// The project is not shared with this person.
 	case shareNone = "share_none"
-	/// Only the sharer does this: stop, delete, and the machine's own.
+	/// Only the sharer does this: stop, delete, and the sandbox's own.
 	case sharerOnly = "sharer_only"
 	case shareRevoked = "share_revoked"
 	/// The sharer's worker cannot be reached.
 	case peerUnreachable = "peer_unreachable"
 	/// What shares do not do: teams or schedules across people, and the like.
 	case peerUnsupported = "peer_unsupported"
-	/// Only container projects and their chats can be shared.
-	case notContainer = "not_container"
+	/// Only sandbox projects and their chats can be shared.
+	case notSandbox = "not_sandbox"
 	/// The folder is not a git repository; `make_git` makes it one.
 	case notGit = "not_git"
 	/// Only the admin's devices manage people.

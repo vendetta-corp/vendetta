@@ -371,7 +371,7 @@ mod tests {
         run(&ledger, "a").finish(&Err(anyhow!("Unknown agent")));
         run(&ledger, "a").finish(&Ok(json!({"submitted":false,"rejected":true})));
         run(&ledger, "a").finish(&Err(vendetta_protocol::Uncertain(
-            "The machine's link ended".into(),
+            "The sandbox's link ended".into(),
         )
         .into()));
         let error = answer(&ledger, "a").unwrap_err();

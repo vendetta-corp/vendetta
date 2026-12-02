@@ -1,4 +1,4 @@
-//! Machine provisioners: what makes a machine, in neutral terms
+//! Sandbox provisioners: what makes a sandbox, in neutral terms
 //! (docs/plugins.md, "Writing a provisioner"). A provisioner is a program the
 //! core runs once per call (`vendetta-provision-NAME call REQUEST`), never a
 //! supervised process: [`Driver`] is the core's side, [`run`] a provisioner's
@@ -65,7 +65,7 @@ pub struct Bind {
     pub read_only: bool,
 }
 
-/// A machine's container: what `create` makes and starts.
+/// A sandbox's container: what `create` makes and starts.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
@@ -100,7 +100,7 @@ pub enum Request {
         person: bool,
     },
     ImageUser,
-    /// What the machines it makes run: their OS and architecture.
+    /// What the sandboxes it makes run: their OS and architecture.
     Describe,
     Containers {
         names: Vec<String>,
@@ -149,7 +149,7 @@ pub enum Request {
         entrypoint: String,
         args: Vec<String>,
         binds: Vec<Bind>,
-        /// Volumes a machine has, such as a box's clone, read in a throwaway run.
+        /// Volumes a sandbox has, such as a host's clone, read in a throwaway run.
         #[serde(default)]
         volumes: Vec<Volume>,
         network: bool,
@@ -187,7 +187,7 @@ pub enum Request {
         command: Vec<String>,
         terminal: Option<Terminal>,
     },
-    /// The runtime's Engine API socket on this computer, through which the
+    /// The runtime's Engine API socket on this host, through which the
     /// core runs the link's command itself (docs/plugins.md).
     Endpoint,
     /// `{NAME: Stats}`: CPU and memory of each of `running`, and the
@@ -202,7 +202,7 @@ pub enum Request {
 
 /// A container's figures: `cpu` in cores busy (1.5 is one and a half),
 /// `memory` and its `memory_limit` in bytes (the runtime's, which is the
-/// computer's without one), `disk` its writable layer in bytes.
+/// host's without one), `disk` its writable layer in bytes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -278,7 +278,7 @@ pub struct Call {
     #[serde(flatten)]
     pub request: Request,
     pub program: Option<PathBuf>,
-    /// The provisioner's own settings: a box's `[machines.boxes.NAME]` table.
+    /// The provisioner's own settings: a host's `[hosts.NAME]` table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
     pub deadline_ms: u64,
@@ -296,7 +296,7 @@ pub struct ImageUser {
     pub gid: u32,
 }
 
-/// What a provisioner's machines run, in Go's names (`linux`, `amd64`, `arm64`).
+/// What a provisioner's sandboxes run, in Go's names (`linux`, `amd64`, `arm64`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Description {
     pub os: String,
@@ -364,7 +364,7 @@ impl Ran {
     }
 }
 
-/// The Engine API socket a local runtime answers on: none for a remote box
+/// The Engine API socket a local runtime answers on: none for a remote host
 /// or a runtime that serves none, whose link is `exec_command`'s argv.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Endpoint {
@@ -400,7 +400,7 @@ pub struct Driver {
     pub program: Option<PathBuf>,
     /// Variables set (`Some`) or removed (`None`) on everything the driver runs.
     pub env: Vec<(OsString, Option<OsString>)>,
-    /// Passed on in each call: a box's settings.
+    /// Passed on in each call: a host's settings.
     pub settings: Option<Value>,
 }
 

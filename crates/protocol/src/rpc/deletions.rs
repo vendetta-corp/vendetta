@@ -114,15 +114,15 @@ pub struct HistoryDeletionPlan {
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum HistoryPlan {
-    /// A project machine's conversation.
-    Machine {
-        machine: String,
-        /// The machine's own plan, which goes back to it as it came.
+    /// A project sandbox's conversation.
+    Sandbox {
+        sandbox: String,
+        /// The sandbox's own plan, which goes back to it as it came.
         inner: Value,
-        /// This computer's topics and chats bound to it.
+        /// This host's topics and chats bound to it.
         host: crate::deletion::Deletion,
     },
-    /// A conversation of this computer's.
+    /// A conversation of this host's.
     Here(crate::deletion::Deletion),
 }
 

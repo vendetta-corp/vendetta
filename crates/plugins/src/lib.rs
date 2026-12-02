@@ -140,16 +140,16 @@ pub struct Manifest {
     /// It delivers alerts (`deliver_notifications`): `vendetta notify test`
     /// fails while it is enabled and not running.
     pub delivers_alerts: bool,
-    /// It exposes the app endpoint and instances beyond this computer
+    /// It exposes the app endpoint and instances beyond this host
     /// (`expose_targets`, `expose_report`).
     pub exposes: bool,
-    /// It lends the admin's Claude login to machines (`proxy_targets`,
+    /// It lends the admin's Claude login to sandboxes (`proxy_targets`,
     /// `proxy_report`).
     pub proxies: bool,
-    /// It shares the admin's skills and MCP gateway with machines and people
+    /// It shares the admin's skills and MCP gateway with sandboxes and people
     /// (`tools_targets`, `tools_report`, `share_items_report`).
     pub shares_tools: bool,
-    /// It lends the admin's git login to machines (`git_targets`, `git_report`).
+    /// It lends the admin's git login to sandboxes (`git_targets`, `git_report`).
     pub proxies_git: bool,
     /// It serves the apps: a person's Vendetta sets its table's `listen` and
     /// `public_url`, and its command with `pair [--json]` prints a one-time
@@ -165,8 +165,8 @@ pub struct Manifest {
     /// It runs no service, only the commands it registers: the worker never
     /// starts it, and it needs no table to be on.
     pub commands_only: bool,
-    /// Inside a machine its commands register though the machine runs no such
-    /// plugin: the machine's worker hands them to its host's plugin.
+    /// Inside a sandbox its commands register though the sandbox runs no such
+    /// plugin: the sandbox's worker hands them to its host's plugin.
     pub host_commands: bool,
     /// It serves a harness (`set_harness`, docs/plugins.md "Harnesses").
     pub harness: bool,
@@ -267,7 +267,7 @@ const SHIPPED: [(&str, Manifest); 32] = [
             proxies: true,
             commands: &[(
                 "claude-proxy",
-                "The Claude proxy: the admin's Claude login for machines and instances (status)",
+                "The Claude proxy: the admin's Claude login for sandboxes and instances (status)",
                 &[],
             )],
             ..HOST_ONLY
@@ -286,7 +286,7 @@ const SHIPPED: [(&str, Manifest); 32] = [
             proxies_git: true,
             commands: &[(
                 "git-proxy",
-                "The git proxy: the admin's git login for machines and instances (status)",
+                "The git proxy: the admin's git login for sandboxes and instances (status)",
                 &[],
             )],
             ..HOST_ONLY
@@ -303,7 +303,7 @@ const SHIPPED: [(&str, Manifest); 32] = [
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     ("proton-pass", NONE),
     ("dashboard", NONE),
-    // Resources: this computer's figures, read where the worker runs.
+    // Resources: this host's figures, read where the worker runs.
     ("resources", HOST_ONLY),
     (
         "forges",
@@ -350,7 +350,7 @@ const SHIPPED: [(&str, Manifest); 32] = [
             ..HOST_ONLY
         },
     ),
-    // Agent scopes: on this machine's own systemd user manager.
+    // Agent scopes: on this host's own systemd user manager.
     ("scopes", HOST_ONLY),
     (SPEECH, NONE),
     (
@@ -591,7 +591,7 @@ fn enabled_where(
 
 /// Whether plugin `name` can run: a harness Vendetta ships runs only when its
 /// binary is installed beside this one (`exists`), and one that is not, as in
-/// a machine's image, is skipped, said once in the log.
+/// a sandbox's image, is skipped, said once in the log.
 fn installed(name: &str, plugin: &Plugin, exists: impl Fn(&Path) -> bool) -> bool {
     if plugin.command.is_some() || !shipped_manifest(name).is_some_and(|m| m.harness) {
         return true;
@@ -672,7 +672,7 @@ pub fn with_commands(plugins: &Plugins) -> Result<Vec<WithCommands>> {
     let unlisted = SHIPPED
         .iter()
         .filter(|(name, manifest)| {
-            let inside = std::env::var_os(vendetta_protocol::MACHINE_ENV).is_some();
+            let inside = std::env::var_os(vendetta_protocol::SANDBOX_ENV).is_some();
             (manifest.commands_only || (inside && manifest.host_commands))
                 && !plugins.contains_key(*name)
         })
@@ -831,7 +831,7 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                     || plugin.live_keys),
             "plugins.{name}: host_only, delivers_alerts, exposes, proxies, shares_tools, proxies_git, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
         );
-        // A person's Vendetta serves their apps and machines only: nothing that
+        // A person's Vendetta serves their apps and sandboxes only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
         ensure!(
             !person || !plugin.enabled || !plugin.manifest(name).host_only,
@@ -1456,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_reports_the_harness_plugins_installed_in_it_by_id() {
+    fn a_sandbox_reports_the_harness_plugins_installed_in_it_by_id() {
         // A table naming its own command is installed wherever it runs.
         let config = load(
             "[plugins.harness-mine]\ncommand = ['mine']\nharness = true\n\

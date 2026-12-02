@@ -288,7 +288,7 @@ pub struct KitPin {
     pub blob: String,
 }
 
-/// A chat as the app holds it; `machine`, `worker`, `checkout`, `declared`,
+/// A chat as the app holds it; `sandbox`, `worker`, `checkout`, `declared`,
 /// `shared`, and `shares` as their wire JSON.
 #[derive(uniffi::Record)]
 pub struct KitTopic {
@@ -319,7 +319,7 @@ pub struct KitTopic {
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
     pub deletes_ms: Option<i64>,
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     pub worker: Option<String>,
     pub checkout: Option<String>,
     pub declared: Option<String>,
@@ -381,7 +381,7 @@ fn topic(t: &Topic) -> KitTopic {
         stale_build: some_json(&t.stale_build),
         deletes_ms: t.deletes_ms,
         subagents: (!t.subagents.is_empty()).then(|| json(&t.subagents)),
-        machine: some_json(&t.machine),
+        sandbox: some_json(&t.sandbox),
         worker: some_json(&t.worker),
         checkout: some_json(&t.checkout),
         declared: some_json(&t.declared),
@@ -398,7 +398,7 @@ pub struct KitProjectGroup {
     pub id: String,
     pub name: String,
     pub shared_by: Option<String>,
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// The project record it is; none for another person's shared project.
     pub project_id: Option<String>,
 }
@@ -656,7 +656,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
                     id: g.id.clone(),
                     name: g.name.clone(),
                     shared_by: g.shared_by.clone(),
-                    machine: some_json(&g.machine),
+                    sandbox: some_json(&g.sandbox),
                     project_id: g.project_id.clone(),
                 })
                 .collect()

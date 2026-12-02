@@ -3,7 +3,7 @@
 //! whose items are the credentials sealed to this worker, each read as
 //! `synced://synced/NAME` (field `password`). Through it, and so through
 //! the policy, grants, and approvals every provider's values take, a synced
-//! credential reaches agents here and in this worker's machines; never a file.
+//! credential reaches agents here and in this worker's sandboxes; never a file.
 
 use anyhow::{Result, bail};
 use vendetta_protocol::secrets::{

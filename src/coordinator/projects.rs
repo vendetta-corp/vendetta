@@ -4,7 +4,7 @@
 //! tags, and project-file trust by project id. Workers keep a cache
 //! (`crate::projects::registry`): each sync files the caller's own checkouts
 //! and answers every record as the caller names places, its own `host` and
-//! machines, another's `WORKER` and `WORKER/MACHINE` by name.
+//! sandboxes, another's `WORKER` and `WORKER/SANDBOX` by name.
 //!
 //! Ids come from content (the origin's URL), so the union of what workers
 //! report is safe: a record new to one is the same record on another.
@@ -36,7 +36,7 @@ const MAX_BINDINGS: usize = 128;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct File {
     /// Checkouts by worker id and that worker's own place; `default_place`
-    /// as `ID` or `ID/MACHINE`.
+    /// as `ID` or `ID/SANDBOX`.
     #[serde(default)]
     projects: Vec<ProjectRecord>,
     #[serde(default)]
@@ -57,11 +57,11 @@ pub struct Projects {
 }
 
 /// How one caller names places: the workers by id and name, and its own
-/// machines.
+/// sandboxes.
 struct View<'a> {
     caller: &'a str,
     workers: &'a [Worker],
-    machines: Vec<String>,
+    sandboxes: Vec<String>,
 }
 
 impl View<'_> {
@@ -72,7 +72,7 @@ impl View<'_> {
             .map(|worker| worker.name.as_str())
     }
 
-    /// A stored place (`ID` or `ID/MACHINE`) as the caller names it.
+    /// A stored place (`ID` or `ID/SANDBOX`) as the caller names it.
     fn shown(&self, stored: &str) -> Option<String> {
         let (id, rest) = super::places::split(stored);
         if id == self.caller {
@@ -81,7 +81,7 @@ impl View<'_> {
         Some(super::places::join(self.name(id)?, rest))
     }
 
-    /// A place as the caller names it, stored: its own `host` and machines,
+    /// A place as the caller names it, stored: its own `host` and sandboxes,
     /// another worker by name. `None` names nothing known.
     fn stored(&self, place: &str) -> Option<String> {
         let other = |name: &str| {
@@ -94,10 +94,10 @@ impl View<'_> {
                 Some(super::places::join(&other(worker)?.id, place))
             }
             super::places::Place::Own(HOST) => Some(self.caller.to_owned()),
-            super::places::Place::Own(machine)
-                if self.machines.iter().any(|known| known == machine) =>
+            super::places::Place::Own(sandbox)
+                if self.sandboxes.iter().any(|known| known == sandbox) =>
             {
-                Some(super::places::join(self.caller, machine))
+                Some(super::places::join(self.caller, sandbox))
             }
             super::places::Place::Own(_) => None,
         }
@@ -159,7 +159,7 @@ impl Projects {
         let view = View {
             caller,
             workers,
-            machines: file
+            sandboxes: file
                 .places
                 .get(caller)
                 .into_iter()
@@ -172,7 +172,7 @@ impl Projects {
             "projects_sync" => {
                 let sync: ProjectsSync = serde_json::from_value(params)?;
                 let view = View {
-                    machines: sync
+                    sandboxes: sync
                         .places
                         .iter()
                         .filter(|place| place.place != HOST)
@@ -302,10 +302,10 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
         }
         reported.insert(record.id.clone());
         if let Some(known) = file.projects.iter_mut().find(|known| known.id == record.id) {
-            // A machine's clone first filed: the project is that machine's
-            // container project, and runs there unless the owner picked
+            // A sandbox's clone first filed: the project is that sandbox's
+            // sandbox project, and runs there unless the owner picked
             // another place since (`registry::merge_in` alike).
-            let machine =
+            let sandbox =
                 own.iter()
                     .map(|checkout| checkout.place.as_str())
                     .find(|place| {
@@ -314,8 +314,8 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
                                 checkout.worker == caller && checkout.place == *place
                             })
                     });
-            if let Some(machine) = machine.filter(|_| held && known.default_place == caller) {
-                known.default_place = super::places::join(caller, machine);
+            if let Some(sandbox) = sandbox.filter(|_| held && known.default_place == caller) {
+                known.default_place = super::places::join(caller, sandbox);
             }
             known.checkouts.retain(|checkout| checkout.worker != caller);
             known.checkouts.extend(own);
@@ -407,12 +407,12 @@ mod tests {
     }
 
     #[test]
-    fn a_place_naming_another_worker_is_that_workers_though_a_machine_shares_its_name() {
+    fn a_place_naming_another_worker_is_that_workers_though_a_sandbox_shares_its_name() {
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         let view = View {
             caller: "aaaa",
             workers: &workers,
-            machines: vec!["beta".into(), "lab".into()],
+            sandboxes: vec!["beta".into(), "lab".into()],
         };
         assert_eq!(view.stored("beta").as_deref(), Some("bbbb"));
         assert_eq!(view.stored("beta/gpu").as_deref(), Some("bbbb/gpu"));
@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_its_workers_machine_first_clones_runs_there_by_default() {
+    fn a_record_its_workers_sandbox_first_clones_runs_there_by_default() {
         let temp = tempfile::tempdir().unwrap();
         let projects = Projects::open(temp.path().join("projects.json")).unwrap();
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];

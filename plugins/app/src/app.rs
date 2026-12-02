@@ -267,8 +267,8 @@ pub(crate) struct State {
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
-    /// The project machine of each chat whose agent runs in one.
-    machines: HashMap<String, wire::AgentMachine>,
+    /// The project sandbox of each chat whose agent runs in one.
+    sandboxes: HashMap<String, wire::AgentSandbox>,
     /// Each chat's worker, when another worker of the coordinator runs it.
     topic_workers: HashMap<String, wire::TopicWorker>,
     /// The worker id each chat's conversation key names, when it is another
@@ -338,7 +338,7 @@ pub(crate) struct BoundChat {
     pub kept: bool,
     pub ephemeral: bool,
     pub deletes_ms: Option<i64>,
-    pub machine: Option<wire::AgentMachine>,
+    pub sandbox: Option<wire::AgentSandbox>,
     pub worker: Option<wire::TopicWorker>,
     /// The worker the app is relayed through lists it as its own.
     pub local: bool,
@@ -459,7 +459,7 @@ impl Hub {
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
                 deletes: HashMap::new(),
-                machines: HashMap::new(),
+                sandboxes: HashMap::new(),
                 topic_workers: HashMap::new(),
                 key_workers: HashMap::new(),
                 own_worker: None,

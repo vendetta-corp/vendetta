@@ -15,7 +15,7 @@ pub(super) enum Flow {
 
 /// What one event does in the tree: paste into search or a name, scroll or click,
 /// or a key's action in the current mode; then the launch dialog, when Enter
-/// on a container project asked for it.
+/// on a sandbox project asked for it.
 pub(super) fn event(
     app: &mut App,
     event: Event,
@@ -383,7 +383,7 @@ fn handle(
         }
         Mode::Kill {
             deletion,
-            machine_plan,
+            sandbox_plan,
         } => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
@@ -393,7 +393,7 @@ fn handle(
                     // The worker rebuilds the plan from its own state and
                     // carries it out only if it is what was confirmed.
                     let deletion = deletion.clone();
-                    match deletion_request(&deletion, machine_plan.as_ref()).and_then(
+                    match deletion_request(&deletion, sandbox_plan.as_ref()).and_then(
                         |(method, arguments)| {
                             crate::server::shared(hosts.socket())?.call(method, arguments)
                         },
@@ -544,15 +544,15 @@ fn handle(
             if let Some(entry) = app.selected_entry().cloned() {
                 if !entry.exited {
                     app.error = "Select an exited history entry first.".into();
-                } else if app.machine(entry.pid).is_some() {
-                    app.delete_machine_conversation(&entry, hosts.socket());
+                } else if app.sandbox(entry.pid).is_some() {
+                    app.delete_sandbox_conversation(&entry, hosts.socket());
                 } else {
                     match planned(&app.server, Vec::new(), &app.panes, vec![entry], Vec::new()) {
                         Ok(deletion) => {
                             app.help_scroll = 0;
                             app.mode = Mode::Kill {
                                 deletion,
-                                machine_plan: None,
+                                sandbox_plan: None,
                             };
                         }
                         Err(error) => app.error = error.to_string(),
@@ -575,8 +575,8 @@ fn handle(
                     }
                     Err(error) => app.error = error.to_string(),
                 }
-            } else if app.selected_machine().is_some() {
-                app.error = machine_typing(&app.config.keys);
+            } else if app.selected_sandbox().is_some() {
+                app.error = sandbox_typing(&app.config.keys);
             } else {
                 app.error = "Select a live pane to enter its terminal.".into();
             }
@@ -664,7 +664,7 @@ fn handle(
                 std::env::current_dir()
                     .map(|path| path.to_string_lossy().into_owned())
                     .map(|cwd| {
-                        if crate::machines_ui::host_cwd(&cwd).is_ok() {
+                        if crate::sandboxes_ui::host_cwd(&cwd).is_ok() {
                             cwd
                         } else {
                             std::env::var("HOME").unwrap_or_else(|_| "/".into())
@@ -794,15 +794,15 @@ pub(super) fn new_agent(
         },
     };
     let provider = crate::launch_options::default_provider();
-    // A collaborator's agent in a shared project starts in its sharer's machine.
+    // A collaborator's agent in a shared project starts in its sharer's sandbox.
     if team.is_empty()
-        && let Some((machine, _)) = app.selected_received()
-        && let Some(shared) = &machine.shared
+        && let Some((sandbox, _)) = app.selected_received()
+        && let Some(shared) = &sandbox.shared
     {
         let mut dialog = crate::launch_ui::Dialog::new(String::new(), String::new(), Vec::new())
             .in_shared(crate::launch_ui::SharedProject {
                 person: shared.person.clone(),
-                project: machine.sharer_project.clone(),
+                project: sandbox.sharer_project.clone(),
                 by: shared.by.clone(),
             });
         dialog.seed_provider(&provider);
@@ -813,7 +813,7 @@ pub(super) fn new_agent(
         crate::launch_ui::Dialog::new(project, cwd, app.config.master.sessions.profiles.clone())
             .on_server(app.server.clone())
             .with_projects(app.teams.projects.clone())
-            .with_machines(app.teams.container_projects.clone());
+            .with_sandboxes(app.teams.sandbox_projects.clone());
     // Started from a plain terminal, new agents open beside it.
     match &launch_host {
         Some(host) => dialog = dialog.in_host(host.clone()),
@@ -1296,14 +1296,14 @@ impl App {
     /// reaches, each pinned by its process start.
     fn live_targets(&self, tagged: bool) -> Vec<StopTarget> {
         let mut targets: Vec<StopTarget> = Vec::new();
-        let machines = self.teams.machines.clone();
+        let sandboxes = self.teams.sandboxes.clone();
         let mut add = |agent: &vendetta_protocol::agent::Agent, project: &str| {
             if targets.iter().any(|t| t.pid == agent.pid) {
                 return;
             }
-            let process_key = machines
+            let process_key = sandboxes
                 .get(&agent.pid)
-                .map(|machine| machine.process_key.clone());
+                .map(|sandbox| sandbox.process_key.clone());
             let start = match &process_key {
                 Some(_) => String::new(),
                 None => vendetta_ui_common::process::process_start(agent.pid),
@@ -1777,17 +1777,17 @@ impl App {
                     self.help_scroll = 0;
                     self.mode = Mode::Kill {
                         deletion,
-                        machine_plan: None,
+                        sandbox_plan: None,
                     };
                 }
                 Err(error) => self.error = error.to_string(),
             }
         } else if chosen.iter().any(|row| {
             row.hostless()
-                .is_some_and(|index| self.machine(self.unplaced[index].pid).is_some())
+                .is_some_and(|index| self.sandbox(self.unplaced[index].pid).is_some())
         }) {
             self.error = format!(
-                "A machine's agents have no terminal here to close; {} stops them.",
+                "A sandbox's agents have no terminal here to close; {} stops them.",
                 self.config.keys.label(Action::Stop)
             );
         } else if chosen.iter().any(|row| row.hostless().is_some()) {
@@ -1905,7 +1905,7 @@ fn listed_id(listed: &serde_json::Value, target: &StopTarget) -> Option<String> 
         .into_iter()
         .flatten()
         .find(|agent| match &target.process_key {
-            // A machine agent, by its key; its machine's worker pins it.
+            // A sandbox agent, by its key; its sandbox's worker pins it.
             Some(key) => agent["process_key"] == key.as_str(),
             None => agent["pid"] == target.pid && agent["provider"] == target.provider.as_str(),
         })

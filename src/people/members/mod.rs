@@ -1,6 +1,6 @@
-//! `vendetta people`: people on this computer. A person is a Vendetta
+//! `vendetta people`: people on this host. A person is a Vendetta
 //! worker, its state, and an app port, all under the admin's account; their
-//! agents run only in their container projects, under the admin's Podman.
+//! agents run only in their sandbox projects, under the admin's Podman.
 //! Nothing here needs root.
 //!
 //! Every command is a list of steps, each a check and its commands. The real
@@ -24,7 +24,7 @@ const FIRST_PORT: u16 = 8744;
 const RESTART_UNIT: &str = "podman-restart.service";
 
 /// A person's own Master, from now on: on (the default) or off. Off stops
-/// theirs and keeps its machine, stopped; on again starts it, or makes one.
+/// theirs and keeps its sandbox, stopped; on again starts it, or makes one.
 #[derive(clap::Args, Clone, Copy, Debug, Default)]
 pub(crate) struct Settings {
     #[arg(long, value_enum)]
@@ -51,7 +51,7 @@ pub(crate) enum Command {
         /// Their app port (default: the next free from 8744).
         #[arg(long)]
         port: Option<u16>,
-        /// The tailnet host (default: this machine's, from the Tailscale plugin, else your app address's).
+        /// The tailnet host (default: this host's, from the Tailscale plugin, else your app address's).
         #[arg(long)]
         tailnet_host: Option<String>,
         /// What people see them called (default: NAME).
@@ -71,7 +71,7 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Bring people's configuration and machines to your install, and restart their workers.
+    /// Bring people's configuration and sandboxes to your install, and restart their workers.
     Update {
         name: Option<String>,
         #[command(flatten)]
@@ -80,10 +80,10 @@ pub(crate) enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Remove a person: their workers, machines, volumes, serve port, and folder.
+    /// Remove a person: their workers, sandboxes, volumes, serve port, and folder.
     Remove {
         name: String,
-        /// Keep their folder, as people/.removed/NAME-DATE, with each machine's
+        /// Keep their folder, as people/.removed/NAME-DATE, with each sandbox's
         /// volumes exported beside it as tar files.
         #[arg(long)]
         keep_state: bool,
@@ -107,7 +107,7 @@ pub(crate) enum Command {
 /// What the admin's own configuration gives people.
 struct Admin {
     config: Option<PathBuf>,
-    machines: crate::people::machines::Settings,
+    sandboxes: crate::people::sandboxes::Settings,
     people: crate::people::person::Limits,
     /// What people's copies of the admin's plugins take, as they declare it.
     inherited: toml::Table,
@@ -126,7 +126,7 @@ impl Admin {
         Ok(Admin {
             apps: vendetta_plugins::apps_plugin(&loaded.plugins).to_owned(),
             config,
-            machines: loaded.machines,
+            sandboxes: loaded.sandboxes,
             people: loaded.people,
             inherited,
         })
@@ -282,17 +282,17 @@ struct Seen {
     enabled: bool,
     endpoint: bool,
     /// The Tailscale plugin's status, while it runs: it serves the ports.
-    /// Without it, nothing here serves them beyond this computer.
+    /// Without it, nothing here serves them beyond this host.
     tailnet: Option<serde_json::Value>,
-    /// Their container projects.
-    machines: Vec<String>,
-    /// Their Chats container project exists.
+    /// Their sandbox projects.
+    sandboxes: Vec<String>,
+    /// Their Chats sandbox project exists.
     chats: bool,
     /// Their worker lists the Master's conversation.
     master_agent: bool,
     /// Their worker lists the Master running.
     master_live: bool,
-    /// People's machine image is this install's, in Podman.
+    /// People's sandbox image is this install's, in Podman.
     image: bool,
     targets: bool,
     root: bool,
@@ -311,7 +311,7 @@ fn unit_texts() -> Result<Vec<(String, String)>> {
              Environment=\"PATH={path}\"\n\
              ExecStart={exe} person %i {start}\n{stop}\
              Restart=always\nRestartSec=5\n\
-             # Their machines run in Podman's own scopes; nothing else is theirs here.\n\
+             # Their sandboxes run in Podman's own scopes; nothing else is theirs here.\n\
              KillMode=process\n\n[Install]\nWantedBy=default.target\n"
         )
     };
@@ -394,7 +394,7 @@ impl Layout {
             runtime: &self.runtime,
             port,
             public_url,
-            machines: &admin.machines,
+            sandboxes: &admin.sandboxes,
             limits: &admin.people,
             inherited: &admin.inherited,
             apps: &admin.apps,
@@ -448,13 +448,13 @@ fn observe(
         ))
     });
     let state = crate::people::person::state_directory(&layout.root);
-    let projects: Vec<String> = crate::people::machines::projects::read(&state)
+    let projects: Vec<String> = crate::people::sandboxes::projects::read(&state)
         .map(|projects| projects.keys().cloned().collect())
         .unwrap_or_default();
-    // A project is still a machine while its clone is there: removal takes it.
-    let machines: Vec<String> = projects
+    // A project is still a sandbox while its clone is there: removal takes it.
+    let sandboxes: Vec<String> = projects
         .iter()
-        .filter(|name| state.join("machines").join(name).join(name).exists())
+        .filter(|name| state.join("sandboxes").join(name).join(name).exists())
         .cloned()
         .collect();
     Ok(Seen {
@@ -466,13 +466,13 @@ fn observe(
         tailnet,
         chats: projects
             .iter()
-            .any(|project| project == crate::people::machines::CHATS_MACHINE),
+            .any(|project| project == crate::people::sandboxes::CHATS_SANDBOX),
         master_agent: master_listed(name),
         master_live: master_live(name),
-        image: crate::people::machines::cli::Machines::for_people(admin.config.clone())
-            .and_then(|context| crate::people::machines::cli::image_current(&context))
+        image: crate::people::sandboxes::cli::Sandboxes::for_people(admin.config.clone())
+            .and_then(|context| crate::people::sandboxes::cli::image_current(&context))
             .unwrap_or(false),
-        machines,
+        sandboxes,
         targets: layout.root.join("targets").exists(),
         root: layout.root.exists(),
         archive_exists: archive.is_some_and(Path::exists),
@@ -503,7 +503,7 @@ impl Plan<'_> {
                     units_folder().display()
                 )),
                 Cmd::systemctl(["daemon-reload"]),
-                // Podman starts people's machines again after a reboot.
+                // Podman starts people's sandboxes again after a reboot.
                 Cmd::systemctl(["enable", RESTART_UNIT]),
             ],
         )
@@ -522,16 +522,16 @@ impl Plan<'_> {
         .internal(Internal::Folder)
     }
 
-    /// People's machine image: built in rootless Podman by this install,
-    /// whatever runtime the admin's own machines use.
+    /// People's sandbox image: built in rootless Podman by this install,
+    /// whatever runtime the admin's own sandboxes use.
     fn image(&self, seen: &Seen) -> Step {
-        // Only for someone who has or gets a machine: their Master's, or one of theirs.
-        let needed = self.master || !seen.machines.is_empty();
+        // Only for someone who has or gets a sandbox: their Master's, or one of theirs.
+        let needed = self.master || !seen.sandboxes.is_empty();
         Step::new(
             "image",
             done_if(seen.image || !needed),
             vec![Cmd::Note(
-                "build people's machine image in rootless Podman (people/image.json)".into(),
+                "build people's sandbox image in rootless Podman (people/image.json)".into(),
             )],
         )
         .internal(Internal::Image)
@@ -540,7 +540,7 @@ impl Plan<'_> {
     /// Their Master: made, their Chats first, until their worker lists it.
     fn master(&self, seen: &Seen) -> Step {
         let name = self.name;
-        let chats = crate::people::machines::CHATS_MACHINE;
+        let chats = crate::people::sandboxes::CHATS_SANDBOX;
         let folder = master_folder(name);
         let folder = folder.to_str().unwrap_or_default();
         Step::new(
@@ -557,7 +557,7 @@ impl Plan<'_> {
             ),
             [
                 (!seen.chats)
-                    .then(|| Cmd::person(name, ["machine", "project", "add", chats, "--new"])),
+                    .then(|| Cmd::person(name, ["sandbox", "project", "add", chats, "--new"])),
                 Some(Cmd::person(
                     name,
                     [
@@ -581,10 +581,10 @@ impl Plan<'_> {
         )
     }
 
-    /// Without a Master, theirs stopped with their Chats machine, which stays theirs.
+    /// Without a Master, theirs stopped with their Chats sandbox, which stays theirs.
     fn master_stopped(&self, seen: &Seen, ran: &HashSet<&str>) -> Step {
-        let chats = crate::people::machines::CHATS_MACHINE;
-        let kept = seen.machines.iter().any(|machine| machine == chats);
+        let chats = crate::people::sandboxes::CHATS_SANDBOX;
+        let kept = seen.sandboxes.iter().any(|sandbox| sandbox == chats);
         Step::new(
             "master",
             if kept {
@@ -592,7 +592,7 @@ impl Plan<'_> {
             } else {
                 Status::Done
             },
-            vec![Cmd::person(self.name, ["machine", "stop", chats])],
+            vec![Cmd::person(self.name, ["sandbox", "stop", chats])],
         )
     }
 
@@ -648,12 +648,12 @@ impl Plan<'_> {
                     Cmd::Wait(Wait::Endpoint(self.port)),
                 ],
             ),
-            // Their stopped machines onto the image this install built; a
+            // Their stopped sandboxes onto the image this install built; a
             // running one is named, never stopped.
             Step::new(
-                "machines",
-                ran_once(ran, "machines"),
-                vec![Cmd::person(self.name, ["machine", "image", "refresh"])],
+                "sandboxes",
+                ran_once(ran, "sandboxes"),
+                vec![Cmd::person(self.name, ["sandbox", "image", "refresh"])],
             ),
             if !self.master {
                 self.master_stopped(seen, ran)
@@ -702,13 +702,13 @@ impl Plan<'_> {
                 )
             },
         ];
-        // Each machine: its volumes kept first when the state is, then the
+        // Each sandbox: its volumes kept first when the state is, then the
         // container and volumes gone, by their own worker's checks.
-        let mut machine_cmds = Vec::new();
-        for machine in &seen.machines {
+        let mut sandbox_cmds = Vec::new();
+        for sandbox in &seen.sandboxes {
             if let Some(archive) = &self.keep_state {
-                for volume in volumes(name, machine) {
-                    machine_cmds.push(Cmd::podman(
+                for volume in volumes(name, sandbox) {
+                    sandbox_cmds.push(Cmd::podman(
                         &self.podman,
                         [
                             "volume".to_owned(),
@@ -723,23 +723,23 @@ impl Plan<'_> {
                     ));
                 }
             }
-            machine_cmds.push(Cmd::person(
+            sandbox_cmds.push(Cmd::person(
                 name,
-                ["machine", "remove", machine, "--purge", "--force"],
+                ["sandbox", "remove", sandbox, "--purge", "--force"],
             ));
         }
         if let Some(archive) = &self.keep_state
-            && !seen.machines.is_empty()
+            && !seen.sandboxes.is_empty()
         {
-            machine_cmds.insert(
+            sandbox_cmds.insert(
                 0,
                 Cmd::Note(format!("make {}", volumes_folder(archive).display())),
             );
         }
         steps.push(Step::new(
-            "machines",
-            done_if(seen.machines.is_empty()),
-            machine_cmds,
+            "sandboxes",
+            done_if(seen.sandboxes.is_empty()),
+            sandbox_cmds,
         ));
         let mut stop = vec!["disable".to_owned(), "--now".into()];
         stop.extend(system::units(name));
@@ -787,11 +787,11 @@ impl Plan<'_> {
     }
 }
 
-/// The Master's folder in `name`'s Chats machine, as their worker sees it.
+/// The Master's folder in `name`'s Chats sandbox, as their worker sees it.
 fn master_folder(name: &str) -> PathBuf {
-    crate::people::machines::master_folder(&crate::people::machines::clone_of(
+    crate::people::sandboxes::master_folder(&crate::people::sandboxes::clone_of(
         &crate::people::person::state_directory(&root_of(name)),
-        crate::people::machines::CHATS_MACHINE,
+        crate::people::sandboxes::CHATS_SANDBOX,
     ))
 }
 
@@ -831,16 +831,16 @@ fn master_in(name: &str, history: bool) -> bool {
                 .is_ok_and(|listing| in_master(&listing, "entries"))
 }
 
-/// Where a kept folder's machine volumes are exported: beside it.
+/// Where a kept folder's sandbox volumes are exported: beside it.
 fn volumes_folder(archive: &Path) -> PathBuf {
     let mut name = archive.file_name().unwrap_or_default().to_owned();
     name.push(".volumes");
     archive.with_file_name(name)
 }
 
-/// A person's machine's volumes, as their worker names them.
-fn volumes(name: &str, machine: &str) -> Vec<String> {
-    let container = format!("vendetta.{name}.{machine}");
+/// A person's sandbox's volumes, as their worker names them.
+fn volumes(name: &str, sandbox: &str) -> Vec<String> {
+    let container = format!("vendetta.{name}.{sandbox}");
     ["claude", "state", "tools"]
         .iter()
         .map(|kind| format!("{container}-{kind}"))
@@ -976,7 +976,7 @@ fn describe(internal: Internal) -> &'static str {
         Internal::Record => "record the person in instances.json",
         Internal::Units => "write the template units",
         Internal::Folder => "write their folder, config, and what they take from you",
-        Internal::Image => "build people's machine image",
+        Internal::Image => "build people's sandbox image",
         Internal::Ready => "mark the person ready",
         Internal::Removing => "mark the person as being removed",
         Internal::Targets => "remove their Claude proxy targets",
@@ -985,10 +985,10 @@ fn describe(internal: Internal) -> &'static str {
     }
 }
 
-/// The Podman people's machines run in: the admin's.
+/// The Podman people's sandboxes run in: the admin's.
 fn podman(admin: &Admin) -> PathBuf {
     admin
-        .machines
+        .sandboxes
         .runtime_path
         .clone()
         .unwrap_or_else(|| PathBuf::from("podman"))
@@ -1060,7 +1060,7 @@ fn add(
     let public_url = match &entry {
         Some(entry) => entry.public_url.clone(),
         None => {
-            // The machine's own name: the owner's address may be a service's.
+            // The host's own name: the owner's address may be a service's.
             let node = tailnet
                 .as_ref()
                 .and_then(|status| status["node"]["host"].as_str())
@@ -1130,13 +1130,13 @@ fn add(
     }
     println!(
         "\n{name} is ready: {}\n\
-         Their agents run in their container projects only.\n\
-         Their phone needs tailnet access to this machine (invite them or share the machine).",
+         Their agents run in their sandbox projects only.\n\
+         Their phone needs tailnet access to this host (invite them or share the machine).",
         system::web_url(&public_url)
     );
     if tailnet.is_none() {
         println!(
-            "Nothing serves their endpoint (127.0.0.1:{port}) beyond this computer: enable \
+            "Nothing serves their endpoint (127.0.0.1:{port}) beyond this host: enable \
              the plugin that exposes (the `exposes` role), or serve it at {public_url} yourself."
         );
     }
@@ -1223,11 +1223,11 @@ fn update(
     Ok(())
 }
 
-/// Gets people's machine image in rootless Podman, as `image build` does,
-/// recorded apart from the admin's own machines' image.
+/// Gets people's sandbox image in rootless Podman, as `image build` does,
+/// recorded apart from the admin's own sandboxes' image.
 fn build_image(admin: &Admin) -> Result<()> {
-    let context = crate::people::machines::cli::Machines::for_people(admin.config.clone())?;
-    crate::people::machines::cli::obtain(&context, None)
+    let context = crate::people::sandboxes::cli::Sandboxes::for_people(admin.config.clone())?;
+    crate::people::sandboxes::cli::obtain(&context, None)
 }
 
 /// `remove --plan` and `--expect`: the plan names what goes, and removal
@@ -1257,7 +1257,7 @@ fn removal_lines(
     match archive {
         Some(archive) => both(
             format!(
-                "{display}'s folder {} ({size}) is kept as {}, their machines' volumes exported beside it",
+                "{display}'s folder {} ({size}) is kept as {}, their sandboxes' volumes exported beside it",
                 root.display(),
                 archive.display()
             ),
@@ -1274,10 +1274,10 @@ fn removal_lines(
     }
     let workers = format!("Their workers: {}", system::units(name).join(", "));
     both(workers.clone(), workers);
-    for machine in &seen.machines {
+    for sandbox in &seen.sandboxes {
         let line = format!(
-            "Machine {machine}: container vendetta.{name}.{machine} and volumes {}",
-            volumes(name, machine).join(", ")
+            "Sandbox {sandbox}: container vendetta.{name}.{sandbox} and volumes {}",
+            volumes(name, sandbox).join(", ")
         );
         both(line.clone(), line);
     }
@@ -1395,7 +1395,7 @@ fn remove(
         }
     }
     if let Some(archive) = &archive
-        && !seen.machines.is_empty()
+        && !seen.sandboxes.is_empty()
     {
         std::fs::create_dir_all(volumes_folder(archive))?;
     }
@@ -1598,7 +1598,7 @@ mod tests {
                 .map(|step| &step.status),
             Some(&Status::Done)
         );
-        assert!(shown.contains(&"vendetta person ana machine project add chats --new".to_owned()));
+        assert!(shown.contains(&"vendetta person ana sandbox project add chats --new".to_owned()));
     }
 
     #[test]
@@ -1623,7 +1623,7 @@ mod tests {
             shown
                 .iter()
                 .any(|line| line.contains("agent create --project chats --cwd ")
-                    && line.contains("/machines/chats/chats/master "))
+                    && line.contains("/sandboxes/chats/chats/master "))
         );
         assert!(
             shown.last().unwrap().contains("to list their Master"),
@@ -1651,10 +1651,10 @@ mod tests {
     }
 
     #[test]
-    fn an_update_makes_their_master_or_stops_it_and_keeps_its_machine() {
+    fn an_update_makes_their_master_or_stops_it_and_keeps_its_sandbox() {
         let seen = Seen {
             entry: Some(entry(State::Ready)),
-            machines: vec!["chats".into()],
+            sandboxes: vec!["chats".into()],
             chats: true,
             ..Default::default()
         };
@@ -1677,7 +1677,7 @@ mod tests {
             shown
                 .iter()
                 .any(|line| line.contains("agent create --project chats --cwd ")
-                    && line.contains("/machines/chats/chats/master "))
+                    && line.contains("/sandboxes/chats/chats/master "))
         );
         // Off: stopped, never removed.
         let off = || Plan {
@@ -1686,10 +1686,10 @@ mod tests {
         };
         let (status, shown) = master(off(), &seen);
         assert_eq!(status, Status::Todo);
-        assert_eq!(shown, ["vendetta person ana machine stop chats"]);
-        // Off with no Chats machine: nothing to stop.
+        assert_eq!(shown, ["vendetta person ana sandbox stop chats"]);
+        // Off with no Chats sandbox: nothing to stop.
         let none = Seen {
-            machines: Vec::new(),
+            sandboxes: Vec::new(),
             chats: false,
             ..seen
         };
@@ -1697,10 +1697,10 @@ mod tests {
     }
 
     #[test]
-    fn removing_takes_each_machine_then_the_workers_then_the_folder() {
+    fn removing_takes_each_sandbox_then_the_workers_then_the_folder() {
         let seen = Seen {
             entry: Some(entry(State::Ready)),
-            machines: vec!["chats".into(), "pinebox".into()],
+            sandboxes: vec!["chats".into(), "pinebox".into()],
             active: true,
             enabled: true,
             targets: true,
@@ -1715,17 +1715,23 @@ mod tests {
         assert_eq!(
             names(&steps),
             [
-                "removing", "serve", "machines", "worker", "targets", "folder", "forget"
+                "removing",
+                "serve",
+                "sandboxes",
+                "worker",
+                "targets",
+                "folder",
+                "forget"
             ]
         );
-        let machines: Vec<String> = steps[2].cmds.iter().map(ToString::to_string).collect();
+        let sandboxes: Vec<String> = steps[2].cmds.iter().map(ToString::to_string).collect();
         assert_eq!(
-            machines[1],
+            sandboxes[1],
             "podman volume export --output /s/people/.removed/ana-20261111.volumes/vendetta.ana.chats-claude.tar vendetta.ana.chats-claude"
         );
         assert!(
-            machines
-                .contains(&"vendetta person ana machine remove pinebox --purge --force".to_owned())
+            sandboxes
+                .contains(&"vendetta person ana sandbox remove pinebox --purge --force".to_owned())
         );
         let (lines, digest) = removal_lines("ana", &entry(State::Ready), &seen, None, "1G");
         assert!(

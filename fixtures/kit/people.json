@@ -2130,7 +2130,7 @@
   {
    "error": "No space left on device",
    "kind": "project_create",
-   "plain": "This computer is out of disk space."
+   "plain": "This host is out of disk space."
   },
   {
    "error": "weird",
@@ -2633,7 +2633,7 @@
   {
    "job": {
     "id": "j",
-    "kind": "machine_recreate",
+    "kind": "sandbox_recreate",
     "started_ms": 1,
     "state": "running",
     "steps": [
@@ -3696,14 +3696,14 @@
   {
    "job": {
     "id": "j",
-    "kind": "machines_update",
+    "kind": "sandboxes_update",
     "started_ms": 1,
     "state": "running",
     "steps": [],
     "target": "all"
    },
    "progress": [],
-   "title": "Updating the machines"
+   "title": "Updating the sandboxes"
   }
  ],
  "shared": [

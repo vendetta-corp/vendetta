@@ -2,9 +2,9 @@
 //! and MCP servers the admin shares (docs/protocol.md, "Shared skills and
 //! MCP servers").
 //!
-//! Inside a machine it runs the reloads ([`reloader`]) and says which of the
-//! admin's names the machine has of its own ([`clashes`]). On a host (the
-//! admin's, a person's) it hands the admin's request to every machine the
+//! Inside a sandbox it runs the reloads ([`reloader`]) and says which of the
+//! admin's names the sandbox has of its own ([`clashes`]). On a host (the
+//! admin's, a person's) it hands the admin's request to every sandbox the
 //! worker links, follows their notes into this worker's chats for a day, and
 //! asks them for their own names. It marks a session that waits for the
 //! admin's reload with the `reload_pending` annotation and writes each
@@ -28,7 +28,7 @@ const SERVICE: &str = "claude-shared";
 const PROVIDER: &str = "claude";
 /// How often the pass runs; `VENDETTA_TEST_SHARED_TICK_MS` in a test.
 const TICK: Duration = Duration::from_secs(2);
-/// How long after a request a host follows its machines' notes.
+/// How long after a request a host follows its sandboxes' notes.
 const FOLLOW: Duration = Duration::from_secs(24 * 3600);
 /// Reloads one pass sends, each bounded by `SEND`: the pass stays well within
 /// its heartbeat.
@@ -36,14 +36,14 @@ const PER_PASS: usize = 6;
 const SEND: Duration = Duration::from_secs(20);
 const HUNG: Duration = Duration::from_secs(300);
 
-/// What this plugin holds while it runs: a machine's reloads, a host's view
-/// of its machines.
+/// What this plugin holds while it runs: a sandbox's reloads, a host's view
+/// of its sandboxes.
 #[derive(Default)]
 struct State {
     reloader: Reloader,
     /// The conversations annotated `reload_pending` now.
     annotated: BTreeSet<String>,
-    /// On a host: until when it follows its machines, the newest note taken
+    /// On a host: until when it follows its sandboxes, the newest note taken
     /// from each, and their counts.
     follow_until: Option<Instant>,
     taken: BTreeMap<String, u64>,
@@ -88,7 +88,7 @@ fn run() -> Result<()> {
     let shared = Arc::new(Shared {
         client: Client::from_env("harness-claude-shared")?,
         state: Mutex::new(state),
-        inside: std::env::var_os(vendetta_protocol::MACHINE_ENV).is_some(),
+        inside: std::env::var_os(vendetta_protocol::SANDBOX_ENV).is_some(),
         state_dir,
         kept_path,
     });
@@ -133,7 +133,7 @@ fn answer(shared: &Shared, call: u64) {
         return;
     };
     let args = &taken["args"];
-    // In a machine anyone of its own may ask, as its host does; on a host only
+    // In a sandbox anyone of its own may ask, as its host does; on a host only
     // its plugins and the admin's worker, never an agent there.
     let kind = taken["caller"]["kind"].as_str().unwrap_or_default();
     let result = match (taken["method"].as_str(), shared.inside) {
@@ -142,11 +142,11 @@ fn answer(shared: &Shared, call: u64) {
         )),
         (Some("reload"), inside) => match from(&taken["caller"], &args["from"], inside) {
             Ok(from) if inside => reload_here(shared, from.as_deref()),
-            Ok(from) => Ok(reload_machines(shared, &json!(from))),
+            Ok(from) => Ok(reload_sandboxes(shared, &json!(from))),
             Err(error) => Err(error),
         },
         (Some("status"), true) => Ok(status_here(shared, args)),
-        (Some("status"), false) => Ok(status_machines(shared, &args["names"])),
+        (Some("status"), false) => Ok(status_sandboxes(shared, &args["names"])),
         _ => Err(anyhow::anyhow!("claude-shared has reload and status")),
     };
     hand_on(shared);
@@ -161,7 +161,7 @@ fn answer(shared: &Shared, call: u64) {
 /// The longest name a reload's notes give.
 const FROM: usize = 64;
 
-/// Whom a reload's notes name: `from` only from the worker of the machine's
+/// Whom a reload's notes name: `from` only from the worker of the sandbox's
 /// host or the admin (on a host, also its own plugins: the admin's Claude
 /// proxy), one line of at most [`FROM`] characters, refused otherwise. Any
 /// other caller's `from` is ignored: the notes say "the admin".
@@ -198,7 +198,7 @@ fn helper(shared: &Shared, session_or: (&str, u32, &str)) -> Option<String> {
     reloader::helper(&shared.state_dir, session_or.0, session_or.1, session_or.2)
 }
 
-/// Inside a machine: the admin's request (`reload {from}`), handed on by
+/// Inside a sandbox: the admin's request (`reload {from}`), handed on by
 /// its host.
 fn reload_here(shared: &Shared, from: Option<&str>) -> Result<Value> {
     let Some((current, modified)) = reloader::digests(&reloader::local_dir()) else {
@@ -214,7 +214,7 @@ fn reload_here(shared: &Shared, from: Option<&str>) -> Result<Value> {
     Ok(json!({"sessions": sessions}))
 }
 
-/// Inside a machine: `{stale, pending, notes}` after `after`, and with
+/// Inside a sandbox: `{stale, pending, notes}` after `after`, and with
 /// `names` its own of them (`clashes`).
 fn status_here(shared: &Shared, args: &Value) -> Value {
     let state = shared.state.lock().unwrap();
@@ -227,26 +227,26 @@ fn status_here(shared: &Shared, args: &Value) -> Value {
     status
 }
 
-/// On a host: every linked machine reloads for the admin's request, and its
+/// On a host: every linked sandbox reloads for the admin's request, and its
 /// notes are followed from now on.
-fn reload_machines(shared: &Shared, from: &Value) -> Value {
+fn reload_sandboxes(shared: &Shared, from: &Value) -> Value {
     shared.state.lock().unwrap().follow_until = Some(Instant::now() + FOLLOW);
     let said = shared.client.call_timeout(
         "service_call",
         json!({"service": SERVICE, "method": "reload", "args": {"from": from},
-               "at": {"machines": "all"}, "deadline_ms": 20_000}),
+               "at": {"sandboxes": "all"}, "deadline_ms": 20_000}),
         Duration::from_secs(30),
     );
     let mut sessions = Vec::new();
     let mut unreachable = Vec::new();
     for item in results(said) {
-        let machine = item["machine"].as_str().unwrap_or_default().to_owned();
+        let sandbox = item["sandbox"].as_str().unwrap_or_default().to_owned();
         match item.get("result") {
             Some(result) => {
                 for session in result["sessions"].as_array().into_iter().flatten() {
                     if let Some(key) = session["conversation_key"]
                         .as_str()
-                        .and_then(|key| vendetta_protocol::machine_key(&machine, key))
+                        .and_then(|key| vendetta_protocol::sandbox_key(&sandbox, key))
                     {
                         sessions.push(json!({"conversation_key": key, "state": session["state"]}));
                     }
@@ -254,17 +254,17 @@ fn reload_machines(shared: &Shared, from: &Value) -> Value {
             }
             None => {
                 eprintln!(
-                    "vendetta-harness-claude: reloading {machine}'s sessions: {}",
+                    "vendetta-harness-claude: reloading {sandbox}'s sessions: {}",
                     item["error"]
                 );
-                unreachable.push(machine);
+                unreachable.push(sandbox);
             }
         }
     }
     json!({"sessions": sessions, "unreachable": unreachable})
 }
 
-/// A `machines: "all"` call's answers, or none when the call failed.
+/// A `sandboxes: "all"` call's answers, or none when the call failed.
 fn results(said: Result<Value>) -> Vec<Value> {
     match said {
         Ok(said) => said["results"].as_array().cloned().unwrap_or_default(),
@@ -275,11 +275,11 @@ fn results(said: Result<Value>) -> Vec<Value> {
     }
 }
 
-/// On a host: its machines' counts, as followed, and with `names` each
-/// machine's own of them, asked of all at once within a few seconds; one
+/// On a host: its sandboxes' counts, as followed, and with `names` each
+/// sandbox's own of them, asked of all at once within a few seconds; one
 /// that does not answer in time is left out. A host's own Claude folders
 /// are the admin's, never a person's own: its `clashes` are empty.
-fn status_machines(shared: &Shared, names: &Value) -> Value {
+fn status_sandboxes(shared: &Shared, names: &Value) -> Value {
     let (stale, pending) = shared
         .state
         .lock()
@@ -287,28 +287,28 @@ fn status_machines(shared: &Shared, names: &Value) -> Value {
         .counts
         .values()
         .fold((0, 0), |(s, p), (ms, mp)| (s + ms, p + mp));
-    let mut machines = serde_json::Map::new();
+    let mut sandboxes = serde_json::Map::new();
     if !names.is_null() {
         let said = shared.client.call_timeout(
             "service_call",
             json!({"service": SERVICE, "method": "status", "args": {"after": u64::MAX, "names": names},
-                   "at": {"machines": "all"}, "deadline_ms": 3_000}),
+                   "at": {"sandboxes": "all"}, "deadline_ms": 3_000}),
             Duration::from_secs(10),
         );
         for item in results(said) {
-            if let (Some(machine), Some(clashes)) = (
-                item["machine"].as_str(),
+            if let (Some(sandbox), Some(clashes)) = (
+                item["sandbox"].as_str(),
                 item["result"]["clashes"].as_object(),
             ) {
-                machines.insert(machine.to_owned(), Value::Object(clashes.clone()));
+                sandboxes.insert(sandbox.to_owned(), Value::Object(clashes.clone()));
             }
         }
     }
     json!({"stale": stale, "pending": pending, "clashes": {"skills": [], "mcp": []},
-           "machines": machines})
+           "sandboxes": sandboxes})
 }
 
-/// On a host, while a request is recent: each machine's new notes, keyed as
+/// On a host, while a request is recent: each sandbox's new notes, keyed as
 /// this worker names its agents, and its counts.
 fn follow(shared: &Shared) {
     if !shared
@@ -323,22 +323,22 @@ fn follow(shared: &Shared) {
     let said = shared.client.call_timeout(
         "service_call",
         json!({"service": SERVICE, "method": "status", "args": {"after": 0},
-               "at": {"machines": "all"}, "deadline_ms": 5_000}),
+               "at": {"sandboxes": "all"}, "deadline_ms": 5_000}),
         Duration::from_secs(15),
     );
     let mut state = shared.state.lock().unwrap();
     for item in results(said) {
-        let (Some(machine), Some(result)) = (item["machine"].as_str(), item.get("result")) else {
+        let (Some(sandbox), Some(result)) = (item["sandbox"].as_str(), item.get("result")) else {
             continue;
         };
         state.counts.insert(
-            machine.to_owned(),
+            sandbox.to_owned(),
             (
                 result["stale"].as_u64().unwrap_or(0),
                 result["pending"].as_u64().unwrap_or(0),
             ),
         );
-        let after = state.taken.get(machine).copied();
+        let after = state.taken.get(sandbox).copied();
         let mut newest = after.unwrap_or(0);
         for note in result["notes"].as_array().into_iter().flatten() {
             let (Some(id), Some(key), Some(text)) = (
@@ -351,16 +351,16 @@ fn follow(shared: &Shared) {
             newest = newest.max(id);
             // The first look takes what is there as already told.
             if after.is_some_and(|after| id > after)
-                && let Some(key) = vendetta_protocol::machine_key(machine, key)
+                && let Some(key) = vendetta_protocol::sandbox_key(sandbox, key)
             {
                 state.reloader.outbox.push((key, text.to_owned()));
             }
         }
-        state.taken.insert(machine.to_owned(), newest);
+        state.taken.insert(sandbox.to_owned(), newest);
     }
 }
 
-/// One pass inside a machine.
+/// One pass inside a sandbox.
 fn pass(shared: &Shared) -> Result<()> {
     let Some((current, modified)) = reloader::digests(&reloader::local_dir()) else {
         return Ok(());
@@ -568,7 +568,7 @@ mod tests {
             from(&admin, &name, true).unwrap().as_deref(),
             Some("Georgi")
         );
-        // Anyone else in the machine: ignored, the notes say "the admin".
+        // Anyone else in the sandbox: ignored, the notes say "the admin".
         assert_eq!(from(&agent, &name, true).unwrap(), None);
         assert_eq!(from(&plugin, &name, true).unwrap(), None);
         assert_eq!(from(&agent, &json!("x".repeat(500)), true).unwrap(), None);
@@ -591,9 +591,9 @@ mod tests {
 
     #[test]
     fn a_failed_fan_out_answers_nothing() {
-        assert!(results(Err(anyhow::anyhow!("machine_unknown"))).is_empty());
+        assert!(results(Err(anyhow::anyhow!("sandbox_unknown"))).is_empty());
         let said =
-            json!({"results": [{"machine": "m", "result": {}}, {"machine": "n", "error": "x"}]});
+            json!({"results": [{"sandbox": "m", "result": {}}, {"sandbox": "n", "error": "x"}]});
         assert_eq!(results(Ok(said)).len(), 2);
     }
 }

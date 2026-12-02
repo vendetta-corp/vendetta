@@ -2,7 +2,7 @@
 name = "vendetta-resources"
 version = "0.1.0"
 edition = "2024"
-description = "The Vendetta apps' Resources page: CPU, memory, disks, agents, and machines of every worker host"
+description = "The Vendetta apps' Resources page: CPU, memory, disks, agents, and sandboxes of every worker host"
 license = "AGPL-3.0-only"
 
 [[bin]]

@@ -192,7 +192,7 @@ pub struct Topic {
     pub stale_build: Option<wire::StaleBuild>,
     /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
-    pub machine: Option<wire::AgentMachine>,
+    pub sandbox: Option<wire::AgentSandbox>,
     /// Another worker of the coordinator runs it; none for the server's own.
     #[serde(default)]
     pub worker: Option<wire::TopicWorker>,
@@ -262,7 +262,7 @@ impl Topic {
             deletes_ms: topic
                 .deletes_ms
                 .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),
-            machine: topic.machine,
+            sandbox: topic.sandbox,
             worker: topic.worker,
             checkout: topic.checkout,
             declared: topic.declared,
@@ -743,7 +743,7 @@ impl Message {
     }
 
     /// Whether a send that failed or was refused offers Send again: never one
-    /// the worker refused for a project machine, which says why instead.
+    /// the worker refused for a project sandbox, which says why instead.
     pub fn offers_send_again(&self) -> bool {
         matches!(self.delivery, Some(Delivery::Failed | Delivery::Rejected))
             && self.refusal.is_none()

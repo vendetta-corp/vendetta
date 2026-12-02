@@ -1804,7 +1804,7 @@ impl Executable {
 
 mod limit;
 
-/// Whether the login Claude keeps on this computer was written after the
+/// Whether the login Claude keeps on this host was written after the
 /// process that started at `process_start` read it: another session renewed
 /// it, and a new process would use it. Linux keeps it in a file; elsewhere it
 /// is never known.

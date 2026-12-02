@@ -179,9 +179,9 @@ impl Rollouts {
         let Some(worker) = rollout.workers.iter_mut().find(|worker| worker.id == id) else {
             return;
         };
-        if let Some(machines) = state.strip_prefix("machines_") {
-            worker.machines = Some(machines.to_owned());
-            worker.machines_error = error;
+        if let Some(sandboxes) = state.strip_prefix("sandboxes_") {
+            worker.sandboxes = Some(sandboxes.to_owned());
+            worker.sandboxes_error = error;
             let snapshot = rollout.clone();
             drop(current);
             if let Err(error) = self.save(&snapshot) {
@@ -611,11 +611,11 @@ pub fn rollout_command(revision: Option<String>, json: bool) -> Result<()> {
                 .map(|error| format!(": {error}"))
                 .unwrap_or_default(),
             worker
-                .machines
-                .map(|machines| format!(
-                    "  machines {machines}{}",
+                .sandboxes
+                .map(|sandboxes| format!(
+                    "  sandboxes {sandboxes}{}",
                     worker
-                        .machines_error
+                        .sandboxes_error
                         .map(|error| format!(": {error}"))
                         .unwrap_or_default()
                 ))

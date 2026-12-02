@@ -1,5 +1,5 @@
 //! People, read-only: Everyone, each person with their projects, and the
-//! admin's own container projects, each with its resolved Sharing list, from
+//! admin's own sandbox projects, each with its resolved Sharing list, from
 //! the worker's `people_overview`. Nothing here changes what is shared: the
 //! apps do, and the footer says where.
 use crate::{
@@ -22,7 +22,7 @@ use std::{
     time::Duration,
 };
 use vendetta_app_wire::{
-    AddressState, ContainerState, OverviewPerson, PeopleOverview, PersonStatus, SharingItem,
+    AddressState, OverviewPerson, PeopleOverview, PersonStatus, SandboxProjectState, SharingItem,
     SharingSource, SharingState,
 };
 use vendetta_protocol::Topic;
@@ -43,7 +43,7 @@ pub(crate) enum Row {
     Person(usize),
     /// A person's own project, by the person's index and its name.
     PersonProject(usize, String),
-    /// One of this person's own container projects.
+    /// One of this person's own sandbox projects.
     Mine(String),
     /// On a person's worker: what the admin gives them.
     Admin,
@@ -88,7 +88,7 @@ pub(crate) fn rows(overview: &PeopleOverview) -> Vec<Row> {
         .me
         .projects
         .iter()
-        .filter(|project| project.container)
+        .filter(|project| project.sandbox)
         .map(|project| project.name.as_str())
         .collect();
     if overview.admin.is_none() && !mine.is_empty() {
@@ -195,7 +195,7 @@ fn sharing_lines(items: &[SharingItem], owner: Option<&str>) -> Vec<Line<'static
         .collect()
 }
 
-fn container_state(state: ContainerState) -> String {
+fn sandbox_project_state(state: SandboxProjectState) -> String {
     serde_json::to_value(state)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
@@ -216,7 +216,7 @@ pub(crate) fn detail(overview: &PeopleOverview, row: &Row) -> (String, Vec<Line<
         Row::Everyone => {
             let everyone = overview.everyone.as_ref();
             lines.push(Line::styled(
-                "Every person, those added later too, and every container project, yours included.",
+                "Every person, those added later too, and every sandbox project, yours included.",
                 Style::default().fg(MUTED),
             ));
             sharing(
@@ -312,7 +312,7 @@ pub(crate) fn detail(overview: &PeopleOverview, row: &Row) -> (String, Vec<Line<
                     format!(
                         "{} ({}{shared})",
                         project.name,
-                        container_state(project.state)
+                        sandbox_project_state(project.state)
                     )
                 })
                 .collect();
@@ -344,7 +344,7 @@ pub(crate) fn detail(overview: &PeopleOverview, row: &Row) -> (String, Vec<Line<
         Row::PersonProject(index, name) => {
             let person = &overview.people[*index];
             if let Some(project) = person.projects.iter().find(|p| &p.name == name) {
-                let mut state = container_state(project.state);
+                let mut state = sandbox_project_state(project.state);
                 if project.shared_with_me == Some(true) {
                     state.push_str(" · shared with you");
                 }
@@ -361,7 +361,7 @@ pub(crate) fn detail(overview: &PeopleOverview, row: &Row) -> (String, Vec<Line<
         }
         Row::Mine(name) => {
             if let Some(project) = overview.me.projects.iter().find(|p| &p.name == name) {
-                let mut state = project.state.map(container_state).unwrap_or_default();
+                let mut state = project.state.map(sandbox_project_state).unwrap_or_default();
                 if !project.shared_with.is_empty() {
                     let with: Vec<&str> = project
                         .shared_with
@@ -414,7 +414,7 @@ fn reader(socket: PathBuf, sender: mpsc::Sender<Result<Loaded, String>>, stop: A
         Topic::Shares,
         Topic::Sharing,
         Topic::Jobs,
-        Topic::Machines,
+        Topic::Sandboxes,
     ];
     while !stop.load(Ordering::Relaxed) {
         let watched = crate::server::watch(&socket, &topics);

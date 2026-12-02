@@ -10,10 +10,10 @@ pub fn command(json: bool) -> Result<()> {
     let status: CoordinatorStatusReply = serde_json::from_value(
         vendetta_protocol::Client::connect(&socket, "coordinator-status")
             .with_context(|| {
-                // On the coordinator's own computer, its view is the fleet's.
+                // On the coordinator's own host, its view is the fleet's.
                 if super::socket_path().is_ok_and(|coordinator| coordinator.exists()) {
                     format!(
-                        "No worker runs here ({}): this is a worker's view of its link. This computer runs the coordinator: `vendetta coordinator workers` lists the fleet",
+                        "No worker runs here ({}): this is a worker's view of its link. This host runs the coordinator: `vendetta coordinator workers` lists the fleet",
                         socket.display()
                     )
                 } else {

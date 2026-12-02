@@ -190,7 +190,7 @@ pub struct Sent {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SendFailed {
     pub client_id: String,
-    /// A machine refusal's reason, `message` the worker's sentence.
+    /// A sandbox refusal's reason, `message` the worker's sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Refusal>,
     pub message: String,
@@ -733,7 +733,7 @@ pub struct ActionResult {
     /// The worker got the request and its outcome is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncertain: Option<bool>,
-    /// A machine refusal's reason, `message` the worker's sentence.
+    /// A sandbox refusal's reason, `message` the worker's sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Refusal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

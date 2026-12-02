@@ -1,4 +1,4 @@
-//! Replays `fixtures/kit/people.json`: jobs, people, machines, shares, token
+//! Replays `fixtures/kit/people.json`: jobs, people, sandboxes, shares, token
 //! counts, and times as the iOS kit worded them.
 use serde_json::{Value, json};
 use std::path::Path;
@@ -42,7 +42,7 @@ fn jobs_read_as_on_ios() {
 }
 
 #[test]
-fn people_and_machines_read_as_on_ios() {
+fn people_and_sandboxes_read_as_on_ios() {
     let fixture = fixture();
     for case in fixture["instances"].as_array().unwrap() {
         let i = &case["instance"];
@@ -57,12 +57,12 @@ fn people_and_machines_read_as_on_ios() {
     for case in fixture["containers"].as_array().unwrap() {
         let p = &case["project"];
         let state = s(&p["state"]);
-        assert_eq!(sharing::container_state_label(state), case["label"]);
+        assert_eq!(sharing::sandbox_project_state_label(state), case["label"]);
         assert_eq!(
-            sharing::container_origin_label(s(&p["origin"])),
+            sharing::sandbox_origin_label(s(&p["origin"])),
             case["origin"]
         );
-        let (start, stop, fetch) = sharing::machine_offers(state);
+        let (start, stop, fetch) = sharing::sandbox_offers(state);
         assert_eq!(
             json!([start, stop, fetch]),
             json!([case["start"], case["stop"], case["fetch"]])
@@ -70,15 +70,15 @@ fn people_and_machines_read_as_on_ios() {
         for (name, shown) in case["changes"].as_object().unwrap() {
             let change = (name != "none").then_some(name.as_str());
             assert_eq!(
-                sharing::machine_shown_state(state, change),
+                sharing::sandbox_shown_state(state, change),
                 shown["state"],
                 "{p} {name}"
             );
-            let error = sharing::machine_shown_error(state, p["error"].as_str(), change);
+            let error = sharing::sandbox_shown_error(state, p["error"].as_str(), change);
             assert_eq!(json!(error), shown["error"], "{p} {name}");
             if let Some(change) = change {
                 assert_eq!(
-                    json!(sharing::machine_change_settled(change, state)),
+                    json!(sharing::sandbox_change_settled(change, state)),
                     shown["settled"]
                 );
             }
@@ -117,7 +117,7 @@ fn people_and_machines_read_as_on_ios() {
     }
     for case in fixture["confirm"].as_array().unwrap() {
         let (title, message, button) =
-            sharing::machine_update_confirm("groceries", case["running"].as_bool().unwrap());
+            sharing::sandbox_update_confirm("groceries", case["running"].as_bool().unwrap());
         assert_eq!(
             json!([title, message, button]),
             json!([case["title"], case["message"], case["button"]])

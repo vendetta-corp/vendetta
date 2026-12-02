@@ -61,7 +61,7 @@ fn served() -> BTreeSet<&'static str> {
     ));
     for source in [
         route(include_str!("../../people/peers/route.rs")),
-        route(include_str!("../../people/machines/route.rs")),
+        route(include_str!("../../people/sandboxes/route.rs")),
         route(include_str!("../../worker/fleet.rs")),
     ] {
         served.extend(arms(source, "match name {"));

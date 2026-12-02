@@ -397,7 +397,7 @@ fn linked(
             ..
         } if worker_id == enrolled.worker_id => {
             remember_master(master, &deliver);
-            // Its proxies serve this worker's agents and machines from now on.
+            // Its proxies serve this worker's agents and sandboxes from now on.
             super::proxies::remember(&proxies);
         }
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),

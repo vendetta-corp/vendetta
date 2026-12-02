@@ -22,7 +22,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a guard's answer may take: its method's own deadline is shorter.
 const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a run waits for its project's checkout to be cloned, below the
-/// scheduler's heartbeat with a machine launch after it; a clone still
+/// scheduler's heartbeat with a sandbox launch after it; a clone still
 /// going then leaves the run to a later one.
 const CLONE_WAIT: Duration = Duration::from_secs(240);
 
@@ -363,13 +363,13 @@ pub(crate) fn dispatch(
     if let Some(source) = &schedule.source
         && let Some(agent) = &source.agent
     {
-        if let Some(machine) = machine_project(schedule) {
-            return dispatch_declared_machine(&machine, schedule, &source.folder, agent);
+        if let Some(sandbox) = sandbox_project(schedule) {
+            return dispatch_declared_sandbox(&sandbox, schedule, &source.folder, agent);
         }
         return dispatch_declared(host, schedule, &source.folder, agent);
     }
-    if let Some(machine) = machine_project(schedule) {
-        return dispatch_machine(&machine, schedule);
+    if let Some(sandbox) = sandbox_project(schedule) {
+        return dispatch_sandbox(&sandbox, schedule);
     }
     let (Some(id), true) = (&schedule.session_id, schedule.reuse) else {
         return dispatch_target(host, schedule);
@@ -420,7 +420,7 @@ pub(crate) fn dispatch(
 }
 
 /// A schedule naming a project: placed as `create_agent` places a launch by
-/// record, then run in the checkout it found, here or in its machine. With
+/// record, then run in the checkout it found, here or in its sandbox. With
 /// none there yet, the run clones one first, as a job, and waits for it.
 fn dispatch_placed(
     host: &Arc<crate::hosts::host::Hosts>,
@@ -440,8 +440,8 @@ fn dispatch_placed(
     if let Some(subdir) = &placement.subdir {
         ask["subdir"] = json!(subdir);
     }
-    if let Some(on_box) = &placement.on_box {
-        ask["box"] = json!(on_box);
+    if let Some(on_host) = &placement.on_host {
+        ask["on_host"] = json!(on_host);
     }
     let check = || {
         let mut ask = ask.clone();
@@ -504,7 +504,7 @@ fn dispatch_placed(
     if place == vendetta_protocol::rpc::projects::HOST {
         dispatch(host, &resolved)
     } else {
-        dispatch_machine(place, &resolved)
+        dispatch_sandbox(place, &resolved)
     }
 }
 
@@ -518,7 +518,7 @@ fn cloning(client: &vendetta_protocol::Client, id: &str) -> Result<Option<String
     else {
         return Ok(None);
     };
-    let machine = vendetta_protocol::machine_name(name).unwrap_or_default();
+    let sandbox = vendetta_protocol::sandbox_name(name).unwrap_or_default();
     Ok(client.call("jobs", json!({}))?["jobs"]
         .as_array()
         .into_iter()
@@ -529,7 +529,7 @@ fn cloning(client: &vendetta_protocol::Client, id: &str) -> Result<Option<String
                     job["kind"].as_str(),
                     Some("project_clone" | "project_create")
                 )
-                && (job["target"] == name || job["target"] == machine.as_str())
+                && (job["target"] == name || job["target"] == sandbox.as_str())
         })
         .and_then(|job| job["id"].as_str().map(str::to_owned)))
 }
@@ -644,41 +644,41 @@ fn wake_declared(
         .map_err(|error| uncertain(error, startup_receipt))
 }
 
-/// The machine a schedule's project runs in, if it is a machine project.
-fn machine_project(schedule: &Schedule) -> Option<String> {
-    let settings = crate::people::machines::settings(
+/// The sandbox a schedule's project runs in, if it is a sandbox project.
+fn sandbox_project(schedule: &Schedule) -> Option<String> {
+    let settings = crate::people::sandboxes::settings(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
     )
     .ok()?;
     let state = vendetta_protocol::state_directory();
-    crate::people::machines::configured(&settings, &state)
+    crate::people::sandboxes::configured(&settings, &state)
         .into_iter()
-        .find(|machine| {
-            machine.name == schedule.tmux_session
-                || Path::new(&schedule.cwd).starts_with(&machine.clone)
-                || Path::new(&schedule.cwd) == machine.repo
+        .find(|sandbox| {
+            sandbox.name == schedule.tmux_session
+                || Path::new(&schedule.cwd).starts_with(&sandbox.clone)
+                || Path::new(&schedule.cwd) == sandbox.repo
         })
-        .map(|machine| machine.name)
+        .map(|sandbox| sandbox.name)
 }
 
-/// A machine's agents as the worker lists them.
-fn machine_agents(client: &vendetta_protocol::Client, machine: &str) -> Result<Vec<Value>> {
+/// A sandbox's agents as the worker lists them.
+fn sandbox_agents(client: &vendetta_protocol::Client, sandbox: &str) -> Result<Vec<Value>> {
     Ok(client.call("list_agents", json!({}))?["agents"]
         .as_array()
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|agent| agent["machine"]["name"] == machine)
+        .filter(|agent| agent["sandbox"]["name"] == sandbox)
         .collect())
 }
 
 fn worker_client() -> Result<vendetta_protocol::Client> {
     vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")
-        .context("A machine project's schedule runs through the worker, which is not running")
+        .context("A sandbox project's schedule runs through the worker, which is not running")
 }
 
-/// Sends the schedule's prompt to a machine's agent the worker listed.
-fn send_in_machine(
+/// Sends the schedule's prompt to a sandbox's agent the worker listed.
+fn send_in_sandbox(
     client: &vendetta_protocol::Client,
     schedule: &Schedule,
     agent: &Value,
@@ -695,7 +695,7 @@ fn send_in_machine(
         .map_err(|error| uncertain(error, receipt.clone()))?;
     if sent["rejected"] == true {
         return Err(uncertain(
-            anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
+            anyhow::anyhow!("The sandbox's agent refused the prompt: {sent}"),
             receipt.clone(),
         ));
     }
@@ -704,51 +704,51 @@ fn send_in_machine(
     Ok(receipt)
 }
 
-/// A run in a machine project, through the worker, which holds the links: a
-/// new agent in the machine, or for a reusing schedule the conversation it
+/// A run in a sandbox project, through the worker, which holds the links: a
+/// new agent in the sandbox, or for a reusing schedule the conversation it
 /// remembers there, prompted in place, resumed once exited, and replaced only
-/// once the machine no longer has it.
-fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
+/// once the sandbox no longer has it.
+fn dispatch_sandbox(sandbox: &str, schedule: &Schedule) -> Result<Value> {
     validate_prompt(&schedule.prompt)?;
     ensure!(
         (schedule.session_id.is_none() || schedule.reuse)
             && !schedule.master
             && schedule.guard.is_none(),
-        "machine_unsupported: a machine project's schedule starts a new agent or reuses its own conversation"
+        "sandbox_unsupported: a sandbox project's schedule starts a new agent or reuses its own conversation"
     );
     let client = worker_client()?;
     let mut replaced = None;
     if schedule.reuse
         && let Some(session) = &schedule.session_id
     {
-        match reuse_in_machine(&client, machine, schedule, session)? {
+        match reuse_in_sandbox(&client, sandbox, schedule, session)? {
             Some(receipt) => return Ok(receipt),
             None => replaced = Some(json!({"session_id": session, "reason": "deleted"})),
         }
     }
-    new_in_machine(&client, machine, schedule, replaced)
+    new_in_sandbox(&client, sandbox, schedule, replaced)
 }
 
-/// A reusing run in a machine: `None` when its conversation is no longer
+/// A reusing run in a sandbox: `None` when its conversation is no longer
 /// there, live or in its history.
-fn reuse_in_machine(
+fn reuse_in_sandbox(
     client: &vendetta_protocol::Client,
-    machine: &str,
+    sandbox: &str,
     schedule: &Schedule,
     session: &str,
 ) -> Result<Option<Value>> {
-    let key = vendetta_protocol::machine_key(
-        machine,
+    let key = vendetta_protocol::sandbox_key(
+        sandbox,
         &vendetta_protocol::conversation_key("", &schedule.provider, 0, "", session),
     )
-    .context("Not a conversation of this machine")?;
+    .context("Not a conversation of this sandbox")?;
     let ours = |agent: &Value| agent["conversation_key"] == key.as_str();
     let mut receipt = json!({"provider": schedule.provider, "action": "reuse",
-        "requested_tmux_session": schedule.tmux_session, "machine": machine,
+        "requested_tmux_session": schedule.tmux_session, "sandbox": sandbox,
         "session_id": session});
-    if let Some(agent) = machine_agents(client, machine)?.into_iter().find(ours) {
+    if let Some(agent) = sandbox_agents(client, sandbox)?.into_iter().find(ours) {
         receipt["mode"] = json!("live");
-        return send_in_machine(client, schedule, &agent, receipt).map(Some);
+        return send_in_sandbox(client, schedule, &agent, receipt).map(Some);
     }
     let history = client.call("list_history", json!({"limit": 2000}))?;
     let Some(entry) = history["entries"]
@@ -778,7 +778,7 @@ fn reuse_in_machine(
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let agent = loop {
         let listed =
-            machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
+            sandbox_agents(client, sandbox).map_err(|error| uncertain(error, receipt.clone()))?;
         if let Some(agent) = listed
             .into_iter()
             .find(|agent| ours(agent) && agent["state"] == "idle")
@@ -787,29 +787,29 @@ fn reuse_in_machine(
         }
         if Instant::now() > deadline {
             return Err(uncertain(
-                anyhow::anyhow!("The machine's resumed agent did not take input in time"),
+                anyhow::anyhow!("The sandbox's resumed agent did not take input in time"),
                 receipt,
             ));
         }
         thread::sleep(Duration::from_millis(250));
     };
-    send_in_machine(client, schedule, &agent, receipt).map(Some)
+    send_in_sandbox(client, schedule, &agent, receipt).map(Some)
 }
 
-/// A new agent in the machine, then the prompt once it takes input. A
+/// A new agent in the sandbox, then the prompt once it takes input. A
 /// reusing schedule remembers its conversation from the receipt.
-fn new_in_machine(
+fn new_in_sandbox(
     client: &vendetta_protocol::Client,
-    machine: &str,
+    sandbox: &str,
     schedule: &Schedule,
     replaced: Option<Value>,
 ) -> Result<Value> {
-    let before: HashSet<String> = machine_agents(client, machine)?
+    let before: HashSet<String> = sandbox_agents(client, sandbox)?
         .iter()
         .filter_map(|agent| agent["process_key"].as_str().map(str::to_owned))
         .collect();
     let mut receipt = json!({"provider": schedule.provider, "action": "new",
-        "requested_tmux_session": schedule.tmux_session, "machine": machine});
+        "requested_tmux_session": schedule.tmux_session, "sandbox": sandbox});
     if let Some(replaced) = replaced {
         receipt["replaced"] = replaced;
     }
@@ -818,7 +818,7 @@ fn new_in_machine(
     let created = client
         .call_timeout(
             "create_agent",
-            json!({"project": machine, "provider": schedule.provider, "cwd": schedule.cwd}),
+            json!({"project": sandbox, "provider": schedule.provider, "cwd": schedule.cwd}),
             Duration::from_secs(240),
         )
         .map_err(|error| {
@@ -832,9 +832,9 @@ fn new_in_machine(
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let agent = loop {
         let fresh =
-            machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
-        // The agent this run's create_agent started: its pane in the machine.
-        let started = receipt["launch"]["machine"]["pane"]
+            sandbox_agents(client, sandbox).map_err(|error| uncertain(error, receipt.clone()))?;
+        // The agent this run's create_agent started: its pane in the sandbox.
+        let started = receipt["launch"]["sandbox"]["pane"]
             .as_str()
             .unwrap_or_default();
         if let Some(agent) = fresh.into_iter().find(|agent| {
@@ -842,14 +842,14 @@ fn new_in_machine(
                 .as_str()
                 .is_some_and(|key| !before.contains(key))
                 && !started.is_empty()
-                && agent["machine"]["pane"] == started
+                && agent["sandbox"]["pane"] == started
                 && agent["state"] == "idle"
         }) {
             break agent;
         }
         if Instant::now() > deadline {
             return Err(uncertain(
-                anyhow::anyhow!("The machine's new agent did not take input in time"),
+                anyhow::anyhow!("The sandbox's new agent did not take input in time"),
                 receipt,
             ));
         }
@@ -859,13 +859,13 @@ fn new_in_machine(
     if let Some(session) = agent["session_id"].as_str().filter(|id| !id.is_empty()) {
         receipt["session_id"] = json!(session);
     }
-    send_in_machine(client, schedule, &agent, receipt)
+    send_in_sandbox(client, schedule, &agent, receipt)
 }
 
-/// A project file schedule's run for a declared agent of a machine: a prompt
+/// A project file schedule's run for a declared agent of a sandbox: a prompt
 /// to its conversation there while it runs, else a certain failure.
-fn dispatch_declared_machine(
-    machine: &str,
+fn dispatch_declared_sandbox(
+    sandbox: &str,
     schedule: &Schedule,
     folder: &str,
     id: &str,
@@ -877,7 +877,7 @@ fn dispatch_declared_machine(
         "declared_not_running: {id} has no conversation yet"
     );
     let client = worker_client()?;
-    let agent = machine_agents(&client, machine)?
+    let agent = sandbox_agents(&client, sandbox)?
         .into_iter()
         .find(|agent| {
             ["conversation_key", "process_key"]
@@ -886,8 +886,8 @@ fn dispatch_declared_machine(
         })
         .with_context(|| not_running(&declared))?;
     let receipt = json!({"provider": schedule.provider, "action": "live", "mode": "live",
-        "requested_tmux_session": schedule.tmux_session, "machine": machine});
-    send_in_machine(&client, schedule, &agent, receipt)
+        "requested_tmux_session": schedule.tmux_session, "sandbox": sandbox});
+    send_in_sandbox(&client, schedule, &agent, receipt)
 }
 
 fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -> Result<Value> {

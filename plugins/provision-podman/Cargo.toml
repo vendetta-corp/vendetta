@@ -2,7 +2,7 @@
 name = "vendetta-provision-podman"
 version = "0.1.0"
 edition = "2024"
-description = "Rootless Podman as a Vendetta machine provisioner"
+description = "Rootless Podman as a Vendetta sandbox provisioner"
 license = "AGPL-3.0-only"
 
 [[bin]]

@@ -56,7 +56,7 @@ fn connection(directory: &std::path::Path, idle: Duration, deadline: Duration) -
     )
     .unwrap();
     Connection {
-        id: "machine:test".into(),
+        id: "sandbox:test".into(),
         head_idle: idle,
         head_deadline: deadline,
         // Nothing listens there: a request that got this far answers 502.

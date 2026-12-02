@@ -590,7 +590,7 @@ fn hidden(character: char) -> bool {
 
 /// The agent, as the card's first line names it: its title quoted as its
 /// own words, so a title such as "You" can't read as the owner, then its
-/// provider, project, machine, and person.
+/// provider, project, sandbox, and person.
 fn who(agent: &contract::AgentRef, text: &mut StyledText) {
     match agent.title.as_deref().map(|title| shown(title, MAX_NAME)) {
         Some(title) if !title.is_empty() => {
@@ -615,7 +615,7 @@ fn who(agent: &contract::AgentRef, text: &mut StyledText) {
     };
     detail(text, "", &agent.provider);
     detail(text, "", &agent.project);
-    detail(text, "machine ", &agent.machine);
+    detail(text, "sandbox ", &agent.sandbox);
     detail(text, "for ", &agent.person);
     if !first {
         text.push(")");
@@ -753,7 +753,7 @@ fn wire_card(
             name: name(&agent.title).unwrap_or_default(),
             provider: name(&agent.provider),
             project: name(&agent.project),
-            machine: name(&agent.machine),
+            sandbox: name(&agent.sandbox),
             person: name(&agent.person),
         },
         items: request

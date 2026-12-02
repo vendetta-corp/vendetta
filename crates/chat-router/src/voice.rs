@@ -552,7 +552,7 @@ impl Router {
             Err(error) => {
                 delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
                 self.active()?;
-                if machines::refused(&error).is_some() {
+                if sandboxes::refused(&error).is_some() {
                     self.release_refused(update, &error)?;
                     None
                 } else {

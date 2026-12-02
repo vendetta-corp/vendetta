@@ -1,6 +1,6 @@
-//! What a machine's Claude has of its own among the names the admin shares:
+//! What a sandbox's Claude has of its own among the names the admin shares:
 //! its own skill or server of the same name wins, so the admin's is left out
-//! of the machine's target. Read from its Claude's skills folders and
+//! of the sandbox's target. Read from its Claude's skills folders and
 //! user-scope servers; only the names asked about are said.
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::PathBuf};

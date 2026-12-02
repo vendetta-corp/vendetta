@@ -41,8 +41,8 @@ pub(super) struct Flags {
     pub(crate) ephemeral: bool,
     /// When auto-delete will remove the conversation.
     pub(crate) deletes_ms: Option<i64>,
-    /// The project machine it runs in.
-    pub(crate) machine: Option<crate::app_wire::AgentMachine>,
+    /// The project sandbox it runs in.
+    pub(crate) sandbox: Option<crate::app_wire::AgentSandbox>,
     /// Another worker of the coordinator runs it.
     pub(crate) worker: Option<crate::app_wire::TopicWorker>,
     /// This worker lists it, live or in its history, as its own: no other worker runs it.
@@ -214,10 +214,10 @@ impl Router {
                     kept: agent.kept,
                     ephemeral: agent.ephemeral,
                     deletes_ms: agent.deletes_ms,
-                    machine: agent
-                        .machine
+                    sandbox: agent
+                        .sandbox
                         .as_ref()
-                        .and_then(crate::app_wire::machine_from_info),
+                        .and_then(crate::app_wire::sandbox_from_info),
                     worker: agent
                         .worker
                         .as_ref()
@@ -262,7 +262,7 @@ impl Router {
                 ephemeral: listed.ephemeral && !kept,
                 // A kept conversation is never auto-deleted.
                 deletes_ms: listed.deletes_ms.filter(|_| !kept),
-                machine: listed.machine,
+                sandbox: listed.sandbox,
                 worker: listed.worker,
                 local: listed.local,
                 checkout: listed.checkout,

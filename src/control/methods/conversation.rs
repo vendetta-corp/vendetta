@@ -136,9 +136,9 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         })
         .collect();
     let local_root = result.local_root.clone();
-    if crate::people::machines::inside::inside() {
-        // In a machine, its own images go out as bytes: the host
-        // never opens a path of the machine's.
+    if crate::people::sandboxes::inside::inside() {
+        // In a sandbox, its own images go out as bytes: the host
+        // never opens a path of the sandbox's.
         let cwd = control
             .resolve_recent(&args.id)
             .map(|(_, agent)| agent.cwd)
@@ -148,7 +148,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
                 continue;
             }
             shown.image_refs.clear();
-            match crate::people::machines::inside::load_references(
+            match crate::people::sandboxes::inside::load_references(
                 &message.image_refs,
                 &message.images,
                 &cwd,
@@ -174,14 +174,14 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
 fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     use vendetta_protocol::rpc::people as wire;
     ensure!(
-        crate::people::machines::inside::inside(),
-        "{name} is for a machine agent"
+        crate::people::sandboxes::inside::inside(),
+        "{name} is for a sandbox agent"
     );
     if name == "read_agent_file_image" {
         let args: wire::ReadAgentFileImage = serde_json::from_value(arguments)?;
         control.resolve_recent(&args.id)?;
         control.still(&args.id)?;
-        let image = crate::people::machines::inside::file_image(&args.path)?;
+        let image = crate::people::sandboxes::inside::file_image(&args.path)?;
         Ok(serde_json::to_value(wire::AgentFileImage {
             id: args.id,
             image,
@@ -190,7 +190,7 @@ fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Resul
         let args: wire::ReadAgentPage = serde_json::from_value(arguments)?;
         control.resolve_recent(&args.id)?;
         control.still(&args.id)?;
-        let data = crate::people::machines::inside::page(&args.page)?;
+        let data = crate::people::sandboxes::inside::page(&args.page)?;
         Ok(serde_json::to_value(wire::AgentPage {
             id: args.id,
             page: args.page,
@@ -541,7 +541,7 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
 fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
-        && !control.machine_link
+        && !control.sandbox_link
         && !control.coordinator_link
     {
         claimed_origin(origin)?;
@@ -941,7 +941,7 @@ fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
 
 /// Where a listed agent works: its work tree's top and branch, read with
 /// `rev-parse` in its working directory, which runs nothing of the repo's.
-/// For a machine's agent the host asks the machine, which reads its own.
+/// For a sandbox's agent the host asks the sandbox, which reads its own.
 fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised("agent_place")?;
     let AgentPlace { id } = serde_json::from_value(arguments)?;
@@ -952,7 +952,7 @@ fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         .context("Unknown agent handle; call list_agents first")?;
     let cwd =
         std::fs::read_link(format!("/proc/{pid}/cwd")).context("Its working directory is gone")?;
-    let place = crate::people::machines::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
+    let place = crate::people::sandboxes::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
     let text = |key: &str| place[key].as_str().map(str::to_owned);
     Ok(serde_json::to_value(WorkTree {
         top: text("top"),

@@ -74,9 +74,9 @@ pub enum Event {
     /// A schedule's record or run changed, or the scheduler started;
     /// reread `schedule_snapshot`.
     Schedules,
-    /// A project machine started or stopped, or its link or runtime changed;
-    /// reread `list_machines`.
-    Machines,
+    /// A project sandbox started or stopped, or its link or runtime changed;
+    /// reread `list_sandboxes`.
+    Sandboxes,
     /// A project file appeared, changed, or was trusted, or a declared agent's
     /// state changed; reread `project_files`.
     ProjectFiles,
@@ -89,7 +89,7 @@ pub enum Event {
     /// The sharing store, or anything a resolved list shows, changed; reread
     /// `people_overview`.
     Sharing,
-    /// A slow job (a person, a container project) moved a step; reread `jobs`.
+    /// A slow job (a person, a sandbox project) moved a step; reread `jobs`.
     Jobs,
     /// The proxy's targets changed; the plugin that proxies rereads
     /// `proxy_targets`.
@@ -106,7 +106,7 @@ pub enum Event {
     /// A device opened `page`, which `plugin` builds on request and has not
     /// published: publish it with `ui_set_page`.
     UiWanted { plugin: String, page: String },
-    /// Inside a machine: a plugin command waits for its host, whose link
+    /// Inside a sandbox: a plugin command waits for its host, whose link
     /// reads it with `host_take` and answers with `host_reply`.
     HostCall { call: u64 },
     /// The services plugins serve changed; reread `services`.
@@ -191,7 +191,7 @@ impl Event {
             Self::Actions => Topic::Actions,
             Self::Prompts => Topic::Prompts,
             Self::Schedules => Topic::Schedules,
-            Self::Machines => Topic::Machines,
+            Self::Sandboxes => Topic::Sandboxes,
             Self::ProjectFiles => Topic::ProjectFiles,
             Self::People => Topic::People,
             Self::Shares => Topic::Shares,
@@ -235,7 +235,7 @@ pub enum Topic {
     Actions,
     Prompts,
     Schedules,
-    Machines,
+    Sandboxes,
     ProjectFiles,
     People,
     Shares,

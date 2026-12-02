@@ -89,7 +89,7 @@ pub fn add(page: &mut Value, summary: &Value) {
         }
     }
     if let Some(children) = nodes["notices"]["children"].as_array_mut() {
-        // The machine's warnings first: they explain what else goes wrong.
+        // The sandbox's warnings first: they explain what else goes wrong.
         children.splice(0..0, keys);
     }
 }

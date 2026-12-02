@@ -33,10 +33,10 @@ pub struct FinalReference {
     pub offset: u64,
     pub device: u64,
     pub inode: u64,
-    /// The project machine whose transcript `path` is: the host reads it only
-    /// through that machine, never opening `path` itself.
+    /// The project sandbox whose transcript `path` is: the host reads it only
+    /// through that sandbox, never opening `path` itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
+    pub sandbox: Option<String>,
     /// The person who shares the conversation: the reply is read through
     /// their worker, and nothing here opens `path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,9 +66,9 @@ impl FinalReference {
                 && self.digest.len() == 64
                 && self.digest.bytes().all(|byte| byte.is_ascii_hexdigit())
                 && self
-                    .machine
+                    .sandbox
                     .as_deref()
-                    .is_none_or(crate::valid_machine_name)
+                    .is_none_or(crate::valid_sandbox_name)
                 && self.peer.as_deref().is_none_or(crate::valid_person_name)
                 && self
                     .worker
@@ -245,7 +245,7 @@ mod tests {
             offset: 1,
             device: 2,
             inode: 3,
-            machine: None,
+            sandbox: None,
             peer: None,
             worker: None,
         }
@@ -277,22 +277,22 @@ mod tests {
                 ..reference()
             },
             FinalReference {
-                machine: Some("Not A Name".into()),
+                sandbox: Some("Not A Name".into()),
                 ..reference()
             },
         ] {
             assert!(bad.validate().is_err());
         }
-        let machine = FinalReference {
-            machine: Some("groceries".into()),
+        let sandbox = FinalReference {
+            sandbox: Some("groceries".into()),
             ..reference()
         };
-        machine.validate().unwrap();
-        let value = serde_json::to_value(&machine).unwrap();
-        assert_eq!(value["machine"], "groceries");
+        sandbox.validate().unwrap();
+        let value = serde_json::to_value(&sandbox).unwrap();
+        assert_eq!(value["sandbox"], "groceries");
         assert_eq!(
             serde_json::from_value::<FinalReference>(value).unwrap(),
-            machine
+            sandbox
         );
         // Another worker's, as the coordinator marks it: read, never refused.
         let mut value = serde_json::to_value(reference()).unwrap();

@@ -112,7 +112,7 @@ impl Page {
                 format!("file://{}", self.path.display()).replace(' ', "%20"),
                 Some(
                     "No app endpoint address is known (no worker, or no app endpoint), so this \
-                     is the file's own link: it opens on this computer, and the app still shows \
+                     is the file's own link: it opens on this host, and the app still shows \
                      the page in the chat.",
                 ),
             ),

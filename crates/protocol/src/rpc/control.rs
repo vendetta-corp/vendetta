@@ -86,8 +86,8 @@ pub struct Adopted {
     pub conversation_key: String,
 }
 
-/// Inside a machine, which of its agents its host's project file declares,
-/// by this worker's own keys. Only the machine's host, over its link.
+/// Inside a sandbox, which of its agents its host's project file declares,
+/// by this worker's own keys. Only the sandbox's host, over its link.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetDeclared {

@@ -52,9 +52,9 @@ const FILES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The skills beside the Mod's that a project machine lists too, at this binary's version:
+/// The skills beside the Mod's that a project sandbox lists too, at this binary's version:
 /// on the host `install.sh` links them from the shared skills folder.
-const MACHINE_SKILLS: [(&str, &str); 2] = [
+const SANDBOX_SKILLS: [(&str, &str); 2] = [
     (
         "vendetta-pages",
         include_str!("../../../integrations/skills/vendetta-pages/SKILL.md"),
@@ -65,10 +65,10 @@ const MACHINE_SKILLS: [(&str, &str); 2] = [
     ),
 ];
 
-/// In a project machine, the skills beside the Mod's, replaced at each start. A link
+/// In a project sandbox, the skills beside the Mod's, replaced at each start. A link
 /// there, or a skill of the name that is not ours, is the agent's and stays.
-fn install_machine_skills(config: &Path) -> Result<()> {
-    for (name, source) in MACHINE_SKILLS {
+fn install_sandbox_skills(config: &Path) -> Result<()> {
+    for (name, source) in SANDBOX_SKILLS {
         let folder = config.join("skills").join(name);
         if fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
             continue;
@@ -92,8 +92,8 @@ pub(crate) fn install() -> Result<()> {
         None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".claude"),
     };
     let destination = install_into(Path::new("claude"), &config, &std::env::current_exe()?)?;
-    if std::env::var_os("VENDETTA_MACHINE").is_some() {
-        install_machine_skills(&config)?;
+    if std::env::var_os("VENDETTA_SANDBOX").is_some() {
+        install_sandbox_skills(&config)?;
     }
     println!(
         "Installed native Claude integration at {}. Restart Claude Code and resume your session to load it; existing native modules may reload automatically when their files change. Plugin enablement, trust, permissions, and authentication settings were not changed.",
@@ -224,7 +224,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_machine_gets_the_pages_and_alerts_skills_and_keeps_its_own_of_those_names() {
+    fn a_sandbox_gets_the_pages_and_alerts_skills_and_keeps_its_own_of_those_names() {
         let config = tempfile::tempdir().unwrap();
         let skills = config.path().join("skills");
         fs::create_dir_all(skills.join("vendetta-pages")).unwrap();
@@ -233,8 +233,8 @@ mod tests {
             "---\nname: vendetta-pages\ndescription: old\n---\n",
         )
         .unwrap();
-        install_machine_skills(config.path()).unwrap();
-        for (name, source) in MACHINE_SKILLS {
+        install_sandbox_skills(config.path()).unwrap();
+        for (name, source) in SANDBOX_SKILLS {
             assert_eq!(
                 fs::read_to_string(skills.join(name).join("SKILL.md")).unwrap(),
                 source
@@ -245,7 +245,7 @@ mod tests {
         fs::write(skills.join("vendetta-alerts/SKILL.md"), own).unwrap();
         fs::remove_dir_all(skills.join("vendetta-pages")).unwrap();
         std::os::unix::fs::symlink(config.path(), skills.join("vendetta-pages")).unwrap();
-        install_machine_skills(config.path()).unwrap();
+        install_sandbox_skills(config.path()).unwrap();
         assert_eq!(
             fs::read_to_string(skills.join("vendetta-alerts/SKILL.md")).unwrap(),
             own

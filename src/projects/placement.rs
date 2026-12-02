@@ -15,7 +15,7 @@ pub struct Selector {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
+    pub place: Option<String>,
 }
 
 const OSES: [&str; 2] = ["linux", "macos"];
@@ -32,8 +32,8 @@ fn plain(name: &str) -> bool {
 impl Selector {
     pub fn check(&self, what: &str) -> Result<()> {
         ensure!(
-            self.os.is_some() || self.tag.is_some() || self.machine.is_some(),
-            "{what}'s on names nothing: give os, tag, or machine"
+            self.os.is_some() || self.tag.is_some() || self.place.is_some(),
+            "{what}'s on names nothing: give os, tag, or place"
         );
         if let Some(os) = &self.os {
             ensure!(
@@ -41,7 +41,7 @@ impl Selector {
                 "{what}'s on.os is linux or macos"
             );
         }
-        for (key, value) in [("tag", &self.tag), ("machine", &self.machine)] {
+        for (key, value) in [("tag", &self.tag), ("place", &self.place)] {
             if let Some(value) = value {
                 ensure!(
                     plain(value),
@@ -56,22 +56,18 @@ impl Selector {
         self.os.as_ref().is_none_or(|os| *os == place.os)
             && self.tag.as_ref().is_none_or(|tag| place.tags.contains(tag))
             && self
-                .machine
+                .place
                 .as_ref()
                 .is_none_or(|name| *name == place.place || place.alias.as_ref() == Some(name))
     }
 
     /// What it asks, as the owner reads it: `os = "linux", tag = "gpu"`.
     pub fn describe(&self) -> String {
-        [
-            ("os", &self.os),
-            ("tag", &self.tag),
-            ("machine", &self.machine),
-        ]
-        .into_iter()
-        .filter_map(|(key, value)| value.as_ref().map(|value| format!("{key} = \"{value}\"")))
-        .collect::<Vec<_>>()
-        .join(", ")
+        [("os", &self.os), ("tag", &self.tag), ("place", &self.place)]
+            .into_iter()
+            .filter_map(|(key, value)| value.as_ref().map(|value| format!("{key} = \"{value}\"")))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -83,14 +79,14 @@ pub fn digest(on: Option<&Selector>) -> String {
 /// A place the project has a checkout on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Candidate {
-    /// `host` or a machine's name.
+    /// `host` or a sandbox's name.
     pub place: String,
     /// The checkout its agents run in, as the place sees it.
     pub root: String,
     pub os: String,
     pub tags: Vec<String>,
     /// With a coordinator, how the other workers name this worker's own
-    /// place (`WORKER`, `WORKER/MACHINE`): a selector's `machine` may name it so.
+    /// place (`WORKER`, `WORKER/SANDBOX`): a selector's `place` may name it so.
     pub alias: Option<String>,
 }
 
@@ -201,11 +197,11 @@ mod tests {
         }
     }
 
-    fn on(os: Option<&str>, tag: Option<&str>, machine: Option<&str>) -> Selector {
+    fn on(os: Option<&str>, tag: Option<&str>, place: Option<&str>) -> Selector {
         Selector {
             os: os.map(Into::into),
             tag: tag.map(Into::into),
-            machine: machine.map(Into::into),
+            place: place.map(Into::into),
         }
     }
 
@@ -218,8 +214,8 @@ mod tests {
             tags: Vec::new(),
             alias: Some("b".into()),
         };
-        let on = |machine: &str| Selector {
-            machine: Some(machine.into()),
+        let on = |place: &str| Selector {
+            place: Some(place.into()),
             ..Selector::default()
         };
         assert!(on("b").matches(&host) && on("host").matches(&host));
@@ -307,7 +303,7 @@ mod tests {
                 .place,
             "host"
         );
-        // Its machine gone: placed again among those left.
+        // Its sandbox gone: placed again among those left.
         let mut fewer = places();
         fewer.candidates.retain(|c| c.place != "farm");
         assert_eq!(

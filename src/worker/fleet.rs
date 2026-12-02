@@ -8,7 +8,7 @@
 //! worker's subscribers.
 //!
 //! This worker checks its caller's rights before forwarding, as for its
-//! machines' agents; the other worker runs the call as its owner's.
+//! sandboxes' agents; the other worker runs the call as its owner's.
 
 use crate::control::methods::Control;
 use crate::coordinator::link::Link;
@@ -39,7 +39,7 @@ pub fn passed_on(event: &Event) -> bool {
         event,
         Event::Agents
             | Event::History
-            | Event::Machines
+            | Event::Sandboxes
             | Event::Projects
             | Event::Alerts
             | Event::Live
@@ -158,7 +158,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Ok(None)
         }
         "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
-        "list_machines" => machines(control, &link, args).map(Some),
+        "list_sandboxes" => sandboxes(control, &link, args).map(Some),
         "overview" => overview(control, &link, args).map(Some),
         "list_projects" => projects(control, &link, args).map(Some),
         "create_agent" => create(control, &link, args),
@@ -402,7 +402,7 @@ pub(crate) fn unlinked() -> Vec<Unanswered> {
     enrolled()
         .into_iter()
         .map(|(id, name)| Unanswered {
-            why: "This computer cannot reach the coordinator now".into(),
+            why: "This host cannot reach the coordinator now".into(),
             id,
             name,
             linked: false,
@@ -414,8 +414,8 @@ pub(crate) fn unlinked() -> Vec<Unanswered> {
 /// Another worker's entry as this worker lists it: nothing in it reads as
 /// this worker's own process or pane (docs/protocol.md, "Routing"). The
 /// other worker's `pid`, `pane`, `window`, and tmux session move to `worker`
-/// with its id and name, the top-level fields zeroed as a machine's and a
-/// person's are, and a machine's attach pane on that worker is none here.
+/// with its id and name, the top-level fields zeroed as a sandbox's and a
+/// person's are, and a sandbox's attach pane on that worker is none here.
 fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history: bool) -> Value {
     let field = if history {
         "conversation_key"
@@ -439,8 +439,8 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         if map.contains_key("sessions") {
             map.insert("sessions".into(), json!([]));
         }
-        if let Some(machine) = map.get_mut("machine").and_then(Value::as_object_mut) {
-            machine.insert("host_pane".into(), Value::Null);
+        if let Some(sandbox) = map.get_mut("sandbox").and_then(Value::as_object_mut) {
+            sandbox.insert("host_pane".into(), Value::Null);
         }
         map.insert("worker".into(), worker);
     }
@@ -474,25 +474,25 @@ fn listing(
     Ok(listing)
 }
 
-/// This worker's machines, then each other linked worker's, marked with it.
-fn machines(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+/// This worker's sandboxes, then each other linked worker's, marked with it.
+fn sandboxes(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     use vendetta_protocol::rpc::people as wire;
-    let mut listing: wire::MachineList =
-        serde_json::from_value(control.call_inner("list_machines", args.clone())?)?;
-    for (id, name, result) in fleet(link, "list_machines", args) {
-        let Ok(theirs) = serde_json::from_value::<wire::MachineList>(result) else {
+    let mut listing: wire::SandboxList =
+        serde_json::from_value(control.call_inner("list_sandboxes", args.clone())?)?;
+    for (id, name, result) in fleet(link, "list_sandboxes", args) {
+        let Ok(theirs) = serde_json::from_value::<wire::SandboxList>(result) else {
             continue;
         };
-        listing.machines.extend(
+        listing.sandboxes.extend(
             theirs
-                .machines
+                .sandboxes
                 .into_iter()
-                .map(|machine| wire::MachineEntry {
-                    worker: Some(wire::MachineWorker {
+                .map(|sandbox| wire::SandboxEntry {
+                    worker: Some(wire::SandboxWorker {
                         id: id.clone(),
                         name: name.clone(),
                     }),
-                    ..machine
+                    ..sandbox
                 }),
         );
     }
@@ -518,7 +518,7 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
 }
 
 /// Projects: each other worker's places join the record they share,
-/// `WORKER` for its own and `WORKER/PLACE` for its machines'; a project only
+/// `WORKER` for its own and `WORKER/PLACE` for its sandboxes'; a project only
 /// another worker has is listed with its places alone.
 fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
@@ -553,7 +553,7 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
                 .into_iter()
                 .map(|mut place| {
                     let own = text(&place, "place").to_owned();
-                    // Its machines are sandboxes on it; its own host is a computer.
+                    // Its sandboxes are sandboxes on it; its own host is a host.
                     if own == vendetta_protocol::rpc::projects::HOST {
                         place["kind"] = json!("host");
                     } else {
@@ -657,33 +657,33 @@ fn missing_places(
 }
 
 /// What a launch takes, with every place it can name: this worker's own
-/// (`host` and its machines), then each other linked worker and its machines.
+/// (`host` and its sandboxes), then each other linked worker and its sandboxes.
 fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut options: vendetta_protocol::rpc::agents::LaunchChoices =
         serde_json::from_value(control.call_inner("launch_options", args.clone())?)?;
     let mut places = vec![vendetta_protocol::rpc::projects::HOST.to_owned()];
     let own = control
-        .call_inner("list_machines", json!({}))
+        .call_inner("list_sandboxes", json!({}))
         .unwrap_or_default();
-    places.extend(machine_names(&own));
-    for (_, name, result) in fleet(link, "list_machines", &json!({})) {
-        let machines: Vec<String> = machine_names(&result)
+    places.extend(sandbox_names(&own));
+    for (_, name, result) in fleet(link, "list_sandboxes", &json!({})) {
+        let sandboxes: Vec<String> = sandbox_names(&result)
             .into_iter()
-            .map(|machine| format!("{name}/{machine}"))
+            .map(|sandbox| format!("{name}/{sandbox}"))
             .collect();
         places.push(name);
-        places.extend(machines);
+        places.extend(sandboxes);
     }
     options.places = places;
     Ok(serde_json::to_value(options)?)
 }
 
-fn machine_names(listing: &Value) -> Vec<String> {
-    listing["machines"]
+fn sandbox_names(listing: &Value) -> Vec<String> {
+    listing["sandboxes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|machine| machine["name"].as_str())
+        .filter_map(|sandbox| sandbox["name"].as_str())
         .filter(|name| *name != vendetta_protocol::rpc::projects::HOST)
         .map(str::to_owned)
         .collect()
@@ -724,13 +724,13 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         }
     };
     // Another worker's place goes there; this worker's own, and its
-    // machines', stay here (`coordinator/places.rs`).
+    // sandboxes', stay here (`coordinator/places.rs`).
     let workers = crate::coordinator::places::worker_names(
         crate::projects::registry::fleet_places()
             .iter()
             .map(|place| place.place.as_str()),
     );
-    // This worker's own name, or `NAME/MACHINE`: its host or that machine,
+    // This worker's own name, or `NAME/SANDBOX`: its host or that sandbox,
     // as it names them itself.
     let me = crate::projects::registry::me();
     if let (head, there) = crate::coordinator::places::split(&place)
@@ -747,7 +747,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         crate::coordinator::places::Place::Worker { worker, place } => (worker, place),
         crate::coordinator::places::Place::Own(own)
             if own == vendetta_protocol::rpc::projects::HOST
-                || crate::people::machines::link::links()
+                || crate::people::sandboxes::link::links()
                     .is_some_and(|links| links.get(own).is_some()) =>
         {
             return Ok(None);
@@ -830,8 +830,8 @@ fn by_id(
     }
     let mut forwarded = args.clone();
     if name == "send_message" {
-        // Who sends it is this worker's to say, as for its machines' agents.
-        forwarded["origin"] = control.origin_for_machine(args.get("origin").cloned())?;
+        // Who sends it is this worker's to say, as for its sandboxes' agents.
+        forwarded["origin"] = control.origin_for_sandbox(args.get("origin").cloned())?;
     }
     let host_id = args["id"].clone();
     let mut result = ask(
@@ -846,7 +846,7 @@ fn by_id(
 
 /// A call naming another worker's agent by its wrapped key in `field`,
 /// such as a new agent's first message (`deliver_first`): that worker waits
-/// for it and sends it, as it does for its own and its machines' agents.
+/// for it and sends it, as it does for its own and its sandboxes' agents.
 fn by_key(link: &Arc<Link>, name: &str, args: &Value, field: &str) -> Result<Option<Value>> {
     let Some(key) = args[field]
         .as_str()
@@ -941,7 +941,7 @@ pub fn changed(hooks: &Hooks) {
     for event in [
         Event::Agents,
         Event::History,
-        Event::Machines,
+        Event::Sandboxes,
         Event::Projects,
     ] {
         (hooks.deliver)(&event);

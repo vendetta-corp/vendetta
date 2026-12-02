@@ -208,7 +208,7 @@ pub struct Inherits {
 }
 
 /// Where a provider with a `git_host` offer writes its git config: this
-/// person's host and each machine. Its plugin's only.
+/// person's host and each sandbox. Its plugin's only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderTargets {
@@ -226,7 +226,7 @@ pub struct Targets {
 /// One place a provider's git config goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProviderTarget {
-    /// `host`, or `machine:NAME`.
+    /// `host`, or `sandbox:NAME`.
     pub id: String,
     /// The folder to write, as this worker sees it.
     pub dir: std::path::PathBuf,

@@ -287,7 +287,7 @@ impl Host for Hosts {
         command: &[&str],
     ) -> Result<LaunchReceipt> {
         crate::people::person::refuse_host("a launch")?;
-        crate::people::machines::refuse_clone(cwd)?;
+        crate::people::sandboxes::refuse_clone(cwd)?;
         self.destination_host(&destination)?
             .place(cwd, destination, command)
     }

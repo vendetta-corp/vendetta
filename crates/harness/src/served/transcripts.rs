@@ -1687,7 +1687,7 @@ fn scan(
                     offset: result.offset,
                     device: cursor.device,
                     inode: cursor.inode,
-                    machine: None,
+                    sandbox: None,
                     peer: None,
                     worker: None,
                 };
