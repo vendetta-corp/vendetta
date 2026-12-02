@@ -600,12 +600,6 @@ git -C /tmp/app push -q origin main
         # The coordinator's MCP tool, through vm's tools gateway, for its own agents.
         waiting.wait(lambda: vt('tools status', check=False).returncode == 0,
                      lambda: 'vm\'s tools plugin never ran:\n' + vt('tools status', check=False).stdout, timeout=60)
-        shared = vt('share host --mcp cstand@coordinator', check=False, tty=True)
-        assert shared.returncode == 0, f'share host --mcp cstand@coordinator failed:\n{shared.stdout}\n{shared.stderr}'
-        # The plugin hands the gateway to the worker's own agents a moment later; Claude
-        # loads a plugin's servers when it starts.
-        waiting.wait(lambda: vm.ssh('grep -q \'"vendetta"\' ~/.local/state/vendetta/tools/host/shared/plugin/.mcp.json',
-                                    check=False).returncode == 0, 'vm\'s agents never got the gateway', timeout=60)
         # The owner allows the gateway's tools once, in Claude's own settings: plugin `shared`,
         # server `vendetta`. Claude's default auto mode asks the API's own safety check, which
         # the stand-in model has none of: its allow rules apply in the `default` mode.
@@ -622,6 +616,13 @@ config = json.loads(state.read_text())
 config['hasSeenAutoDefaultNudge'] = True
 state.write_text(json.dumps(config))
 EOF''')
+        shared = vt('share host --mcp cstand@coordinator', check=False, tty=True)
+        assert shared.returncode == 0, f'share host --mcp cstand@coordinator failed:\n{shared.stdout}\n{shared.stderr}'
+        # `share` returns once the plugin serves it: the gateway is already in the worker's
+        # agents' plugin, which Claude reads when it starts, so the agent created next has it.
+        handed = vm.ssh('grep -q \'"vendetta"\' ~/.local/state/vendetta/tools/host/shared/plugin/.mcp.json',
+                        check=False)
+        assert handed.returncode == 0, 'share host --mcp returned before vm\'s agents got the gateway'
         done = vt('agent create --provider claude --cwd ~/projects/demo --prompt VM-PING-tools', check=False,
                   timeout=180)
         assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
