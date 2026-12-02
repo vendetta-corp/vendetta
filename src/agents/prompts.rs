@@ -4,7 +4,9 @@
 //! stands in for a prompt a transcript must show. Deliveries are kept in
 //! memory; who sent the newest prompts others sent is saved across restarts.
 //! A prompt a bridge still holds keeps its text, in memory only, until it
-//! settles: a restart (`restart_agent`) withdraws it and sends it again.
+//! settles: a restart (`restart_agent`) withdraws it and sends it again. The
+//! newest one each process read keeps it too, for a restart after a refused
+//! login to send it again once.
 
 use crate::agents::discovery::Agent;
 use anyhow::Result;
@@ -163,7 +165,8 @@ struct Prompt {
     watch: Option<Watch>,
     origin: Origin,
     text_hash: String,
-    /// Its text while its bridge holds it; never saved.
+    /// Its text while its bridge holds it, and once read while it is its
+    /// process's newest read; never saved.
     held: Option<String>,
 }
 
@@ -254,7 +257,10 @@ impl Prompts {
         let watch = (delivery == Some(Delivery::Waiting))
             .then_some(watch)
             .flatten();
-        let held = matches!(watch, Some(Watch::Bridge { .. })).then(|| text.to_owned());
+        // Held by a bridge, or read at once: its text is kept, in memory.
+        let held = (matches!(watch, Some(Watch::Bridge { .. }))
+            || delivery == Some(Delivery::Read))
+        .then(|| text.to_owned());
         let id = self.add(Prompt {
             id: String::new(),
             conversation_key: target.conversation_key.clone(),
@@ -266,6 +272,7 @@ impl Prompts {
             text_hash: vendetta_protocol::reference::prompt_hash(text),
             held,
         });
+        self.keep_newest_read();
         self.trim();
         id
     }
@@ -531,14 +538,56 @@ impl Prompts {
                 prompt.delivery = Some(delivery);
                 prompt.changed_ms = now;
                 prompt.watch = None;
-                prompt.held = None;
+                if delivery != Delivery::Read {
+                    prompt.held = None;
+                }
                 changed = true;
             }
         }
         if changed {
+            self.keep_newest_read();
             self.trim();
         }
         changed
+    }
+
+    /// Of each process's read prompts, only the newest keeps its text.
+    fn keep_newest_read(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        for prompt in self.prompts.iter_mut().rev() {
+            if prompt.delivery != Some(Delivery::Read) || prompt.held.is_none() {
+                continue;
+            }
+            if !seen.insert(prompt.target.clone()) {
+                prompt.held = None;
+            }
+        }
+    }
+
+    /// The newest prompt `process` read, read no earlier than `since_ms`,
+    /// while its text is kept: what a restart after a refused login sends again.
+    pub(crate) fn last_read(&self, process: &Target, since_ms: i64) -> Option<Held> {
+        self.prompts
+            .iter()
+            .rev()
+            .filter(|p| p.target.as_ref() == Some(process))
+            .find(|p| p.delivery == Some(Delivery::Read))
+            .filter(|p| p.changed_ms >= since_ms)
+            .and_then(|p| {
+                Some(Held {
+                    id: p.id.clone(),
+                    command: String::new(),
+                    text: p.held.clone()?,
+                    origin: p.origin.clone(),
+                })
+            })
+    }
+
+    /// Forgets the text a restart sent again, so it is never sent twice.
+    pub(crate) fn forget_text(&mut self, id: &str) {
+        if let Some(prompt) = self.prompts.iter_mut().find(|p| p.id == id) {
+            prompt.held = None;
+        }
     }
 }
 
@@ -891,6 +940,60 @@ mod tests {
             prompts.withdrawable(&held).unwrap_err(),
             NotWithdrawn::Cancelled
         );
+    }
+
+    #[test]
+    fn a_restart_finds_held_prompts_and_the_newest_read_one_by_text() {
+        let mut prompts = Prompts::default();
+        let (pid, start) = own();
+        let process = target(pid, &start, "gemini");
+        let bridge = |command: &str| {
+            Some(Watch::Bridge {
+                command: command.into(),
+            })
+        };
+        prompts.track(
+            process.clone(),
+            Some(Delivery::Read),
+            None,
+            Origin::owner(),
+            "first",
+            10,
+        );
+        prompts.track(
+            process.clone(),
+            Some(Delivery::Read),
+            None,
+            Origin::owner(),
+            "second",
+            20,
+        );
+        let held = prompts.track(
+            process.clone(),
+            Some(Delivery::Waiting),
+            bridge("c1"),
+            Origin::owner(),
+            "queued",
+            30,
+        );
+        let listed = prompts.held(&process);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].id.as_str(), listed[0].command.as_str()),
+            (held.as_str(), "c1")
+        );
+        assert_eq!(listed[0].text, "queued");
+        // Only the newest read keeps its text, and only when read since.
+        let failed = prompts.last_read(&process, 15).unwrap();
+        assert_eq!(failed.text, "second");
+        assert!(prompts.last_read(&process, 25).is_none());
+        prompts.forget_text(&failed.id);
+        assert!(prompts.last_read(&process, 0).is_none());
+        // Another process's are not its.
+        assert!(prompts.held(&target(pid, "other", "gemini")).is_empty());
+        // Withdrawn: no longer held.
+        assert!(prompts.cancel(&held, 40));
+        assert!(prompts.held(&process).is_empty());
     }
 
     #[test]

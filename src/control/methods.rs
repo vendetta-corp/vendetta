@@ -174,6 +174,7 @@ const CHANGES_AGENTS: &[&str] = &[
     "resume_agent",
     "close_agent",
     "kill_agent",
+    "restart_agent",
     "close_idle_agent",
     "delete_agent",
     "delete_selection",
@@ -4010,6 +4011,7 @@ const ACTS: &[&str] = &[
     "interrupt_agent",
     "close_agent",
     "kill_agent",
+    "restart_agent",
     "rename_agent",
     "release_agents",
     "delete_agent",
@@ -4237,6 +4239,7 @@ mod launch;
 mod links;
 mod overview;
 mod projects;
+mod restart;
 mod schedules;
 mod teams;
 
@@ -4255,6 +4258,7 @@ const METHODS: &[&[Method]] = &[
     links::METHODS,
     overview::METHODS,
     projects::METHODS,
+    restart::METHODS,
     schedules::METHODS,
     teams::METHODS,
 ];

@@ -554,6 +554,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     crate::agents::auto_delete::start(config.tmux_socket())?;
     // `[harnesses] resume_after_limit`, reread each check.
     crate::agents::limit_resume::start(config.tmux_socket())?;
+    // A refused login renewed since, and `[harnesses] restart_stale_when_idle`.
+    crate::agents::restarts::start(config.tmux_socket())?;
     // Private folders `vendetta secret exec` left when killed.
     vendetta_secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.

@@ -414,6 +414,32 @@ test('a turn ended on the usage limit is published with Claude\'s words until an
   } finally { await harness.close(); }
 });
 
+test('a turn ended on a refused login is published until another starts, and never continued', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    await harness.invoke('turn.start', { turnId: 't1', text: '' }, async () => ({ turnId: 't1' }));
+    await harness.invoke('classic.StopFailure', { hook_event_name: 'StopFailure', error: 'authentication_failed',
+      last_assistant_message: 'Login expired · Please run /login' }, async () => ({}));
+    await harness.invoke('turn.complete', { turnId: 't1', reason: 'error', isAborted: false }, async () => ({ text: '' }));
+    const failed = await harness.stateWhere(state => state.state === 'idle' && state.auth_failed);
+    assert.equal(failed.auth_failed, true);
+    assert.equal(harness.pauses.filter(pause => pause.live).length, 0);
+    await harness.invoke('turn.start', { turnId: 't2', text: '' }, async () => ({ turnId: 't2' }));
+    const running = await harness.stateWhere(state => state.state === 'running');
+    assert.equal(running.auth_failed, undefined);
+    // A subagent's refused login is not the session's; Claude's words alone are enough.
+    await harness.invoke('classic.StopFailure', { hook_event_name: 'StopFailure', error: 'authentication_failed', agent_id: 'a1',
+      last_assistant_message: 'Login expired · Please run /login' }, async () => ({}));
+    await harness.invoke('turn.complete', { turnId: 't2', reason: 'answer', isAborted: false }, async () => ({ text: 'ok' }));
+    assert.equal((await harness.stateWhere(state => state.state === 'idle')).auth_failed, undefined);
+    await harness.invoke('turn.start', { turnId: 't3', text: '' }, async () => ({ turnId: 't3' }));
+    await harness.invoke('classic.StopFailure', { hook_event_name: 'StopFailure', error: 'unknown',
+      last_assistant_message: 'OAuth token revoked · Please run /login' }, async () => ({}));
+    await harness.invoke('turn.complete', { turnId: 't3', reason: 'error', isAborted: false }, async () => ({ text: '' }));
+    assert.equal((await harness.stateWhere(state => state.state === 'idle' && state.auth_failed)).auth_failed, true);
+  } finally { await harness.close(); }
+});
+
 test('turns cut by transient API errors continue a few times, then stop', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {

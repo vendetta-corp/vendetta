@@ -1,0 +1,347 @@
+//! Restarts the worker makes on its own, on a watched thread: an agent whose
+//! turn ended on its login refused while the login its harness keeps was
+//! renewed since it started, once, its failed prompt sent again; with
+//! `[harnesses] restart_stale_when_idle`, an agent long idle on an older build.
+//! And what every restart sends again once its agent takes input.
+
+use crate::agents::prompts::Held;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+/// How often listings are read.
+const CHECK: Duration = Duration::from_secs(10);
+/// A conversation restarted for a refused login is not again within this.
+const BACKOFF: Duration = Duration::from_secs(30 * 60);
+/// How long before a refused turn's end the prompt it failed was read.
+const FAILED_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// How long an agent on an older build stays idle before it is restarted.
+const STALE_IDLE: Duration = Duration::from_secs(10 * 60);
+/// How long a restarted agent has to take input for what it is sent again.
+const READY: Duration = Duration::from_secs(120);
+
+/// What the checks remember, by conversation key.
+#[derive(Default)]
+struct Seen {
+    /// When each was last restarted for a refused login, and whether the
+    /// owner was told it was not restarted again since.
+    recovered: HashMap<String, (i64, bool)>,
+    /// The build each was restarted onto while idle: never twice for one.
+    refreshed: HashMap<String, String>,
+}
+
+/// What to do with one listed agent.
+#[derive(Debug, PartialEq, Eq)]
+enum Due {
+    /// Restart it, sending again what it read since this time.
+    Recover { since_ms: i64 },
+    /// Its login was refused again soon after a restart: say so, once.
+    TooSoon,
+    /// Restart it onto the newer build it is offered.
+    Refresh { installed: String },
+}
+
+impl Seen {
+    fn due(&mut self, agent: &Value, now_ms: i64, stale_when_idle: bool) -> Option<Due> {
+        let key = agent["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())?;
+        if !crate::control::methods::listed_quiet(agent) || agent["state"] == "unknown" {
+            return None;
+        }
+        if agent["auth_failed"]["login_renewed"] == true {
+            let backoff = i64::try_from(BACKOFF.as_millis()).unwrap_or(i64::MAX);
+            return match self.recovered.get_mut(key) {
+                Some((at, told)) if now_ms.saturating_sub(*at) < backoff => {
+                    (!std::mem::replace(told, true)).then_some(Due::TooSoon)
+                }
+                _ => {
+                    self.recovered.insert(key.to_owned(), (now_ms, false));
+                    let updated = agent["updated_ms"].as_i64().unwrap_or(now_ms);
+                    let within = i64::try_from(FAILED_WITHIN.as_millis()).unwrap_or(i64::MAX);
+                    Some(Due::Recover {
+                        since_ms: updated.saturating_sub(within),
+                    })
+                }
+            };
+        }
+        let stale = agent.get("stale_build").filter(|_| stale_when_idle)?;
+        let idle_for = i64::try_from(STALE_IDLE.as_millis()).unwrap_or(i64::MAX);
+        if agent["state"] != "idle"
+            || now_ms.saturating_sub(agent["updated_ms"].as_i64()?) < idle_for
+        {
+            return None;
+        }
+        let installed = stale["installed"].as_str().unwrap_or("").to_owned();
+        if self.refreshed.get(key) == Some(&installed) {
+            return None;
+        }
+        self.refreshed.insert(key.to_owned(), installed.clone());
+        Some(Due::Refresh { installed })
+    }
+}
+
+/// Reads listings every `CHECK` and restarts each agent due.
+pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("agent-restarts".into())
+        .spawn(move || {
+            let heartbeat =
+                vendetta_protocol::Heartbeat::new("Agent restarts", Duration::from_secs(300));
+            let every = crate::worker::timer("AGENT_RESTARTS_CHECK", CHECK);
+            let mut control: Option<crate::control::methods::Control> = None;
+            let mut seen = Seen::default();
+            let mut next = Instant::now();
+            loop {
+                heartbeat.beat();
+                if Instant::now() < next {
+                    std::thread::sleep(Duration::from_millis(250).min(every));
+                    continue;
+                }
+                next = Instant::now() + every;
+                if control.is_none() {
+                    control = crate::hosts::host::open(Some(tmux_socket.clone()))
+                        .ok()
+                        .map(|host| crate::control::methods::Control::new(host).local_only());
+                }
+                let Some(control) = control.as_mut() else {
+                    continue;
+                };
+                let Ok(listing) = control.call("list_agents", json!({})) else {
+                    continue;
+                };
+                let stale_when_idle = crate::agents::harnesses::restart_stale_when_idle();
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                for agent in listing["agents"].as_array().into_iter().flatten() {
+                    let Some(due) = seen.due(agent, now_ms, stale_when_idle) else {
+                        continue;
+                    };
+                    heartbeat.beat();
+                    act(control, agent, due);
+                }
+            }
+        })
+        .map(drop)
+}
+
+fn act(control: &mut crate::control::methods::Control, agent: &Value, due: Due) {
+    let (Some(id), Some(key)) = (agent["id"].as_str(), agent["conversation_key"].as_str()) else {
+        return;
+    };
+    let text = match &due {
+        Due::TooSoon => {
+            "Login expired again soon after a restart: not restarted. Sign in with /login, \
+             then restart it."
+                .to_owned()
+        }
+        Due::Recover { since_ms } => match control.restart(id, false, Some(*since_ms)) {
+            Ok(receipt) if receipt["restarted"] == true => {
+                if receipt["resending"].as_u64().unwrap_or(0) > 0 {
+                    "Login expired: restarted on the renewed login, and its last message sent again."
+                        .to_owned()
+                } else {
+                    "Login expired: restarted on the renewed login.".to_owned()
+                }
+            }
+            Ok(receipt) => {
+                eprintln!(
+                    "Agent restarts: {id} not restarted: {}",
+                    receipt["reason"].as_str().unwrap_or("refused")
+                );
+                return;
+            }
+            Err(error) => {
+                eprintln!("Agent restarts: {id} not restarted: {error:#}");
+                format!("Login expired; restarting it failed: {error:#}")
+            }
+        },
+        Due::Refresh { installed } => match control.restart(id, false, None) {
+            Ok(receipt) if receipt["restarted"] == true => {
+                let provider = agent["provider_name"]
+                    .as_str()
+                    .or_else(|| agent["provider"].as_str())
+                    .unwrap_or("its harness");
+                if installed.is_empty() {
+                    format!("Restarted while idle on the newer {provider}.")
+                } else {
+                    format!("Restarted while idle on {provider} {installed}.")
+                }
+            }
+            Ok(_) => return,
+            Err(error) => {
+                eprintln!("Agent restarts: {id} not refreshed: {error:#}");
+                return;
+            }
+        },
+    };
+    crate::agents::annotations::note(None, key, &text);
+    let managers: Vec<String> = crate::agents::teams::current()
+        .managers_of(key)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let title = agent["title"].as_str().filter(|title| !title.is_empty());
+    for manager in managers {
+        let update = match title {
+            Some(title) => format!("{title}: {text}"),
+            None => text.clone(),
+        };
+        if let Some(why) = control.tell_team_update(&manager, &update) {
+            eprintln!("Agent restarts: {manager} not told: {why}");
+        }
+    }
+}
+
+/// Sends `prompts` once the restarted run of `conversation_key` (another
+/// process than `old_pid`) takes input, each as its sender sent it, once;
+/// on its own thread, as the restart returns at once.
+pub(crate) fn resend(
+    tmux_socket: PathBuf,
+    conversation_key: String,
+    old_pid: u32,
+    prompts: Vec<Held>,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("restart-resend".into())
+        .spawn(move || {
+            let Ok(host) = crate::hosts::host::open(Some(tmux_socket)) else {
+                return;
+            };
+            let mut control = crate::control::methods::Control::new(host).local_only();
+            let deadline = Instant::now() + crate::worker::timer("RESTART_READY", READY);
+            let id = loop {
+                let found = control
+                    .call("list_agents", json!({}))
+                    .ok()
+                    .and_then(|listing| ready(&listing, &conversation_key, old_pid));
+                if let Some(id) = found {
+                    break Some(id);
+                }
+                if Instant::now() >= deadline {
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            };
+            let Some(id) = id else {
+                crate::agents::annotations::note(
+                    None,
+                    &conversation_key,
+                    &format!(
+                        "Restarted, but it did not take input in time: {} message(s) not sent again.",
+                        prompts.len()
+                    ),
+                );
+                return;
+            };
+            for prompt in prompts {
+                match control.send_as(&id, &prompt.text, prompt.origin) {
+                    Ok(sent) if sent["submitted"] == true => {}
+                    Ok(sent) => eprintln!(
+                        "Restart: a message to {id} not sent again: {}",
+                        sent["reason"].as_str().unwrap_or("refused")
+                    ),
+                    Err(error) => eprintln!("Restart: a message to {id} not sent again: {error:#}"),
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("Restart: messages not sent again: {error}");
+    }
+}
+
+/// The listed agent of `conversation_key` that is not `old_pid` and takes
+/// input now.
+fn ready(listing: &Value, conversation_key: &str, old_pid: u32) -> Option<String> {
+    listing["agents"]
+        .as_array()?
+        .iter()
+        .find(|agent| {
+            agent["conversation_key"] == conversation_key
+                && agent["pid"].as_u64() != Some(u64::from(old_pid))
+                && matches!(agent["state"].as_str(), Some("idle" | "input"))
+                && agent["question_pending"] != true
+        })
+        .and_then(|agent| agent["id"].as_str().map(str::to_owned))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(key: &str, state: &str, updated: i64) -> Value {
+        json!({"id": format!("agent-{key}"), "conversation_key": key, "state": state,
+            "question_pending": false, "updated_ms": updated, "pid": 7})
+    }
+
+    #[test]
+    fn a_refused_login_renewed_since_is_restarted_once_then_backs_off() {
+        let mut seen = Seen::default();
+        let mut failed = agent("a", "idle", 1_000_000);
+        failed["auth_failed"] = json!({"login_renewed": true});
+        let within = i64::try_from(FAILED_WITHIN.as_millis()).unwrap();
+        assert_eq!(
+            seen.due(&failed, 1_000_500, false),
+            Some(Due::Recover {
+                since_ms: 1_000_000 - within
+            })
+        );
+        // Refused again soon after: told once, never restarted.
+        assert_eq!(seen.due(&failed, 1_010_000, false), Some(Due::TooSoon));
+        assert_eq!(seen.due(&failed, 1_020_000, false), None);
+        let backoff = i64::try_from(BACKOFF.as_millis()).unwrap();
+        assert!(matches!(
+            seen.due(&failed, 1_000_500 + backoff, false),
+            Some(Due::Recover { .. })
+        ));
+    }
+
+    #[test]
+    fn a_login_not_renewed_running_or_asking_is_left_alone() {
+        let mut seen = Seen::default();
+        let mut expired = agent("a", "idle", 0);
+        expired["auth_failed"] = json!({"login_renewed": false});
+        assert_eq!(seen.due(&expired, 10, false), None);
+        let mut running = agent("b", "running", 0);
+        running["auth_failed"] = json!({"login_renewed": true});
+        assert_eq!(seen.due(&running, 10, false), None);
+        let mut asks = agent("c", "input", 0);
+        asks["auth_failed"] = json!({"login_renewed": true});
+        asks["question_pending"] = json!(true);
+        assert_eq!(seen.due(&asks, 10, false), None);
+    }
+
+    #[test]
+    fn an_older_build_long_idle_is_restarted_once_per_build_only_when_asked() {
+        let mut seen = Seen::default();
+        let idle_for = i64::try_from(STALE_IDLE.as_millis()).unwrap();
+        let mut stale = agent("a", "idle", 0);
+        stale["stale_build"] = json!({"running": "2.1.330", "installed": "2.1.334"});
+        assert_eq!(seen.due(&stale, idle_for, false), None);
+        assert_eq!(seen.due(&stale, idle_for - 1, true), None);
+        assert_eq!(
+            seen.due(&stale, idle_for, true),
+            Some(Due::Refresh {
+                installed: "2.1.334".into()
+            })
+        );
+        assert_eq!(seen.due(&stale, idle_for * 2, true), None);
+        stale["stale_build"]["installed"] = json!("2.1.335");
+        assert!(seen.due(&stale, idle_for * 2, true).is_some());
+    }
+
+    #[test]
+    fn the_resumed_run_is_another_process_taking_input() {
+        let listing = json!({"agents": [
+            {"id": "old", "conversation_key": "k", "pid": 7, "state": "idle"},
+            {"id": "new", "conversation_key": "k", "pid": 8, "state": "running"},
+        ]});
+        assert_eq!(ready(&listing, "k", 7), None);
+        let listing = json!({"agents": [
+            {"id": "new", "conversation_key": "k", "pid": 8, "state": "idle"},
+        ]});
+        assert_eq!(ready(&listing, "k", 7).as_deref(), Some("new"));
+    }
+}

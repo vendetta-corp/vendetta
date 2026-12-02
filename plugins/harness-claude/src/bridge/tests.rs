@@ -65,6 +65,7 @@ fn host() -> Host {
             dialog: None,
             background: Vec::new(),
             limit: None,
+            auth_failed: false,
         }),
         healthy: Some(Instant::now()),
         pending: None,
@@ -1431,4 +1432,23 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     host.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
     assert!(record.hook.updated_ms > at);
+}
+
+#[test]
+fn a_login_written_after_the_process_started_is_renewed() {
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = dir.path().join(".credentials.json");
+    assert!(!renewed_after(&credentials, 0));
+    fs::write(&credentials, b"{}").unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    assert!(renewed_after(&credentials, now - 60_000));
+    assert!(!renewed_after(&credentials, now + 60_000));
+}
+
+#[test]
+fn a_snapshot_reads_a_refused_login_and_an_older_mod_without_one() {
+    let base = r#"{"v":1,"seq":1,"session_id":"s","cwd":"/","state":"idle","can_submit":true}"#;
+    assert!(!Snapshot::read(base.as_bytes()).unwrap().auth_failed);
+    let failed = base.replace("\"v\":1", "\"auth_failed\":true,\"v\":1");
+    assert!(Snapshot::read(failed.as_bytes()).unwrap().auth_failed);
 }

@@ -82,6 +82,9 @@ default = "claude"
 # limit resets where its harness knows. true: once that time has passed, the worker prompts
 # it to continue where it left off (once per limit, while it still waits there).
 resume_after_limit = false
+# An agent running an older build of its harness than a launch starts now shows
+# "update available" with Restart. true: one idle for 10 minutes is restarted onto it.
+restart_stale_when_idle = false
 # models: offered when creating an agent in the chooser and apps, replacing what the
 # provider's own picker offers (Claude's and Codex's); any other may be typed.
 # team: the model and effort of agents a manager creates, unless it names its own or
