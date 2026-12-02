@@ -475,13 +475,16 @@ credentials = "{home / 'no-credentials.json'}"
         vm.copy(bundle, '/tmp/vendetta.bundle')
         ref = 'HEAD' if revision == 'HEAD' else 'refs/heads/main'
         vm.ssh(f'git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle {ref} '
-               '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD && ln -sfn /cache/owner/target ~/vendetta/target')
+               '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD')
         if not options.no_shim:
             vm.ssh('sudo sh -s', user='admin', input=SHIM)
         path = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
         (vm_root / 'path').write_text(path)
         started = time.monotonic()
-        installed = vm.ssh(f'cd ~/vendetta && {path} bash install.sh', timeout=BUILD_S, check=False)
+        # The cargo target outlives the VM through CARGO_TARGET_DIR, as an owner's may be set:
+        # install.sh installs from where cargo built.
+        installed = vm.ssh(f'cd ~/vendetta && {path} CARGO_TARGET_DIR=/cache/owner/target bash install.sh',
+                           timeout=BUILD_S, check=False)
         (scratch / 'install.log').write_text(installed.stdout + installed.stderr)
         assert installed.returncode == 0, f'install.sh failed:\n{installed.stdout[-3000:]}\n{installed.stderr[-5000:]}'
         noted = [line for line in (installed.stdout + installed.stderr).splitlines()
