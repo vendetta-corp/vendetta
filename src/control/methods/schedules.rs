@@ -2,7 +2,9 @@
 
 use super::*;
 use vendetta_protocol::rpc::schedules::{
-    EnableSchedule, ScheduleConfig, ScheduleHistory, TriggerSchedule,
+    DeleteSchedule, DisableSchedule, EnableSchedule, ListSchedules, Outcomes, PreviewSchedule,
+    RunSchedule, ScheduleConfig, ScheduleHistory, ScheduleList, ScheduleRuns, ScheduleSnapshot,
+    ScheduleSync, ScheduleSynced, SchedulerStatus, StartScheduler, StopScheduler, TriggerSchedule,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -27,12 +29,11 @@ pub(super) const METHODS: &[Method] = &[
 /// or a claim with the coordinator, through this worker's link. Only the
 /// owner and the scheduler touch the Master's schedules.
 fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let method = arguments["method"].as_str().unwrap_or_default();
+    let ScheduleSync { method, params } = serde_json::from_value(arguments)?;
     ensure!(
-        matches!(method, "schedules_commit" | "schedules_claim"),
+        matches!(method.as_str(), "schedules_commit" | "schedules_claim"),
         "schedule_sync carries schedules_commit or schedules_claim"
     );
-    let params = arguments.get("params").cloned().unwrap_or(Value::Null);
     if !control.is_owner() && !control.scheduler_caller() {
         let master = |record: &Value| record["schedule"]["master"] == true;
         let touches = params["record"].is_object() && master(&params["record"])
@@ -43,14 +44,21 @@ fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result
             });
         ensure!(!touches, "Schedule ID not found");
     }
-    crate::worker::fleet::schedules(method, params).inspect_err(|error| {
+    let answer = crate::worker::fleet::schedules(&method, params).inspect_err(|error| {
         eprintln!("Coordinator: {method} for the scheduler: {error:#}");
-    })
+    })?;
+    let synced: ScheduleSynced = serde_json::from_value(answer)?;
+    Ok(serde_json::to_value(synced)?)
 }
 
 fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let text = |key: &str| arguments[key].as_str();
-    vendetta_scheduler::preview(text("cron"), text("at"), text("timezone"))
+    let args: PreviewSchedule = serde_json::from_value(arguments)?;
+    let preview = vendetta_scheduler::preview(
+        args.cron.as_deref(),
+        args.at.as_deref(),
+        args.timezone.as_deref(),
+    )?;
+    Ok(serde_json::to_value(preview)?)
 }
 
 /// A plugin's run of one enabled schedule, such as a webhook's, with what
@@ -64,33 +72,139 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
         run: args.run,
         data: args.data,
     };
-    Ok(json!({"outcomes":
-            vendetta_scheduler::trigger(&crate::scheduling::Worker, control.host.socket(), &args.id, &trigger)?}))
+    let outcomes = vendetta_scheduler::trigger(
+        &crate::scheduling::Worker,
+        control.host.socket(),
+        &args.id,
+        &trigger,
+    )?;
+    Ok(serde_json::to_value(Outcomes {
+        outcomes: serde_json::from_value(outcomes)?,
+    })?)
 }
 
 /// The owner's view: every schedule, including the Master's,
 /// whether the worker runs, and the newest runs.
 fn schedule_snapshot(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    empty(&arguments)?;
-    let snapshot = vendetta_scheduler::snapshot()?;
-    Ok(
-        json!({"records":snapshot.records,"running":snapshot.running,
-            "runs":snapshot.runs}),
-    )
+    let _: ScheduleSnapshot = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(vendetta_scheduler::snapshot()?)?)
+}
+
+/// A schedule command's arguments, read as its method's type.
+struct Commanded {
+    command: vendetta_scheduler::Command,
+    /// The schedule it names.
+    id: Option<String>,
+    /// The configuration a person confirmed; the change applies only while
+    /// it is still current.
+    expected: Option<vendetta_scheduler::Schedule>,
+}
+
+fn commanded(name: &str, arguments: Value) -> Result<Commanded> {
+    use vendetta_scheduler::Command;
+    let named = |command, id: &str, expected| Commanded {
+        command,
+        id: Some(id.to_owned()),
+        expected,
+    };
+    let bare = |command| Commanded {
+        command,
+        id: None,
+        expected: None,
+    };
+    Ok(match name {
+        "create_schedule" | "update_schedule" => {
+            let mut config: ScheduleConfig = serde_json::from_value(arguments)?;
+            let expected = config.expected.take();
+            let id = config.id.clone();
+            let args = config.into();
+            let command = if name == "create_schedule" {
+                Command::Add(args)
+            } else {
+                Command::Update(args)
+            };
+            named(command, &id, expected)
+        }
+        "enable_schedule" => {
+            let args: EnableSchedule = serde_json::from_value(arguments)?;
+            let command = Command::Enable {
+                id: args.id.clone(),
+                acknowledge_uncertain: args.acknowledge_uncertain,
+            };
+            named(command, &args.id, args.expected)
+        }
+        "schedule_history" => {
+            let args: ScheduleHistory = serde_json::from_value(arguments)?;
+            Commanded {
+                id: args.id.clone(),
+                command: Command::History { id: args.id },
+                expected: None,
+            }
+        }
+        "delete_schedule" => {
+            let args: DeleteSchedule = serde_json::from_value(arguments)?;
+            named(
+                Command::Remove {
+                    id: args.id.clone(),
+                },
+                &args.id,
+                args.expected,
+            )
+        }
+        "disable_schedule" => {
+            let args: DisableSchedule = serde_json::from_value(arguments)?;
+            named(
+                Command::Disable {
+                    id: args.id.clone(),
+                },
+                &args.id,
+                args.expected,
+            )
+        }
+        "run_schedule" => {
+            let args: RunSchedule = serde_json::from_value(arguments)?;
+            named(
+                Command::RunNow {
+                    id: args.id.clone(),
+                },
+                &args.id,
+                args.expected,
+            )
+        }
+        "list_schedules" => {
+            let _: ListSchedules = serde_json::from_value(arguments)?;
+            bare(Command::List)
+        }
+        "scheduler_status" => {
+            let _: SchedulerStatus = serde_json::from_value(arguments)?;
+            bare(Command::Status)
+        }
+        "start_scheduler" => {
+            let _: StartScheduler = serde_json::from_value(arguments)?;
+            bare(Command::Start)
+        }
+        "stop_scheduler" => {
+            let _: StopScheduler = serde_json::from_value(arguments)?;
+            bare(Command::Stop)
+        }
+        _ => unreachable!(),
+    })
 }
 
 fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    use vendetta_scheduler::Command;
     let owner = control.is_owner();
-    let mut arguments = arguments;
-    // The configuration a person confirmed; the change applies only
-    // while it is still current.
-    let expected: Option<vendetta_scheduler::Schedule> = arguments
-        .as_object_mut()
-        .and_then(|args| args.remove("expected"))
-        .map(serde_json::from_value)
-        .transpose()?;
+    ensure!(
+        arguments
+            .as_object()
+            .is_some_and(|args| args.values().all(|value| !value.is_null())),
+        "Schedule arguments must be an object; omit optional fields instead of null"
+    );
+    let Commanded {
+        command,
+        id,
+        expected,
+    } = commanded(name, arguments)?;
     // Schedules that prompt the Master carry the owner's own
     // matters: only the owner sees or touches them.
     let private: std::collections::HashSet<String> = vendetta_scheduler::snapshot()?
@@ -100,75 +214,32 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
         .map(|record| record.schedule.id)
         .collect();
     ensure!(
-        owner
-            || !arguments["id"]
-                .as_str()
-                .is_some_and(|id| private.contains(id)),
+        owner || !id.as_ref().is_some_and(|id| private.contains(id)),
         "Schedule ID not found"
-    );
-    ensure!(
-        arguments
-            .as_object()
-            .is_some_and(|args| args.values().all(|value| !value.is_null())),
-        "Schedule arguments must be an object; omit optional fields instead of null"
     );
     // With a coordinator, a schedule runs now on its target: another
     // worker's goes there, unless the coordinator sent it here.
-    if name == "run_schedule"
+    if let vendetta_scheduler::Command::RunNow { id } = &command
         && !control.is_coordinator_link()
         && let Some(me) = crate::worker::coordinator::enrolled_id()
         && let Some(target) = vendetta_scheduler::records()?
             .into_iter()
-            .find(|record| Some(record.schedule.id.as_str()) == arguments["id"].as_str())
+            .find(|record| record.schedule.id == *id)
             .and_then(|record| record.target)
         && target.worker != me
     {
-        let mut forwarded = arguments.clone();
-        if let Some(expected) = &expected {
-            forwarded["expected"] = serde_json::to_value(expected)?;
-        }
-        return crate::worker::fleet::schedule_call(&target.worker, name, forwarded);
+        let forwarded = RunSchedule {
+            id: id.clone(),
+            expected,
+        };
+        let outcomes: Outcomes = serde_json::from_value(crate::worker::fleet::schedule_call(
+            &target.worker,
+            name,
+            serde_json::to_value(forwarded)?,
+        )?)?;
+        return Ok(serde_json::to_value(outcomes)?);
     }
-    let command = match name {
-        "create_schedule" | "update_schedule" => {
-            let args = serde_json::from_value::<ScheduleConfig>(arguments)?.into();
-            if name == "create_schedule" {
-                Command::Add(args)
-            } else {
-                Command::Update(args)
-            }
-        }
-        "enable_schedule" => {
-            let args: EnableSchedule = serde_json::from_value(arguments)?;
-            Command::Enable {
-                id: args.id,
-                acknowledge_uncertain: args.acknowledge_uncertain,
-            }
-        }
-        "schedule_history" => {
-            let args: ScheduleHistory = serde_json::from_value(arguments)?;
-            Command::History { id: args.id }
-        }
-        "delete_schedule" | "disable_schedule" | "run_schedule" => {
-            let args: Id = serde_json::from_value(arguments)?;
-            match name {
-                "delete_schedule" => Command::Remove { id: args.id },
-                "disable_schedule" => Command::Disable { id: args.id },
-                _ => Command::RunNow { id: args.id },
-            }
-        }
-        _ => {
-            empty(&arguments)?;
-            match name {
-                "list_schedules" => Command::List,
-                "scheduler_status" => Command::Status,
-                "start_scheduler" => Command::Start,
-                "stop_scheduler" => Command::Stop,
-                _ => unreachable!(),
-            }
-        }
-    };
-    let mut value = match &expected {
+    let value = match &expected {
         Some(expected) => vendetta_scheduler::request_confirmed(
             &crate::scheduling::Worker,
             control.host.socket(),
@@ -180,31 +251,45 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
         }
     };
     // Personal task prompts never escape through generic worker schedule tools.
-    match name {
-        _ if owner => (),
-        "list_schedules" => {
-            if let Some(records) = value.as_array_mut() {
-                records.retain(|record| record["schedule"]["master"] != true);
-            }
-        }
-        "scheduler_status" => {
-            if let Some(records) = value["schedules"].as_array_mut() {
-                records.retain(|record| record["schedule"]["master"] != true);
-            }
-        }
-        "schedule_history" => {
-            if let Some(records) = value.as_array_mut() {
-                records
-                    .retain(|record| !record["id"].as_str().is_some_and(|id| private.contains(id)));
-            }
-        }
-        _ => (),
-    }
     // Replies are objects, unlike `vendetta schedule`'s arrays.
     Ok(match name {
-        "list_schedules" => json!({"schedules": value}),
-        "schedule_history" => json!({"history": value}),
-        "run_schedule" => json!({"outcomes": value}),
-        _ => value,
+        "list_schedules" => {
+            let mut schedules: Vec<vendetta_scheduler::Record> = serde_json::from_value(value)?;
+            if !owner {
+                schedules.retain(|record| !record.schedule.master);
+            }
+            serde_json::to_value(ScheduleList { schedules })?
+        }
+        "scheduler_status" => {
+            let mut status: vendetta_scheduler::Status = serde_json::from_value(value)?;
+            if !owner {
+                status
+                    .schedules
+                    .retain(|record| !record.record.schedule.master);
+            }
+            serde_json::to_value(status)?
+        }
+        "schedule_history" => {
+            let mut history: Vec<vendetta_scheduler::History> = serde_json::from_value(value)?;
+            if !owner {
+                history.retain(|event| !private.contains(&event.id));
+            }
+            serde_json::to_value(ScheduleRuns { history })?
+        }
+        "run_schedule" => serde_json::to_value(Outcomes {
+            outcomes: serde_json::from_value(value)?,
+        })?,
+        "create_schedule" | "update_schedule" => {
+            serde_json::to_value(serde_json::from_value::<vendetta_scheduler::Saved>(value)?)?
+        }
+        "enable_schedule" | "disable_schedule" => {
+            serde_json::to_value(serde_json::from_value::<vendetta_scheduler::Record>(value)?)?
+        }
+        "delete_schedule" => serde_json::to_value(serde_json::from_value::<
+            vendetta_scheduler::Removed,
+        >(value)?)?,
+        _ => serde_json::to_value(serde_json::from_value::<vendetta_scheduler::Running>(
+            value,
+        )?)?,
     })
 }

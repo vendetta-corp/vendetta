@@ -10,7 +10,7 @@ pub struct SessionSettings {
 
 /// A session capability profile: what an agent of harness `provider` may
 /// use. The worker checks it against the harness's declaration.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     #[serde(default)]

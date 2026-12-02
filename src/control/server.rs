@@ -7,7 +7,7 @@ use crate::{
     hosts::host::{Host, Hosts},
 };
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -80,7 +80,7 @@ struct Hub {
     dictation: Option<(u64, Dictation, Instant)>,
     /// The newest notifications, newest first, kept in memory only while a
     /// connection subscribes to them.
-    notifications: std::collections::VecDeque<Value>,
+    notifications: std::collections::VecDeque<rpc_plugins::Notification>,
     notified: u64,
     /// The connections of plugins that deliver alerts, such as ntfy, by plugin name.
     deliverers: HashMap<u64, String>,
@@ -187,13 +187,13 @@ impl Hub {
 
     /// Keep `notice`, numbered and timed: the newest of the last
     /// [`NOTIFICATIONS`]. Kept only while a connection subscribes to them.
-    fn notify(&mut self, mut notice: Value) -> Option<u64> {
+    fn notify(&mut self, mut notice: rpc_plugins::Notification) -> Option<u64> {
         if !self.notifications_wanted() {
             return None;
         }
         self.notified += 1;
-        notice["id"] = json!(self.notified);
-        notice["at_ms"] = json!(chrono::Utc::now().timestamp_millis());
+        notice.id = self.notified;
+        notice.at_ms = chrono::Utc::now().timestamp_millis();
         self.notifications.push_front(notice);
         self.notifications.truncate(NOTIFICATIONS);
         self.publish(&Event::Notifications);
@@ -396,7 +396,7 @@ impl Server {
 
     /// Offer a notification to the HUD and the plugins that read them,
     /// through `notifications`; its id, while any connection subscribes.
-    pub(crate) fn notify(&self, notice: Value) -> Option<u64> {
+    pub(crate) fn notify(&self, notice: rpc_plugins::Notification) -> Option<u64> {
         self.hub.lock().unwrap().notify(notice)
     }
 
@@ -421,14 +421,10 @@ impl Server {
 
     /// The alert of notification `id` is due: plugins that deliver alerts
     /// push it now. Gone from the newest [`NOTIFICATIONS`], it is not sent.
-    pub(crate) fn push(&self, id: u64, push: Value) {
+    pub(crate) fn push(&self, id: u64, push: rpc_plugins::Push) {
         let mut hub = self.hub.lock().unwrap();
-        if let Some(notice) = hub
-            .notifications
-            .iter_mut()
-            .find(|notice| notice["id"] == json!(id))
-        {
-            notice["push"] = push;
+        if let Some(notice) = hub.notifications.iter_mut().find(|notice| notice.id == id) {
+            notice.push = Some(push);
             hub.publish(&Event::Notifications);
         }
     }
@@ -458,7 +454,7 @@ impl Server {
                     .alerts
                     .add(
                         text.clone(),
-                        crate::worker::alerts::Sound::default(),
+                        vendetta_protocol::rpc::alerts::Sound::default(),
                         now,
                         vendetta_protocol::rpc::alerts::Origin {
                             kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
@@ -472,10 +468,12 @@ impl Server {
                     locked.alerts.fire(now);
                     locked.publish(&Event::Alerts);
                 }
-                locked.notify(
-                    json!({"agent": title, "project": "", "pane": "", "provider": "",
-                        "event": "error", "text": text}),
-                );
+                locked.notify(rpc_plugins::Notification {
+                    agent: title.to_owned(),
+                    event: "error".into(),
+                    text,
+                    ..rpc_plugins::Notification::default()
+                });
             }
         })
     }
@@ -912,7 +910,7 @@ fn serve_connection(
                         ))
                     } else {
                         subscription = Some(subscribe_events(hub, &writer, subscribe)?);
-                        Ok(json!({}))
+                        done()
                     }
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
@@ -941,72 +939,93 @@ fn serve_connection(
                 "send_image" => send_image(&mut control, params),
                 "report_health" => report_health(peer.plugin(), supervision, params),
                 "report_dictation" => report_dictation(hub, peer.plugin(), connection, params),
-                "dictation_state" => Ok(dictation_state(hub)),
+                "dictation_state" => dictation_state(hub, params),
                 "set_actions" => set_actions(hub, peer.plugin(), connection, params),
-                "hold_alerts" => hold_alerts(hub, peer.plugin(), connection),
+                "hold_alerts" => hold_alerts(hub, peer.plugin(), connection, params),
                 "report_shown" => report_shown(hub, peer.plugin(), params),
-                "actions" => Ok(actions(hub)),
+                "actions" => actions(hub, params),
                 "set_harness" => (|| -> Result<Value> {
                     let (plugin, start) = peer.harness_plugin().context(
                         "set_harness is only available to the supervised plugin that serves a harness",
                     )?;
+                    crate::agents::harness_plugins::bounded(&params["declaration"])?;
+                    let args: rpc_plugins::SetHarness =
+                        arguments(params).context("Invalid declaration")?;
                     crate::agents::harness_plugins::set(
                         &plugin,
                         peer.pid,
                         &start,
                         connection,
-                        params["declaration"].clone(),
+                        args.declaration,
                     )?;
                     declared_harness = true;
                     // An accepted declaration is the harness plugin's health.
                     supervision.report(&plugin, "running")?;
-                    Ok(json!({}))
+                    done()
                 })(),
                 "set_providers" => (|| -> Result<Value> {
                     let plugin = supervised("set_providers")?;
-                    crate::people::connections::set(connection, &plugin, &params["providers"])?;
+                    let args: rpc_plugins::SetProviders = arguments(params)?;
+                    crate::people::connections::set(
+                        connection,
+                        &plugin,
+                        &serde_json::to_value(args.providers)?,
+                    )?;
                     declared_providers = true;
                     crate::people::connections::plumb(
                         &vendetta_protocol::state_directory(),
                         &crate::people::connections::machines(),
                     );
-                    Ok(json!({}))
+                    done()
                 })(),
                 "ui_set_contributions" => (|| -> Result<Value> {
                     let plugin = ui_plugin("ui_set_contributions")?;
+                    let args: vendetta_protocol::rpc::ui::UiSetContributions =
+                        serde_json::from_value(params)?;
                     published_ui = true;
                     if vendetta_plugins::ui::set_contributions(
                         connection,
                         &plugin,
-                        &params["contributions"],
-                        &params["on_demand"],
-                        &params["fresh"],
+                        &serde_json::to_value(&args.contributions)?,
+                        &serde_json::to_value(&args.on_demand)?,
+                        &serde_json::to_value(&args.fresh)?,
                     )? {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 "ui_set_page" => (|| -> Result<Value> {
                     let plugin = ui_plugin("ui_set_page")?;
+                    let args: vendetta_protocol::rpc::ui::UiSetPage =
+                        serde_json::from_value(params)?;
                     published_ui = true;
-                    if vendetta_plugins::ui::set_page(connection, &plugin, &params)? {
+                    if vendetta_plugins::ui::set_page(
+                        connection,
+                        &plugin,
+                        &serde_json::to_value(&args)?,
+                    )? {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 "ui_remove_page" => (|| -> Result<Value> {
                     let plugin = ui_plugin("ui_remove_page")?;
-                    let page = params["page"].as_str().unwrap_or_default();
-                    if vendetta_plugins::ui::remove_page(connection, &plugin, page) {
+                    let args: vendetta_protocol::rpc::ui::UiRemovePage =
+                        serde_json::from_value(params)?;
+                    if vendetta_plugins::ui::remove_page(connection, &plugin, &args.page) {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
-                "ui_contributions" => Ok(vendetta_plugins::ui::contributions()),
+                "ui_contributions" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::UiContributions =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(vendetta_plugins::ui::contributions())?)
+                })(),
                 // A refusal answers the call; the connection keeps serving.
                 "ui_page" => (|| -> Result<Value> {
-                    let plugin = params["plugin"].as_str().unwrap_or_default();
-                    let page = params["page"].as_str().unwrap_or_default();
+                    let args: vendetta_protocol::rpc::ui::UiPage = serde_json::from_value(params)?;
+                    let (plugin, page) = (args.plugin.as_str(), args.page.as_str());
                     // The Secrets page: whom `secret_audit` serves alone.
                     if plugin == vendetta_plugins::ui::WORKER
                         && page == vendetta_secrets::page::PAGE
@@ -1036,7 +1055,7 @@ fn serve_connection(
                     }
                     // A page built again on each whole read: ask, and wait for
                     // the plugin to set it once more.
-                    if params["since"].is_null()
+                    if args.since.is_none()
                         && let Some(sets) = vendetta_plugins::ui::fresh(plugin, page)
                     {
                         want_page(hub, plugin, page, || {
@@ -1049,20 +1068,21 @@ fn serve_connection(
                             vendetta_plugins::ui::wanted(plugin, page)
                         });
                     }
-                    vendetta_plugins::ui::read_page(plugin, page, params["since"].as_u64())
+                    Ok(serde_json::to_value(vendetta_plugins::ui::read_page(
+                        plugin, page, args.since,
+                    )?)?)
                 })(),
                 // Any caller of this user's, agents included: the apps act
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
+                    let asked: vendetta_protocol::rpc::ui::UiCall = serde_json::from_value(params)?;
+                    let params = serde_json::to_value(&asked)?;
                     let caller = control.call("caller_identity", json!({}))?;
                     // The worker's own nodes: it answers them itself.
-                    if params["plugin"] == vendetta_plugins::ui::WORKER {
+                    if asked.plugin == vendetta_plugins::ui::WORKER {
                         // The MCP gateway's pages are the owner's alone: refused
                         // before anything of the page is looked up.
-                        if params["page"]
-                            .as_str()
-                            .is_some_and(crate::tools::page::ours)
-                        {
+                        if asked.page.as_deref().is_some_and(crate::tools::page::ours) {
                             crate::people::admin::require_admin("ui_call")?;
                             control.require_owner("ui_call")?;
                         }
@@ -1083,7 +1103,12 @@ fn serve_connection(
                             vendetta_secrets::page::refresh(secrets);
                             answer
                         } else if crate::tools::page::ours(&page) {
-                            let fields = params["context"]["fields"].clone();
+                            let fields = asked
+                                .context
+                                .as_ref()
+                                .and_then(|context| context.get("fields"))
+                                .cloned()
+                                .unwrap_or_default();
                             crate::tools::page::act(&mut control, &action, &args, &fields)?
                         } else if page == crate::plugins::install::page::PAGE {
                             // What runs as the owner: their terminal, or a plugin
@@ -1100,22 +1125,24 @@ fn serve_connection(
                                 plugin: vendetta_plugins::ui::WORKER.to_owned(),
                             });
                         }
-                        return Ok(answer);
+                        return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Passed(
+                            answer,
+                        ))?);
                     }
                     let (call, plugin, answer, time) =
                         vendetta_plugins::ui::begin(&params, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
-                    vendetta_plugins::ui::wait(call, &answer, time)
+                    let answer = vendetta_plugins::ui::wait(call, &answer, time)?;
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Passed(
+                        answer,
+                    ))?)
                 })(),
                 // A supervised plugin prompts an agent in its own name: the
                 // chat shows the prompt as its, never as the owner's.
                 "plugin_prompt" => (|| -> Result<Value> {
                     let plugin = supervised("plugin_prompt")?;
-                    let id = params["id"]
-                        .as_str()
-                        .context("plugin_prompt names an agent id")?;
-                    let text = params["text"].as_str().context("plugin_prompt has text")?;
-                    let label = match params["label"].as_str() {
+                    let args: rpc_plugins::PluginPrompt = arguments(params)?;
+                    let label = match args.label.as_deref() {
                         Some(label) => {
                             let label = label.trim();
                             ensure!(
@@ -1128,20 +1155,19 @@ fn serve_connection(
                         }
                         None => plugin,
                     };
-                    control.send_as_plugin(id, text, &label, params["require_idle"] == true)
+                    control.send_as_plugin(&args.id, &args.text, &label, args.require_idle)
                 })(),
                 // Any caller of this user's, agents included: a plugin's own
                 // command, with who asks as the socket's peer shows it.
                 "plugin_call" => (|| -> Result<Value> {
+                    let args: rpc_plugins::PluginCall = arguments(params)?;
                     let caller = control.call("caller_identity", json!({}))?;
                     // Inside a machine, a plugin that runs on the host: its host answers.
                     if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some()
-                        && !vendetta_plugins::ui::runs(
-                            params["plugin"].as_str().unwrap_or_default(),
-                        )
+                        && !vendetta_plugins::ui::runs(&args.plugin)
                     {
-                        let payload = json!({"plugin": params["plugin"], "action": params["action"],
-                            "args": params["args"], "caller": crate::people::machines::inside::with_place(caller)});
+                        let payload = json!({"plugin": args.plugin, "action": args.action,
+                            "args": args.args, "caller": crate::people::machines::inside::with_place(caller)});
                         ensure!(
                             payload.to_string().len() <= 80 * 1024,
                             "plugin_call args: at most 64 KiB"
@@ -1151,7 +1177,7 @@ fn serve_connection(
                         return crate::people::machines::host_calls::wait(call, &answer);
                     }
                     let (call, plugin, answer) =
-                        vendetta_plugins::ui::begin_command(&params, caller)?;
+                        vendetta_plugins::ui::begin_command(&serde_json::to_value(&args)?, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
                     vendetta_plugins::ui::wait(call, &answer, vendetta_plugins::ui::COMMAND_TIME)
                 })(),
@@ -1165,51 +1191,70 @@ fn serve_connection(
                             params,
                             stop,
                         )
+                        .map(vendetta_protocol::rpc::ui::Passed)
+                        .and_then(|answer| Ok(serde_json::to_value(answer)?))
                     })
                 })(),
                 // In a machine, its host's link reads and answers plugin commands.
                 "host_take" | "host_reply" | "host_calls" => (|| -> Result<Value> {
                     ensure!(reporter, "{method} is only for this machine's host");
                     if method == "host_calls" {
-                        return Ok(
-                            json!({"calls": crate::people::machines::host_calls::untaken()}),
-                        );
+                        let _: vendetta_protocol::rpc::ui::HostCalls =
+                            serde_json::from_value(params)?;
+                        return Ok(serde_json::to_value(
+                            vendetta_protocol::rpc::ui::HostCallList {
+                                calls: crate::people::machines::host_calls::untaken(),
+                            },
+                        )?);
                     }
-                    let call = params["call"].as_u64().unwrap_or(0);
                     if method == "host_take" {
-                        return crate::people::machines::host_calls::take(call);
+                        let args: vendetta_protocol::rpc::ui::HostTake =
+                            serde_json::from_value(params)?;
+                        let taken = crate::people::machines::host_calls::take(args.call)?;
+                        let taken: vendetta_protocol::rpc::ui::HostCall =
+                            serde_json::from_value(taken)?;
+                        return Ok(serde_json::to_value(taken)?);
                     }
-                    let result = reply_result(&params);
-                    crate::people::machines::host_calls::reply(call, result)?;
-                    Ok(json!({}))
+                    let args: vendetta_protocol::rpc::ui::HostReply =
+                        serde_json::from_value(params)?;
+                    let result = replied(args.result, args.error);
+                    crate::people::machines::host_calls::reply(args.call, result)?;
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 "ui_take" => (|| -> Result<Value> {
                     supervised("ui_take")?;
-                    vendetta_plugins::ui::take(connection, params["call"].as_u64().unwrap_or(0))
+                    let args: vendetta_protocol::rpc::ui::UiTake = serde_json::from_value(params)?;
+                    let taken = vendetta_plugins::ui::take(connection, args.call)?;
+                    let taken: vendetta_protocol::rpc::ui::Taken = serde_json::from_value(taken)?;
+                    Ok(serde_json::to_value(taken)?)
                 })(),
                 "ui_reply" => (|| -> Result<Value> {
                     supervised("ui_reply")?;
-                    let result = reply_result(&params);
-                    vendetta_plugins::ui::reply(
-                        connection,
-                        params["call"].as_u64().unwrap_or(0),
-                        result,
-                    )?;
-                    Ok(json!({}))
+                    let args: vendetta_protocol::rpc::ui::UiReply = serde_json::from_value(params)?;
+                    let result = replied(args.result, args.error);
+                    vendetta_plugins::ui::reply(connection, args.call, result)?;
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
-                "provider_inherits" => Ok(crate::people::connections::inherits()),
+                "provider_inherits" => (|| -> Result<Value> {
+                    let _: rpc_plugins::ProviderInherits = arguments(params)?;
+                    answer(crate::people::connections::inherits())
+                })(),
                 "set_services" => (|| -> Result<Value> {
                     let plugin = supervised("set_services")?;
+                    let args: rpc_plugins::SetServices = arguments(params)?;
                     // The coordinator's plugin serves the coordinator, never this worker's plugins.
                     if plugin.starts_with("coordinator-") {
-                        return Ok(json!({}));
+                        return done();
                     }
-                    vendetta_plugins::services::set(connection, &plugin, &params["services"])?;
+                    vendetta_plugins::services::set(connection, &plugin, &args.services)?;
                     declared_services = true;
                     hub.lock().unwrap().publish(&Event::Services);
-                    Ok(json!({}))
+                    done()
                 })(),
-                "services" => Ok(vendetta_plugins::services::list()),
+                "services" => (|| -> Result<Value> {
+                    let _: rpc_plugins::ListServices = arguments(params)?;
+                    answer(vendetta_plugins::services::listing())
+                })(),
                 vendetta_protocol::secrets::SECRET_CALLER => (|| -> Result<Value> {
                     let agent = (!reporter && secrets_plugin(&peer).is_none())
                         .then(|| control.calling_agent())
@@ -1267,25 +1312,26 @@ fn serve_connection(
                 }
                 // Whoever the method names: checked here, from the kernel's peer.
                 "service_call" => (|| -> Result<Value> {
-                    let service = params["service"].as_str().unwrap_or_default();
-                    let method = params["method"].as_str().unwrap_or_default();
-                    // Another worker's copy: a machine's, every machine's, or a person's.
                     if let Some(at) = params.get("at").filter(|at| !at.is_null()) {
-                        let at: vendetta_protocol::At = serde_json::from_value(at.clone())
-                            .context(
-                                "at is {machine: NAME}, {machines: \"all\"}, or {person: NAME}",
-                            )?;
+                        serde_json::from_value::<vendetta_protocol::At>(at.clone()).context(
+                            "at is {machine: NAME}, {machines: \"all\"}, or {person: NAME}",
+                        )?;
+                    }
+                    let args: rpc_plugins::CallService = arguments(params)?;
+                    let (service, method) = (args.service.as_str(), args.method.as_str());
+                    let deadline = args.deadline_ms.map(Duration::from_millis);
+                    // Another worker's copy: a machine's, every machine's, or a person's.
+                    if let Some(at) = &args.at {
                         control.owner_check().map_err(|why| {
                             anyhow::anyhow!(
                                 "service_refused: only supervised plugins and the owner call another worker's services: {why}"
                             )
                         })?;
-                        let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                         return crate::people::remote_services::call(
-                            &at,
+                            at,
                             service,
                             method,
-                            params["args"].clone(),
+                            args.args.clone(),
                             deadline,
                         );
                     }
@@ -1293,7 +1339,6 @@ fn serve_connection(
                     if let Some(plugin) = peer.plugin()
                         && let Some(route) = crate::people::shared_services::route(service, method)
                     {
-                        let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                         let publish = |event: &Event| hub.lock().unwrap().publish(event);
                         let peer = writer.lock().unwrap().try_clone()?;
                         let caller = vendetta_protocol::Caller {
@@ -1306,7 +1351,7 @@ fn serve_connection(
                                 route,
                                 service,
                                 method,
-                                params["args"].clone(),
+                                args.args.clone(),
                                 deadline,
                                 stop,
                                 |args, stop| {
@@ -1328,7 +1373,6 @@ fn serve_connection(
                             "service_refused: {service} {method} is not for this caller{why}"
                         )
                     })?;
-                    let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                     let publish = |event: &Event| hub.lock().unwrap().publish(event);
                     let peer = writer.lock().unwrap().try_clone()?;
                     while_connected(&peer, stop, |stop| {
@@ -1336,7 +1380,7 @@ fn serve_connection(
                             &publish,
                             service,
                             method,
-                            params["args"].clone(),
+                            args.args.clone(),
                             caller,
                             deadline,
                             stop,
@@ -1345,26 +1389,25 @@ fn serve_connection(
                 })(),
                 "service_take" => (|| -> Result<Value> {
                     supervised("service_take")?;
-                    vendetta_plugins::services::take(
-                        connection,
-                        params["call"].as_u64().unwrap_or(0),
-                    )
+                    let args: rpc_plugins::TakeServiceCall = arguments(params)?;
+                    answer(vendetta_plugins::services::take(connection, args.call)?)
                 })(),
                 "service_reply" => (|| -> Result<Value> {
                     supervised("service_reply")?;
-                    let result = reply_result(&params);
-                    vendetta_plugins::services::reply(
-                        connection,
-                        params["call"].as_u64().unwrap_or(0),
-                        result,
-                    )?;
-                    Ok(json!({}))
+                    let args: rpc_plugins::ReplyServiceCall = arguments(params)?;
+                    let result = match args.error {
+                        Some(error) => Err(error.chars().take(400).collect()),
+                        None => Ok(args.result),
+                    };
+                    vendetta_plugins::services::reply(connection, args.call, result)?;
+                    done()
                 })(),
                 // A change in what a plugin's service serves, for the events
                 // its declaration names.
                 "raise_event" => (|| -> Result<Value> {
                     supervised("raise_event")?;
-                    let kind = params["kind"].as_str().unwrap_or_default();
+                    let args: rpc_plugins::RaiseEvent = arguments(params)?;
+                    let kind = args.kind.as_str();
                     ensure!(
                         vendetta_plugins::services::raises(connection, kind),
                         "raise_event: no service of this plugin's raises {kind:?}"
@@ -1374,29 +1417,33 @@ fn serve_connection(
                         _ => bail!("raise_event: {kind:?} is not a plugin's to raise"),
                     };
                     hub.lock().unwrap().publish(&event);
-                    Ok(json!({}))
+                    done()
                 })(),
                 // A plugin's own schedules, by its name as the id's prefix.
                 "schedule_upsert" | "schedule_remove" => (|| -> Result<Value> {
                     let plugin = supervised(&method)?;
                     if method == "schedule_upsert" {
-                        vendetta_scheduler::plugin_upsert(
+                        let args: rpc_plugins::UpsertSchedule = arguments(params)?;
+                        answer(vendetta_scheduler::plugin_upsert(
                             &crate::scheduling::Worker,
                             &plugin,
-                            params["schedule"].clone(),
-                        )
+                            args.schedule,
+                        )?)
                     } else {
-                        let id = params["id"]
-                            .as_str()
-                            .context("schedule_remove names an id")?;
-                        Ok(
-                            json!({"removed": vendetta_scheduler::plugin_remove(&crate::scheduling::Worker, &plugin, id)?}),
-                        )
+                        let args: rpc_plugins::RemoveSchedule = arguments(params)?;
+                        answer(rpc_plugins::Removed {
+                            removed: vendetta_scheduler::plugin_remove(
+                                &crate::scheduling::Worker,
+                                &plugin,
+                                &args.id,
+                            )?,
+                        })
                     }
                 })(),
                 // A leased plugin asks before a write its lease guards.
                 "lease_fence" => (|| -> Result<Value> {
                     let plugin = supervised("lease_fence")?;
+                    let _: vendetta_protocol::rpc::ui::LeaseFence = serde_json::from_value(params)?;
                     let job = crate::config::load_current().ok().and_then(|config| {
                         config
                             .plugins
@@ -1406,18 +1453,19 @@ fn serve_connection(
                     if let Some(job) = job {
                         crate::worker::leases::fence(&job)?;
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 "provider_targets" => (|| -> Result<Value> {
                     supervised("provider_targets")?;
-                    let provider = params["provider"].as_str().unwrap_or_default();
+                    let args: rpc_plugins::ProviderTargets = arguments(params)?;
+                    let provider = args.provider.as_str();
                     ensure!(
                         crate::people::connections::git_hosts()
                             .iter()
                             .any(|(id, _)| id == provider),
                         "provider_targets: {provider} serves no git host"
                     );
-                    Ok(crate::people::connections::targets(
+                    answer(crate::people::connections::targets(
                         provider,
                         &vendetta_protocol::state_directory(),
                         &crate::people::connections::machines(),
@@ -1426,149 +1474,231 @@ fn serve_connection(
                 // The Claude login synced through the coordinator (#39): the proxy's only.
                 "claude_sync" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "claude_sync")?;
-                    crate::worker::credentials::claude_sync(&params)
+                    let args = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        crate::worker::credentials::claude_sync(&args)?,
+                    )?)
                 })(),
                 "claude_push" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "claude_push")?;
-                    crate::worker::credentials::claude_push(&params)
+                    let args = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        crate::worker::credentials::claude_push(&args)?,
+                    )?)
                 })(),
                 "proxy_targets" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "proxy_targets")?;
-                    crate::claude_proxy::targets_value(if as_proxy.is_some() {
-                        crate::claude_proxy::Login::Coordinator
-                    } else {
-                        crate::claude_proxy::Login::Own
-                    })
+                    let _: vendetta_protocol::rpc::ui::ProxyTargets =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::claude_proxy::targets_value(
+                        if as_proxy.is_some() {
+                            crate::claude_proxy::Login::Coordinator
+                        } else {
+                            crate::claude_proxy::Login::Own
+                        },
+                    )?)?)
                 })(),
                 "proxy_report" => (|| -> Result<Value> {
                     proxy_role(&peer, as_proxy, "proxy_report")?;
+                    let args: vendetta_protocol::rpc::ui::ProxyReport =
+                        serde_json::from_value(params)
+                            .context("proxy_report takes {source, targets}")?;
                     if !crate::worker::proxies::counts(
                         as_proxy,
                         crate::worker::proxies::CLAUDE_PLUGIN,
                     ) {
-                        return Ok(json!({}));
+                        return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
                     }
-                    crate::claude_proxy::report(params, as_proxy.is_some())?;
+                    crate::claude_proxy::report(&args, as_proxy.is_some())?;
                     proxy_reported = as_proxy.is_none();
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // Names, descriptions, and states of the admin's skills and
                 // MCP servers; never a definition.
                 "tools_targets" => (|| -> Result<Value> {
                     tools_role(&peer, "tools_targets")?;
-                    crate::tools::targets_value()
+                    let _: vendetta_protocol::rpc::ui::ToolsTargets =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::tools::targets_value()?)?)
                 })(),
                 "tools_report" => (|| -> Result<Value> {
                     tools_role(&peer, "tools_report")?;
+                    let args: vendetta_protocol::rpc::ui::ToolsReport =
+                        serde_json::from_value(params).context("tools_report takes {targets}")?;
                     let in_use = crate::tools::in_use_all();
-                    let changed = crate::tools::report(params)?;
+                    let changed = crate::tools::report(&args)?;
                     tools_reported = true;
                     if changed && crate::tools::in_use_all() != in_use {
                         hub.lock().unwrap().publish(&Event::Sharing);
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // Names, states, and counts only; never a definition.
-                "tools_status" => Ok(crate::tools::status()),
+                "tools_status" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::ToolsStatus =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::tools::status())?)
+                })(),
                 // Another worker's picker asks whether this one offers its gateway.
-                "tools_offered" => Ok(json!({"offered": crate::tools::offered()})),
+                "tools_offered" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::ToolsOffered =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Offered {
+                        offered: crate::tools::offered(),
+                    })?)
+                })(),
                 "share_items_report" => (|| -> Result<Value> {
                     tools_role(&peer, "share_items_report")?;
-                    let changed = crate::tools::shared::report(params)?;
+                    let args: vendetta_protocol::rpc::ui::ShareItemsReport =
+                        serde_json::from_value(params)
+                            .context("share_items_report takes {skills, mcp, fleet?}")?;
+                    let changed = crate::tools::shared::report(serde_json::to_value(&args)?)?;
                     shares_reported = true;
                     if changed {
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::People);
                         hub.publish(&Event::ProxyTargets);
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // Names, states, and counts only; never a token.
-                "claude_login" => Ok(crate::claude_proxy::status()),
+                "claude_login" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::ClaudeLogin =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::claude_proxy::status_answer())?)
+                })(),
                 "git_targets" => (|| -> Result<Value> {
                     git_proxy_role(&peer, as_proxy, "git_targets")?;
-                    crate::git_proxy::targets_value()
+                    let _: vendetta_protocol::rpc::ui::GitTargets = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::git_proxy::targets_value()?)?)
                 })(),
                 "git_report" => (|| -> Result<Value> {
                     git_proxy_role(&peer, as_proxy, "git_report")?;
+                    let args: vendetta_protocol::rpc::ui::GitReport =
+                        serde_json::from_value(params)
+                            .context("git_report takes {source, targets}")?;
                     if !crate::worker::proxies::counts(as_proxy, crate::worker::proxies::GIT_PLUGIN)
                     {
-                        return Ok(json!({}));
+                        return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
                     }
-                    crate::git_proxy::report(params)?;
+                    crate::git_proxy::report(&args)?;
                     git_reported = as_proxy.is_none();
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // Hosts, states, and counts only; never a token.
-                "git_login" => Ok(crate::git_proxy::status()),
+                "git_login" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::GitLogin = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::git_proxy::status_answer())?)
+                })(),
                 // One-line notes for agents' chats, such as a reload for new tools.
-                "agent_notes" => Ok(crate::agents::annotations::notes()),
+                "agent_notes" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::AgentNotes = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::agents::annotations::notes())?)
+                })(),
                 "agent_note" => (|| -> Result<Value> {
                     let plugin = supervised("agent_note")?;
-                    crate::agents::annotations::plugin_note(&plugin, &params)?;
+                    let args: vendetta_protocol::rpc::ui::AgentNote =
+                        serde_json::from_value(params)?;
+                    crate::agents::annotations::plugin_note(&plugin, &args)?;
                     hub.lock().unwrap().publish(&Event::Notes);
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // Held while this connection lasts.
                 "annotate_agents" => (|| -> Result<Value> {
                     let plugin = supervised("annotate_agents")?;
-                    if crate::agents::annotations::set(connection, &plugin, &params)? {
+                    let args: vendetta_protocol::rpc::ui::AnnotateAgents =
+                        serde_json::from_value(params)?;
+                    if crate::agents::annotations::set(
+                        connection,
+                        &plugin,
+                        &serde_json::to_value(&args)?,
+                    )? {
                         annotated = true;
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::Agents);
                         hub.publish(&Event::History);
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // Which of the admin's names each person and machine has of its own.
                 "share_clash_names" => (|| -> Result<Value> {
                     tools_role(&peer, "share_clash_names")?;
-                    Ok(crate::tools::shared::clash_names())
+                    let _: vendetta_protocol::rpc::ui::ShareClashNames =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::tools::shared::clash_names())?)
                 })(),
                 "share_clashes_report" => (|| -> Result<Value> {
                     tools_role(&peer, "share_clashes_report")?;
+                    let args: vendetta_protocol::rpc::ui::ShareClashesReport = serde_json::from_value(params).context(
+                        "share_clashes_report takes {clashes: [{person, machine, skills, mcp}]}",
+                    )?;
                     // A clash changes what a target gets and what its list shows.
-                    if crate::tools::shared::clashes_report(&params)? {
+                    if crate::tools::shared::clashes_report(&serde_json::to_value(&args)?)? {
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::ProxyTargets);
                         hub.publish(&Event::Sharing);
                     }
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // A machine about to start: the proxies read their targets now,
                 // not at their next pass, so the sockets and gitconfig are there.
-                "proxy_sync" => {
+                "proxy_sync" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::ProxySync = serde_json::from_value(params)?;
                     crate::people::connections::plumb(
                         &vendetta_protocol::state_directory(),
                         &crate::people::connections::machines(),
                     );
                     hub.lock().unwrap().publish(&Event::ProxyTargets);
                     hub.lock().unwrap().publish(&Event::Machines);
-                    Ok(json!({}))
-                }
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
+                })(),
                 "expose_targets" => (|| -> Result<Value> {
                     expose_role(&peer, "expose_targets")?;
-                    crate::plugins::tailnet::targets_value()
+                    let _: vendetta_protocol::rpc::ui::ExposeTargets =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        crate::plugins::tailnet::targets_value()?,
+                    )?)
                 })(),
                 "expose_report" => (|| -> Result<Value> {
                     expose_role(&peer, "expose_report")?;
-                    crate::plugins::tailnet::report(params)?;
+                    let args: vendetta_protocol::rpc::ui::ExposeReport =
+                        serde_json::from_value(params)
+                            .context("expose_report takes {node, targets}")?;
+                    crate::plugins::tailnet::report(&args)?;
                     tailnet_reported = true;
-                    Ok(json!({}))
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
                 // Addresses and states only.
-                "tailnet" => Ok(crate::plugins::tailnet::status()),
+                "tailnet" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::Tailnet = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        crate::plugins::tailnet::status_answer(),
+                    )?)
+                })(),
                 // The app endpoint's address in use, for its plugin, pages, and instances.
-                "app_address" => Ok(crate::plugins::tailnet::app_address()),
+                "app_address" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::AppAddress = serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(crate::plugins::tailnet::app_address())?)
+                })(),
                 // A person added or removed: the plugin reads its targets now.
-                "expose_sync" => {
+                "expose_sync" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::ui::ExposeSync = serde_json::from_value(params)?;
                     hub.lock().unwrap().publish(&Event::ExposeTargets);
-                    Ok(json!({}))
-                }
-                "test_notification" => Ok(test_notification(hub, stop)),
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
+                })(),
+                "test_notification" => (|| -> Result<Value> {
+                    let _: rpc_plugins::TestNotification = arguments(params)?;
+                    answer(test_notification(hub, stop))
+                })(),
                 // Read and apply config.toml now, as when it changes.
-                "config_reload" => crate::worker::config_reload::ask(),
-                "deliver_notifications" => deliver_notifications(hub, peer.plugin(), connection),
+                "config_reload" => (|| -> Result<Value> {
+                    let _: rpc_plugins::ConfigReload = arguments(params)?;
+                    answer(crate::worker::config_reload::ask()?)
+                })(),
+                "deliver_notifications" => {
+                    deliver_notifications(hub, peer.plugin(), connection, params)
+                }
                 "notification_delivered" => notification_delivered(hub, peer.plugin(), params),
                 // Held while this connection lasts; the plugin sets it again on its next.
                 "set_command_mode" => (|| -> Result<Value> {
@@ -1589,7 +1719,12 @@ fn serve_connection(
                     )?)
                 })(),
                 // How many devices are in command mode now.
-                "command_mode" => Ok(json!({"devices": crate::agents::command_feed::devices()})),
+                "command_mode" => (|| -> Result<Value> {
+                    let _: rpc_plugins::CommandModeDevices = arguments(params)?;
+                    answer(rpc_plugins::DeviceCount {
+                        devices: crate::agents::command_feed::devices(),
+                    })
+                })(),
                 // The owner speaks to the Master: what the feed holds goes with their words.
                 "command_feed_take" => (|| -> Result<Value> {
                     supervised("command_feed_take")?;
@@ -1601,8 +1736,11 @@ fn serve_connection(
                         },
                     )?)
                 })(),
-                "notifications" => {
-                    let local = json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()});
+                "notifications" => (|| -> Result<Value> {
+                    let _: rpc_plugins::ListNotifications = arguments(params)?;
+                    let local = serde_json::to_value(rpc_plugins::Notifications {
+                        notifications: hub.lock().unwrap().notifications.iter().cloned().collect(),
+                    })?;
                     // The coordinator's ntfy delivers the fleet's; this worker's plugins its own.
                     let relayed = peer
                         .plugin()
@@ -1612,19 +1750,29 @@ fn serve_connection(
                     } else {
                         local
                     })
-                }
+                })(),
                 "alert" => alert(hub, &mut control, &peer, params),
                 "agent_key" => agent_key(&mut control, peer.pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
-                "alerts" => {
-                    let local = json!({"alerts": hub.lock().unwrap().alerts.list()});
+                "alerts" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::alerts::ListAlerts = arguments(params)?;
+                    let local = serde_json::to_value(vendetta_protocol::rpc::alerts::Alerts {
+                        alerts: hub
+                            .lock()
+                            .unwrap()
+                            .alerts
+                            .list()
+                            .into_iter()
+                            .cloned()
+                            .collect(),
+                    })?;
                     // The coordinator's link asks for this worker's own alone.
                     Ok(if coordinator {
                         local
                     } else {
                         crate::worker::fleet::alerts(local)
                     })
-                }
+                })(),
                 "activity" => (|| -> Result<Value> {
                     supervised("activity")?;
                     let read: vendetta_protocol::rpc::activity::ActivityRead =
@@ -1635,17 +1783,29 @@ fn serve_connection(
                 })(),
                 "live_set" => live_set(hub, &mut control, &peer, params),
                 "live_end" => live_end(hub, &mut control, &peer, params),
-                "live" => {
-                    let local = json!({"activities": hub.lock().unwrap().live.list()});
+                "live" => (|| -> Result<Value> {
+                    let _: vendetta_protocol::rpc::alerts::ListLive = arguments(params)?;
+                    let local =
+                        serde_json::to_value(vendetta_protocol::rpc::alerts::LiveActivities {
+                            activities: hub
+                                .lock()
+                                .unwrap()
+                                .live
+                                .list()
+                                .into_iter()
+                                .cloned()
+                                .collect(),
+                        })?;
                     Ok(if coordinator {
                         local
                     } else {
                         crate::worker::fleet::live(local)
                     })
-                }
-                "prompts" => {
+                })(),
+                "prompts" => (|| -> Result<Value> {
+                    let args: rpc_plugins::ListPrompts = arguments(params)?;
                     let prompts = hub.lock().unwrap().prompts.clone();
-                    let conversation = params["conversation_key"].as_str();
+                    let conversation = args.conversation_key.as_deref();
                     let mut listed = match conversation {
                         Some(key) => prompts.lock().unwrap().list_for(key),
                         None => prompts.lock().unwrap().list(),
@@ -1654,18 +1814,18 @@ fn serve_connection(
                         crate::people::machines::route::machine_prompts()
                             .into_iter()
                             .filter(|prompt| {
-                                conversation.is_none_or(|key| prompt["conversation_key"] == key)
+                                conversation.is_none_or(|key| prompt.conversation_key == key)
                             }),
                     );
-                    Ok(json!({ "prompts": listed }))
-                }
+                    answer(rpc_plugins::Prompts { prompts: listed })
+                })(),
                 // Any caller: it says only where the caller itself shows.
                 "chooser_shown" => (|| {
                     let args: vendetta_protocol::rpc::desktop::ChooserShown =
                         serde_json::from_value(params)?;
                     crate::chooser::choosers::show(connection, peer.pid, args.client)?;
                     hub.lock().unwrap().publish(&Event::Choosers);
-                    Ok(json!({}))
+                    done()
                 })(),
                 // Any caller, as anyone may press the Master key: a chooser
                 // only selects its Master.
@@ -1787,14 +1947,12 @@ fn starting(
     }
 }
 
-/// Who calls a `secret_*` method: a supervised plugin by its live manifest,
-/// else the nearest agent, else the owner's terminal (never a plugin let
-/// through as the owner), or why none.
-/// A plugin's answer to a call: its error, cut to 400 characters, or its result.
-fn reply_result(params: &Value) -> std::result::Result<Value, String> {
-    match params["error"].as_str() {
+/// A typed `ui_reply`'s or `host_reply`'s answer: its error, cut to 400
+/// characters, or its result.
+fn replied(result: Option<Value>, error: Option<String>) -> std::result::Result<Value, String> {
+    match error {
         Some(error) => Err(error.chars().take(400).collect()),
-        None => Ok(params["result"].clone()),
+        None => Ok(result.unwrap_or_default()),
     }
 }
 
@@ -1867,6 +2025,9 @@ fn systemd_unit(pid: u32) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Who calls a `secret_*` method: a supervised plugin by its live manifest,
+/// else the nearest agent, else the owner's terminal (never a plugin let
+/// through as the owner), or why none.
 fn secrets_caller(
     control: &mut Control,
     peer: &Peer,
@@ -1957,10 +2118,22 @@ fn service_caller(
     Err(why)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Health {
-    state: String,
+use vendetta_protocol::rpc::plugins as rpc_plugins;
+
+/// A method's arguments as its wire type; none given reads as `{}`.
+fn arguments<T: serde::de::DeserializeOwned>(params: Value) -> Result<T> {
+    let params = if params.is_null() { json!({}) } else { params };
+    Ok(serde_json::from_value(params)?)
+}
+
+/// A method's answer as the control socket carries it.
+fn answer(answer: impl Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(answer)?)
+}
+
+/// The answer of a method that only says it was done.
+fn done() -> Result<Value> {
+    answer(rpc_plugins::Done {})
 }
 
 /// Only the supervised process itself can describe its health; the name comes
@@ -1971,32 +2144,9 @@ fn report_health(
     params: Value,
 ) -> Result<Value> {
     let plugin = plugin.context("report_health is only available to supervised plugins")?;
-    let health: Health = serde_json::from_value(params)?;
+    let health: rpc_plugins::ReportHealth = arguments(params)?;
     supervision.report(&plugin, &health.state)?;
-    Ok(json!({}))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SendImage {
-    id: String,
-    #[serde(default)]
-    text: String,
-    images: Vec<EncodedImage>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct EncodedImage {
-    mime_type: String,
-    data: String,
-}
-
-/// Validate the whole batch before anything reaches the agent.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DictationReport {
-    state: Option<Dictation>,
+    done()
 }
 
 /// Only a supervised plugin reports a dictation, which its connection owns
@@ -2009,7 +2159,7 @@ fn report_dictation(
     params: Value,
 ) -> Result<Value> {
     plugin.context("report_dictation is only available to supervised plugins")?;
-    let report: DictationReport = serde_json::from_value(params)?;
+    let report: rpc_plugins::ReportDictation = arguments(params)?;
     ensure!(
         report.state.as_ref().is_none_or(Dictation::valid),
         "The dictation report is out of bounds"
@@ -2019,13 +2169,7 @@ fn report_dictation(
         .state
         .map(|state| (connection, state, Instant::now()));
     hub.publish(&Event::Dictation);
-    Ok(json!({}))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ActionsRequest {
-    actions: Vec<vendetta_protocol::Action>,
+    done()
 }
 
 /// Where the worker's own actions live among the connections'.
@@ -2040,7 +2184,7 @@ fn set_actions(
     params: Value,
 ) -> Result<Value> {
     let plugin = plugin.context("set_actions is only available to supervised plugins")?;
-    let request: ActionsRequest = serde_json::from_value(params)?;
+    let request: rpc_plugins::SetActions = arguments(params)?;
     ensure!(
         request.actions.len() <= vendetta_protocol::MAX_ACTIONS
             && request.actions.iter().all(vendetta_protocol::Action::valid),
@@ -2053,30 +2197,29 @@ fn set_actions(
         hub.actions.insert(connection, (plugin, request.actions));
     }
     hub.publish(&Event::Actions);
-    Ok(json!({}))
+    done()
 }
 
 /// A supervised plugin that shows agents' replies, such as the app, holds
 /// their alerts while its connection lasts, so a push never arrives before
 /// what it announces.
-fn hold_alerts(hub: &Mutex<Hub>, plugin: Option<String>, connection: u64) -> Result<Value> {
+fn hold_alerts(
+    hub: &Mutex<Hub>,
+    plugin: Option<String>,
+    connection: u64,
+    params: Value,
+) -> Result<Value> {
     plugin.context("hold_alerts is only available to supervised plugins")?;
+    let _: rpc_plugins::HoldAlerts = arguments(params)?;
     hub.lock().unwrap().shown.holders.insert(connection);
-    Ok(json!({}))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ShownReport {
-    conversation_key: String,
-    updated_ms: i64,
+    done()
 }
 
 /// A supervised plugin showed this conversation as listed at `updated_ms`:
 /// its replies, question, or approval as of that listing.
 fn report_shown(hub: &Mutex<Hub>, plugin: Option<String>, params: Value) -> Result<Value> {
     plugin.context("report_shown is only available to supervised plugins")?;
-    let report: ShownReport = serde_json::from_value(params)?;
+    let report: rpc_plugins::ReportShown = arguments(params)?;
     ensure!(
         !report.conversation_key.is_empty() && report.conversation_key.len() <= 1024,
         "Name the conversation by its key"
@@ -2092,30 +2235,35 @@ fn report_shown(hub: &Mutex<Hub>, plugin: Option<String>, params: Value) -> Resu
     }
     let shown = listings.entry(report.conversation_key).or_insert(i64::MIN);
     *shown = (*shown).max(report.updated_ms);
-    Ok(json!({}))
+    done()
 }
 
 /// Every action offered, the worker's first, for the plugin that binds keys
 /// to them.
-fn actions(hub: &Mutex<Hub>) -> Value {
+fn actions(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
+    let _: rpc_plugins::ListActions = arguments(params)?;
     let hub = hub.lock().unwrap();
     let own = hub.actions.get(&OWN_ACTIONS).into_iter();
-    let listed: Vec<Value> = own
+    let actions = own
         .chain(hub.actions.range(..OWN_ACTIONS).map(|(_, offered)| offered))
         .flat_map(|(plugin, actions)| {
-            actions.iter().map(move |action| {
-                json!({"plugin": plugin, "name": action.name, "run": action.run,
-                    "description": action.description})
-            })
+            actions
+                .iter()
+                .map(move |action| rpc_plugins::OfferedAction {
+                    plugin: plugin.clone(),
+                    name: action.name.clone(),
+                    run: action.run.clone(),
+                    description: action.description.clone(),
+                })
         })
         .collect();
-    json!({"actions": listed})
+    answer(rpc_plugins::Actions { actions })
 }
 
 /// A test alert, `vendetta notify test`'s: shown in the HUD, pushed by every
 /// plugin that delivers alerts, waiting up to [`crate::worker::notifications::TEST_WAIT`]
 /// for each to say whether it delivered it. One that never says failed.
-fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> Value {
+fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> rpc_plugins::Deliveries {
     let wait = crate::worker::notifications::TEST_WAIT;
     let deadline = Instant::now() + wait;
     // Plugins give up first, so their answer arrives within the wait.
@@ -2128,18 +2276,26 @@ fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> Value {
             .values()
             .map(|plugin| (plugin.clone(), None))
             .collect();
-        let id = hub.notify(json!({"agent": "Vendetta", "project": "", "pane": "",
-            "provider": "", "event": "test", "text": "Notification delivery is working.",
-            "push": {"title": "Vendetta · Test notification",
-                "body": "Notification delivery is working.", "chat": null,
-                "expires_ms": expires_ms, "test": true}}));
+        let id = hub.notify(rpc_plugins::Notification {
+            agent: "Vendetta".into(),
+            event: "test".into(),
+            text: "Notification delivery is working.".into(),
+            push: Some(rpc_plugins::Push {
+                title: "Vendetta · Test notification".into(),
+                body: "Notification delivery is working.".into(),
+                chat: None,
+                expires_ms,
+                test: true,
+            }),
+            ..rpc_plugins::Notification::default()
+        });
         if let Some(id) = id {
             hub.tests.insert(id, deliverers);
         }
         id
     };
     let Some(id) = id else {
-        return json!({"deliveries": []});
+        return rpc_plugins::Deliveries::default();
     };
     loop {
         let mut locked = hub.lock().unwrap();
@@ -2149,11 +2305,15 @@ fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> Value {
             .is_none_or(|deliveries| deliveries.values().all(Option::is_some));
         if answered || Instant::now() >= deadline || stop.load(Ordering::Acquire) {
             let deliveries = locked.tests.remove(&id).unwrap_or_default();
-            return json!({"deliveries": deliveries
-                .into_iter()
-                .map(|(plugin, delivered)| json!({"plugin": plugin,
-                    "delivered": delivered == Some(true)}))
-                .collect::<Vec<_>>()});
+            return rpc_plugins::Deliveries {
+                deliveries: deliveries
+                    .into_iter()
+                    .map(|(plugin, delivered)| rpc_plugins::TestDelivery {
+                        plugin,
+                        delivered: delivered == Some(true),
+                    })
+                    .collect(),
+            };
         }
         drop(locked);
         thread::sleep(Duration::from_millis(50));
@@ -2166,17 +2326,12 @@ fn deliver_notifications(
     hub: &Mutex<Hub>,
     plugin: Option<String>,
     connection: u64,
+    params: Value,
 ) -> Result<Value> {
     let plugin = plugin.context("deliver_notifications is only available to supervised plugins")?;
+    let _: rpc_plugins::DeliverNotifications = arguments(params)?;
     hub.lock().unwrap().deliverers.insert(connection, plugin);
-    Ok(json!({}))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Delivered {
-    id: u64,
-    delivered: bool,
+    done()
 }
 
 /// A plugin that delivers alerts says whether notification `id` reached its
@@ -2188,7 +2343,7 @@ fn notification_delivered(
 ) -> Result<Value> {
     let plugin =
         plugin.context("notification_delivered is only available to supervised plugins")?;
-    let report: Delivered = serde_json::from_value(params)?;
+    let report: rpc_plugins::NotificationDelivered = arguments(params)?;
     if let Some(delivered) = hub
         .lock()
         .unwrap()
@@ -2198,18 +2353,7 @@ fn notification_delivered(
     {
         *delivered = Some(report.delivered);
     }
-    Ok(json!({}))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AlertRequest {
-    text: String,
-    #[serde(default)]
-    sound: crate::worker::alerts::Sound,
-    at_ms: Option<i64>,
-    #[serde(default)]
-    agent: Option<String>,
+    done()
 }
 
 /// Who an alert or a Live Activity belongs to (docs/protocol.md, "Alerts"):
@@ -2251,7 +2395,7 @@ fn credit(
 /// any other in the root chat. One due now fires at once. Subscribers hear
 /// of it either way.
 fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: &Peer, params: Value) -> Result<Value> {
-    let request: AlertRequest = serde_json::from_value(params)?;
+    let request: vendetta_protocol::rpc::alerts::SetAlert = arguments(params)?;
     let text = crate::worker::alerts::text(&request.text)?;
     let now = chrono::Utc::now().timestamp_millis();
     let at_ms = crate::worker::alerts::time(request.at_ms, now)?;
@@ -2260,10 +2404,12 @@ fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: &Peer, params: Value) ->
     let alert = hub.alerts.add(text, request.sound, at_ms, origin, now)?;
     hub.alerts.fire(now);
     hub.publish(&Event::Alerts);
-    Ok(
-        json!({"id": alert.id, "at_ms": alert.at_ms, "conversation_key": alert.conversation_key,
-        "origin": alert.origin}),
-    )
+    answer(vendetta_protocol::rpc::alerts::AlertSet {
+        id: alert.id,
+        at_ms: alert.at_ms,
+        conversation_key: alert.conversation_key,
+        origin: alert.origin,
+    })
 }
 
 /// The conversation of the agent among the peer and its ancestors.
@@ -2288,23 +2434,24 @@ fn agent_key(control: &mut Control, peer: u32, params: Value) -> Result<Value> {
 
 /// Cancels a pending alert by its ID, so it never sounds.
 fn cancel_alert(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
-    let request: crate::worker::alerts::Cancel = serde_json::from_value(params)?;
+    let request: vendetta_protocol::rpc::alerts::CancelAlert = arguments(params)?;
     let mut hub = hub.lock().unwrap();
     let alert = hub
         .alerts
         .cancel(request.id, chrono::Utc::now().timestamp_millis())?;
     hub.publish(&Event::Alerts);
-    Ok(json!({"id": alert.id}))
+    answer(vendetta_protocol::rpc::alerts::AlertCancelled { id: alert.id })
 }
 
-fn dictation_state(hub: &Mutex<Hub>) -> Value {
-    match &hub.lock().unwrap().dictation {
-        Some((_, state, at)) => json!({
-            "state": state,
-            "age_ms": u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX),
-        }),
-        None => json!({"state": null, "age_ms": 0}),
-    }
+fn dictation_state(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
+    let _: rpc_plugins::ReadDictation = arguments(params)?;
+    answer(match &hub.lock().unwrap().dictation {
+        Some((_, state, at)) => rpc_plugins::DictationState {
+            state: Some(state.clone()),
+            age_ms: u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX),
+        },
+        None => rpc_plugins::DictationState::default(),
+    })
 }
 
 /// Run `work` with a stop that also fires once the peer hangs up, so a long
@@ -2345,7 +2492,7 @@ pub(crate) fn while_connected<T>(
 }
 
 fn send_image(control: &mut Control, params: Value) -> Result<Value> {
-    let request: SendImage = serde_json::from_value(params)?;
+    let request: rpc_plugins::SendImage = arguments(params)?;
     ensure!(
         (1..=10).contains(&request.images.len()),
         "Image batches hold one to ten images"
@@ -2359,10 +2506,7 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     if control.machine_handles().get(&request.id).is_some()
         || control.peer_handles().get(&request.id).is_some()
     {
-        return control.call(
-            "send_image",
-            json!({"id": request.id, "text": request.text, "images": request.images}),
-        );
+        return control.call("send_image", serde_json::to_value(&request)?);
     }
     control.send_image(&request.id, &images, &request.text)
 }
@@ -2557,27 +2701,26 @@ fn live_caller(
 }
 
 fn live_set(hub: &Mutex<Hub>, control: &mut Control, peer: &Peer, params: Value) -> Result<Value> {
-    let set: crate::worker::live::Set = serde_json::from_value(params)?;
+    let set: vendetta_protocol::rpc::alerts::LiveSet = arguments(params)?;
     let caller = live_caller(control, peer, set.agent.as_deref())?;
     let mut hub = hub.lock().unwrap();
-    let activity = serde_json::to_value(hub.live.set(
-        &caller,
-        set,
-        chrono::Utc::now().timestamp_millis(),
-    )?)?;
+    let activity = answer(
+        hub.live
+            .set(&caller, set, chrono::Utc::now().timestamp_millis())?,
+    )?;
     hub.publish(&Event::Live);
     Ok(activity)
 }
 
 fn live_end(hub: &Mutex<Hub>, control: &mut Control, peer: &Peer, params: Value) -> Result<Value> {
-    let end: crate::worker::live::End = serde_json::from_value(params)?;
+    let end: vendetta_protocol::rpc::alerts::LiveEnd = arguments(params)?;
     let caller = live_caller(control, peer, end.agent.as_deref())?;
     let mut hub = hub.lock().unwrap();
     let activity = hub
         .live
         .end(&caller, end, chrono::Utc::now().timestamp_millis())?;
     hub.publish(&Event::Live);
-    Ok(serde_json::to_value(activity)?)
+    answer(activity)
 }
 
 fn fingerprint(value: &impl Hash) -> u64 {

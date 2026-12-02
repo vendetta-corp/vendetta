@@ -282,7 +282,7 @@ fn a_prompt_record_names_its_conversation_hash_and_origin() {
             json!({"conversation_key":"conversation","text_hash":hash,"origin":origin}),
         )
         .unwrap();
-    let list = prompts.lock().unwrap().list();
+    let list = serde_json::to_value(prompts.lock().unwrap().list()).unwrap();
     assert_eq!(list[0]["origin"], origin);
     assert_eq!(list[0]["text_hash"], hash);
     for wrong in [

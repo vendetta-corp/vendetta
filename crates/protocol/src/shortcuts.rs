@@ -10,7 +10,7 @@ pub const KEY: &str = "{key}";
 
 /// Something a key can do, named `namespace:action`, as `dictation:toggle`:
 /// `run` starts, without a shell, whenever its key is pressed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub name: String,

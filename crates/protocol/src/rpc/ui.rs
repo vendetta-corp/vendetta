@@ -1,0 +1,1141 @@
+//! Plugin UI, agent notes and annotations, and the proxies' methods: Claude, git, tools, exposure, Tailscale, shares' clashes, leases, and a machine's host calls.
+
+use super::{off, request};
+use crate::schema::{Typed, typed};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// This group's typed methods, as `crate::schema::typed::<T>()`.
+pub(crate) fn schemas() -> Vec<Typed> {
+    vec![
+        typed::<UiSetContributions>(),
+        typed::<UiSetPage>(),
+        typed::<UiRemovePage>(),
+        typed::<UiContributions>(),
+        typed::<UiPage>(),
+        typed::<UiCall>(),
+        typed::<UiTake>(),
+        typed::<UiReply>(),
+        typed::<AgentNote>(),
+        typed::<AgentNotes>(),
+        typed::<AnnotateAgents>(),
+        typed::<ClaudeLogin>(),
+        typed::<ClaudePush>(),
+        typed::<ClaudeSync>(),
+        typed::<ProxyReport>(),
+        typed::<ProxySync>(),
+        typed::<ProxyTargets>(),
+        typed::<GitLogin>(),
+        typed::<GitReport>(),
+        typed::<GitTargets>(),
+        typed::<ToolsOffered>(),
+        typed::<ToolsReport>(),
+        typed::<ToolsStatus>(),
+        typed::<ToolsTargets>(),
+        typed::<ExposeReport>(),
+        typed::<ExposeSync>(),
+        typed::<ExposeTargets>(),
+        typed::<Tailnet>(),
+        typed::<AppAddress>(),
+        typed::<ShareClashNames>(),
+        typed::<ShareClashesReport>(),
+        typed::<ShareItemsReport>(),
+        typed::<LeaseFence>(),
+        typed::<HostCalls>(),
+        typed::<HostReply>(),
+        typed::<HostTake>(),
+        typed::<RemoteServiceCall>(),
+    ]
+}
+
+/// The answer of a method that only acts.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Done {}
+
+/// An answer another party defines, passed on as it gave it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct Passed(pub Value);
+
+/// Whether the plugin behind a status runs.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginState {
+    Running,
+    #[default]
+    Unavailable,
+}
+
+// Plugin UI (docs/dev/plugin-ui.md).
+
+/// Replaces the calling plugin's contributions (at most 16, ids unique) and
+/// the page id prefixes it builds on request. Supervised plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiSetContributions {
+    pub contributions: Vec<Contribution>,
+    /// Up to 8 page id prefixes, lowercase words each ending in `-` or `_`,
+    /// whose pages it builds when one is opened (`ui_wanted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_demand: Option<Vec<String>>,
+    /// Those of `on_demand` built again on each whole read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh: Option<Vec<String>>,
+}
+
+request!(UiSetContributions = "ui_set_contributions" => Done);
+
+/// A plugin's entry in one of the apps' slots. Fields the worker does not
+/// know are dropped, not refused.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Contribution {
+    /// A lowercase word, unique among the plugin's.
+    pub id: String,
+    /// The slot it goes in, such as `nav`, `settings`, `people`, `connections`, or `new_project`.
+    pub slot: String,
+    /// At most 64 characters, one line.
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    /// A count, shown at most 9999.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u64>,
+    /// A nav contribution's short status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ContributionStatus>,
+    /// A nav contribution's key: one lowercase letter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// A nav contribution the apps open first.
+    #[serde(default, skip_serializing_if = "off")]
+    pub home: bool,
+    /// `simple`, `advanced`: the modes it shows in; every mode without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<i64>,
+    /// A people contribution drawn inline.
+    #[serde(default, skip_serializing_if = "off")]
+    pub inline: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+    /// What a click does: one of `page`, `navigate`, `action` (with `args`),
+    /// `filter`, `url`, or `copy` (docs/dev/plugin-ui.md).
+    pub on: Value,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Icon {
+    /// A lowercase word naming one of the apps' symbols.
+    pub symbol: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ContributionStatus {
+    /// At most 12 characters.
+    pub text: String,
+    /// `ask`, `alarm`, `ok`, `accent`, or `muted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+}
+
+/// When a contribution shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct When {
+    /// Only while the apps' connection is live, or only while it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+}
+
+/// Replaces one of the calling plugin's pages (at most 8, and 32 built on
+/// request): at most 4,000 nodes of 16 KiB, 2 MiB in all.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiSetPage {
+    /// A lowercase word.
+    pub page: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The key of the node drawn first.
+    pub root: String,
+    /// Every node by key, each with a `kind`; its other fields are the
+    /// plugin's, as docs/dev/plugin-ui.md describes the kinds.
+    pub nodes: BTreeMap<String, Value>,
+}
+
+request!(UiSetPage = "ui_set_page" => Done);
+
+/// Removes one of the calling plugin's pages.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiRemovePage {
+    pub page: String,
+}
+
+request!(UiRemovePage = "ui_remove_page" => Done);
+
+/// Every plugin's contributions.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiContributions {}
+
+request!(UiContributions = "ui_contributions" => ContributionList);
+
+/// What [`UiContributions`] answers: by slot, order, plugin, and id.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ContributionList {
+    /// The plugin UI layer's version.
+    pub version: u32,
+    pub contributions: Vec<PluginContribution>,
+}
+
+/// A contribution with the plugin that made it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginContribution {
+    #[serde(flatten)]
+    pub contribution: Contribution,
+    pub plugin: String,
+}
+
+/// A plugin's page: the patches since `since` while its last 64 reach it,
+/// else the whole page. A page its plugin builds on request is asked for and
+/// waited on, up to 8 s.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiPage {
+    pub plugin: String,
+    pub page: String,
+    /// The revision the caller holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+}
+
+request!(UiPage = "ui_page" => PageRead);
+
+/// What [`UiPage`] answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum PageRead {
+    /// The patches since the caller's revision, oldest first.
+    Patches(PagePatches),
+    /// The whole page.
+    Whole(vendetta_kit::ui::Page),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PagePatches {
+    pub rev: u64,
+    pub patches: Vec<vendetta_kit::ui::Patch>,
+}
+
+/// The action of a node: its plugin's answer to the action and arguments it
+/// published there, with the caller's `context`. 10 s; 30 s for a
+/// `new_project` contribution's list.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiCall {
+    pub plugin: String,
+    /// None for a contribution's own action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// A node's key, or a contribution's id.
+    pub node: String,
+    /// Which of the node's `actions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    /// Which of its, or that action's, `ask.choices`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<u64>,
+    /// The caller's own fields, such as a search's `query`; at most 4 KiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Map<String, Value>>,
+}
+
+// The plugin's `result`, as it answered with `ui_reply`: `{notice?, on?}`
+// for the apps, or what its node's kind asks for.
+request!(UiCall = "ui_call" => Passed);
+
+/// Reads an action announced to the calling plugin (`ui_call`), once.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiTake {
+    pub call: u64,
+}
+
+request!(UiTake = "ui_take" => Taken);
+
+/// What [`UiTake`] answers: a node's action, or a plugin command's (no
+/// `page` or `node`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Taken {
+    pub call: u64,
+    pub page: Option<String>,
+    pub node: Option<String>,
+    pub action: String,
+    /// The arguments the plugin published, or the command's caller gave.
+    pub args: Value,
+    /// The caller's own fields.
+    pub context: Value,
+    /// Who asks, as `plugin_call` gives it: `{conversation_key?, cwd?, owner}`.
+    pub caller: Value,
+}
+
+/// Answers an action the calling plugin took.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiReply {
+    pub call: u64,
+    /// What the caller gets: `{notice?, on?}` for the apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    /// A refusal instead, at most 400 characters kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+request!(UiReply = "ui_reply" => Done);
+
+// Annotations and notes.
+
+/// A one-line note for a conversation's chat, from a supervised plugin.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentNote {
+    pub conversation_key: String,
+    /// One line of at most 200 characters.
+    pub text: String,
+}
+
+request!(AgentNote = "agent_note" => Done);
+
+/// The newest notes, oldest first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentNotes {}
+
+request!(AgentNotes = "agent_notes" => NoteList);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NoteList {
+    pub notes: Vec<Note>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Note {
+    /// Rises by one per note.
+    pub id: u64,
+    pub conversation_key: String,
+    pub text: String,
+    /// The plugin that wrote it; none for the worker's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+}
+
+/// Annotations on conversations, held while the calling plugin's connection
+/// lasts: applied whole or not at all.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnnotateAgents {
+    /// At most 512 changes.
+    pub set: Vec<Annotation>,
+}
+
+request!(AnnotateAgents = "annotate_agents" => Done);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Annotation {
+    pub conversation_key: String,
+    /// 1 to 32 of a-z, 0-9, `_`, and `-`; a plugin uses at most 4.
+    pub key: String,
+    /// Null removes it. Read as given, so a refusal names what is wrong.
+    #[serde(default)]
+    #[schemars(with = "Option<AnnotationValue>")]
+    pub value: Value,
+}
+
+/// An annotation's value.
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum AnnotationValue {
+    Bool(bool),
+    /// A whole number, such as a time in ms.
+    Integer(i64),
+    /// One line of at most 120 characters.
+    Text(String),
+}
+
+// The Claude proxy (docs/protocol.md, "Claude proxy").
+
+/// The Claude logins the proxies serve and every target that takes one.
+/// Never a token.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeLogin {}
+
+request!(ClaudeLogin = "claude_login" => ClaudeStatus);
+
+/// What [`ClaudeLogin`] answers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaudeStatus {
+    /// Running while either side's proxy serves.
+    pub plugin: PluginState,
+    pub default: ClaudeDefault,
+    pub coordinator: CoordinatorProxy,
+    /// This worker's own proxy's login, else the coordinator's.
+    pub source: Option<ClaudeSource>,
+    pub sources: ClaudeSources,
+    pub targets: Vec<ClaudeTargetLogin>,
+}
+
+/// `[claude] login`, and the source it gives now.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaudeDefault {
+    pub setting: LoginSetting,
+    pub login: LoginSource,
+}
+
+/// `[claude] login` as written.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginSetting {
+    /// The coordinator's proxy while joined to one that runs it, else this worker's.
+    #[default]
+    Auto,
+    Own,
+    Coordinator,
+}
+
+/// Where a target's Claude login comes from.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginSource {
+    /// This worker's own proxy (for its own agents, their own login).
+    #[default]
+    Own,
+    Coordinator,
+}
+
+/// The coordinator's side.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CoordinatorProxy {
+    Serving,
+    /// Joined, its link down.
+    Unreachable,
+    /// It runs no Claude proxy.
+    NoProxy,
+    /// Not joined.
+    #[default]
+    Off,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaudeSources {
+    pub own: Option<ClaudeSource>,
+    pub coordinator: Option<ClaudeSource>,
+}
+
+/// A proxy's Claude login, as it reports it. Never a token.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeSource {
+    /// Whether it has a login.
+    #[serde(default)]
+    pub present: bool,
+    #[serde(default)]
+    pub expires_ms: Option<u64>,
+    #[serde(default)]
+    pub refreshed_ms: Option<u64>,
+    /// How it refreshes the login, if it does.
+    #[serde(default)]
+    pub refresh: Option<String>,
+    /// The login synced through the coordinator: `off`, `holder`, or `follower`.
+    #[serde(default)]
+    pub synced: Option<String>,
+}
+
+/// A target's state and use, as its proxy reports it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeTargetState {
+    pub id: String,
+    /// `machine`, or `worker` for a joined worker's own agents.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub instance: Option<String>,
+    #[serde(default)]
+    pub machine: Option<String>,
+    /// Such as `ready`, `error`, or `unavailable`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub last_used_ms: Option<u64>,
+    #[serde(default)]
+    pub requests: u64,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// A target that takes Claude, with where its login comes from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaudeTargetLogin {
+    #[serde(flatten)]
+    pub state: ClaudeTargetState,
+    pub login: LoginSource,
+    /// A sentence for a row that is no proxy's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Whether the owner synced the `claude` credential here, and then whether
+/// this worker holds `refresh:claude`. The Claude proxy's only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeSync {
+    /// The proxy has Claude's own login, so may refresh it.
+    #[serde(default)]
+    pub has_login: bool,
+}
+
+request!(ClaudeSync = "claude_sync" => ClaudeSynced);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaudeSynced {
+    pub synced: bool,
+    /// Whether this worker refreshes the login and pushes it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder: Option<bool>,
+    /// The synced login, for a worker that is not the holder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<SyncedToken>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SyncedToken {
+    pub access: Option<String>,
+    pub expires_ms: Option<u64>,
+}
+
+/// The holder's refreshed login, pushed back sealed under its lease's epoch.
+/// The Claude proxy's only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudePush {
+    pub access: String,
+    #[serde(default)]
+    pub expires_ms: Option<u64>,
+}
+
+request!(ClaudePush = "claude_push" => Pushed);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Pushed {
+    /// The credential's version now.
+    pub version: Option<u64>,
+}
+
+/// The targets whose login is this worker's own; the coordinator's proxy
+/// gets the rest. The plugin that proxies only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyTargets {}
+
+request!(ProxyTargets = "proxy_targets" => ProxyTargetList);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProxyTargetList {
+    pub targets: Vec<ProxyTarget>,
+}
+
+/// A target of the Claude proxy and the tools plugin.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProxyTarget {
+    /// `machine:NAME`, `instance:PERSON/machine:NAME`, or `host` for a
+    /// joined worker's own agents.
+    pub id: String,
+    /// `machine`, `worker`, or `host`.
+    pub kind: String,
+    pub instance: Option<String>,
+    pub machine: Option<String>,
+    /// Its socket folder.
+    pub dir: PathBuf,
+    /// Where its processes reach that folder's sockets.
+    pub inside: PathBuf,
+    /// Whether it gets the admin's Claude login.
+    pub claude: bool,
+    pub login: LoginSource,
+    /// The skills, MCP servers, and tools shared with it.
+    pub shared: SharedNames,
+    /// The `vendetta` its processes run, for the MCP bridge; none for a
+    /// target that takes no tools.
+    pub bridge: Option<PathBuf>,
+}
+
+/// Skills, MCP servers, and tools, by name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SharedNames {
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub mcp: Vec<String>,
+    /// Tools picked one by one: `SERVER/TOOL`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+}
+
+/// The Claude proxy's status, whole; kept until the next or until its
+/// connection ends. The plugin that proxies only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyReport {
+    pub source: ClaudeSource,
+    /// At most 4096.
+    pub targets: Vec<ClaudeTargetState>,
+}
+
+request!(ProxyReport = "proxy_report" => Done);
+
+/// Publishes `proxy`, so the proxies reread their targets now.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProxySync {}
+
+request!(ProxySync = "proxy_sync" => Done);
+
+// The git proxy (docs/protocol.md, "Git proxy").
+
+/// The git proxy's latest report. Never a token.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitLogin {}
+
+request!(GitLogin = "git_login" => GitStatus);
+
+/// What [`GitLogin`] answers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitStatus {
+    pub source: Option<GitSource>,
+    pub targets: Vec<GitTargetState>,
+    pub plugin: PluginState,
+}
+
+/// The hosts the git proxy serves: what people may take.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitSource {
+    /// At most 64.
+    pub hosts: Vec<String>,
+}
+
+/// A target's state and use, as the git proxy reports it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitTargetState {
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub instance: Option<String>,
+    #[serde(default)]
+    pub machine: Option<String>,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub last_used_ms: Option<u64>,
+    #[serde(default)]
+    pub requests: u64,
+    /// Requests it refused.
+    #[serde(default)]
+    pub refused: u64,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// The git proxy's status, whole; kept until the next or until its
+/// connection ends. The plugin that proxies git only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitReport {
+    pub source: GitSource,
+    /// At most 4096.
+    pub targets: Vec<GitTargetState>,
+}
+
+request!(GitReport = "git_report" => Done);
+
+/// The targets the git proxy serves. The plugin that proxies git only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitTargets {}
+
+request!(GitTargets = "git_targets" => GitTargetList);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitTargetList {
+    pub targets: Vec<GitTarget>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitTarget {
+    pub id: String,
+    /// `machine`, or `worker` for a joined worker's own agents.
+    pub kind: String,
+    pub instance: Option<String>,
+    pub machine: Option<String>,
+    /// Its socket folder.
+    pub dir: PathBuf,
+    /// Where its processes reach `git.sock`.
+    pub inside: PathBuf,
+}
+
+// Shared tools (docs/protocol.md, "Tools").
+
+/// Whether this worker's tools plugin runs and offers its gateway.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsOffered {}
+
+request!(ToolsOffered = "tools_offered" => Offered);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Offered {
+    pub offered: bool,
+}
+
+/// Each target's state and the sessions using each server; kept until the
+/// next or until its connection ends. The plugin that shares tools only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsReport {
+    /// At most 4096.
+    pub targets: Vec<ToolsTargetState>,
+    /// Whether it offers its gateway to the fleet; offered without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered: Option<bool>,
+}
+
+request!(ToolsReport = "tools_report" => Done);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsTargetState {
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub instance: Option<String>,
+    #[serde(default)]
+    pub machine: Option<String>,
+    /// `ready` or `error`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The Claude sessions using each server now, at most 256 servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_in_use: Option<BTreeMap<String, u64>>,
+}
+
+/// The tools plugin's latest report. Names, states, and counts only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsStatus {}
+
+request!(ToolsStatus = "tools_status" => ToolsState);
+
+/// What [`ToolsStatus`] answers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ToolsState {
+    pub targets: Vec<ToolsTargetState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered: Option<bool>,
+    pub plugin: PluginState,
+}
+
+/// The targets that take tools, with their picks. The plugin that
+/// shares tools only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsTargets {}
+
+request!(ToolsTargets = "tools_targets" => ToolsTargetList);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ToolsTargetList {
+    pub targets: Vec<ProxyTarget>,
+    /// Whether one of the MCP gateway's pages was opened in the last 10 minutes.
+    pub browse: bool,
+    /// While `browse`: the other gateways it shows.
+    pub providers: Vec<String>,
+}
+
+/// The admin's skills and MCP servers, names and states, whole. The plugin
+/// that shares tools only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShareItemsReport {
+    /// At most 2000.
+    pub skills: Vec<SkillItem>,
+    /// At most 2000.
+    pub mcp: Vec<ServerItem>,
+    /// Other gateways, as the plugin last reached them; at most 64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet: Option<Vec<FleetGateway>>,
+}
+
+request!(ShareItemsReport = "share_items_report" => Done);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SkillItem {
+    /// The same as `name`.
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub source: String,
+    /// `ok` or `refused`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServerItem {
+    /// The same as `name`.
+    pub id: String,
+    pub name: String,
+    /// `stdio`, `http`, or `sse`.
+    pub transport: String,
+    /// The names its last listing gave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    pub source: String,
+    /// `ok`, `refused`, or `failed`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Another gateway: whether it answers, its servers' tools, and its skills.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FleetGateway {
+    pub provider: String,
+    pub online: bool,
+    pub servers: Vec<FleetServer>,
+    pub skills: Vec<FleetSkill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FleetServer {
+    pub name: String,
+    pub tools: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FleetSkill {
+    pub name: String,
+    pub description: String,
+}
+
+/// The names shared with each person and with the admin's container
+/// projects, which they are asked whether they have of their own. The
+/// plugin that shares tools only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShareClashNames {}
+
+request!(ShareClashNames = "share_clash_names" => ClashNames);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClashNames {
+    /// By person: their targets together.
+    pub people: BTreeMap<String, SharedNames>,
+    /// The admin's container projects.
+    pub machines: SharedNames,
+}
+
+/// Which shared names each has of its own: theirs win. Entries not named
+/// keep what they last said. The plugin that shares tools only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShareClashesReport {
+    /// At most 2000.
+    pub clashes: Vec<Clash>,
+}
+
+request!(ShareClashesReport = "share_clashes_report" => Done);
+
+/// A person (`machine` null), one of their machines, or one of the admin's
+/// machines (`person` null).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Clash {
+    pub person: Option<String>,
+    pub machine: Option<String>,
+    pub skills: Vec<String>,
+    pub mcp: Vec<String>,
+}
+
+// Exposure and the tailnet (docs/protocol.md, "Tailscale").
+
+/// The ports to expose. The plugin that exposes only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExposeTargets {}
+
+request!(ExposeTargets = "expose_targets" => ExposeTargetList);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ExposeTargetList {
+    pub targets: Vec<ExposeTarget>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ExposeTarget {
+    /// `admin`, `instance:NAME`, `coordinator`, or `coordinator-app`.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    pub port: u16,
+}
+
+/// The exposing plugin's status, whole; kept until the next or until its
+/// connection ends. The plugin that exposes only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExposeReport {
+    pub node: TailnetNode,
+    /// At most 1024.
+    pub targets: Vec<ExposeTargetState>,
+}
+
+request!(ExposeReport = "expose_report" => Done);
+
+/// This computer on the tailnet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TailnetNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    /// The ports it serves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<Vec<u16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A target as the exposing plugin serves it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExposeTargetState {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// `served`, `taken`, `failed`, or `unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_error: Option<String>,
+    /// Its Tailscale Service, `svc:NAME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// The Service's name on the tailnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Such as `off`, `waiting`, or `answering`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The plugin's sentence for the owner, at most 500 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// What the owner does to approve a waiting name; at most 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_steps: Option<Vec<FixStep>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FixStep {
+    /// At most 80 characters.
+    pub label: String,
+    /// At most 300 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// An `https://` link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Text to copy, at most 8 KiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
+}
+
+/// Publishes `expose`, so the plugin passes now.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExposeSync {}
+
+request!(ExposeSync = "expose_sync" => Done);
+
+/// The exposing plugin's latest report, each target with its addresses.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Tailnet {}
+
+request!(Tailnet = "tailnet" => TailnetStatus);
+
+/// What [`Tailnet`] answers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TailnetStatus {
+    pub node: Option<TailnetNode>,
+    pub targets: Vec<TailnetTarget>,
+    pub plugin: PluginState,
+}
+
+/// A reported target with its addresses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TailnetTarget {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_steps: Option<Vec<FixStep>>,
+    /// `wss://NODE:PORT/v1`.
+    pub port_url: Option<String>,
+    /// `wss://NAME.TAILNET/v1`.
+    pub service_url: Option<String>,
+    /// The one in use: the name once it answers, else the port.
+    pub url: Option<String>,
+    /// The plugin's sentence, else the state's.
+    pub note: String,
+}
+
+/// This worker's app endpoint's address in use, and its listen port.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AppAddress {}
+
+request!(AppAddress = "app_address" => Address);
+
+/// What [`AppAddress`] answers: each null without an endpoint.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Address {
+    pub url: Option<String>,
+    pub port: Option<u16>,
+}
+
+// Leases and a machine's host calls.
+
+/// Before a write its lease guards: refused while the calling plugin's
+/// lease is not this worker's. Supervised plugins only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeaseFence {}
+
+request!(LeaseFence = "lease_fence" => Done);
+
+/// In a machine: the plugin commands no host took. Its host's link only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostCalls {}
+
+request!(HostCalls = "host_calls" => HostCallList);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HostCallList {
+    pub calls: Vec<u64>,
+}
+
+/// In a machine: reads a call held for the host, once. Its host's link only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostTake {
+    pub call: u64,
+}
+
+request!(HostTake = "host_take" => HostCall);
+
+/// A call a machine holds for its host: a plugin command (`plugin`,
+/// `action`) or an agent's secret call (`secret`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HostCall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// The `secret_*` method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+    /// The command's or the method's arguments, as the caller gave them.
+    #[serde(default)]
+    pub args: Value,
+    /// Who asks, as the machine's worker found it.
+    #[serde(default)]
+    pub caller: Value,
+}
+
+/// In a machine: answers a call the host took. Its host's link only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostReply {
+    pub call: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    /// A refusal instead, at most 400 characters kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+request!(HostReply = "host_reply" => Done);
+
+/// In a machine, or a person's worker: a service call from its host or the
+/// admin, which this worker makes as itself to its own plugin, if the method
+/// declares that `remote`. Its host's or the admin's link only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteServiceCall {
+    pub service: String,
+    pub method: String,
+    /// The method's arguments, the service's to define.
+    #[serde(default)]
+    pub args: Value,
+    pub deadline_ms: u64,
+}
+
+// The plugin's result, the service's to define.
+request!(RemoteServiceCall = "remote_service_call" => Passed);

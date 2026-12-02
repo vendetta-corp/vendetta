@@ -156,18 +156,16 @@ fn inherit(provider: &Value) -> Result<Map<String, Value>> {
 /// `provider_inherits {}`: each plugin's settings its copy for a person
 /// takes, `{plugins: {PLUGIN: {KEY: VALUE}}}`, which `people add` and
 /// `update` write into their config.
-pub(crate) fn inherits() -> Value {
+pub(crate) fn inherits() -> vendetta_protocol::rpc::plugins::Inherits {
     let registry = registry().lock().unwrap();
-    let mut plugins = Map::new();
+    let mut plugins: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     for (plugin, table) in registry.inherits.values() {
-        let merged = plugins
+        plugins
             .entry(plugin.clone())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if let Some(merged) = merged.as_object_mut() {
-            merged.extend(table.clone());
-        }
+            .or_default()
+            .extend(table.clone());
     }
-    json!({"plugins": plugins})
+    vendetta_protocol::rpc::plugins::Inherits { plugins }
 }
 
 /// A plugin's providers, replacing what it declared before.
@@ -274,20 +272,30 @@ pub(crate) fn machines() -> Vec<(String, PathBuf)> {
 
 /// The folders a git-host provider serves: this person's host, and each of
 /// their machines, as `{dir, inside, uid}`.
-pub(crate) fn targets(provider: &str, state: &Path, machines: &[(String, PathBuf)]) -> Value {
+pub(crate) fn targets(
+    provider: &str,
+    state: &Path,
+    machines: &[(String, PathBuf)],
+) -> vendetta_protocol::rpc::plugins::Targets {
+    use vendetta_protocol::rpc::plugins::{ProviderTarget, Targets};
     // SAFETY: getuid has no failure mode.
     let uid = unsafe { libc::getuid() };
     let host = state.join("providers").join(provider);
-    let mut targets = vec![json!({"id": "host", "dir": host, "inside": host, "uid": uid})];
+    let mut targets = vec![ProviderTarget {
+        id: "host".into(),
+        dir: host.clone(),
+        inside: host,
+        uid,
+    }];
     for (name, directory) in machines {
-        targets.push(json!({
-            "id": format!("machine:{name}"),
-            "dir": directory.join("providers").join(provider),
-            "inside": Path::new(LINK).join(provider),
-            "uid": uid,
-        }));
+        targets.push(ProviderTarget {
+            id: format!("machine:{name}"),
+            dir: directory.join("providers").join(provider),
+            inside: Path::new(LINK).join(provider),
+            uid,
+        });
     }
-    json!({"targets": targets})
+    Targets { targets }
 }
 
 /// The include a folder of providers gets: one `include.path` per git-host
@@ -550,7 +558,7 @@ mod tests {
         let taken = set(other, "other", &json!([{"id": "github"}])).unwrap_err();
         assert!(taken.to_string().contains("provider_taken"), "{taken}");
         assert!(git_hosts().iter().any(|(id, _)| id == "github"));
-        assert_eq!(inherits()["plugins"]["github"]["host"], json!("github.com"));
+        assert_eq!(inherits().plugins["github"]["host"], json!("github.com"));
         assert!(forget(owner));
         assert!(git_hosts().iter().all(|(id, _)| id != "github"));
     }

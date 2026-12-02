@@ -2,9 +2,13 @@
 
 use super::*;
 use vendetta_protocol::rpc::agents::{
-    AgentInWindow, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, KillAgent,
-    ListHistory, ProcessReplaced, ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
+    AgentInWindow, AgentText, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation,
+    ConversationCommands, ConversationInfo, Gone, HistoryList, HistoryListing, IdleAgentStatus,
+    InputCheck, KillAgent, KnownProject, LaunchChoices, LaunchOptions, ListHistory,
+    ListTmuxSessions, ProcessGone, ProcessReplaced, ProfileBound, ProjectItem, ReadAgent,
+    RenameAgent, Renamed, Replaced, Screen, TmuxSessions, WaitForAgent, Waited,
 };
+use vendetta_protocol::rpc::control::{AdoptDeclared, Done, ProjectFiles, SetDeclared};
 use vendetta_protocol::rpc::harnesses::HarnessLogo;
 
 pub(super) const METHODS: &[Method] = &[
@@ -38,40 +42,45 @@ pub(super) const METHODS: &[Method] = &[
 
 fn process_replaced(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ProcessReplaced = serde_json::from_value(arguments)?;
-    Ok(json!({"replaced":replaced_process_exited(&args.previous, &args.current)}))
+    Ok(serde_json::to_value(Replaced {
+        replaced: replaced_process_exited(&args.previous, &args.current),
+    })?)
 }
 
 /// Whether an exact process is proven gone, for a chat whose agent
 /// and history are: never inferred from its absence from listings.
 fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let process_key = arguments["process_key"]
-        .as_str()
-        .context("Missing process_key")?;
-    let (gone, project_removed) = super::process_gone(process_key)?;
-    Ok(json!({"gone": gone, "project_removed": project_removed}))
+    let args: ProcessGone = serde_json::from_value(arguments)?;
+    let (gone, project_removed) = super::process_gone(&args.process_key)?;
+    Ok(serde_json::to_value(Gone {
+        gone,
+        project_removed,
+    })?)
 }
 
 /// Untrusted terminal output, for clients that draw it themselves.
 fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: Id = serde_json::from_value(arguments)?;
+    let args: Screen = serde_json::from_value(arguments)?;
     let (pane, _) = control.resolve_recent(&args.id)?;
     let pane = pane.context(InputBlockReason::NoTerminal)?;
     let screen = control.host.screen(&pane)?;
     control.still(&args.id)?;
-    let mut value = crate::hosts::screen::runs(&screen);
-    value["id"] = json!(args.id);
-    Ok(value)
+    let mut shown = crate::hosts::screen::runs(&screen);
+    shown.id = args.id;
+    Ok(serde_json::to_value(shown)?)
 }
 
 /// What creating an agent offers: providers, models, and efforts.
 fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
-    let mut options = crate::agents::harnesses::options()?;
-    options["master_start"] = json!(crate::agents::master_start::startable());
-    options["terminal"] = json!(crate::agents::terminal::configured());
-    options["host"] = json!(crate::agents::terminal::default_host());
-    Ok(options)
+    let _: LaunchOptions = serde_json::from_value(arguments)?;
+    let options = LaunchChoices {
+        master_start: crate::agents::master_start::startable(),
+        terminal: crate::agents::terminal::configured(),
+        host: crate::agents::terminal::default_host().to_owned(),
+        ..crate::agents::harnesses::options()?
+    };
+    Ok(serde_json::to_value(options)?)
 }
 
 /// Every harness, as clients show it.
@@ -92,14 +101,15 @@ fn harness_logo(_control: &mut Control, _name: &str, arguments: Value) -> Result
 /// other projects whose folder the worker knows, which a launch opens a
 /// session for.
 fn list_tmux_sessions(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
+    let _: ListTmuxSessions = serde_json::from_value(arguments)?;
     let sessions = control.discover_sessions()?;
     let open: Vec<(String, String)> = sessions
         .iter()
         .map(|session| (session.tmux_session_name.clone(), session.cwd.clone()))
         .collect();
     let projects = control.known_projects(&open);
-    Ok(json!({"sessions": sessions, "projects": projects}))
+    let sessions = sessions.into_iter().map(TmuxSession::shown).collect();
+    Ok(serde_json::to_value(TmuxSessions { sessions, projects })?)
 }
 
 /// The projects to offer beside the open sessions: those `found` (newest
@@ -110,7 +120,7 @@ pub(super) fn offered(
     found: &[(String, String)],
     kept: &[(String, String)],
     exists: impl Fn(&str) -> bool,
-) -> Vec<Value> {
+) -> Vec<KnownProject> {
     let mut named: std::collections::HashSet<&str> =
         open.iter().map(|(name, _)| name.as_str()).collect();
     let mut projects = Vec::new();
@@ -119,7 +129,10 @@ pub(super) fn offered(
             continue;
         }
         named.insert(name);
-        projects.push(json!({"name": name, "cwd": folder}));
+        projects.push(KnownProject {
+            name: name.clone(),
+            cwd: folder.clone(),
+        });
     }
     projects
 }
@@ -228,7 +241,8 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
                 continue;
             }
             let id = control.handle(identity.clone());
-            let mut described = Control::describe(&id, Some(pane), agent, &identity);
+            let mut described =
+                serde_json::to_value(Control::describe(&id, Some(pane), agent, &identity))?;
             let mut sessions = placements
                 .remove(&(pane.server.as_str(), pane.id.as_str(), agent.pid))
                 .unwrap_or_default();
@@ -248,7 +262,8 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
             continue;
         }
         let id = control.handle(identity.clone());
-        let mut described = Control::describe(&id, None, &found.agent, &identity);
+        let mut described =
+            serde_json::to_value(Control::describe(&id, None, &found.agent, &identity))?;
         described["sessions"] = json!([]);
         agents.push(described);
     }
@@ -301,14 +316,20 @@ fn read_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    let mut result =
-        json!({"id":args.id,"text":&text[start..],"truncated":start > 0,"untrusted":true});
-    if args.check_input {
+    let input = args.check_input.then(|| {
         let reason = control.prompt_preflight(&args.id, true, false).err();
-        result["input_ready"] = json!(reason.is_none());
-        result["input_blocked_reason"] = json!(reason);
-    }
-    Ok(result)
+        InputCheck {
+            input_ready: reason.is_none(),
+            input_blocked_reason: reason,
+        }
+    });
+    Ok(serde_json::to_value(AgentText {
+        text: text[start..].to_owned(),
+        id: args.id,
+        truncated: start > 0,
+        untrusted: true,
+        input,
+    })?)
 }
 
 fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -338,7 +359,10 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             Ok(())
         });
     }
-    Ok(json!({"conversation_key":conversation,"name":name}))
+    Ok(serde_json::to_value(Renamed {
+        conversation_key: conversation,
+        name,
+    })?)
 }
 
 fn agent_info(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -387,10 +411,11 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
     if let (Some(id), Some(path)) = (&args.id, path) {
         control.transcript_paths.insert(id.clone(), path);
     }
-    let mut value = serde_json::to_value(info)?;
-    value["id"] = json!(args.id);
-    value["conversation_key"] = json!(conversation);
-    Ok(value)
+    Ok(serde_json::to_value(ConversationInfo {
+        info,
+        id: args.id,
+        conversation_key: conversation,
+    })?)
 }
 
 fn agent_commands(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -403,30 +428,36 @@ fn agent_commands(control: &mut Control, _name: &str, arguments: Value) -> Resul
         (None, Some(key)) => (key, None),
         _ => bail!("Give either id or conversation_key"),
     };
-    let mut value = serde_json::to_value(control.commands(&conversation, recorded)?)?;
-    value["id"] = json!(args.id);
-    value["conversation_key"] = json!(conversation);
-    Ok(value)
+    let listed = control.commands(&conversation, recorded)?;
+    Ok(serde_json::to_value(ConversationCommands {
+        provider: listed.provider,
+        live: listed.live,
+        commands: listed.commands,
+        id: args.id,
+        conversation_key: conversation,
+    })?)
 }
 
 fn idle_agent_status(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: Id = serde_json::from_value(arguments)?;
-    Ok(control.idle_agent_status(&args.id))
+    let args: IdleAgentStatus = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(control.idle_agent_status(&args.id))?)
 }
 
 fn close_idle_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: CloseIdleAgent = serde_json::from_value(arguments)?;
-    control.close_idle_agent(args)
+    Ok(serde_json::to_value(control.close_idle_agent(args)?)?)
 }
 
 fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: CloseAgent = serde_json::from_value(arguments)?;
-    control.close_agent(&args.id, args.guard_state)
+    Ok(serde_json::to_value(
+        control.close_agent(&args.id, args.guard_state)?,
+    )?)
 }
 
 fn kill_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: KillAgent = serde_json::from_value(arguments)?;
-    control.kill_agent(&args.id)
+    Ok(serde_json::to_value(control.kill_agent(&args.id)?)?)
 }
 
 fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -459,12 +490,15 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
         &token,
         Some(&args.session_profile),
     )?;
-    Ok(json!({"id":args.id,"bound":true}))
+    Ok(serde_json::to_value(ProfileBound {
+        id: args.id,
+        bound: true,
+    })?)
 }
 
 fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    empty(&arguments)?;
-    Ok(crate::projects::file::listing())
+    let _: ProjectFiles = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(crate::projects::file::listing())?)
 }
 
 /// Inside a machine, which of its agents its host's project file declares,
@@ -474,14 +508,9 @@ fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<V
         control.machine_link,
         "{name} is only for this machine's host"
     );
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Args {
-        keys: Vec<String>,
-    }
-    let args: Args = serde_json::from_value(arguments)?;
+    let args: SetDeclared = serde_json::from_value(arguments)?;
     crate::projects::file::set_machine_declared(args.keys)?;
-    Ok(json!({}))
+    Ok(serde_json::to_value(Done {})?)
 }
 
 /// The owner binds a declared agent to one already running, by its handle,
@@ -491,15 +520,7 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
     control.owner_check().map_err(|why| {
         anyhow::anyhow!("owner_only: only the owner binds a declared agent to a running one: {why}")
     })?;
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Args {
-        folder: String,
-        id: String,
-        agent: String,
-        hash: String,
-    }
-    let args: Args = serde_json::from_value(arguments)?;
+    let args: AdoptDeclared = serde_json::from_value(arguments)?;
     // Machines' agents too: a nested call lists only this host's.
     let listing = control.call_local("list_agents", json!({}))?;
     let listed = listing["agents"]
@@ -513,13 +534,14 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
         })
         .cloned()
         .context("No running agent has that handle or key; see vendetta agent list")?;
-    crate::projects::file::adopt(
+    let adopted = crate::projects::file::adopt(
         &args.folder,
         &args.id,
         &args.hash,
         control.master_project(),
         &listed,
-    )
+    )?;
+    Ok(serde_json::to_value(adopted)?)
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -540,24 +562,29 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
             .hash
             .as_deref()
             .context("approve_project_item takes the hash of the file you were shown")?;
-        return crate::projects::file::approve(
+        let approved = crate::projects::file::approve(
             &args.folder,
             kind,
             id,
             shown,
             control.master_project(),
-        );
+        )?;
+        return Ok(serde_json::to_value(approved)?);
     }
     ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
     match (name, args.trusted, args.id) {
-        ("trust_project", Some(trusted), None) => crate::projects::file::set_trust(
-            &args.folder,
-            args.project_id.as_deref(),
-            trusted,
-            args.hash.as_deref(),
-            control.master_project(),
-        ),
-        ("start_declared", None, Some(id)) => crate::projects::file::start(&args.folder, &id),
+        ("trust_project", Some(trusted), None) => {
+            Ok(serde_json::to_value(crate::projects::file::set_trust(
+                &args.folder,
+                args.project_id.as_deref(),
+                trusted,
+                args.hash.as_deref(),
+                control.master_project(),
+            )?)?)
+        }
+        ("start_declared", None, Some(id)) => Ok(serde_json::to_value(
+            crate::projects::file::start(&args.folder, &id)?,
+        )?),
         _ => bail!("trust_project takes {{folder, trusted}}; start_declared {{folder, id}}"),
     }
 }
@@ -577,9 +604,14 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
         let (pane, agent) = match control.resolve(&args.id) {
             Ok(value) => value,
             Err(error) => {
-                return Ok(
-                    json!({"id":args.id,"unavailable":true,"changed":true,"timed_out":false,"detail":error.to_string()}),
-                );
+                return Ok(serde_json::to_value(Waited {
+                    id: Some(args.id),
+                    unavailable: true,
+                    detail: Some(error.to_string()),
+                    agent: None,
+                    changed: true,
+                    timed_out: false,
+                })?);
             }
         };
         let changed = agent.state != initial.state
@@ -587,9 +619,17 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
             || agent.session_id != initial.session_id;
         let reached = args.state.map_or(changed, |state| agent.state == state);
         if reached || Instant::now() >= deadline {
-            return Ok(
-                json!({"agent":Control::describe(&args.id, pane.as_ref(), &agent, &expected),"changed":changed,"timed_out":!reached}),
-            );
+            return Ok(serde_json::to_value(Waited {
+                agent: Some(Control::describe(
+                    &args.id,
+                    pane.as_ref(),
+                    &agent,
+                    &expected,
+                )),
+                changed,
+                timed_out: !reached,
+                ..Waited::default()
+            })?);
         }
         thread::sleep(
             Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
@@ -740,30 +780,17 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             control.archive_ids.insert(key, id.clone());
             id
         };
-        let mut value = serde_json::to_value(&entry)?;
-        value["id"] = json!(id);
         let located = crate::projects::registry::locate(&entry.cwd);
-        value["project_id"] = json!(located.id);
-        if let Some(name) = crate::projects::registry::name_of(&located.id) {
-            // Its folder removed, one outside every terminal stays in its project.
-            if entry.server.is_empty()
-                && located.id != vendetta_protocol::rpc::projects::CHATS_ID
-                && crate::projects::registry::gone(&entry.cwd)
-            {
-                value["project"] = json!(name);
-            }
-            value["project_name"] = json!(name);
+        let project_name = crate::projects::registry::name_of(&located.id);
+        let mut shown = entry.clone();
+        // Its folder removed, one outside every terminal stays in its project.
+        if let Some(name) = &project_name
+            && entry.server.is_empty()
+            && located.id != vendetta_protocol::rpc::projects::CHATS_ID
+            && crate::projects::registry::gone(&entry.cwd)
+        {
+            shown.project = name.clone();
         }
-        if let Some(checkout) = located.checkout {
-            value["checkout"] = json!(checkout);
-        }
-        if let Some(branch) = located.branch {
-            value["branch"] = json!(branch);
-        }
-        value["exited"] = json!(entry.exited);
-        value["starting"] =
-            json!(!entry.exited && discovery::starting(entry.updated_ms, &entry.process_start));
-        value["resumed"] = json!(control.resumed.contains(&id));
         let conversation = conversation_key(
             &entry.boot,
             &entry.provider,
@@ -771,18 +798,40 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             &entry.process_start,
             &entry.session_id,
         );
-        // The title is a name the owner gave the conversation.
-        value["named"] = json!(names.contains_key(&conversation));
-        value["conversation_key"] = json!(conversation);
-        value["process_key"] = json!(process_key(
-            &entry.boot,
-            &entry.provider,
-            entry.pid,
-            &entry.process_start,
-        ));
-        if is_master {
-            value["master"] = json!(true);
-        }
+        let listing = HistoryListing {
+            entry: shown,
+            id: id.clone(),
+            project_id: located.id,
+            project_name,
+            checkout: located.checkout,
+            branch: located.branch,
+            exited: entry.exited,
+            starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
+            resumed: control.resumed.contains(&id),
+            // The title is a name the owner gave the conversation.
+            named: names.contains_key(&conversation),
+            conversation_key: conversation,
+            process_key: process_key(
+                &entry.boot,
+                &entry.provider,
+                entry.pid,
+                &entry.process_start,
+            ),
+            master: is_master,
+            manager: false,
+            managers: Vec::new(),
+            muted: false,
+            kept: false,
+            team_working: false,
+            ephemeral: false,
+            deletes_ms: None,
+            declared: None,
+            annotations: Default::default(),
+            machine: None,
+            worker: None,
+            shared: None,
+        };
+        let value = serde_json::to_value(listing)?;
         control.archives.insert(id, entry);
         entries.push(value);
     }
@@ -800,7 +849,12 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     crate::agents::auto_delete::mark(&mut entries, master);
     crate::projects::file::mark(&mut entries);
     crate::agents::annotations::mark(&mut entries);
-    Ok(json!({"entries":entries}))
+    // The marks are the shared listing's; the answer is read back as typed.
+    let entries = entries
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<Result<Vec<HistoryListing>, _>>()?;
+    Ok(serde_json::to_value(HistoryList { entries })?)
 }
 
 #[cfg(test)]
@@ -831,11 +885,11 @@ mod tests {
         ];
         let projects = offered(&open, &found, &kept, |folder| folder != "/p/removed");
         assert_eq!(
-            projects,
-            [
+            serde_json::to_value(projects).unwrap(),
+            json!([
                 json!({"name": "blog", "cwd": "/p/blog"}),
                 json!({"name": "shkolo-calendar", "cwd": "/p/shkolo-calendar"}),
-            ]
+            ])
         );
     }
 }

@@ -1,17 +1,51 @@
 //! Creating and resuming agents.
 
-use super::{off, request, requests};
+use super::{off, request};
 use crate::Profile;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-requests! {
-    /// Resumes a history entry's conversation.
-    ResumeAgent = "resume_agent" {id};
+/// Resumes a history entry's conversation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeAgent {
+    pub id: String,
+}
+
+request!(ResumeAgent = "resume_agent" => Resumed);
+
+/// Where [`ResumeAgent`] resumed the conversation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct Resumed {
+    /// Its terminal host's pane, `session:window.pane`; for a machine's, the
+    /// host's attach pane, empty without one.
+    pub target: String,
+    pub server_key: String,
+    pub launch_token: Option<String>,
+    pub next: String,
+    /// Resumed in a project machine: where, in the machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachinePane>,
+    /// A machine's: the host's attach pane, as `target` names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmux_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+    /// A machine's resumed process, once it lists it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process_key: Option<String>,
+    /// A machine's conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
 }
 
 /// Where a new agent starts: a tmux Agents window, or a new terminal window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Placement {
     #[default]
@@ -20,7 +54,7 @@ pub enum Placement {
 }
 
 /// A launch's model and effort; `None` leaves the provider's own default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Choice {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -36,7 +70,7 @@ impl Choice {
 }
 
 /// Starts an agent on this worker's host or one of its machines.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -118,13 +152,120 @@ pub struct CreateAgent {
     pub check_only: bool,
 }
 
-request!(CreateAgent = "create_agent");
+request!(CreateAgent = "create_agent" => Created);
+
+/// What [`CreateAgent`] did: checked it, with `check_only`, or started it.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum Created {
+    Checked(Checked),
+    Launched(Box<Launched>),
+}
+
+/// A launch [`CreateAgent`] checked and did not start.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Checked {
+    pub checked: bool,
+    /// The project machine it would start in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
+/// Where a new agent started.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "placement", rename_all = "lowercase")]
+pub enum Launched {
+    /// In a new terminal window, outside every host.
+    Terminal(InTerminal),
+    /// In its project's Agents tab of a terminal host.
+    Managed(Box<Managed>),
+}
+
+/// An agent started in a terminal window of its own.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct InTerminal {
+    /// The cwd's git root's name.
+    pub project: String,
+    pub cwd: String,
+    pub provider: String,
+    pub launch_token: Option<String>,
+    pub next: String,
+}
+
+/// An agent started in a host's pane.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Managed {
+    /// `session:window.pane`.
+    pub target: String,
+    pub tmux_session_id: String,
+    pub window: String,
+    pub pane: String,
+    pub project: String,
+    pub provider: String,
+    pub launch_token: Option<String>,
+    pub server_key: String,
+    /// It joined its starter's team muted.
+    pub muted: bool,
+    pub ephemeral: bool,
+    pub next: String,
+    /// Its process, while discovery has not named another: what
+    /// `deliver_first` takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_key: Option<String>,
+    /// Its conversation, once a first message or brief named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    /// Whether its first message was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_error: Option<String>,
+    /// It is a manager.
+    #[serde(default, skip_serializing_if = "off")]
+    pub manager: bool,
+    /// Whether the manager's brief was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub briefed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_error: Option<String>,
+    /// Started on another worker for a manager here: whether it joined the
+    /// manager's team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_error: Option<String>,
+    /// Started in a project machine: `target` and `pane` are the host's
+    /// attach pane, and this the machine's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachinePane>,
+    /// Started in another person's shared project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedWith>,
+}
+
+/// Where a machine's agent started, in the machine.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct MachinePane {
+    pub name: String,
+    pub state: crate::MachineState,
+    pub target: String,
+    pub pane: Option<String>,
+    /// The host's pane attached to the machine.
+    pub host_pane: Option<String>,
+}
+
+/// The person whose shared project an agent started in.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SharedWith {
+    pub person: String,
+}
 
 /// One bounded wait for an agent `create_agent {defer_prompt}` started to
 /// take input, then its first message sent once, through `send_message`'s
 /// guards. Never retried by the worker: a caller asks again only after an
 /// outcome that sent nothing.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeliverFirst {
     /// The launch receipt's `process_key`, or the conversation key a
@@ -147,7 +288,7 @@ pub struct DeliverFirst {
 request!(DeliverFirst = "deliver_first" => Delivered);
 
 /// What became of one [`DeliverFirst`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FirstOutcome {
     /// The agent took the first message.
@@ -164,7 +305,7 @@ pub enum FirstOutcome {
     Refused,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Delivered {
     pub outcome: FirstOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]

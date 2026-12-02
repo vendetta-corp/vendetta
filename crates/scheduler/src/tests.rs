@@ -80,10 +80,10 @@ impl Agents for Fake {
 #[test]
 fn previews_check_the_draft_and_describe_its_cron() {
     let daily = preview(Some("30 7 * * *"), None, Some("Europe/Athens")).unwrap();
-    assert_eq!(daily["description"], "Every day at 07:30");
-    assert!(daily["next_run"].as_str().unwrap().ends_with(":30:00Z"));
+    assert_eq!(daily.description.as_deref(), Some("Every day at 07:30"));
+    assert!(daily.next_run.unwrap().ends_with(":30:00Z"));
     let once = preview(None, Some("2099-01-02T03:04:00Z"), None).unwrap();
-    assert_eq!(once["next_run"], "2099-01-02T03:04:00Z");
+    assert_eq!(once.next_run.as_deref(), Some("2099-01-02T03:04:00Z"));
     assert!(preview(Some("61 * * * *"), None, None).is_err());
     assert!(preview(Some("* * * * *"), None, Some("Mars/Olympus")).is_err());
     assert!(preview(None, None, None).is_err());
@@ -349,7 +349,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     let later = "2033-05-18T05:00:00Z";
     let (changed, added) =
         plugin_upsert_in(&Fake, &mut state, "hub", schedule("hub-a", later), now).unwrap();
-    assert!(changed && added["schedule"]["plugin"] == "hub", "{added}");
+    assert!(changed && added.schedule["plugin"] == "hub", "{added:?}");
     // Its own prefix only, and never another's id.
     assert!(plugin_upsert_in(&Fake, &mut state, "hub", schedule("other-a", later), now).is_err());
     assert!(plugin_upsert_in(&Fake, &mut state, "hub", schedule("hub-", later), now).is_err());
@@ -358,7 +358,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     assert!(plugin_upsert_in(&Fake, &mut state, "hub", forged, now).is_err());
     let (_, taken) =
         plugin_upsert_in(&Fake, &mut state, "hub-a", schedule("hub-a-x", later), now).unwrap();
-    assert!(taken["schedule"]["plugin"] == "hub-a");
+    assert!(taken.schedule["plugin"] == "hub-a");
     assert!(plugin_remove_in(&mut state, "hub-a", "hub-a").is_err());
     // The same again changes nothing; a past one-off is added spent.
     let (changed, _) =
@@ -373,7 +373,7 @@ fn plugin_schedules_are_their_plugins_alone() {
         now,
     )
     .unwrap();
-    assert_eq!(due["schedule"]["enabled"], true);
+    assert_eq!(due.schedule["enabled"], true);
     // Once claimed at that time, it stays off.
     let record = state
         .records
@@ -390,7 +390,7 @@ fn plugin_schedules_are_their_plugins_alone() {
         now,
     )
     .unwrap();
-    assert_eq!(again["schedule"]["enabled"], false);
+    assert_eq!(again.schedule["enabled"], false);
     assert!(plugin_remove_in(&mut state, "hub", "hub-old").unwrap());
     assert!(!plugin_remove_in(&mut state, "hub", "hub-old").unwrap());
     paths.save("state.json", &state).unwrap();
@@ -1202,7 +1202,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
             .iter_mut()
             .find(|r| r.schedule.id == "daily")
             .unwrap();
-        record.conversation = Some(Conversation::new("fixture", "kept", 1));
+        record.conversation = Some(conversation("fixture", "kept", 1));
         paths.save("state.json", &state).unwrap();
     };
     let remembered = || {

@@ -319,8 +319,8 @@ pub(crate) struct Report {
     info: Vec<(String, String)>,
 }
 
-fn hex_token(value: &Value) -> Result<Option<String>> {
-    match value.as_str() {
+fn hex_token(value: Option<&str>) -> Result<Option<String>> {
+    match value {
         None => Ok(None),
         Some(token) => {
             let token = token.to_ascii_lowercase();
@@ -334,17 +334,14 @@ fn hex_token(value: &Value) -> Result<Option<String>> {
 }
 
 impl Report {
-    pub(crate) fn read(value: &Value) -> Result<Self> {
-        let start = hex_token(&value["start"])?;
-        let listed = value["activities"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+    pub(crate) fn read(value: &crate::app_wire::Live) -> Result<Self> {
+        let start = hex_token(value.start.as_deref())?;
+        let listed = value.activities.as_deref().unwrap_or_default();
         ensure!(listed.len() <= MAX_REPORTED, "Too many Live Activities");
         let activities = listed
             .iter()
             .map(|activity| {
-                let key = activity["key"].as_str().unwrap_or_default();
+                let key = activity.key.as_deref().unwrap_or_default();
                 ensure!(
                     !key.is_empty()
                         && key.len() <= 256
@@ -352,14 +349,14 @@ impl Report {
                         && !key.contains(char::is_control),
                     "Invalid Live Activity key"
                 );
-                Ok((key.to_owned(), hex_token(&activity["token"])?))
+                Ok((key.to_owned(), hex_token(activity.token.as_deref())?))
             })
             .collect::<Result<_>>()?;
-        let status = value["status"].as_bool().unwrap_or(true);
+        let status = value.status.unwrap_or(true);
         let info = INFO_KEYS
             .iter()
             .filter_map(|key| {
-                let shown = match &value["info"][*key] {
+                let shown = match value.info.as_ref()?.get(*key)? {
                     Value::Bool(flag) => flag.to_string(),
                     Value::String(text) => {
                         text.chars().filter(|c| !c.is_control()).take(64).collect()
@@ -403,13 +400,12 @@ impl Report {
     }
 
     /// The reply: what the server now holds for the device.
-    pub(crate) fn registered(&self) -> Value {
-        json!({
-            "type": "live_registered",
-            "start": self.start.is_some(),
-            "activities": self.activities.len(),
-            "status": self.status,
-        })
+    pub(crate) fn registered(&self) -> crate::app_wire::LiveRegistered {
+        crate::app_wire::LiveRegistered {
+            start: self.start.is_some(),
+            activities: self.activities.len(),
+            status: self.status,
+        }
     }
 
     /// The device's tokens after this report: what the phone lists, with

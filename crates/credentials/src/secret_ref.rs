@@ -159,6 +159,20 @@ fn encode(segment: &str, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     Ok(())
 }
 
+/// On the wire, the reference's text.
+impl schemars::JsonSchema for SecretRef {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SecretRef".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "description": "A password manager item's field: SCHEME://VAULT/ITEM[/FIELD]."
+        })
+    }
+}
+
 impl fmt::Display for SecretRef {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}://", self.scheme)?;

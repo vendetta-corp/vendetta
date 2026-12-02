@@ -47,6 +47,16 @@ pub(crate) struct Set {
     pub(crate) tools: BTreeSet<String>,
 }
 
+impl From<&Set> for vendetta_protocol::rpc::ui::SharedNames {
+    fn from(set: &Set) -> Self {
+        Self {
+            skills: set.skills.iter().cloned().collect(),
+            mcp: set.mcp.iter().cloned().collect(),
+            tools: set.tools.iter().cloned().collect(),
+        }
+    }
+}
+
 impl Set {
     fn has(&self, kind: Kind, name: &str) -> bool {
         match kind {
@@ -321,17 +331,20 @@ fn requested_for(person: &str) -> Set {
 
 /// `share_clash_names {}`: the names each person's worker, and the admin's
 /// machines, are asked whether they have their own of.
-pub(crate) fn clash_names() -> serde_json::Value {
-    let people: BTreeMap<String, Set> = crate::people::peers::peers()
+pub(crate) fn clash_names() -> vendetta_protocol::rpc::ui::ClashNames {
+    let people = crate::people::peers::peers()
         .map(|peers| peers.directory().people)
         .unwrap_or_default()
         .into_iter()
         .map(|person| {
-            let names = requested_for(&person.name);
+            let names = (&requested_for(&person.name)).into();
             (person.name, names)
         })
         .collect();
-    serde_json::json!({"people": people, "machines": requested_for(MACHINES)})
+    vendetta_protocol::rpc::ui::ClashNames {
+        people,
+        machines: (&requested_for(MACHINES)).into(),
+    }
 }
 
 /// `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` from

@@ -7,6 +7,7 @@
 
 use super::*;
 use std::collections::BTreeMap;
+use vendetta_protocol::rpc::control::{CheckProjectFile, CheckedProjectFile};
 use vendetta_protocol::rpc::projects::{
     HOST, ListProjects, ListedProject, ProjectSet, Projects, refusals,
 };
@@ -19,12 +20,12 @@ pub(super) const METHODS: &[Method] = &[
 
 /// A `vendetta.toml` as an agent just wrote it: `{error}`, null when it checks.
 fn check_project_file(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let path = arguments["path"]
-        .as_str()
-        .context("check_project_file takes {path}")?;
-    let error =
-        crate::projects::file::check_written(std::path::Path::new(path), control.master_project())?;
-    Ok(json!({ "path": path, "error": error }))
+    let CheckProjectFile { path } = serde_json::from_value(arguments)?;
+    let error = crate::projects::file::check_written(
+        std::path::Path::new(&path),
+        control.master_project(),
+    )?;
+    Ok(serde_json::to_value(CheckedProjectFile { path, error })?)
 }
 
 fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -101,9 +102,8 @@ fn listing(control: &mut Control) -> Result<Value> {
     let color_of = |name: &str| {
         colors
             .iter()
-            .find(|c| c["project"] == name && c.get("person").is_none())
-            .and_then(|c| c["color"].as_u64())
-            .unwrap_or(0) as u32
+            .find(|c| c.project == name && c.person.is_none())
+            .map_or(0, |c| c.color)
     };
     let known = crate::projects::placing::Known::read();
     let projects = records
@@ -143,10 +143,10 @@ fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     if let Some(before) = before.filter(|before| before.name != record.name) {
         let kept = crate::projects::colors::colors(std::slice::from_ref(&before.name), now)?
             .into_iter()
-            .find(|c| c["project"] == before.name.as_str() && c.get("person").is_none())
-            .and_then(|c| c["color"].as_u64());
+            .find(|c| c.project == before.name && c.person.is_none())
+            .map(|c| c.color);
         if let Some(color) = kept {
-            crate::projects::colors::recolor(&record.name, color as u32, now)?;
+            crate::projects::colors::recolor(&record.name, color, now)?;
         }
     }
     if let Some(color) = args.color {

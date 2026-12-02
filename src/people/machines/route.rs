@@ -12,6 +12,10 @@ use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{os::unix::fs::DirBuilderExt, sync::Arc, time::Duration};
+use vendetta_protocol::rpc::deletions::{
+    DeleteHistory, HistoryDeleted, HistoryDeletionPlan, HistoryPlan,
+};
+use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{MachineState, machine_identity, machine_key, process_identity};
 
 /// What a host handle for a machine agent or history entry names.
@@ -95,16 +99,32 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         return Ok(None);
     }
     let routed = match name {
-        "list_machines" => list_machines(&links),
+        "list_machines" => {
+            let wire::ListMachines {} = serde_json::from_value(args.clone())?;
+            Ok(serde_json::to_value(list_machines(&links)?)?)
+        }
         "list_agents" => list_agents(control, &links, args),
         "list_history" => list_history(control, &links, args),
         "teams" => teams(control, &links, args),
         "overview" => overview(control, &links, args),
-        "focus_machine_agent" => focus(control, &links, args),
-        "read_agent_file_image" | "read_agent_page" => {
+        "focus_machine_agent" => focus(control, &links, serde_json::from_value(args.clone())?),
+        "read_agent_file_image" => {
+            let read: wire::ReadAgentFileImage = serde_json::from_value(args.clone())?;
             let target = id_target(control, args)?
                 .with_context(|| format!("{name} is for a machine agent"))?;
-            forward(&links, &target, name, args.clone())
+            let image = forward(&links, &target, name, serde_json::to_value(read)?)?;
+            Ok(serde_json::to_value(serde_json::from_value::<
+                wire::AgentFileImage,
+            >(image)?)?)
+        }
+        "read_agent_page" => {
+            let read: wire::ReadAgentPage = serde_json::from_value(args.clone())?;
+            let target = id_target(control, args)?
+                .with_context(|| format!("{name} is for a machine agent"))?;
+            let page = forward(&links, &target, name, serde_json::to_value(read)?)?;
+            Ok(serde_json::to_value(serde_json::from_value::<
+                wire::AgentPage,
+            >(page)?)?)
         }
         "screen" | "plan_history_deletion" | "keep_agents" => {
             if needs_machine(control, args) {
@@ -186,7 +206,10 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "read_final" => return read_final(&links, args),
         "cancel_prompt" => return cancel_prompt(control, &links, args),
         "create_agent" => return create(control, &links, args),
-        "start_master" if crate::people::person::is_person() => start_master(control, &links),
+        "start_master" if crate::people::person::is_person() => {
+            let wire::StartMaster {} = serde_json::from_value(args.clone())?;
+            Ok(serde_json::to_value(start_master(control, &links)?)?)
+        }
         "bind_session_profile" => {
             if id_target(control, args)?.is_some() {
                 bail!("machine_unsupported: session profiles stay on the host");
@@ -363,15 +386,24 @@ fn declared_guard(
     }
     const KEPT: &str =
         "declared: its project's vendetta.toml keeps it running; only the owner stops it";
-    let id = args["id"].clone();
+    let id = text(args, "id").to_owned();
     let owner = control.require_owner(method).is_ok();
     match method {
-        "close_idle_agent" => Ok(Some(
-            json!({"id": id, "terminated": false, "rejected": true}),
-        )),
-        "close_agent" if !owner => Ok(Some(
-            json!({"id": id, "terminated": false, "rejected": true, "reason": KEPT}),
-        )),
+        "close_idle_agent" => Ok(Some(serde_json::to_value(
+            vendetta_protocol::rpc::agents::ClosedIdle {
+                id,
+                terminated: false,
+                rejected: true,
+            },
+        )?)),
+        "close_agent" if !owner => Ok(Some(serde_json::to_value(
+            vendetta_protocol::rpc::agents::Closed {
+                id,
+                rejected: true,
+                reason: Some(KEPT.into()),
+                ..Default::default()
+            },
+        )?)),
         "close_agent" => {
             let paused = crate::projects::file::pause(&refs)?;
             let result = forward(links, target, method, args.clone());
@@ -385,9 +417,13 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message" if !owner && crate::control::methods::quits(text(args, "text")) => Ok(Some(
-            json!({"id": id, "submitted": false, "rejected": true, "reason": KEPT}),
-        )),
+        "send_message" if !owner && crate::control::methods::quits(text(args, "text")) => {
+            use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
+            Ok(Some(serde_json::to_value(Sent {
+                reason: Some(SendRefusal::Other(KEPT.into())),
+                ..Sent::refused(&id)
+            })?))
+        }
         "rename_agent" => {
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
@@ -576,11 +612,11 @@ fn state_name(state: Option<MachineState>) -> &'static str {
 }
 
 /// The machines as `list_machines` answers.
-pub(super) fn machine_listing(links: &Links) -> Result<Value> {
+pub(super) fn machine_listing(links: &Links) -> Result<wire::MachineList> {
     list_machines(links)
 }
 
-fn list_machines(links: &Links) -> Result<Value> {
+fn list_machines(links: &Links) -> Result<wire::MachineList> {
     let settings = links.settings()?;
     let context = super::cli::Machines {
         // An image's currency needs no provisioner installed.
@@ -597,7 +633,7 @@ fn list_machines(links: &Links) -> Result<Value> {
         .ok()
         .flatten()
         .filter(|built| super::cli::built_is_current(&context, built).unwrap_or(false));
-    let machines: Vec<Value> = links
+    let machines: Vec<wire::MachineEntry> = links
         .all()
         .iter()
         .map(|link| {
@@ -624,28 +660,40 @@ fn list_machines(links: &Links) -> Result<Value> {
                 known.state,
                 Some(MachineState::Running | MachineState::Stopped | MachineState::Unreachable)
             );
-            json!({
-                "name": link.machine.name, "state": state_name(known.state),
-                "project": link.machine.name, "repo": link.machine.repo,
-                "image": known.image,
-                "image_current": current,
-                "memory": link.machine.memory, "agents": agents, "error": known.error,
+            wire::MachineEntry {
+                name: link.machine.name.clone(),
+                state: known.state.into(),
+                project: link.machine.name.clone(),
+                repo: link.machine.repo.to_string_lossy().into_owned(),
+                image: known.image,
+                image_current: current,
+                memory: link.machine.memory.clone(),
+                agents: agents as u64,
+                error: known.error,
                 // Made from another image than this install's: update-all moves it.
-                "outdated": made && !current,
-                "box": link.machine.on_box.as_ref().map(|(on, _)| on),
-                "attached": link.machine.attached,
+                outdated: made && !current,
+                on_box: link.machine.on_box.as_ref().map(|(on, _)| on.clone()),
+                attached: link.machine.attached,
                 // Every machine image is Linux; its runtime says, once asked.
-                "os": link.platform().map_or_else(|| "linux".to_owned(), |platform| platform.os),
-                "tags": machine_tags(&context.settings, &link.machine),
-            })
+                os: link
+                    .platform()
+                    .map_or_else(|| "linux".to_owned(), |platform| platform.os),
+                tags: machine_tags(&context.settings, &link.machine),
+                worker: None,
+            }
         })
         .collect();
     // This worker itself, the place `host`.
     let tags = crate::config::load_current()
         .map(|config| config.worker.tags)
         .unwrap_or_default();
-    let host = json!({"os": std::env::consts::OS, "tags": tags});
-    Ok(json!({"machines": machines, "host": host}))
+    Ok(wire::MachineList {
+        machines,
+        host: wire::HostPlace {
+            os: std::env::consts::OS.to_owned(),
+            tags,
+        },
+    })
 }
 
 /// A machine's owner tags, from the settings now.
@@ -807,9 +855,17 @@ fn ensure_attach(
     }
 }
 
-fn focus(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+fn focus(
+    control: &mut Control,
+    links: &Arc<Links>,
+    args: wire::FocusMachineAgent,
+) -> Result<Value> {
     control.require_not_agent("focus_machine_agent")?;
-    let target = match (id_target(control, args)?, args["process_key"].as_str()) {
+    let target = match args.id.as_ref() {
+        Some(id) => control.machine_handles().get(id.as_str()).cloned(),
+        None => None,
+    };
+    let target = match (target, args.process_key.as_deref()) {
         (Some(target), _) if !target.history => target,
         (None, Some(key)) => {
             let (name, inner) = machine_identity(key).context("Not a machine agent")?;
@@ -841,11 +897,15 @@ fn focus(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Valu
     reap(control, &link);
     let process_key = machine_key(&target.machine, &target.key).unwrap_or_default();
     let id = control.machine_handle(target);
-    Ok(
-        json!({"id": id, "process_key": process_key, "host_pane": pane.id,
-        "tmux_session_id": pane.session, "window": pane.window,
-        "window_index": pane.window_index, "created": created}),
-    )
+    Ok(serde_json::to_value(wire::MachineAgentFocused {
+        id,
+        process_key,
+        host_pane: pane.id,
+        tmux_session_id: pane.session,
+        window: pane.window,
+        window_index: pane.window_index,
+        created,
+    })?)
 }
 
 /// A machine agent's entry as the host lists it.
@@ -1123,7 +1183,7 @@ fn teams(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Valu
 /// Every linked machine's prompts, as the worker's `prompts` lists them
 /// after its own: keys wrapped, ids `NAME:<id>`. Who sent one is the
 /// machine's to say, so a sender's conversation is left out.
-pub fn machine_prompts() -> Vec<Value> {
+pub fn machine_prompts() -> Vec<vendetta_protocol::rpc::plugins::PromptState> {
     let Some(links) = super::link::links() else {
         return Vec::new();
     };
@@ -1144,7 +1204,9 @@ pub fn machine_prompts() -> Vec<Value> {
                 _ => continue,
             };
             prompt["prompt"] = json!(format!("{name}:{id}"));
-            all.push(prompt);
+            if let Ok(prompt) = serde_json::from_value(prompt) {
+                all.push(prompt);
+            }
         }
     }
     all
@@ -1363,7 +1425,7 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
 
 /// A person's `start_master`: their Master, in its folder in their Chats
 /// machine, with `[master.start]`'s harness.
-fn start_master(control: &mut Control, links: &Arc<Links>) -> Result<Value> {
+fn start_master(control: &mut Control, links: &Arc<Links>) -> Result<wire::MasterStarted> {
     let start = crate::agents::master_start::start()?;
     ensure!(
         start.command.is_empty() && start.arguments.is_empty(),
@@ -1380,7 +1442,7 @@ fn start_master(control: &mut Control, links: &Arc<Links>) -> Result<Value> {
     let mut receipt =
         create(control, links, &args)?.context("contained: you have no Chats yet, so no Master")?;
     receipt["created"] = json!(true);
-    Ok(receipt)
+    Ok(serde_json::from_value(receipt)?)
 }
 
 /// A launch receipt from a machine, made to navigate on the host: `target`,
@@ -1498,16 +1560,22 @@ fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Res
     inner["plan"] = inner_plan;
     let entry = machine_entry(&target.machine, &inner["plan"]["entries"][0][0])?;
     let host = crate::agents::deletion::exited(&control.server_key()?, entry)?;
-    let topics: Vec<Value> = host.entries[0]
+    let topics: Vec<_> = host.entries[0]
         .1
         .iter()
         .filter_map(|topic| host.place(topic))
-        .map(|place| json!(place))
+        .cloned()
         .collect();
     let inner_plan = inner["plan"].take();
-    inner["plan"] = json!({"machine": target.machine, "inner": inner_plan, "host": host});
-    inner["topics"] = json!(topics);
-    Ok(Some(inner))
+    inner["plan"] = serde_json::to_value(HistoryPlan::Machine {
+        machine: target.machine.clone(),
+        inner: inner_plan,
+        host,
+    })?;
+    inner["topics"] = serde_json::to_value(topics)?;
+    let planned: HistoryDeletionPlan =
+        serde_json::from_value(inner).context("The machine's deletion plan is malformed")?;
+    Ok(Some(serde_json::to_value(planned)?))
 }
 
 /// The machine's history entry as the host's deletion path takes it: its
@@ -1531,17 +1599,18 @@ fn delete_history(
     links: &Arc<Links>,
     args: &Value,
 ) -> Result<Option<Value>> {
-    let Some(name) = args["plan"]["machine"].as_str() else {
+    let args: DeleteHistory = serde_json::from_value(args.clone())?;
+    let Some(name) = args.plan["machine"].as_str() else {
         return Ok(None);
     };
     control.require_owner("delete_history")?;
     let host: crate::agents::deletion::Deletion =
-        serde_json::from_value(args["plan"]["host"].clone()).context("Invalid deletion plan")?;
+        serde_json::from_value(args.plan["host"].clone()).context("Invalid deletion plan")?;
     ensure!(
         host.only_one_conversation(),
         "A history deletion deletes one exited conversation"
     );
-    let entry = machine_entry(name, &args["plan"]["inner"]["entries"][0][0])?;
+    let entry = machine_entry(name, &args.plan["inner"]["entries"][0][0])?;
     ensure!(
         serde_json::to_value(&host.entries[0].0)? == serde_json::to_value(&entry)?,
         "The deletion plan does not match its machine's entry"
@@ -1553,18 +1622,20 @@ fn delete_history(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"
     );
-    let mut result = link(links, name)?.call(
+    let result = link(links, name)?.call(
         "delete_history",
-        json!({"plan": args["plan"]["inner"]}),
+        serde_json::to_value(DeleteHistory {
+            plan: args.plan["inner"].clone(),
+        })?,
         Duration::from_secs(60),
     )?;
-    wrap(name, &mut result);
+    let deleted: HistoryDeleted = serde_json::from_value(result)?;
     control.carry_out_deletion(&fresh)?;
     // Its history shows the deletion at once, not at the next refresh.
     if let Ok(machine) = self::link(links, name) {
         machine.refresh_now(links);
     }
-    Ok(Some(result))
+    Ok(Some(serde_json::to_value(deleted)?))
 }
 
 #[cfg(test)]

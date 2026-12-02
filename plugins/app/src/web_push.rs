@@ -107,12 +107,12 @@ pub(crate) struct Subscription {
 
 impl Subscription {
     /// Reads `{endpoint, keys: {p256dh, auth}}`, checking each part.
-    pub(crate) fn parse(value: &serde_json::Value) -> Result<Self> {
-        let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+    pub(crate) fn parse(value: &crate::app_wire::WebPushSubscription) -> Result<Self> {
+        let text = |value: &Option<String>| value.clone().unwrap_or_default();
         let subscription = Self {
-            endpoint: text(&value["endpoint"]),
-            p256dh: text(&value["keys"]["p256dh"]),
-            auth: text(&value["keys"]["auth"]),
+            endpoint: text(&value.endpoint),
+            p256dh: text(&value.keys.p256dh),
+            auth: text(&value.keys.auth),
             key: None,
         };
         ensure!(subscription.valid(), "Invalid push subscription");

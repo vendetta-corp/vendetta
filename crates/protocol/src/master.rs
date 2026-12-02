@@ -75,7 +75,7 @@ impl Master {
 }
 
 /// A messaging destination: a Telegram topic or Discord text channel.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Destination {
     pub channel: String,
@@ -86,7 +86,7 @@ pub struct Destination {
     pub group: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DeletionState {
     Prepared,
@@ -96,7 +96,7 @@ pub enum DeletionState {
     Blocked,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TopicRef {
     pub account: String,
     pub owner: String,
@@ -104,8 +104,9 @@ pub struct TopicRef {
 }
 
 /// An explicit local deletion request as the core reports it to plugins.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "DeletionRequest")]
 pub struct Deletion {
     pub id: String,
     pub provider: String,

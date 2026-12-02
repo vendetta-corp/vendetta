@@ -11,8 +11,9 @@ use std::collections::{BTreeMap, HashSet};
 /// The layer's version, which each `ui` frame carries.
 pub const VERSION: u32 = 1;
 
-/// A page: its title, its root's key, and every node by key.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// A page: its title, its root's key, and every node by key. A node's
+/// fields are its kind's (docs/dev/plugin-ui.md).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Page {
     #[serde(default)]
     pub rev: u64,
@@ -26,7 +27,7 @@ pub struct Page {
 
 /// What changed between two revisions: each node set, or removed (`null`),
 /// and the root and title when they changed.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Patch {
     pub rev: u64,
     #[serde(default)]

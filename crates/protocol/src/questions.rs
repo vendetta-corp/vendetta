@@ -10,14 +10,14 @@ pub const MAX_ANSWER_TEXT: usize = 16 * 1024;
 pub const MAX_ID_BYTES: usize = 4096;
 
 // These types intentionally do not implement Debug: dialogs and replies are private.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
     pub id: String,
     pub questions: Vec<QuestionItem>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuestionItem {
     pub id: String,
@@ -33,7 +33,7 @@ pub struct QuestionItem {
     pub custom: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuestionOption {
     pub label: String,
@@ -43,7 +43,7 @@ pub struct QuestionOption {
     pub preview: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Answer {
     pub id: String,

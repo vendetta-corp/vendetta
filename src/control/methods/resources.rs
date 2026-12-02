@@ -3,6 +3,9 @@
 //! fleet, and every other linked worker's.
 
 use super::*;
+use vendetta_protocol::rpc::control::{
+    FleetHosts, FleetResources, HostResources, ResourcesSnapshot, WorkerResources,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("machine_stats", machine_stats),
@@ -12,34 +15,44 @@ pub(super) const METHODS: &[Method] = &[
 
 fn machine_stats(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
-    crate::people::machines::stats::machine_stats(arguments["disk"] == true)
+    let args: vendetta_protocol::rpc::people::MachineStats = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(
+        crate::people::machines::stats::machine_stats(args.disk)?,
+    )?)
 }
 
 /// This worker's host, from its resources plugin; `{off: true}` without one,
 /// so the fleet tells a worker without the plugin from one gone.
-fn resources_snapshot(control: &mut Control, name: &str, _: Value) -> Result<Value> {
+fn resources_snapshot(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
+    let _: ResourcesSnapshot = serde_json::from_value(arguments)?;
     let serving = vendetta_plugins::services::list()["services"]
         .as_array()
         .is_some_and(|services| services.iter().any(|s| s["name"] == "resources"));
     if !serving {
-        return Ok(json!({"off": true}));
+        return Ok(serde_json::to_value(HostResources {
+            off: true,
+            ..HostResources::default()
+        })?);
     }
-    vendetta_plugins::services::call_as_worker(
-        "resources",
-        "snapshot",
-        json!({}),
-        None,
-        Some(std::time::Duration::from_secs(5)),
-        &std::sync::atomic::AtomicBool::new(false),
-    )
+    let snapshot: HostResources =
+        serde_json::from_value(vendetta_plugins::services::call_as_worker(
+            "resources",
+            "snapshot",
+            json!({}),
+            None,
+            Some(std::time::Duration::from_secs(5)),
+            &std::sync::atomic::AtomicBool::new(false),
+        )?)?;
+    Ok(serde_json::to_value(snapshot)?)
 }
 
 /// `{workers: [{id, name, result}]}`: every other linked worker's
 /// `resources_snapshot`, and `{id, name, unreachable: true}` for each other
 /// enrolled worker that did not answer; none without a coordinator.
-fn fleet_resources(control: &mut Control, name: &str, _: Value) -> Result<Value> {
+fn fleet_resources(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
+    let _: FleetResources = serde_json::from_value(arguments)?;
     let asked = match crate::worker::fleet::link() {
         Some(link) => crate::worker::fleet::asked(&link, "resources_snapshot", &json!({})),
         None => crate::worker::fleet::Asked {
@@ -47,16 +60,23 @@ fn fleet_resources(control: &mut Control, name: &str, _: Value) -> Result<Value>
             unanswered: crate::worker::fleet::unlinked(),
         },
     };
-    let mut workers: Vec<Value> = asked
+    let mut workers: Vec<WorkerResources> = asked
         .answered
         .into_iter()
-        .map(|(id, name, result)| json!({"id": id, "name": name, "result": result}))
+        .filter_map(|(id, name, result)| {
+            Some(WorkerResources {
+                id,
+                name,
+                result: Some(serde_json::from_value(result).ok()?),
+                unreachable: false,
+            })
+        })
         .collect();
-    workers.extend(
-        asked
-            .unanswered
-            .into_iter()
-            .map(|worker| json!({"id": worker.id, "name": worker.name, "unreachable": true})),
-    );
-    Ok(json!({"workers": workers}))
+    workers.extend(asked.unanswered.into_iter().map(|worker| WorkerResources {
+        id: worker.id,
+        name: worker.name,
+        result: None,
+        unreachable: true,
+    }));
+    Ok(serde_json::to_value(FleetHosts { workers })?)
 }

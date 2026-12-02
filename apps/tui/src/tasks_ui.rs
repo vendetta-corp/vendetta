@@ -1639,18 +1639,13 @@ mod tests {
         ]);
         let list = TaskList::parse(&snapshot).unwrap();
         let today = list.today(parse_at("2026-10-26T08:00:00Z"));
-        let ids: Vec<_> = today["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|task| task["id"].as_str().unwrap())
-            .collect();
+        let ids: Vec<_> = today.items.iter().map(|task| task.id.as_str()).collect();
         assert_eq!(ids, ["late", "plan", "call"]);
-        assert_eq!(today["items"][0]["overdue"], true);
-        assert_eq!(today["items"][0]["all_day"], true);
-        assert_eq!(today["items"][2]["project"], "Vendetta");
-        assert_eq!(today["items"][2]["all_day"], false);
-        assert_eq!(today["pending"], 1);
+        assert!(today.items[0].overdue);
+        assert!(today.items[0].all_day);
+        assert_eq!(today.items[2].project.as_deref(), Some("Vendetta"));
+        assert!(!today.items[2].all_day);
+        assert_eq!(today.pending, 1);
     }
 
     #[test]

@@ -16,6 +16,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
+use vendetta_protocol::rpc::deletions::{AutoDeleted, AutoDeletion};
 
 const MINUTE_MS: i64 = 60 * 1000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -588,7 +589,7 @@ pub(crate) fn plan(
     entries: &[crate::chooser::history::Entry],
     master: Option<&str>,
     now_ms: i64,
-) -> Result<Value> {
+) -> AutoDeletion {
     let keys = |entry: &crate::chooser::history::Entry| {
         (
             crate::agents::lifecycle::conversation(entry),
@@ -608,32 +609,41 @@ pub(crate) fn plan(
     let (enabled, judge) = match configured() {
         Ok((enabled, policy)) => (enabled, Judge::with(policy, true, master, live)),
         Err(error) => {
-            return Ok(json!({"enabled": false, "error": error, "delete": [], "stay": []}));
+            return AutoDeletion {
+                enabled: false,
+                error: Some(error),
+                ..AutoDeletion::default()
+            };
         }
     };
     let mut delete = Vec::new();
     let mut stay = Vec::new();
     for entry in entries.iter().filter(|entry| entry.exited) {
         let (conversation, process) = keys(entry);
-        let mut shown = json!({
-            "conversation_key": conversation,
-            "title": if crate::agents::master_start::is_master(master, &entry.project, &entry.cwd) { "Master".into() } else { entry.title.clone() },
-            "project": entry.project,
-            "provider": entry.provider,
-            "stopped_ms": entry.updated_ms,
-            "ephemeral": judge.is_ephemeral(&conversation, &process),
-        });
+        let mut shown = AutoDeleted {
+            title: if crate::agents::master_start::is_master(master, &entry.project, &entry.cwd) {
+                "Master".into()
+            } else {
+                entry.title.clone()
+            },
+            project: entry.project.clone(),
+            provider: entry.provider.clone(),
+            stopped_ms: entry.updated_ms,
+            ephemeral: judge.is_ephemeral(&conversation, &process),
+            conversation_key: conversation.clone(),
+            ..AutoDeleted::default()
+        };
         match judge.verdict(&Candidate::of(entry, &conversation, &process)) {
             Ok(at) if at <= now_ms && delete.len() < PER_PASS => {
-                shown["deletes_ms"] = json!(at);
+                shown.deletes_ms = Some(at);
                 delete.push(shown);
             }
             Ok(at) => {
-                shown["deletes_ms"] = json!(at);
-                shown["reason"] = json!(if at <= now_ms { "next_pass" } else { "recent" });
-                shown["detail"] = json!(if at <= now_ms {
+                shown.deletes_ms = Some(at);
+                shown.reason = Some(if at <= now_ms { "next_pass" } else { "recent" }.into());
+                shown.detail = Some(if at <= now_ms {
                     format!("Due; a pass deletes at most {PER_PASS}")
-                } else if shown["ephemeral"] == true {
+                } else if shown.ephemeral {
                     format!("Stopped less than {} ago", judge.policy.ephemeral_after)
                 } else {
                     format!("Stopped less than {} ago", judge.policy.after)
@@ -641,19 +651,20 @@ pub(crate) fn plan(
                 stay.push(shown);
             }
             Err(reason) => {
-                shown["reason"] = json!(reason.code());
-                shown["detail"] = json!(reason.detail());
+                shown.reason = Some(reason.code().into());
+                shown.detail = Some(reason.detail());
                 stay.push(shown);
             }
         }
     }
-    Ok(json!({
-        "enabled": enabled,
-        "after": judge.policy.after,
-        "ephemeral_after": judge.policy.ephemeral_after,
-        "delete": delete,
-        "stay": stay,
-    }))
+    AutoDeletion {
+        enabled,
+        error: None,
+        after: Some(judge.policy.after.clone()),
+        ephemeral_after: Some(judge.policy.ephemeral_after.clone()),
+        delete,
+        stay,
+    }
 }
 
 /// One pass: deletes up to `limit` due conversations, each judged again

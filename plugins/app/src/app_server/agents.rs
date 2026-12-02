@@ -221,7 +221,11 @@ pub(super) fn create_with_attachments(
         args["placement"] != "terminal",
         "A first message needs the project's Agents tab, not a terminal window"
     );
-    let attachments = attachments(shared, device, &args["attachments"])?;
+    let listed: Vec<wire::SendAttachment> = match &args["attachments"] {
+        Value::Null => Vec::new(),
+        listed => serde_json::from_value(listed.clone()).context("Invalid attachments")?,
+    };
+    let attachments = attachments(shared, device, &listed)?;
     ensure!(
         attachments
             .iter()
@@ -273,18 +277,22 @@ pub(super) fn create_with_attachments(
 /// An owner's attachments, checked and measured as `send` takes them; a
 /// video, or a document that names an upload, is the device's complete
 /// upload, staged to keep.
-pub(super) fn attachments(shared: &Shared, device: &str, list: &Value) -> Result<Vec<Attachment>> {
+pub(super) fn attachments(
+    shared: &Shared,
+    device: &str,
+    list: &[wire::SendAttachment],
+) -> Result<Vec<Attachment>> {
     let mut attachments = Vec::new();
     let mut uploaded_bytes = 0u64;
-    for attachment in list.as_array().into_iter().flatten() {
-        let kind = match attachment["kind"].as_str() {
+    for attachment in list {
+        let kind = match attachment.kind.as_deref() {
             Some("photo") => AttachmentKind::Photo,
             Some("voice") => AttachmentKind::Voice,
             Some("document") => AttachmentKind::Document,
             Some("video") => AttachmentKind::Video,
             _ => bail!("Unsupported attachment"),
         };
-        if let Some(upload) = attachment["upload"].as_str() {
+        if let Some(upload) = attachment.upload.as_deref() {
             ensure!(
                 matches!(kind, AttachmentKind::Video | AttachmentKind::Document),
                 "Only videos and documents are uploaded"
@@ -318,35 +326,44 @@ pub(super) fn attachments(shared: &Shared, device: &str, list: &Value) -> Result
             });
             continue;
         }
-        let mime = attachment["mime"]
-            .as_str()
+        let mime = attachment
+            .mime
+            .as_deref()
             .unwrap_or("application/octet-stream")
             .to_owned();
         let bytes = STANDARD
-            .decode(attachment["data"].as_str().unwrap_or_default())
+            .decode(attachment.data.as_deref().unwrap_or_default())
             .context("Invalid attachment encoding")?;
         crate::app::validate_upload(kind, &mime, &bytes)?;
         // A recording's length is what the server measures, never what the
         // device declares: here, before the chat's lock.
         let duration = match kind {
             AttachmentKind::Voice => Some(crate::app::measure_voice(&bytes, &shared.stop)?),
-            _ => attachment["duration"].as_u64().map(|d| d as u32),
+            _ => attachment
+                .duration
+                .as_ref()
+                .and_then(serde_json::Number::as_u64)
+                .map(|d| d as u32),
         };
         attachments.push(Attachment {
             kind,
             mime,
             bytes,
-            file_name: attachment["file_name"]
-                .as_str()
+            file_name: attachment
+                .file_name
+                .as_deref()
                 .filter(|name| name.len() <= 255 && !name.contains(['/', '\0']))
                 .map(str::to_owned),
             duration,
-            marks: match &attachment["marks"] {
-                Value::Null => Vec::new(),
-                marks => serde_json::from_value::<Vec<u32>>(marks.clone())
-                    .ok()
-                    .filter(|marks| marks.len() <= crate::marks::MAX_MARKS)
-                    .context("Invalid picture marks")?,
+            marks: match &attachment.marks {
+                None => Vec::new(),
+                Some(marks) => {
+                    ensure!(
+                        marks.len() <= crate::marks::MAX_MARKS,
+                        "Invalid picture marks"
+                    );
+                    marks.clone()
+                }
             },
             video: None,
         });

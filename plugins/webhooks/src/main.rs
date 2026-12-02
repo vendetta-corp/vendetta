@@ -419,7 +419,10 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
         };
         match client.request_timeout(&trigger, RUN_LIMIT) {
             Ok(value) => {
-                let status = value["outcomes"][0]["status"].as_str().unwrap_or("unknown");
+                let status = value
+                    .outcomes
+                    .first()
+                    .map_or("unknown", |outcome| outcome.status.as_str());
                 eprintln!("{prefix}: {status}");
             }
             Err(error) if vendetta_protocol::uncertain(&error) => {

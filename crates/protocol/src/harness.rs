@@ -12,6 +12,16 @@ use std::{borrow::Borrow, fmt, str::FromStr, sync::Arc};
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProviderId(Arc<str>);
 
+impl schemars::JsonSchema for ProviderId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ProviderId".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type": "string", "pattern": "^[a-z0-9-]{1,32}$"})
+    }
+}
+
 impl ProviderId {
     pub const MAX_LEN: usize = 32;
 
@@ -126,7 +136,7 @@ impl<'de> Deserialize<'de> for ProviderId {
 
 /// What a harness can do. Strings on the wire; a client keeps one it does
 /// not know as `Other` and ignores it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     /// Vendetta starts agents of it.
@@ -198,7 +208,7 @@ pub enum Capability {
 }
 
 /// How a harness looks: the terminal form, and its logo for the apps.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HarnessIcon {
     /// A Nerd Font glyph for terminals.
     pub glyph: String,
@@ -215,7 +225,7 @@ pub struct HarnessIcon {
 
 /// A harness's logo as SVG text: a square, static mark of at most
 /// [`Logo::MAX_BYTES`] a variant.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Logo {
     /// The mark on a light background.
     pub svg: String,
@@ -229,7 +239,7 @@ impl Logo {
 }
 
 /// What a harness says of itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Declaration {
     pub id: ProviderId,
     /// The one label every surface shows.
@@ -264,7 +274,7 @@ fn hook() -> String {
 
 /// How a pane's terminal title becomes an agent's title: the steps that
 /// take off what the harness adds, in order, each trimming after it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PaneTitle {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<TitleStep>,
@@ -278,7 +288,7 @@ pub struct PaneTitle {
     pub empty_keeps_terminal: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum TitleStep {
     /// The first of these the title starts with, taken off once.
@@ -377,7 +387,7 @@ impl Declaration {
 }
 
 /// How the worker tells a harness's processes from the rest, on every scan.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Detect {
     /// Executable names (`/proc/PID/comm`) that are this harness.
     #[serde(default)]
@@ -396,7 +406,7 @@ pub struct Detect {
 /// A script a runtime runs: the runtime's family, the script's file name,
 /// and when given, the end of its path, so a common name like `cli.js` is
 /// only this harness's.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Script {
     pub runtime: Runtime,
     pub basename: String,
@@ -405,7 +415,7 @@ pub struct Script {
 }
 
 /// A family of script runtimes, by executable name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Runtime {
     /// `node`, `nodejs`, `bun`, or a Node worker thread (`MainThread`): the
@@ -431,7 +441,7 @@ impl Runtime {
 /// Service processes that share an agent's executable, told apart by the
 /// command line's first positional argument; later arguments, which may be a
 /// prompt, are never searched.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Services {
     /// First positional arguments that start a service.
     #[serde(default)]
@@ -456,7 +466,7 @@ pub struct Services {
 }
 
 /// What a harness refuses, worded for the owner.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Refusals {
     /// Why a chat's `/new` cannot start a new conversation of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -465,7 +475,7 @@ pub struct Refusals {
 
 /// A harness's look as clients get it: the logo by hash, which
 /// `harness_logo` serves.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct IconRef {
     pub glyph: String,
     pub fallback: String,
@@ -477,7 +487,7 @@ pub struct IconRef {
 }
 
 /// A logo's variants, each the hex SHA-256 of its SVG text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogoRef {
     pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -485,7 +495,7 @@ pub struct LogoRef {
 }
 
 /// A logo variant's form: the SVG itself, or a 96×96 PNG of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum LogoFormat {
     Svg,
@@ -493,7 +503,7 @@ pub enum LogoFormat {
 }
 
 /// A harness as clients know it: `harnesses {}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HarnessInfo {
     pub id: ProviderId,
     pub name: String,
@@ -520,7 +530,7 @@ impl HarnessInfo {
 
 /// The harnesses a client knows, in the worker's order. An id it does not
 /// know has no capability and shows as itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct Harnesses(Vec<HarnessInfo>);
 
@@ -730,7 +740,7 @@ mod tests {
 /// (its own confirmations, an MCP server's request), as the bridge read it:
 /// what it asks, the choices it offers when it can tell, and how its terminal
 /// takes an answer, when the owner can give one from an app.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Dialog {
     pub id: String,
     #[serde(default)]
@@ -744,7 +754,7 @@ pub struct Dialog {
 }
 
 /// How a dialog's terminal takes an answer, as keys typed into it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DialogAnswer {
     /// A digit picks the option it numbers: Claude's own confirmations.
@@ -782,7 +792,7 @@ pub enum DialogChoice {
 
 /// The most text a dialog's field takes from an app.
 pub const MAX_DIALOG_TEXT: usize = 2000;
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct DialogOption {
     pub label: String,
     #[serde(default)]

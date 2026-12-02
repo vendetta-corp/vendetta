@@ -36,6 +36,7 @@ pub const MAX_TIMER_MS: i64 = 8 * 60 * 60 * 1000;
 
 /// The plugin UI's tones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Tone {
     Ask,
@@ -47,6 +48,7 @@ pub enum Tone {
 
 /// What an activity shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Content {
     pub title: String,
@@ -97,6 +99,7 @@ pub struct Content {
 /// percent), `window` as the Overview's strip labels it ("5h", "wk"), and
 /// when that window resets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Usage {
     pub name: String,
@@ -189,6 +192,7 @@ pub fn usage_band(left: u32) -> u8 {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Status {
     pub text: String,
@@ -197,6 +201,7 @@ pub struct Status {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Progress {
     pub value: u32,
@@ -205,6 +210,7 @@ pub struct Progress {
 
 /// `ends` counts down to that instant; `starts` counts up from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Timer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,6 +220,7 @@ pub struct Timer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Counter {
     pub label: String,
@@ -221,6 +228,7 @@ pub struct Counter {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Summary {
     pub needs: u32,
@@ -231,6 +239,7 @@ pub struct Summary {
 /// colour (0 to 11, the apps' project colours), and its agents that need
 /// the owner and work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProjectRow {
     pub name: String,
@@ -402,6 +411,7 @@ pub fn merge(base: &Content, update: &Update) -> Content {
 
 /// The fields an update may change, and those it clears.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Update {
     #[serde(default, skip_serializing_if = "Option::is_none")]

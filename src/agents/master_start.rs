@@ -221,15 +221,6 @@ impl Drop for Guard {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Confirmation {
-    pub(crate) project: String,
-    pub(crate) target: String,
-    pub(crate) server_key: String,
-    pub(crate) id: String,
-}
-
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Receipt {

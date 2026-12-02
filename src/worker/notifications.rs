@@ -625,7 +625,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             if let Some(reply) = asked {
                 let _ = reply.try_send(
                     result
-                        .map(|outcome| outcome.json())
+                        .map(|outcome| outcome.answer())
                         .map_err(|error| format!("{error:#}")),
                 );
             }
@@ -1436,7 +1436,7 @@ impl Message {
 impl Message {
     /// What plugins that deliver alerts, such as ntfy, send: private by
     /// default as `[notifications]` says, and until when it is worth sending.
-    fn push(&self, deadline: Instant) -> serde_json::Value {
+    fn push(&self, deadline: Instant) -> vendetta_protocol::rpc::plugins::Push {
         let expires_ms = chrono::Utc::now().timestamp_millis()
             + i64::try_from(
                 deadline
@@ -1444,8 +1444,13 @@ impl Message {
                     .as_millis(),
             )
             .unwrap_or(i64::MAX / 2);
-        serde_json::json!({"title": self.title, "body": self.body, "chat": self.chat,
-            "expires_ms": expires_ms})
+        vendetta_protocol::rpc::plugins::Push {
+            title: self.title.clone(),
+            body: self.body.clone(),
+            chat: self.chat.clone(),
+            expires_ms,
+            test: false,
+        }
     }
 }
 
@@ -1548,7 +1553,7 @@ fn hud_notice(
     (title, project, pane): (&str, &str, &str),
     master: bool,
     text: &str,
-) -> Option<serde_json::Value> {
+) -> Option<vendetta_protocol::rpc::plugins::Notification> {
     let provider = provider_label(provider)?;
     let event = event_label(activity)?;
     let agent = if master {
@@ -1567,10 +1572,15 @@ fn hud_notice(
     if text.trim().chars().count() > HUD_CHARS {
         shown.push('…');
     }
-    Some(
-        serde_json::json!({"agent": agent, "project": project, "pane": pane,
-        "provider": provider, "event": event, "text": shown}),
-    )
+    Some(vendetta_protocol::rpc::plugins::Notification {
+        agent,
+        project: project.to_owned(),
+        pane: pane.to_owned(),
+        provider: provider.to_owned(),
+        event: event.to_owned(),
+        text: shown,
+        ..Default::default()
+    })
 }
 
 /// How many alerts one machine's agents may send the owner a minute: a
@@ -1638,7 +1648,7 @@ struct Alert {
     key: String,
     updated_ms: i64,
     message: Arc<Message>,
-    hud: Option<serde_json::Value>,
+    hud: Option<vendetta_protocol::rpc::plugins::Notification>,
     expiry: Duration,
 }
 

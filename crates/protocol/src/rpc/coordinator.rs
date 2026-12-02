@@ -35,7 +35,9 @@ pub fn valid_worker_id(id: &str) -> bool {
 // The registry.
 
 /// Whether the coordinator hears from an enrolled worker now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerState {
     Linked,
@@ -44,7 +46,7 @@ pub enum WorkerState {
 }
 
 /// A machine one worker hosts, as `list_workers` shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkerMachine {
     pub name: String,
     #[serde(default)]
@@ -58,7 +60,7 @@ pub struct WorkerMachine {
 }
 
 /// One enrolled worker.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Worker {
     pub id: String,
     pub name: String,
@@ -89,13 +91,13 @@ pub struct Worker {
 }
 
 /// Every enrolled worker. Any client, on the coordinator.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListWorkers {}
 
 request!(ListWorkers = "list_workers" => ListWorkersReply);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ListWorkersReply {
     #[serde(default)]
     pub workers: Vec<Worker>,
@@ -103,7 +105,7 @@ pub struct ListWorkersReply {
 
 /// A single-use code a worker joins with: 10 minutes, 5 tries. Owner only,
 /// on the coordinator.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorInvite {
     /// The joining worker's name; else the name it gives.
@@ -113,7 +115,7 @@ pub struct CoordinatorInvite {
 
 request!(CoordinatorInvite = "coordinator_invite" => Invitation);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Invitation {
     pub code: String,
     pub expires_ms: i64,
@@ -121,18 +123,20 @@ pub struct Invitation {
 
 /// Unenrolls a worker: its token is refused, its leases dropped, and later
 /// credential syncs leave it out. Owner only, on the coordinator.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorRemove {
     pub id: String,
 }
 
-request!(CoordinatorRemove = "coordinator_remove");
+request!(CoordinatorRemove = "coordinator_remove" => super::control::Done);
 
 // A worker's side.
 
 /// A worker's link to its coordinator.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkState {
     /// No `[coordinator]` table: the worker works alone, as without one.
@@ -144,13 +148,13 @@ pub enum LinkState {
 }
 
 /// This worker's coordinator and its link. Any client, on a worker.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorStatus {}
 
 request!(CoordinatorStatus = "coordinator_status" => CoordinatorStatusReply);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CoordinatorStatusReply {
     #[serde(default)]
     pub state: LinkState,
@@ -176,7 +180,7 @@ pub struct CoordinatorStatusReply {
 
 /// The proxies a coordinator runs for its workers (docs/dev/coordinator-proxies.md):
 /// the owner's Claude login, and git for these hosts. Told at each welcome.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Proxies {
     #[serde(default)]
@@ -196,7 +200,7 @@ impl Proxies {
 
 /// The worker that runs the Master: `[coordinator] master_worker`, else the
 /// first worker enrolled.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MasterWorker {
     pub id: String,
@@ -206,7 +210,7 @@ pub struct MasterWorker {
 // Enrollment and the link, worker to coordinator.
 
 /// What `vendetta coordinator join URL CODE` sends.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Join {
     pub code: String,
@@ -228,14 +232,14 @@ pub struct Join {
 
 /// The coordinator's answer to a [`Join`]; it keeps only the token's
 /// SHA-256.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Joined {
     pub worker_id: String,
     pub token: String,
 }
 
 /// A link's first frame, worker to coordinator, over TLS.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinkHello {
     pub worker_id: String,
@@ -253,7 +257,7 @@ pub struct LinkHello {
 // Leases.
 
 /// How a lease's job behaves while the coordinator cannot be reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Expiry {
     /// Stops at expiry: a credential's refresh, the Personal Hub.
@@ -283,7 +287,7 @@ pub fn lease_expiry(job: &str) -> Option<Expiry> {
 /// A grant: `holder` runs `job` until `expires_ms` unless renewed. `epoch`
 /// rises with each grant of the job; every write the lease guards carries
 /// it, and a stale one is refused ([`LEASE_STALE`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Lease {
     pub job: String,
     pub holder: String,
@@ -293,7 +297,7 @@ pub struct Lease {
 
 /// Asks for a job's lease; the answer is the grant, this worker's or the
 /// current holder's. On the link only.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LeaseAcquire {
     pub job: String,
@@ -302,7 +306,7 @@ pub struct LeaseAcquire {
 request!(LeaseAcquire = "lease_acquire" => Lease);
 
 /// Renews this worker's grant of the epoch it holds.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LeaseRenew {
     pub job: String,
@@ -312,7 +316,7 @@ pub struct LeaseRenew {
 request!(LeaseRenew = "lease_renew" => Lease);
 
 /// Gives a grant up before it expires.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LeaseRelease {
     pub job: String,
@@ -326,7 +330,7 @@ request!(LeaseRelease = "lease_release");
 /// A place a worker can run agents on, as it reports it: `host` or one of
 /// its machines; in a reply, another worker's as `WORKER` or
 /// `WORKER/MACHINE` by that worker's name, with its id.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorkerPlace {
     pub place: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -341,7 +345,7 @@ pub struct WorkerPlace {
 /// worker's own checkouts (the coordinator replaces what it held of them),
 /// its places, and its project-file trust by project id, which counts only
 /// at a worker's first sync. On the link only.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectsSync {
     #[serde(default)]
@@ -356,7 +360,7 @@ request!(ProjectsSync = "projects_sync" => ProjectsSyncReply);
 
 /// Every record as the caller sees it: its own checkouts with no `worker`,
 /// the others' named theirs; the other workers' places; and the trust.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectsSyncReply {
     /// The caller's name.
     #[serde(default)]
@@ -376,7 +380,7 @@ pub struct ProjectsSyncReply {
 /// The bindings of a project's declared agents, from the worker that runs
 /// its file: keys wrapped as their worker's, places by worker name, no
 /// folder. Another worker that comes to run the file takes them up.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectsBindings {
     pub id: String,
@@ -387,7 +391,7 @@ request!(ProjectsBindings = "projects_bindings");
 
 /// `project_set` as the coordinator serves it: `default_place` as the
 /// caller names places. Answers the record as the caller sees it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectsSet {
     pub id: String,
@@ -401,7 +405,7 @@ request!(ProjectsSet = "projects_set" => super::projects::ProjectRecord);
 
 /// Sets a project's trust (`trusted` as the worker keeps it), or removes it
 /// with none.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectsTrust {
     pub id: String,
@@ -415,7 +419,7 @@ request!(ProjectsTrust = "projects_trust");
 
 /// One file of a release, installed at `path` under the install prefix
 /// (`bin/vendetta`, `share/vendetta/web/index.html`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseFile {
     pub path: String,
@@ -427,7 +431,7 @@ pub struct ReleaseFile {
 }
 
 /// What a release is, as its publisher signed it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseManifest {
     pub version: String,
@@ -454,7 +458,7 @@ impl ReleaseManifest {
 /// A manifest and its publisher's Ed25519 signature over
 /// [`ReleaseManifest::signed_bytes`], base64. A worker installs it only when
 /// `publisher` is among its `release_keys` and every digest matches.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Release {
     pub manifest: ReleaseManifest,
@@ -463,13 +467,13 @@ pub struct Release {
 
 /// The releases the coordinator keeps: the newest two per triple. Owner
 /// only, on the coordinator.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListReleases {}
 
 request!(ListReleases = "list_releases" => ListReleasesReply);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ListReleasesReply {
     #[serde(default)]
     pub releases: Vec<ReleaseManifest>,
@@ -479,7 +483,7 @@ pub struct ListReleasesReply {
 /// once, each with its triple's release. If any fails its health check,
 /// every one rolls back. Owner only, on the coordinator; refused while a
 /// rollout runs or a linked worker's triple has no release.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutStart {
     pub revision: String,
@@ -488,13 +492,13 @@ pub struct RolloutStart {
 request!(RolloutStart = "rollout_start" => Rollout);
 
 /// The current or last rollout. Any client, on the coordinator.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutStatus {}
 
 request!(RolloutStatus = "rollout_status" => RolloutStatusReply);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RolloutStatusReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollout: Option<Rollout>,
@@ -502,7 +506,9 @@ pub struct RolloutStatusReply {
 
 /// Where a rollout is. The coordinator goes first; then all workers apply
 /// together, and are healthy together or all roll back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RolloutPhase {
     #[default]
@@ -514,7 +520,9 @@ pub enum RolloutPhase {
 }
 
 /// One participant's part in a rollout.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateState {
     #[default]
@@ -526,7 +534,7 @@ pub enum UpdateState {
     RolledBack,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RolloutWorker {
     pub id: String,
     pub state: UpdateState,
@@ -541,7 +549,7 @@ pub struct RolloutWorker {
     pub machines_error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Rollout {
     pub revision: String,
     /// The revision every participant returns to on a rollback.

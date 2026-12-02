@@ -17,7 +17,7 @@ use std::{
 use vendetta_dictation::{Recipient, Taken, kept::Destination};
 use vendetta_protocol::rpc::{
     agents::{AgentInWindow, ListAgents},
-    conversation::{Origin, OriginKind, SendMessage},
+    conversation::{Origin, OriginKind, SendMessage, SendRefusal},
 };
 use vendetta_protocol::{Client, InputBlockReason, State};
 use vendetta_ui_common::plugin::control_socket;
@@ -282,11 +282,13 @@ impl Recipient for Target {
             sent: checked.elapsed(),
         });
         let reply = reply?;
-        if reply["submitted"] == true {
+        if reply.submitted {
             return Ok(if working { Taken::Queued } else { Taken::Now });
         }
-        let reason = serde_json::from_value::<InputBlockReason>(reply["reason"].clone())
-            .unwrap_or(InputBlockReason::Unavailable);
+        let reason = match reply.reason {
+            Some(SendRefusal::Blocked(reason)) => reason,
+            _ => InputBlockReason::Unavailable,
+        };
         bail!("{}", reason.message().trim_end_matches('.'))
     }
 
