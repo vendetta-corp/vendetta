@@ -8,6 +8,7 @@ use anyhow::{Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex};
+use vendetta_protocol::rpc::ui::{AgentNote, Note, NoteList};
 
 /// Distinct keys one plugin may use, across all its agents.
 pub(crate) const KEYS: usize = 4;
@@ -36,7 +37,7 @@ static HELD: LazyLock<Mutex<HashMap<u64, Held>>> = LazyLock::new(Mutex::default)
 
 struct Notes {
     next: u64,
-    notes: VecDeque<Value>,
+    notes: VecDeque<Note>,
 }
 
 static NOTES_RING: Mutex<Notes> = Mutex::new(Notes {
@@ -232,10 +233,12 @@ pub(crate) fn worker_note(conversation_key: &str, text: &str) {
 pub(crate) fn note(plugin: Option<&str>, conversation_key: &str, text: &str) {
     let mut ring = NOTES_RING.lock().unwrap();
     ring.next += 1;
-    let mut note = json!({"id": ring.next, "conversation_key": conversation_key, "text": text});
-    if let Some(plugin) = plugin {
-        note["plugin"] = json!(plugin);
-    }
+    let note = Note {
+        id: ring.next,
+        conversation_key: conversation_key.to_owned(),
+        text: text.to_owned(),
+        plugin: plugin.map(str::to_owned),
+    };
     ring.notes.push_back(note);
     while ring.notes.len() > NOTES {
         ring.notes.pop_front();
@@ -243,13 +246,13 @@ pub(crate) fn note(plugin: Option<&str>, conversation_key: &str, text: &str) {
 }
 
 /// `agent_note {conversation_key, text}` from a supervised plugin.
-pub(crate) fn plugin_note(plugin: &str, params: &Value) -> Result<()> {
-    let conversation = params["conversation_key"].as_str().unwrap_or_default();
+pub(crate) fn plugin_note(plugin: &str, params: &AgentNote) -> Result<()> {
+    let conversation = params.conversation_key.as_str();
     ensure!(
         !conversation.is_empty() && conversation.len() <= CONVERSATION_KEY,
         "conversation_key must be 1 to {CONVERSATION_KEY} bytes"
     );
-    let text = params["text"].as_str().unwrap_or_default();
+    let text = params.text.as_str();
     ensure!(
         !text.trim().is_empty()
             && text.chars().count() <= NOTE
@@ -261,8 +264,10 @@ pub(crate) fn plugin_note(plugin: &str, params: &Value) -> Result<()> {
 }
 
 /// `agent_notes`: the newest notes, oldest first.
-pub(crate) fn notes() -> Value {
-    json!({"notes": NOTES_RING.lock().unwrap().notes})
+pub(crate) fn notes() -> NoteList {
+    NoteList {
+        notes: NOTES_RING.lock().unwrap().notes.iter().cloned().collect(),
+    }
 }
 
 #[cfg(test)]
@@ -374,20 +379,14 @@ mod tests {
 
     #[test]
     fn notes_keep_the_newest_and_name_the_plugin() {
-        plugin_note(
-            "delta",
-            &json!({"conversation_key": "c-note", "text": "Reloaded"}),
-        )
-        .unwrap();
-        assert!(plugin_note("delta", &json!({"conversation_key": "c-note", "text": ""})).is_err());
-        assert!(
-            plugin_note(
-                "delta",
-                &json!({"conversation_key": "c-note", "text": "x".repeat(NOTE + 1)})
-            )
-            .is_err()
-        );
-        let listed = notes();
+        let note_of = |text: String| AgentNote {
+            conversation_key: "c-note".into(),
+            text,
+        };
+        plugin_note("delta", &note_of("Reloaded".into())).unwrap();
+        assert!(plugin_note("delta", &note_of(String::new())).is_err());
+        assert!(plugin_note("delta", &note_of("x".repeat(NOTE + 1))).is_err());
+        let listed = serde_json::to_value(notes()).unwrap();
         let mine: Vec<&Value> = listed["notes"]
             .as_array()
             .unwrap()
@@ -399,7 +398,7 @@ mod tests {
         for n in 0..NOTES + 5 {
             note(None, "c-ring", &format!("note {n}"));
         }
-        let listed = notes();
+        let listed = serde_json::to_value(notes()).unwrap();
         let all = listed["notes"].as_array().unwrap();
         assert_eq!(all.len(), NOTES);
         assert_eq!(all.last().unwrap()["text"], format!("note {}", NOTES + 4));
