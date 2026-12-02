@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// The longest title or message a report may carry.
 pub const MAX_DICTATION_TEXT: usize = 1024;
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Dictation {
     Listening {

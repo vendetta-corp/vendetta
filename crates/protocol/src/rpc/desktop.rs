@@ -42,7 +42,7 @@ pub struct FocusWindow {
     pub pid: u32,
 }
 
-request!(FocusWindow = "focus_window");
+request!(FocusWindow = "focus_window" => super::plugins::Done);
 
 /// The viewports of every host inside the desktop window of process `pid`,
 /// and whether a full chooser shows in each.
@@ -84,7 +84,7 @@ pub struct ChooserShown {
     pub client: Option<String>,
 }
 
-request!(ChooserShown = "chooser_shown");
+request!(ChooserShown = "chooser_shown" => super::plugins::Done);
 
 /// The Master key in `viewport`: the chooser in its active pane, if one
 /// shows there, is told to select the Master (`focus_master`).

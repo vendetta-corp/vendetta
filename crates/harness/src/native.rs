@@ -31,15 +31,7 @@ pub fn detail(id: &str, state: &str) -> String {
 }
 
 /// What became of a prompt after its settlement, as the helper saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Delivery {
-    Waiting,
-    Read,
-    Dropped,
-    /// The owner withdrew it while it was still held: it never reached the agent.
-    Cancelled,
-}
+pub use vendetta_protocol::rpc::plugins::Delivery;
 
 /// A permission dialog as the Mod describes it: which call asks, the first
 /// line of each string field of its input, and why Claude asks.

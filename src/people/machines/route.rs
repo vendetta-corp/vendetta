@@ -1123,7 +1123,7 @@ fn teams(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Valu
 /// Every linked machine's prompts, as the worker's `prompts` lists them
 /// after its own: keys wrapped, ids `NAME:<id>`. Who sent one is the
 /// machine's to say, so a sender's conversation is left out.
-pub fn machine_prompts() -> Vec<Value> {
+pub fn machine_prompts() -> Vec<vendetta_protocol::rpc::plugins::PromptState> {
     let Some(links) = super::link::links() else {
         return Vec::new();
     };
@@ -1144,7 +1144,9 @@ pub fn machine_prompts() -> Vec<Value> {
                 _ => continue,
             };
             prompt["prompt"] = json!(format!("{name}:{id}"));
-            all.push(prompt);
+            if let Ok(prompt) = serde_json::from_value(prompt) {
+                all.push(prompt);
+            }
         }
     }
     all

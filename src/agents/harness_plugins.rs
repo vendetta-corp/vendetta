@@ -308,6 +308,16 @@ fn move_to(
     moved
 }
 
+/// A declaration as sent is within [`MAX_DECLARATION`].
+pub(crate) fn bounded(declaration: &serde_json::Value) -> Result<()> {
+    ensure!(
+        serde_json::to_vec(declaration)?.len() <= MAX_DECLARATION,
+        "A declaration takes at most {} KiB",
+        MAX_DECLARATION / 1024
+    );
+    Ok(())
+}
+
 /// A supervised harness plugin's `set_harness`: `plugin`, live as `pid`
 /// started at `start`, declares `declaration` on control connection
 /// `connection` and already serves it (docs/protocol.md, "Harnesses").
@@ -316,15 +326,8 @@ pub(crate) fn set(
     pid: u32,
     start: &str,
     connection: u64,
-    declaration: serde_json::Value,
+    declaration: Declaration,
 ) -> Result<()> {
-    ensure!(
-        serde_json::to_vec(&declaration)?.len() <= MAX_DECLARATION,
-        "A declaration takes at most {} KiB",
-        MAX_DECLARATION / 1024
-    );
-    let declaration: Declaration =
-        serde_json::from_value(declaration).context("Invalid declaration")?;
     let id = declaration.id.clone();
     let _setting = SETTING.lock().unwrap();
     {

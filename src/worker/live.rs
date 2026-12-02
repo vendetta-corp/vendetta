@@ -6,7 +6,6 @@
 //! agent is no longer listed, or after Apple's 8 hours.
 
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use vendetta_kit::live::{self as kit, Content, Counter, Progress, Status, Timer, Tone, Update};
@@ -21,32 +20,7 @@ pub(super) const MAX_AGE_MS: i64 = 8 * 60 * 60 * 1000 - 5 * 60 * 1000;
 /// The longest an ended activity stays on the lock screen: Apple's 4 hours.
 const MAX_DISMISS_MS: i64 = 4 * 60 * 60 * 1000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum State {
-    Active,
-    Ended,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Activity {
-    /// `agent:KEY`, `plugin:NAME`, or `root`: who may update and end it.
-    pub(super) id: String,
-    /// The agent's conversation, whose chat a tap opens.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) conversation_key: Option<String>,
-    /// What set it last; an agent's conversation is `conversation_key`.
-    pub(super) origin: Origin,
-    pub(super) content: Content,
-    pub(super) started_ms: i64,
-    pub(super) updated_ms: i64,
-    pub(super) state: State,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) ended_ms: Option<i64>,
-    /// When an ended one leaves the lock screen; absent: at once.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) dismiss_ms: Option<i64>,
-}
+pub(crate) use vendetta_protocol::rpc::alerts::{LiveActivity as Activity, LiveState as State};
 
 /// Who calls: what `live_set` and `live_end` act on. Every process no agent
 /// or plugin claims shares the root's one activity.
@@ -78,28 +52,7 @@ pub(crate) struct Live {
 
 /// `live_set`: whole content starts or replaces the caller's activity; an
 /// update changes the one showing.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Set {
-    #[serde(default)]
-    pub(super) content: Option<Content>,
-    #[serde(default)]
-    pub(super) update: Option<Update>,
-    /// The agent it belongs to when no agent calls: a live agent's key.
-    #[serde(default)]
-    pub(crate) agent: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct End {
-    /// How long the ended activity stays on the lock screen.
-    #[serde(default)]
-    pub(super) dismiss_after_ms: Option<i64>,
-    /// As [`Set::agent`].
-    #[serde(default)]
-    pub(crate) agent: Option<String>,
-}
+pub(crate) use vendetta_protocol::rpc::alerts::{LiveEnd as End, LiveSet as Set};
 
 impl Live {
     pub(crate) fn set(&mut self, caller: &Caller, set: Set, now_ms: i64) -> Result<&Activity> {
@@ -145,6 +98,7 @@ impl Live {
                     state: State::Active,
                     ended_ms: None,
                     dismiss_ms: None,
+                    worker: None,
                 });
                 self.active.len() - 1
             }

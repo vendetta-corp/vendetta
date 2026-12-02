@@ -349,7 +349,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     let later = "2033-05-18T05:00:00Z";
     let (changed, added) =
         plugin_upsert_in(&Fake, &mut state, "hub", schedule("hub-a", later), now).unwrap();
-    assert!(changed && added["schedule"]["plugin"] == "hub", "{added}");
+    assert!(changed && added.schedule["plugin"] == "hub", "{added:?}");
     // Its own prefix only, and never another's id.
     assert!(plugin_upsert_in(&Fake, &mut state, "hub", schedule("other-a", later), now).is_err());
     assert!(plugin_upsert_in(&Fake, &mut state, "hub", schedule("hub-", later), now).is_err());
@@ -358,7 +358,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     assert!(plugin_upsert_in(&Fake, &mut state, "hub", forged, now).is_err());
     let (_, taken) =
         plugin_upsert_in(&Fake, &mut state, "hub-a", schedule("hub-a-x", later), now).unwrap();
-    assert!(taken["schedule"]["plugin"] == "hub-a");
+    assert!(taken.schedule["plugin"] == "hub-a");
     assert!(plugin_remove_in(&mut state, "hub-a", "hub-a").is_err());
     // The same again changes nothing; a past one-off is added spent.
     let (changed, _) =
@@ -373,7 +373,7 @@ fn plugin_schedules_are_their_plugins_alone() {
         now,
     )
     .unwrap();
-    assert_eq!(due["schedule"]["enabled"], true);
+    assert_eq!(due.schedule["enabled"], true);
     // Once claimed at that time, it stays off.
     let record = state
         .records
@@ -390,7 +390,7 @@ fn plugin_schedules_are_their_plugins_alone() {
         now,
     )
     .unwrap();
-    assert_eq!(again["schedule"]["enabled"], false);
+    assert_eq!(again.schedule["enabled"], false);
     assert!(plugin_remove_in(&mut state, "hub", "hub-old").unwrap());
     assert!(!plugin_remove_in(&mut state, "hub", "hub-old").unwrap());
     paths.save("state.json", &state).unwrap();

@@ -248,7 +248,7 @@ enum Action {
         at: Option<String>,
         /// The sound devices play.
         #[arg(long, value_enum, default_value = "ping")]
-        sound: worker::alerts::Sound,
+        sound: worker::alerts::SoundArg,
         /// Cancel the pending alert or timer with this ID instead.
         #[arg(long, value_name = "ID", conflicts_with_all = ["text", "after", "at"])]
         cancel: Option<u64>,
@@ -262,7 +262,7 @@ enum Action {
         text: Option<String>,
         /// The sound devices play.
         #[arg(long, value_enum, default_value = "ping")]
-        sound: worker::alerts::Sound,
+        sound: worker::alerts::SoundArg,
     },
     /// Show a Live Activity on the owner's iPhone: what this agent is doing,
     /// with progress, a timer, and counters. One per agent.
@@ -492,7 +492,7 @@ fn main() -> Result<()> {
             text: text.unwrap_or_default(),
             after,
             at,
-            sound,
+            sound: sound.into(),
         };
         return worker::alerts::command(&request, "Alert");
     }
@@ -505,7 +505,7 @@ fn main() -> Result<()> {
         let timer = worker::alerts::Timer {
             duration,
             text,
-            sound,
+            sound: sound.into(),
         };
         return worker::alerts::command(&timer.into(), "Timer");
     }
