@@ -102,6 +102,10 @@ def handler(answer, usage=(1, 1), headers=None):
             self.wfile.write(body)
 
         def do_GET(self):
+            if self.path.startswith('/api/claude_code/policy_limits'):
+                # What the API answers an account with no organization policy: without it,
+                # Claude refuses a Mod's network access, its bridge to Vendetta included.
+                return self.reply('application/json', b'{"restrictions":{}}')
             self.reply('application/json', b'{"data":[]}')
 
         def do_POST(self):

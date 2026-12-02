@@ -25,8 +25,10 @@ and the Master all use the same launcher, unless you ask for a
 
 Claude Code agents that Vendetta launches skip the workspace trust prompt for their
 git root, or for the directory itself outside a repository. Vendetta records
-Claude's own `hasTrustDialogAccepted` setting before launch. Claude started by hand
-still asks.
+Claude's own `hasTrustDialogAccepted` setting before launch. On a computer where
+Claude never ran, such as one whose Claude login is the coordinator's, it also
+marks Claude's first-run setup done, whose theme picker would hold the launch.
+Claude started by hand still asks.
 
 ## Launch arguments
 

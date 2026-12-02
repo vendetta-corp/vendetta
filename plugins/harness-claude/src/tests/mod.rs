@@ -73,6 +73,20 @@ fn a_launch_names_its_conversation() {
 }
 
 #[test]
+fn a_fresh_account_gets_a_private_config_past_onboarding() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join(".claude.json");
+    trust(&config, Path::new("/a")).unwrap();
+    let value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    assert_eq!(value["hasCompletedOnboarding"], true);
+    assert_eq!(value["projects"]["/a"]["hasTrustDialogAccepted"], true);
+    assert_eq!(
+        fs::metadata(&config).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
 fn trust_marks_only_the_root_and_keeps_everything_else() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join(".claude.json");
@@ -90,6 +104,12 @@ fn trust_marks_only_the_root_and_keeps_everything_else() {
         0o600
     );
     assert!(!config.with_extension("json.lock").exists());
+    // Onboarding already answered stays as it was; trust alone is added.
+    assert!(value.get("hasCompletedOnboarding").is_some());
+    fs::write(&config, r#"{"hasCompletedOnboarding":false}"#).unwrap();
+    trust(&config, Path::new("/a")).unwrap();
+    let value: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    assert_eq!(value["hasCompletedOnboarding"], false);
     // While Claude holds its lock, the dialog is left to Claude.
     fs::create_dir(config.with_extension("json.lock")).unwrap();
     assert!(trust(&config, Path::new("/c")).is_err());
