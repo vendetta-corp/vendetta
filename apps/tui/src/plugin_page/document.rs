@@ -1535,11 +1535,20 @@ impl View {
             }
             Direction::Down | Direction::Up => {
                 let down = direction == Direction::Down;
-                let next = if down {
+                let line = if down {
                     targets[at + 1..].iter().find(|(other, _)| *other > row)
                 } else {
                     targets[..at].iter().rev().find(|(other, _)| *other < row)
-                };
+                }
+                .map(|(other, _)| *other);
+                // On that line, the target nearest this one's column; the
+                // leftmost of two as near.
+                let next = line.and_then(|line| {
+                    targets
+                        .iter()
+                        .filter(|(other, _)| *other == line)
+                        .min_by_key(|(_, target)| target.x.abs_diff(current.x))
+                });
                 let offset = self.offset.get();
                 match next {
                     Some((other, target)) if other.abs_diff(row) < height => {

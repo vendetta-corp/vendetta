@@ -1110,8 +1110,10 @@ print(",".join(reached))
             assert gitdemo['default_place'] == 'gitdemo', gitdemo
             choice = next(p for p in gitdemo['places'] if p['place'] == 'gitdemo')
             assert choice['clonable'] and not choice.get('reason'), gitdemo['places']
-            other = next(p for p in gitdemo['places'] if p['place'] == name)
-            assert other['reason'].startswith('project_no_checkout'), other
+            # Places are this computer and the project's own sandboxes: the machine
+            # running another project is never offered, though a start naming it is refused.
+            assert choice['kind'] == 'sandbox', choice
+            assert all(p['place'] != name for p in gitdemo['places']), gitdemo['places']
             refused = owner.call('create_agent', {'provider': 'claude', 'project_id': git_id, 'place': name},
                                  error=True)
             assert refused.startswith('project_no_checkout'), refused
