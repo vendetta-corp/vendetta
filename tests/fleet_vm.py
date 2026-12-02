@@ -298,35 +298,33 @@ class Model:
                 parts.append('TOOL-RESULT:' + Model.text_of(block.get('content')))
         return '\n'.join(parts)
 
-    def answer(self, _text, request):
-        messages = request.get('messages') or []
-        # Claude may close the turn's prompt with a message of its own (the date): the
-        # newest user messages since the last reply are the prompt.
-        since = []
-        for message in reversed(messages):
-            if message.get('role') != 'user':
-                break
-            since.insert(0, self.text_of(message['content']))
-        last = '\n'.join(since)
+    def answer(self, text, request):
         tools = [tool.get('name', '') for tool in request.get('tools') or []]
+        # The newest of what the test asks wins: the request carries the whole conversation.
+        asked = {match.start(): match.group(0) for match in
+                 re.finditer(r'VM-PING-[A-Za-z0-9-]+|USE-TOOL|STAND-RESULT-cping-[A-Z-]+|"tool_use_id": ?"toolu_search"',
+                             text)}
+        newest = asked[max(asked)] if asked else ''
         with self.lock:
-            self.requests.append({'last': last, 'tools': tools})
+            self.requests.append({'last': newest, 'tools': tools, 'text': text})
             with open(self.log, 'a') as out:
-                out.write(json.dumps({'last': last[-600:], 'tools': tools[:80],
-                                      'system': str(request.get('system'))[:300]}) + '\n')
+                out.write(json.dumps({'newest': newest, 'tools': tools[:80]}) + '\n')
         if not tools:
             # Claude's own side requests, such as a session's title, which quote the prompt.
             return 'Fleet test'
-        if 'TOOL-RESULT:' in last:
-            return 'TOOL-SAW ' + last.split('TOOL-RESULT:', 1)[1].strip()
-        if 'USE-TOOL' in last:
+        if newest.startswith('STAND-RESULT-'):
+            return 'TOOL-SAW ' + newest
+        if newest == 'USE-TOOL' or newest.startswith('"tool_use_id'):
             name = next((tool for tool in tools if tool.endswith('__cping')), None)
-            if name is None:
-                return 'NO-CPING-TOOL among ' + ' '.join(tools)
-            return model.tool('toolu_cping', name, {})
-        pings = re.findall(r'VM-PING-([A-Za-z0-9-]+)', last)
-        if pings:
-            return 'VM-PONG-' + pings[-1]
+            if name:
+                return model.tool('toolu_cping', name, {})
+            # Claude defers MCP tools: their names are listed, loaded through ToolSearch.
+            deferred = re.findall(r'mcp__[A-Za-z0-9_-]+__cping', text)
+            if deferred and newest == 'USE-TOOL' and 'ToolSearch' in tools:
+                return model.tool('toolu_search', 'ToolSearch', {'query': f'select:{deferred[-1]}'})
+            return 'NO-CPING-TOOL among ' + ' '.join(tools)
+        if newest.startswith('VM-PING-'):
+            return 'VM-PONG-' + newest.removeprefix('VM-PING-')
         return 'Fleet test'
 
     def seen(self, needle):
@@ -601,10 +599,12 @@ git -C /tmp/app push -q origin main
         assert done.returncode == 0, f'agent create (tools) failed:\n{done.stdout}\n{done.stderr}'
         tools_agent = key_of(json.loads(done.stdout))
         answered(tools_agent, 'VM-PONG-tools')
-        offered = next(request['tools'] for request in reversed(stand_in.requests) if 'VM-PING-tools' in
-                       request['last'])
-        cping = next((tool for tool in offered if tool.endswith('__cping')), None)
-        assert cping, f'vm\'s agent was offered no cping tool: {offered}'
+        offered = next(request for request in reversed(stand_in.requests)
+                       if request['last'] == 'VM-PING-tools' and request['tools'])
+        # Loaded or deferred, the tool is named in what Claude sends.
+        named = re.findall(r'mcp__[A-Za-z0-9_-]+__cping', offered['text'])
+        assert named, f'vm\'s agent was offered no cping tool: {offered["tools"]}'
+        cping = named[-1]
         server = cping.rsplit('__', 1)[0]
         # The owner allows the gateway's tools once, as in Claude's own settings.
         vm.ssh(f'''python3 - <<'EOF'
