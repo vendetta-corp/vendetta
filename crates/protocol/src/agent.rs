@@ -266,7 +266,7 @@ pub struct AgentInfo {
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,
-    /// The terminal host that shows it.
+    /// The terminal that shows it.
     #[serde(default)]
     pub server_key: Option<String>,
     /// The owner keeps its conversation from auto-delete.

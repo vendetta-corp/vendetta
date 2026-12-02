@@ -145,7 +145,7 @@ struct State {
     hurry: bool,
     /// A change the cache on disk lacks.
     unsaved: bool,
-    /// The terminal host listed sessions at least once: until then the
+    /// The terminal listed sessions at least once: until then the
     /// cache's repos are kept though no project names them yet.
     listed: bool,
     /// The item pages built, by id, least recently wanted first: at most
