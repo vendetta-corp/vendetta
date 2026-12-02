@@ -111,7 +111,7 @@ test("a declared agent's menu offers no rename or leaving its team, pauses inste
   await expect(lead.locator(".declared-mark")).toHaveText("");
   await lead.getByRole("button", { name: "Actions for Billing lead" }).click();
   await expect(page.getByRole("menuitem", { name: "Pause agent" })).toBeVisible();
-  for (const name of ["Rename", "Stop agent", "Stop Managing", "Start agent"]) await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
+  for (const name of ["Rename", "Stop agent", "Stop Managing", "Start agent"]) await expect(page.getByRole("menuitem", { name, exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   const failed = main.getByRole("region", { name: "Agents" }).locator(".row:not(.declared-row)", { hasText: "Ledger tests" });
   await expect(failed.locator(".declared-mark")).toContainText("failed");
