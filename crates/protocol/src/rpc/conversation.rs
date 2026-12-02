@@ -18,7 +18,7 @@ requests! {
 
 /// Sets the calling agent's own plan, shown as its todos; none, or no items,
 /// clears it.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetAgentPlan {
     pub todos: Option<crate::plan::TodoSnapshot>,
@@ -27,7 +27,7 @@ pub struct SetAgentPlan {
 request!(SetAgentPlan = "set_agent_plan");
 
 /// Who sent a prompt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Origin {
     pub kind: OriginKind,
@@ -45,7 +45,7 @@ pub struct Origin {
 }
 
 /// What of a person's sent a prompt across a share.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Via {
     pub kind: ViaKind,
@@ -54,7 +54,7 @@ pub struct Via {
     pub name: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ViaKind {
     App,
@@ -64,7 +64,7 @@ pub enum ViaKind {
     Schedule,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginKind {
     /// The chooser, a supervised plugin for an owner message, an owner shell.
@@ -98,7 +98,7 @@ impl Origin {
 }
 
 /// A prompt for an agent, through its input guards.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendMessage {
     pub id: String,
@@ -115,7 +115,7 @@ request!(SendMessage = "send_message");
 
 /// A running agent's new model, effort, or both, by its handle or
 /// conversation key: `set_agent_choice`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetAgentChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,7 +131,7 @@ pub struct SetAgentChoice {
 request!(SetAgentChoice = "set_agent_choice");
 
 /// Who sent a prompt the scheduler submitted from its own process.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecordPrompt {
     pub conversation_key: String,
@@ -143,7 +143,7 @@ request!(RecordPrompt = "record_prompt");
 
 /// Withdraws a prompt `send_message` accepted that still waits where its
 /// harness holds it (`cancellable` in `prompts`), by its `prompt` id.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CancelPrompt {
     pub prompt: String,
@@ -152,7 +152,7 @@ pub struct CancelPrompt {
 request!(CancelPrompt = "cancel_prompt");
 
 /// An agent's messages since a cursor.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAgentMessages {
     pub id: String,
@@ -168,7 +168,7 @@ pub struct ReadAgentMessages {
 request!(ReadAgentMessages = "read_agent_messages");
 
 /// An agent's progress since a cursor.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAgentProgress {
     pub id: String,
@@ -183,7 +183,7 @@ pub struct ReadAgentProgress {
 request!(ReadAgentProgress = "read_agent_progress");
 
 /// Answers, or cancels, an agent's question.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerAgentQuestion {
     pub id: String,
@@ -197,7 +197,7 @@ pub struct AnswerAgentQuestion {
 request!(AnswerAgentQuestion = "answer_agent_question");
 
 /// Allows or denies an agent's approval request.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerAgentApproval {
     pub id: String,
@@ -210,7 +210,7 @@ request!(AnswerAgentApproval = "answer_agent_approval");
 /// The owner's answer to the dialog `dialog_id` an agent's terminal shows
 /// that its bridge did not raise: one of its options by index, or the text
 /// its field takes. Typed into the agent's tmux pane, then seen closed.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerAgentDialog {
     pub id: String,
@@ -224,7 +224,7 @@ pub struct AnswerAgentDialog {
 request!(AnswerAgentDialog = "answer_agent_dialog");
 
 /// A final reply's text, by its reference.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadFinal {
     pub reference: FinalReference,
@@ -233,7 +233,7 @@ pub struct ReadFinal {
 request!(ReadFinal = "read_final");
 
 /// An agent's transcript.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAgentHistory {
     pub id: String,

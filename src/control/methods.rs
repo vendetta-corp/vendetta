@@ -4269,6 +4269,8 @@ const METHODS: &[&[Method]] = &[
 ];
 
 #[cfg(test)]
+mod schema_tests;
+#[cfg(test)]
 mod tests;
 
 /// `info`'s plan and limits, with what harness `provider` merges in of its

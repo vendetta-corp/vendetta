@@ -7,6 +7,16 @@ core performs every check; a plugin can ask, never decide.
 Rust plugins use `vendetta-protocol` (`crates/protocol`): `Client`, the wire
 types, `ProviderId`, and shared data such as questions and session profiles.
 
+## Schema
+
+`vendetta api schema --json` prints every method as an [OpenRPC](https://spec.open-rpc.org)
+document, published at <https://docs.vendetta.sh/schema/control.openrpc.json>; without
+`--json` it lists the names. A method a wire type carries has its arguments as by-name
+`params`, the whole arguments object as `x-arguments` to validate a call's `params`
+against, and its answer as `result`; one not typed yet has `x-typed: false` and is
+described here alone. `x-frame` and `x-event` are the socket's frames and events. Who may
+call each method is in this page, not the schema.
+
 ## Who may call
 
 Any process of yours can connect. What it may call is checked on every call against
@@ -801,6 +811,7 @@ neither list nor touch.
 | `plan_selection {targets, entries, scopes}` | The owner's: the deletion plan for what they selected, `{plan, places}`, built from the worker's own state as `delete_selection` rebuilds it: `targets` the terminals to close as `[kind, location]`, `entries` the `list_history` entries to delete, each with the topics and chats bound to it and where they live, and `scopes` the selection's projects, windows, and panes, whose members it lists; `places` is `[topic, {platform, name}]` for each topic and chat, for showing. The chooser shows it and hands `plan` back unchanged. |
 | `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
+| `preview_schedule {cron? \| at?, timezone?}` | A draft's timing before it is saved: `{description, next_run}`, the cron in words and its next run; an invalid cron, instant, or zone is an error. The app's schedule editor uses it. |
 | `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}` `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
 | `project_colors {}` | `{colors: [{project, person?, color}]}`: every project colour the worker keeps, live or not; a live project without one takes one first, from one read of the agents, Chats before the rest, those needing the owner first, then the busiest. Each project keeps the colour it was first given, 0 to 11 (hue `45 + 30 × color` degrees), the first in the order 0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11 that no other live project has, or the least used. |
 | `canvas_color {project, color, person?}` | Gives any project, live or not, another of the 12 colors, 0 to 11, kept from then on (at most 500, those not live and oldest dropped first); `person` names another person's shared project. A name up to 256 bytes without control characters. Publishes `canvas`. |
@@ -1398,6 +1409,8 @@ as any call; the link waits 5 s longer. `args` are at most 23 MiB. A call is wri
 once and never resent: when a link ends after it, the caller gets `service_uncertain` (it
 may have run) and the far worker cancels it. Other errors: `machine_unknown`,
 `person_unknown`, `machine_unreachable`, `peer_unreachable`, and the far side's own.
+The far worker serves it as `remote_service_call`: a machine's worker on its control socket
+to its host's link alone, a person's worker over the admin's link.
 
 ### Methods the worker asks for
 
@@ -2030,7 +2043,8 @@ worker answers as its own proxy plugin's (`proxy_targets`, `git_targets`, `proxy
 its host's (`id` `host` on the worker, `kind` `worker`) and `worker:ID/INNER` for the rest,
 `instance` `worker:ID` or `worker:ID/NAME`, `dir` the coordinator's `p/KEY`; a report's
 targets go back to their worker unwrapped. `claude_sync` is
-`{synced: false}`.
+`{synced: false}`. `claude_push {access, expires_ms}`, the Claude proxy's only, pushes the
+holder's refreshed token back, sealed, under the `refresh` lease it holds.
 
 The `welcome` carries `proxies: {claude, git, tools?}`, whether the Claude proxy runs, `tools` whether its own tools plugin offers a gateway (`@coordinator`), and the git
 proxy's hosts. A joined worker keeps it, holds its own proxy plugins in standby, and

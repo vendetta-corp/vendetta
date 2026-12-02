@@ -26,6 +26,7 @@ pub mod reference;
 mod retried;
 pub mod rpc;
 pub mod schedule_run;
+pub mod schema;
 pub mod secrets;
 pub mod services;
 mod session;

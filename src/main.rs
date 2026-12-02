@@ -81,6 +81,22 @@ enum ToolsCommand {
     },
 }
 
+/// `vendetta api`.
+#[derive(Subcommand)]
+enum ApiCommand {
+    /// The control socket's methods as an OpenRPC document, or with --app the
+    /// app protocol's frames as JSON Schema: names alone, or with --json the
+    /// document, which docs.vendetta.sh/schema/ publishes.
+    Schema {
+        /// The app protocol (docs/app-protocol.md) instead of the control socket.
+        #[arg(long)]
+        app: bool,
+        /// Print the whole document.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Action {
@@ -278,9 +294,57 @@ enum Action {
         #[command(subcommand)]
         command: update::Update,
     },
+    /// The control socket's and app protocol's machine-readable schemas.
+    Api {
+        #[command(subcommand)]
+        command: ApiCommand,
+    },
     /// A command a plugin registers, such as `tui`.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
+}
+
+/// `vendetta api schema`: each method or request and whether a wire type
+/// carries it, or with `json` the document.
+fn api_schema(app: bool, json: bool) -> Result<()> {
+    let document = if app {
+        vendetta_app_wire::schema::document()
+    } else {
+        vendetta_protocol::schema::control()
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&document)?);
+        return Ok(());
+    }
+    let rows: Vec<(&str, bool)> = if app {
+        document["oneOf"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|frame| {
+                (
+                    frame["title"].as_str().unwrap_or_default(),
+                    frame["x-typed"] != false,
+                )
+            })
+            .collect()
+    } else {
+        document["methods"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|method| {
+                (
+                    method["name"].as_str().unwrap_or_default(),
+                    method["x-typed"] != false,
+                )
+            })
+            .collect()
+    };
+    for (name, typed) in &rows {
+        println!("{name}{}", if *typed { "" } else { "  (untyped)" });
+    }
+    Ok(())
 }
 
 /// The commands built into `vendetta`, which a plugin's never replace.
@@ -488,6 +552,12 @@ fn main() -> Result<()> {
     }) = &cli.command
     {
         return tools::status_command(*json);
+    }
+    if let Some(Action::Api {
+        command: ApiCommand::Schema { app, json },
+    }) = &cli.command
+    {
+        return api_schema(*app, *json);
     }
     if let Some(Action::McpBridge { socket }) = &cli.command {
         return vendetta_tools::mcp_bridge::run(socket, claude_proxy::admin_name());
