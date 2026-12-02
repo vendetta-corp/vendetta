@@ -559,7 +559,7 @@ request!(PeopleOverviewRequest = "people_overview" => PeopleOverview);
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum PeopleOverview {
-    Admin(Box<AdminOverview>),
+    Admin(AdminOverview),
     Person(PersonOverview),
 }
 
