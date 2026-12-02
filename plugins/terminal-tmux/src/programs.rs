@@ -41,7 +41,7 @@ pub struct Taps {
     asked: Mutex<HashMap<String, Instant>>,
     /// Each pane's first process, as last listed.
     pane_pids: Mutex<HashMap<String, u32>>,
-    /// Pipes an earlier host left, read once the server is known.
+    /// Pipes an earlier terminal left, read once the server is known.
     left: Mutex<Option<BTreeSet<String>>>,
     /// What [`Piped`] last wrote.
     written: Mutex<Option<Piped>>,
@@ -228,7 +228,7 @@ impl Taps {
             "-F",
             "#{pane_id}\t#{pane_pid}\t#{pane_pipe}\t#{pane_dead}",
         ])?;
-        // An earlier host's pipes, which tmux keeps until each pane next writes.
+        // An earlier terminal's pipes, which tmux keeps until each pane next writes.
         let mut left = self
             .left
             .lock()
@@ -296,7 +296,7 @@ impl Taps {
                 &format!("{command} {pane}"),
             ]);
         }
-        // What a host after this one closes: the pipes this one holds or asked for.
+        // What a terminal after this one closes: the pipes this one holds or asked for.
         let ours: BTreeSet<String> = self
             .taps
             .lock()
@@ -326,7 +326,7 @@ impl Taps {
         Ok(())
     }
 
-    /// Close this host's pipes, as it ends.
+    /// Close this terminal's pipes, as it ends.
     pub fn close(&self, tmux: &Tmux) {
         let panes: Vec<String> = self
             .taps
@@ -342,8 +342,8 @@ impl Taps {
     }
 }
 
-/// The panes whose pipes a host holds, kept in the state directory so the
-/// next host closes those a killed one left. A pane option would do, but
+/// The panes whose pipes a terminal holds, kept in the state directory so the
+/// next terminal closes those a killed one left. A pane option would do, but
 /// setting one redraws every client of the server.
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Piped {

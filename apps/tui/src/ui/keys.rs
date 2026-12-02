@@ -9,7 +9,7 @@ pub(super) enum Flow {
     Stay,
     /// Leave the chooser, showing the target if there is one.
     Exit(Option<TerminalRef>),
-    /// Leave for the host's own chooser.
+    /// Leave for the terminal's own chooser.
     Native,
 }
 
@@ -317,7 +317,7 @@ fn handle(
                     if let Some(row) = app.rows.get(app.selected)
                         && let Some(target) = row.rename_target(&app.panes)
                     {
-                        // A host refuses a name in use; say so, keeping the name to edit.
+                        // A terminal refuses a name in use; say so, keeping the name to edit.
                         let taken =
                             terminals
                                 .sessions_of(&target.server)

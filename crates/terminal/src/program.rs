@@ -1,5 +1,5 @@
 //! OSC 7501, the Program Status Protocol (rev 0.4): the records a program
-//! reports of itself to its terminal. A host that sees a pane's output keeps
+//! reports of itself to its terminal. A terminal plugin that sees a pane's output keeps
 //! them with [`Terminal`]; one whose terminal keeps them maps them with
 //! [`summary`]. Either way a pane carries its most urgent record and the
 //! process that reported it ([`ProgramStatus`]).
@@ -339,7 +339,7 @@ pub fn status(record: Record, reporter: &Reporter) -> ProgramStatus {
     }
 }
 
-/// One terminal's records, for a host that reads its output itself.
+/// One terminal's records, for a terminal plugin that reads its output itself.
 #[derive(Default)]
 pub struct Terminal {
     scanner: Scanner,
@@ -458,7 +458,7 @@ impl Reporters {
     }
 }
 
-/// A host's program status by pane: tmux's, read from the panes' output.
+/// A terminal's program status by pane: tmux's, read from the panes' output.
 pub trait Programs: Send + Sync {
     /// Pane `pane`'s status, whose first process is `pane_pid`.
     fn status(&self, pane: &str, pane_pid: u32) -> Option<ProgramStatus>;

@@ -1,7 +1,7 @@
-//! A host as its own process: it serves [`Backend`] on a private socket, one
+//! A terminal as its own process: it serves [`Backend`] on a private socket, one
 //! JSON line per request and per response, and any process of this user's
 //! Vendetta reaches it by a [`Remote`]. A connection lost after a request was
-//! written is uncertain: the host may have acted, so nothing here retries.
+//! written is uncertain: the terminal may have acted, so nothing here retries.
 use crate::{
     Backend, Input, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen, Session,
     TerminalRef, Viewport, program::Programs,
@@ -137,7 +137,7 @@ struct Hello {
     persistent: bool,
 }
 
-/// The directory host sockets live in, for every state directory of this user.
+/// The directory terminal sockets live in, for every state directory of this user.
 fn terminals_directory() -> Result<PathBuf> {
     let control = vendetta_protocol::socket_path()?;
     let root = control
@@ -147,7 +147,7 @@ fn terminals_directory() -> Result<PathBuf> {
     Ok(root.join("terminals"))
 }
 
-/// A shared host's socket: as short as the control socket's path, beside the
+/// A shared terminal's socket: as short as the control socket's path, beside the
 /// others of its state directory.
 pub fn shared_socket(kind: &str) -> Result<PathBuf> {
     let control = vendetta_protocol::socket_path()?;
@@ -162,7 +162,7 @@ pub fn serve(backend: Arc<dyn Backend>) -> Result<PathBuf> {
 }
 
 /// [`serve`], its panes carrying the program status `programs` reads of
-/// them, for a host whose terminal keeps none itself.
+/// them, for a terminal plugin whose terminal keeps none itself.
 pub fn serve_with(
     backend: Arc<dyn Backend>,
     programs: Option<Arc<dyn Programs>>,
@@ -187,19 +187,19 @@ fn serve_at(
     fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
     // One still running answers, and a stale file refuses.
     if UnixStream::connect(path).is_ok() {
-        bail!("Another {} host is running", backend.kind());
+        bail!("Another {} terminal is running", backend.kind());
     }
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path).context("Could not bind the terminal socket")?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     std::thread::Builder::new()
-        .name("host-accept".into())
+        .name("terminal-accept".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 let backend = backend.clone();
                 let programs = programs.clone();
                 let _ = std::thread::Builder::new()
-                    .name("host-connection".into())
+                    .name("terminal-connection".into())
                     .spawn(move || connection(stream, backend.as_ref(), programs.as_deref()));
             }
         })?;
@@ -320,14 +320,14 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
     }
 }
 
-/// A host in another process.
+/// A terminal in another process.
 pub struct Remote {
     path: PathBuf,
     hello: Hello,
 }
 
 impl Remote {
-    /// The host serving `path`, if it answers.
+    /// The terminal serving `path`, if it answers.
     pub fn connect(path: &Path) -> Result<Self> {
         let hello = call_at(path, &Request::Hello, TIMEOUT)?;
         Ok(Self {
@@ -337,7 +337,7 @@ impl Remote {
     }
 
     /// The terminals serving this user's directory. A socket no one answers is a
-    /// host that is not running.
+    /// terminal that is not running.
     pub fn discover() -> Vec<Self> {
         let (Ok(directory), Ok(control)) =
             (terminals_directory(), vendetta_protocol::socket_path())

@@ -1,9 +1,9 @@
 //! What a terminal or multiplexer provides to Vendetta, in neutral terms.
 //!
-//! A host owns panes: it lists them, reads and types into them, and launches
+//! A terminal owns panes: it lists them, reads and types into them, and launches
 //! new ones. A viewport is where the owner is looking: it can show a pane or a
 //! popup. tmux and Kitty each provide both; the core works out at runtime how
-//! they nest. Nothing here knows about agents, and no host knows another.
+//! they nest. Nothing here knows about agents, and no terminal knows another.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -108,19 +108,19 @@ pub struct Screen {
     pub cursor_visible: bool,
 }
 
-/// One place the owner can be looking in a host: a tmux client, a Kitty window.
+/// One place the owner can be looking in a terminal: a tmux client, a Kitty window.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Viewport {
-    /// What names it to this host. Kinds other than tmux prefix their own.
+    /// What names it to this terminal. Kinds other than tmux prefix their own.
     pub id: String,
-    /// The terminal process behind it, which places it in an outer host.
+    /// The terminal process behind it, which places it in an outer terminal.
     pub pid: u32,
     /// The pane it shows.
     pub pane: String,
     pub session: String,
     pub session_name: String,
     pub window: String,
-    /// Grows when it is used; only comparable within one host.
+    /// Grows when it is used; only comparable within one terminal.
     pub activity: u64,
     pub width: u16,
     pub height: u16,
@@ -167,11 +167,11 @@ pub enum Input {
     Submit(String),
 }
 
-/// A host is one plugin process, whatever number of servers or terminal
+/// A terminal is one plugin process, whatever number of servers or terminal
 /// processes it serves. Everything is exact: a location names one lifetime,
 /// and a location of another lifetime is refused, never reinterpreted.
 pub trait Backend: Send + Sync {
-    /// This host's kind, as [`server_kind`] reads it from identities.
+    /// This terminal's kind, as [`server_kind`] reads it from identities.
     fn kind(&self) -> String;
 
     /// Whether panes outlive the terminal the owner closes, so a launch with
@@ -206,7 +206,7 @@ pub trait Backend: Send + Sync {
     /// Type into a pinned pane; refused if its process is not the pinned one.
     fn input(&self, pin: &Pin, input: &Input) -> Result<()>;
 
-    /// The project a launch destination names, checked against the live host.
+    /// The project a launch destination names, checked against the live terminal.
     fn launch_project(&self, destination: &LaunchDestination<'_>) -> Result<String>;
 
     /// Start `command` in a fresh pane of the destination's project's Agents.
@@ -220,11 +220,11 @@ pub trait Backend: Send + Sync {
     /// The live process the pane at `location` was started with.
     fn root(&self, location: &TerminalRef) -> Result<Root>;
 
-    /// Every viewport, most useful first when the host can say.
+    /// Every viewport, most useful first when the terminal can say.
     fn viewports(&self) -> Result<Vec<Viewport>>;
 
     /// The viewport process `pid` runs in, given an explicit one or found from
-    /// that process; `None` when it runs in none of this host's.
+    /// that process; `None` when it runs in none of this terminal's.
     fn current_viewport(&self, viewport: Option<&str>, pid: u32) -> Result<Option<String>>;
 
     /// The pane process `pid` runs in.
@@ -233,7 +233,7 @@ pub trait Backend: Send + Sync {
     /// Whether graphics a process in a pane draws reach the terminal.
     fn graphics_pass(&self) -> Result<bool>;
 
-    /// Show `location` in a viewport. With none, make it what this host would
+    /// Show `location` in a viewport. With none, make it what this terminal would
     /// show next; [`Backend::attach_command`] then shows it in a plain terminal.
     fn open(&self, viewport: Option<&str>, location: &TerminalRef) -> Result<()>;
 
@@ -242,8 +242,8 @@ pub trait Backend: Send + Sync {
     fn zoom(&self, viewport: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()>;
 
     /// Size the pane at `location` to `width`×`height`, alone in its tab, so a
-    /// preview of that size shows it whole. Only a tab this host owns for
-    /// agents and no viewport shows changes; elsewhere, or on a host that cannot
+    /// preview of that size shows it whole. Only a tab this terminal owns for
+    /// agents and no viewport shows changes; elsewhere, or on a terminal that cannot
     /// size a pane, it does nothing.
     fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
         let _ = (location, width, height);
@@ -262,14 +262,14 @@ pub trait Backend: Send + Sync {
     /// Run `command` floating over a viewport until it exits.
     fn popup(&self, viewport: &str, title: &str, command: &[&str]) -> Result<()>;
 
-    /// The host's own chooser, in a viewport.
+    /// The terminal's own chooser, in a viewport.
     fn native_chooser(&self, viewport: Option<&str>) -> Result<()>;
 
     /// Pane IDs the owner focused, newest first.
     fn recent_panes(&self) -> Result<Vec<String>>;
 
     /// A command showing `location` from inside another terminal; `None` when
-    /// this host's panes cannot be shown elsewhere.
+    /// this terminal's panes cannot be shown elsewhere.
     fn attach_command(&self, location: &TerminalRef) -> Result<Option<Vec<String>>>;
 
     /// Where process `pid`, started at `start`, is shown, for its hook's
@@ -278,8 +278,8 @@ pub trait Backend: Send + Sync {
     fn placement(&self, pid: u32, start: &str, terminal: &[String]) -> Result<Option<Placement>>;
 
     /// A desktop-wide `key` for `action`, pressed while the desktop window of
-    /// process `window` has focus: handled there as this host's own key, running
-    /// `program`. False when that window is none of this host's.
+    /// process `window` has focus: handled there as this terminal's own key, running
+    /// `program`. False when that window is none of this terminal's.
     fn shortcut(
         &self,
         _window: u32,
@@ -291,7 +291,7 @@ pub trait Backend: Send + Sync {
     }
 
     /// Float `command` over the focused desktop window, whatever it is; false
-    /// when this host cannot.
+    /// when this terminal cannot.
     fn float(&self, _command: &[String]) -> Result<bool> {
         Ok(false)
     }

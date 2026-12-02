@@ -8,10 +8,10 @@ pub(crate) use vendetta_terminal::{
     is_shell, validate_session,
 };
 
-/// A host pane with the agents the worker listed in it.
+/// A terminal pane with the agents the worker listed in it.
 pub(crate) type Pane = vendetta_terminal::Pane<vendetta_protocol::agent::Agent>;
 
-/// Every host of this user on the tmux server at `socket`.
+/// Every terminal of this user on the tmux server at `socket`.
 pub(crate) fn terminals(socket: PathBuf) -> Terminals {
     Terminals::new(
         socket,
@@ -26,7 +26,7 @@ pub(crate) fn terminals(socket: PathBuf) -> Terminals {
     )
 }
 
-/// A terminal's key event as any host types it; `None` for a key no
+/// A terminal's key event as any terminal types it; `None` for a key no
 /// terminal can be sent.
 pub(crate) fn key_press(event: crossterm::event::KeyEvent) -> Option<KeyPress> {
     use crossterm::event::{KeyCode, KeyModifiers};

@@ -1,4 +1,4 @@
-//! A key press in terms any host can type.
+//! A key press in terms any terminal can type.
 use serde::{Deserialize, Serialize};
 
 /// `key` is one character, or `enter`, `backspace`, `left`, `right`, `up`,

@@ -1,4 +1,4 @@
-//! Every host of this user, as a process reaches them over their sockets
+//! Every terminal of this user, as a process reaches them over their sockets
 //! (docs/terminals.md): found and rechecked once a second, each behind
 //! [`Backend`], routed by the kind in a server identity, and showing a pane
 //! through whichever viewport can. The worker builds its launch rules on
@@ -67,8 +67,8 @@ pub fn resolve_socket(socket: Option<PathBuf>) -> Result<PathBuf> {
     crate::canonical_socket(&socket)
 }
 
-/// Whether a tmux host serves the server at `socket`. A process names one tmux
-/// server and never acts on another; a host that cannot say serves none.
+/// Whether a tmux terminal serves the server at `socket`. A process names one tmux
+/// server and never acts on another; a terminal that cannot say serves none.
 fn serves(remote: &crate::rpc::Remote, socket: &Path) -> bool {
     let Ok(key) = remote.server_key() else {
         return false;
@@ -78,23 +78,23 @@ fn serves(remote: &crate::rpc::Remote, socket: &Path) -> bool {
     canonical(Path::new(address)).is_some_and(|served| Some(served) == canonical(socket))
 }
 
-/// Every host of this user. `socket` scopes the Master, Personal Hub, and the
+/// Every terminal of this user. `socket` scopes the Master, Personal Hub, and the
 /// launches the scheduler makes. Terminals are plugins the worker runs, found by
 /// their sockets, rechecked at most once a second.
 #[derive(Clone)]
 pub struct Terminals {
     socket: PathBuf,
     inventory: Arc<Mutex<Inventory>>,
-    /// Where a launch with no place to follow goes, if not `[launch] host`.
+    /// Where a launch with no place to follow goes, if not `[launch] terminal`.
     preferred: Option<String>,
     settings: Arc<Settings>,
 }
 
 /// What the process holding the terminals decides for them.
 pub struct Settings {
-    /// The kind a launch with no place to follow goes to: `[launch] host`.
+    /// The kind a launch with no place to follow goes to: `[launch] terminal`.
     pub default_kind: Box<dyn Fn() -> String + Send + Sync>,
-    /// Brings forward the desktop window that holds a process, where a host
+    /// Brings forward the desktop window that holds a process, where a terminal
     /// cannot raise itself.
     pub raise: Box<dyn Fn(u32) + Send + Sync>,
     /// Whether to find the terminals that run; unit tests never reach the owner's.
@@ -107,14 +107,14 @@ pub struct Settings {
 struct Inventory {
     checked: Option<Instant>,
     remotes: Vec<Arc<dyn Backend>>,
-    /// Each host's last panes, so a host restarting reads as unavailable,
+    /// Each terminal's last panes, so a terminal restarting reads as unavailable,
     /// not as its agents having moved or ended.
     panes: HashMap<String, (Instant, Vec<crate::Pane>)>,
 }
 
-/// How often the host sockets are rechecked.
+/// How often the terminal sockets are rechecked.
 const DISCOVERY: Duration = Duration::from_secs(1);
-/// How long a host's panes outlast the host before they count as gone.
+/// How long a terminal's panes outlast the terminal before they count as gone.
 const PANES_OUTLIVE: Duration = Duration::from_secs(30);
 
 impl Terminals {
@@ -140,7 +140,7 @@ impl Terminals {
         }
     }
 
-    /// Every running host.
+    /// Every running terminal.
     pub fn backends(&self) -> Vec<Arc<dyn Backend>> {
         let mut inventory = self
             .inventory
@@ -164,7 +164,7 @@ impl Terminals {
         backends
     }
 
-    /// Where a launch goes without a place to follow: `[launch] host`, else tmux.
+    /// Where a launch goes without a place to follow: `[launch] terminal`, else tmux.
     pub fn default_terminal(&self) -> Result<Arc<dyn Backend>> {
         let kind = match &self.preferred {
             Some(kind) => kind.clone(),
@@ -177,7 +177,7 @@ impl Terminals {
         found.with_context(|| format!("The {kind} terminal is not running"))
     }
 
-    /// The host of a server identity; identities of no running host are refused.
+    /// The terminal of a server identity; identities of no running terminal are refused.
     pub fn terminal_of(&self, server: &str) -> Result<Arc<dyn Backend>> {
         let kind = crate::server_kind(server).context("This has no terminal to act on")?;
         self.backends()
@@ -186,13 +186,13 @@ impl Terminals {
             .with_context(|| format!("The {kind} terminal is not running"))
     }
 
-    /// The sessions of the host of `server`.
+    /// The sessions of the terminal of `server`.
     pub fn sessions_of(&self, server: &str) -> Result<Vec<Session>> {
         Ok(self.terminal_of(server)?.sessions()?.1)
     }
 
     /// Size the pane at `location` for a preview of `width`×`height`, where its
-    /// host may (see [`crate::Backend::fit`]).
+    /// terminal may (see [`crate::Backend::fit`]).
     pub fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
         self.terminal_of(&location.server)?
             .fit(location, width, height)
@@ -207,7 +207,7 @@ impl Terminals {
     }
 
     /// Where process `pid` is shown, for its hook's record; a process in no
-    /// terminal host asks nothing of them.
+    /// terminal asks nothing of them.
     pub fn placement(
         &self,
         pid: u32,
@@ -233,7 +233,7 @@ impl Terminals {
     }
 
     /// Show `location` in `viewport`, or where this process runs. A viewport of
-    /// another host shows it through whichever of the pane's host's viewports
+    /// another terminal shows it through whichever of the pane's terminal's viewports
     /// runs inside it, else one reachable beside it, else a new attachment.
     pub fn show(&self, viewport: Option<&str>, location: &TerminalRef) -> Result<()> {
         let viewport = self.current_viewport(viewport)?;
@@ -242,7 +242,7 @@ impl Terminals {
             backend.open(None, location)?;
             self.raise(&*backend, location);
             if let Some(command) = backend.attach_command(location)? {
-                // A plain terminal becomes the host's own client.
+                // A plain terminal window becomes a client of the pane's terminal.
                 let status = std::process::Command::new(&command[0])
                     .args(&command[1..])
                     .env_remove("TMUX")
@@ -261,14 +261,14 @@ impl Terminals {
             .find(|candidate| candidate.id == viewport)
             .context("Originating terminal disappeared")?;
         let behind = backend.viewports()?;
-        // The pane's host shows through this very terminal.
+        // The pane's terminal shows through this very window.
         if let Some(inner) = behind
             .iter()
             .find(|inner| vendetta_protocol::process::descendant(inner.pid, outer.pid))
         {
             return backend.open(Some(&inner.id), location);
         }
-        // This terminal shows through the pane's host, as tmux inside Kitty does.
+        // This window shows through the pane's terminal, as tmux inside Kitty does.
         if behind
             .iter()
             .any(|around| vendetta_protocol::process::descendant(outer.pid, around.pid))
@@ -289,7 +289,7 @@ impl Terminals {
             self.raise(&*backend, location);
             return Ok(());
         }
-        // A viewport of the pane's host beside this one, in the same host.
+        // A viewport of the pane's terminal beside this one, in the same terminal.
         let windows = front.viewports()?;
         for inner in &behind {
             if let Some(window) = windows
@@ -307,12 +307,12 @@ impl Terminals {
             }
         }
         if let Some(inner) = behind.first() {
-            // Shown by a terminal this host cannot reach, such as another desktop's.
+            // Shown by a window this terminal cannot reach, such as another desktop's.
             return backend.open(Some(&inner.id), location);
         }
         let command = backend
             .attach_command(location)?
-            .context("This host cannot be shown elsewhere")?;
+            .context("This terminal cannot be shown elsewhere")?;
         let parts: Vec<&str> = command.iter().map(String::as_str).collect();
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
         let receipt = front.place(
@@ -325,7 +325,7 @@ impl Terminals {
         front.open(Some(&viewport), &receipt.location())
     }
 
-    /// What a viewport shows, through any host running inside it.
+    /// What a viewport shows, through any terminal running inside it.
     pub fn innermost(&self, viewport: &str) -> Option<Viewport> {
         let viewports = self.viewports();
         let outer = viewports
@@ -338,7 +338,7 @@ impl Terminals {
         Some(inner.unwrap_or(outer).clone())
     }
 
-    /// The kind of host a viewport's innermost pane belongs to.
+    /// The kind of terminal a viewport's innermost pane belongs to.
     pub fn innermost_kind(&self, viewport: &str) -> Option<String> {
         let shown = self.innermost(viewport)?;
         crate::server_kind(&shown.id).map(str::to_owned)
@@ -368,7 +368,7 @@ impl Terminals {
         self.terminal_of(viewport)?.popup(viewport, title, command)
     }
 
-    /// The viewports of every host, each host's most recently used first.
+    /// The viewports of every terminal, each terminal's most recently used first.
     pub fn viewports(&self) -> Vec<Viewport> {
         self.backends()
             .iter()
@@ -377,7 +377,7 @@ impl Terminals {
             .collect()
     }
 
-    /// A desktop-wide key in desktop window `window`, taken by the host whose
+    /// A desktop-wide key in desktop window `window`, taken by the terminal whose
     /// window it is; false when none's.
     pub fn shortcut(
         &self,
@@ -413,7 +413,7 @@ impl Terminals {
             .map(|viewport| viewport.id)
     }
 
-    /// Float `command` over the focused desktop window, through a host that can.
+    /// Float `command` over the focused desktop window, through a terminal that can.
     pub fn float(&self, command: &[String]) -> Result<()> {
         for backend in self.backends() {
             if backend.float(command)? {
@@ -437,7 +437,7 @@ impl Terminals {
         Ok(None)
     }
 
-    /// Pane IDs the owner focused, newest first within each host, with the
+    /// Pane IDs the owner focused, newest first within each terminal, with the
     /// `first` kind's ahead of the others.
     pub fn recent_panes(&self, first: Option<&str>) -> Vec<String> {
         let mut backends = self.backends();
@@ -449,7 +449,7 @@ impl Terminals {
             .collect()
     }
 
-    /// The host's own chooser in `viewport`.
+    /// The terminal's own chooser in `viewport`.
     pub fn native_chooser(&self, viewport: Option<&str>) -> Result<()> {
         match viewport {
             Some(viewport) => self.terminal_of(viewport)?.native_chooser(Some(viewport)),
@@ -457,7 +457,7 @@ impl Terminals {
         }
     }
 
-    /// The pane this process runs in, whichever host holds it.
+    /// The pane this process runs in, whichever terminal holds it.
     pub fn current_pane(&self) -> Option<(String, String)> {
         self.backends().iter().find_map(|backend| {
             let pane = backend.current_pane(std::process::id()).ok()??;
@@ -465,7 +465,7 @@ impl Terminals {
         })
     }
 
-    /// Whether a viewport's host lets graphics through to its terminal.
+    /// Whether a viewport's terminal lets graphics through to the window it runs in.
     pub fn graphics_pass(&self, viewport: Option<&str>) -> Result<bool> {
         match viewport {
             Some(viewport) => self.terminal_of(viewport)?.graphics_pass(),
@@ -473,8 +473,8 @@ impl Terminals {
         }
     }
 
-    /// The session named `project` in the host of `server`, or the default
-    /// host when it has none yet.
+    /// The session named `project` in the terminal of `server`, or the default
+    /// terminal when it has none yet.
     pub fn find_project(
         &self,
         project: &str,
@@ -493,7 +493,7 @@ impl Terminals {
         Ok((backend, id))
     }
 
-    /// Whether a session named `name` already exists in the default host.
+    /// Whether a session named `name` already exists in the default terminal.
     pub fn session_named(&self, name: &str) -> bool {
         self.default_terminal()
             .and_then(|backend| backend.sessions())
@@ -504,7 +504,7 @@ impl Terminals {
         self.default_terminal()?.create_session(name, cwd)
     }
 
-    /// Bring the desktop window of a pane forward where its host cannot;
+    /// Bring the desktop window of a pane forward where its terminal cannot;
     /// on Wayland a terminal may not raise itself. Best effort: focus moved
     /// inside it.
     fn raise(&self, backend: &dyn Backend, location: &TerminalRef) {
@@ -523,16 +523,16 @@ impl Terminals {
         }
     }
 
-    /// The current host lifetime of the default host; placed agents carry
+    /// The current terminal lifetime of the default terminal; placed agents carry
     /// it as their server.
     pub fn server_key(&self) -> Result<String> {
         match self.default_terminal() {
-            Ok(host) => host.server_key(),
-            // No host to launch into is no reason to stop listing agents.
+            Ok(terminal) => terminal.server_key(),
+            // No terminal to launch into is no reason to stop listing agents.
             Err(_) => Ok(self.socket.to_string_lossy().into_owned()),
         }
     }
-    /// Every pane of every host, without agents placed in them.
+    /// Every pane of every terminal, without agents placed in them.
     pub fn panes<A>(&self) -> Result<Vec<Pane<A>>> {
         let backends = self.backends();
         let mut panes = Vec::new();
@@ -557,12 +557,12 @@ impl Terminals {
             }
             panes.extend(found.into_iter().map(|pane| (kind.clone(), pane)));
         }
-        // A host gone from the sockets still shows until it has been gone a while.
+        // A terminal gone from the sockets still shows until it has been gone a while.
         for (kind, found) in self.gone_hosts(&backends) {
             panes.extend(found.into_iter().map(|pane| (kind.clone(), pane)));
         }
-        // A window whose foreground is another host's client is that client,
-        // already listed through that host; its shell is nothing to choose.
+        // A window whose foreground is another terminal's client is that client,
+        // already listed through that terminal; its shell is nothing to choose.
         // Each viewport's ancestry is read once, not once per pane.
         let ancestries: Vec<(String, std::collections::HashSet<u32>)> = viewports
             .into_iter()
@@ -580,14 +580,14 @@ impl Terminals {
             .collect())
     }
 
-    /// Every host's sessions, with the default host's lifetime; an unreachable
-    /// host has none to offer. Each session names its own lifetime.
+    /// Every terminal's sessions, with the default terminal's lifetime; an unreachable
+    /// terminal has none to offer. Each session names its own lifetime.
     pub fn sessions(&self) -> Result<(String, Vec<Session>)> {
         let server = self.server_key()?;
         let default = self.default_terminal().ok();
-        let kind = default.as_ref().map(|host| host.kind());
+        let kind = default.as_ref().map(|terminal| terminal.kind());
         let mut sessions = match default {
-            Some(host) => host.sessions()?.1,
+            Some(terminal) => terminal.sessions()?.1,
             None => Vec::new(),
         };
         for backend in self.backends() {
