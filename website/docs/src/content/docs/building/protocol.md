@@ -268,9 +268,12 @@ provider has reported nothing since its process started, at most five minutes
 ago; `list_history` marks live entries the same way; `bridge_stale_ms`, when
 a Claude's Mod last reported, present only while it reports no more and its `state`
 reads `unknown`; `limit_resets_ms`, when its provider's usage limit resets, present
-only while its `state` is `limited` and its harness knows; and `background`,
+only while its `state` is `limited` and its harness knows; `background`,
 `{jobs, since_ms}`, present only while it reads `running` for background work its ended
-turn left: how many jobs, servers not counted, and when the turn ended), and its place in tmux:
+turn left: how many jobs, servers not counted, and when the turn ended; and `turn_started_ms`,
+present only while it runs a turn: when the worker first saw that turn running, kept through
+approvals and questions, and after a worker restart when its status record last changed
+state), and its place in tmux:
 `pane`, `pane_index`, `window`, `window_index`, `window_name`, `project`,
 `tmux_session_id`, `managed`, and `sessions`. A window linked into several
 sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
