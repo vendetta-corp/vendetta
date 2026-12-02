@@ -23,6 +23,8 @@ pub struct Agent {
 /// The busiest agents and process groups the page lists.
 pub const AGENTS: usize = 8;
 pub const PROCESSES: usize = 5;
+/// Free space two reads of one pool may differ by, written between them.
+const SAME_POOL: u64 = 256 * 1024 * 1024;
 /// The most processes of one agent's scope read for its memory.
 const SCOPE_PROCESSES: usize = 512;
 
@@ -236,7 +238,11 @@ impl Host {
             if total == 0 {
                 continue;
             }
-            if let Some((_, disk)) = disks.iter_mut().find(|(d, _)| *d == device) {
+            // One filesystem: the same device, or one pool's subvolumes (btrfs
+            // gives each its own device), which share its size and free space.
+            if let Some((_, disk)) = disks.iter_mut().find(|(d, disk)| {
+                *d == device || (disk.total == total && disk.free.abs_diff(free) < SAME_POOL)
+            }) {
                 disk.containers |= containers;
                 continue;
             }
@@ -438,6 +444,14 @@ mod tests {
         assert!(s.cpu.is_some());
         assert!(s.memory.is_some_and(|m| m.total > 0));
         assert!(s.disks.iter().any(|d| d.mount == "/"));
+        let mounts: Vec<&str> = s.disks.iter().map(|d| d.mount.as_str()).collect();
+        eprintln!("disks: {mounts:?}");
+        assert!(
+            !s.disks
+                .windows(2)
+                .any(|w| w[0].total == w[1].total && w[0].free == w[1].free),
+            "one pool listed twice: {mounts:?}"
+        );
         assert_eq!(s.history.cpu.len(), 2);
         assert_eq!(s.agents, Some(Vec::new()));
         assert!(!s.processes.is_empty());
