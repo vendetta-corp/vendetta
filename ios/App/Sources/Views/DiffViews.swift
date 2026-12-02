@@ -224,6 +224,8 @@ final class DiffDocument {
 private enum DocBlock: Identifiable, Hashable {
     case node(String)
     case title(String, String)
+    /// A section's title line with its subtitle, dot, and gauges.
+    case head(String)
     case file(String)
     case lead(String)
 
@@ -231,6 +233,7 @@ private enum DocBlock: Identifiable, Hashable {
         switch self {
         case .node(let key), .file(let key): return key
         case .title(let key, _): return "title:\(key)"
+        case .head(let key): return "head:\(key)"
         case .lead(let key): return "lead:\(key)"
         }
     }
@@ -307,6 +310,16 @@ struct UiDocumentView: View {
                         case .title(_, let text):
                             Text(text).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
                                 .padding(.horizontal, gutter).padding(.top, 20).padding(.bottom, 8)
+                        case .head(let key):
+                            VStack(spacing: 0) {
+                                UiSectionHead(
+                                    node: scope.node(key), scope: scope, dotColumn: scope.dotColumn(key), chevronColumn: scope.chevronColumn(key))
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .accessibilityIdentifier("ui-section-\(scope.node(key)["title"].string ?? "")")
+                                Hairline()
+                            }
+                            .padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 4)
                         case .lead(let key):
                             PhoneHeader(
                                 data: scope.page, header: scope.node(key), plugin: scope.plugin, page: scope.pageID,
@@ -380,7 +393,7 @@ struct UiDocumentView: View {
                 // Closed until opened: one block, which keeps its own open state.
                 out.append(.node(key))
             case "section":
-                if let title = node["title"].string { out.append(.title(key, title)) }
+                if let title = node["title"].string { out.append(UiSectionHead.rich(node) ? .head(key) : .title(key, title)) }
                 for child in scope.shown(node) { walk(child) }
             default:
                 out.append(.node(key))
@@ -409,7 +422,10 @@ private struct DocNode: View {
             case "file_tree": UiFileTree(node: node, scope: scope, go: go).padding(.top, 12)
             case "notice": DocNotice(node: node, scope: scope, gutter: gutter).padding(.top, 12)
             case "thread": UiThread(key: key, node: node).padding(.top, 8)
-            case "list", "sections", "grid": UiNodeView(key: key, scope: scope).padding(.horizontal, node["kind"] == "list" ? gutter : 0)
+            case "list" where node["style"] == "notices": DocNotices(node: node, scope: scope, gutter: gutter)
+            // A grid of figures keeps the page's margin; one of rows draws its own.
+            case "list", "sections", "grid":
+                UiNodeView(key: key, scope: scope).padding(.horizontal, node["kind"] == "list" || figures(node, scope) ? gutter : 0)
             case "section": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter)
             case "stack" where node["style"] == "media": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 12)
             case "row": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 8)
@@ -418,6 +434,59 @@ private struct DocNode: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A grid whose cells are all figures: meters and sparklines.
+private func figures(_ node: JSON, _ scope: UiScope) -> Bool {
+    let cells = scope.page.keys(node)
+    return node["kind"] == "grid" && !cells.isEmpty && cells.allSatisfy { ["meter", "sparkline"].contains(scope.node($0)["kind"].string ?? "") }
+}
+
+/// A document's notices, such as a host's warnings: one line each, its kicker
+/// in its tone, beside a rule of the first's tone; nothing when there are none.
+private struct DocNotices: View {
+    @Environment(AppModel.self) private var model
+    var node: JSON
+    var scope: UiScope
+    var gutter: CGFloat
+
+    var body: some View {
+        let keys = scope.shown(node).filter { scope.node($0)["kind"] == "notice" }
+        if !keys.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(keys, id: \.self) { key in
+                    let notice = scope.node(key)
+                    let line = HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(notice["kicker"].string ?? "").font(Quiet.Fonts.meta.weight(.semibold))
+                            .foregroundStyle(UiTone.color(notice["tone"].string) ?? Quiet.ask)
+                        Text(notice["text"].string ?? "").font(Quiet.Fonts.meta).monospacedDigit().foregroundStyle(Quiet.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    if let on = UiOn(notice["on"]) {
+                        Button {
+                            Haptics.select()
+                            model.follow(on, plugin: scope.plugin)
+                        } label: {
+                            line.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        line.accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(UiTone.color(scope.node(keys[0])["tone"].string) ?? Quiet.ask).frame(width: 2)
+            }
+            .padding(.horizontal, gutter)
+            .padding(.top, 4)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("ui-notices")
+        }
     }
 }
 

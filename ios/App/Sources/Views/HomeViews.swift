@@ -214,7 +214,7 @@ enum HomePlaces {
             items.append(
                 DockItem(
                     id: "ui:\(entry.id)", symbol: UiSymbol.system(entry.symbol), label: entry.label, identifier: entry.name,
-                    badge: entry.badge))
+                    badge: entry.status == nil ? entry.badge : 0, status: entry.status))
         }
         // Simple: the chats and Settings; tasks and schedules are Advanced's.
         if !model.simple {
