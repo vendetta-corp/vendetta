@@ -636,7 +636,7 @@ fn create_job_for(
     jobs::run(&job.id, argv, limit, move |ok| {
         publish(Event::Machines);
         publish(Event::Agents);
-        ok.then(|| jobs::JobResult::Made(wire::Made { name }))
+        ok.then_some(jobs::JobResult::Made(wire::Made { name }))
     })?;
     Ok(job)
 }

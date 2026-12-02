@@ -23,7 +23,7 @@ pub(super) fn route(control: &mut Control, name: &str, args: &Value) -> Result<V
     let wire::PeopleOverviewRequest {} = serde_json::from_value(args.clone())?;
     let overview = match name {
         "people_overview" if crate::people::admin::is_admin() => {
-            wire::PeopleOverview::Admin(Box::new(overview(control)?))
+            wire::PeopleOverview::Admin(overview(control)?)
         }
         "people_overview" => wire::PeopleOverview::Person(person_view(control)?),
         _ => bail!("Unknown sharing method {name}"),
