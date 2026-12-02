@@ -8,6 +8,7 @@ terminals. A popup panel needs the desktop, so only its overlay fallback runs he
 import contextlib
 import json
 import os
+import sys
 from pathlib import Path
 import shutil
 import signal
@@ -284,6 +285,26 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     host.call('close', {'scope': 'pane', 'location': location})
     wait_for(lambda: all(item['id'] != plain for item in kitty.windows()), 'Pane not closed')
     print('PASS rename, new session, and close act on exact Kitty targets')
+
+    # A program reporting OSC 7501: Kitty keeps the record, the host carries it.
+    reporter = ('import ctypes, os, sys, time\n'
+                'ctypes.CDLL(None).prctl(15, b"demo-tool", 0, 0, 0)\n'
+                'sys.stdout.write("\\x1b]7501;state=working:app=demo\\x1b\\\\"); sys.stdout.flush()\n'
+                'time.sleep(300)\n')
+    window = kitty.tab(env, sys.executable, '-c', reporter, title='reporter')
+
+    def reported():
+        pane = next((item for item in host.call('panes') if item['id'].endswith(f'_{window}')), None)
+        return pane and pane.get('program')
+    program = wait_for(reported, 'Kitty did not carry the OSC 7501 record')
+    assert program['state'] == 'working' and program['app'] == 'demo', program
+    rpc = owned_worker.Control(env)
+    listed = wait_for(lambda: next((a for a in rpc.call('list_agents')['agents']
+                                    if a['pid'] == program['pid']), None), 'The reporting program is not listed')
+    assert listed['provider'] == 'program' and listed['state'] == 'running' and listed['title'] == 'demo', listed
+    rpc.close()
+    kitty.run('close-window', '--match', f'id:{window}')
+    print('PASS a program reporting OSC 7501 in Kitty is listed with its state')
 
 
 def key_routing(kitty, env, socket, config, temp):
