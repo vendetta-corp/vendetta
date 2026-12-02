@@ -12,6 +12,11 @@ subagent reads idle and takes the next prompt once it ends.
 Claude Mod StopFailure or usage-limit changes also run `python3 tests/claude_limit.py`, which
 has a synthetic model refuse a turn with a usage-limit 429: the session is recorded limited,
 the turn is not continued, and the next turn ends the limit.
+Claude Mod StopFailure, refused-login, or restart changes (`restart_agent`, `src/agents/restarts.rs`)
+also run `python3 tests/claude_restart.py`, which has a synthetic model refuse the login: the session
+reads Login expired and is left alone until its login file is written again, then restarts once with
+the failed prompt sent again exactly once; the owner's restart is refused mid-turn and, forced, sends
+the Mod's held prompt again once; the CLI restarts an idle one.
 Claude Mod Stop-hook or link-check changes also run `python3 tests/claude_links.py`, which
 checks a reply whose `vendetta://` link opens nothing goes back once within its turn, which
 ends once, that only the fixed reply is read as the turn's, and that a working link passes.

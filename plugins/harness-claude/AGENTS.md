@@ -125,6 +125,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   failure silent); its error joins the tool's result through PostToolUse context.
   A main-loop turn that ends on StopFailure `rate_limit` reads limited until the next turn
   starts, with Claude's words for the helper to read the reset from; it is never continued.
+  One that ends on StopFailure `authentication_failed`, or with Claude's words asking for
+  /login, reads `auth_failed` until the next turn starts, never continued; the helper says
+  whether the login file (`$CLAUDE_CONFIG_DIR/.credentials.json`) was written after the
+  process started (`login_renewed`), judged from its time alone, never its contents.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
