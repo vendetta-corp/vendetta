@@ -2197,6 +2197,11 @@ pub struct Topic {
     /// harness knows; live state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_resets_ms: Option<Millis>,
+    /// While `running` only for background work its ended turn left (sub-agents,
+    /// shells, tasks; not servers): clients show it as background work since the
+    /// turn ended, never as a running turn; live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<TopicBackground>,
     /// When the owner's Stop reached its agent, while it has not exited: clients
     /// show it stopping, and Force stop (`agents force_stop`) once
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -2241,6 +2246,16 @@ pub struct Topic {
     /// bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fleet_key: Option<String>,
+}
+
+/// Background work that keeps a chat's ended turn running.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicBackground {
+    /// The jobs left running, servers not counted.
+    pub jobs: u32,
+    /// When the turn ended.
+    pub since_ms: Millis,
 }
 
 /// A page pinned to a chat, as its file now is.

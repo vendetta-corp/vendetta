@@ -116,7 +116,10 @@ Events (`type`):
   `question`, `approval`, `starting`, `team_working`, `limited`, `unknown`, or `exited`; `limited`
   is an agent whose turn ended on its provider's usage limit, with `limit_resets_ms` when that
   resets where known (live, never history), shown as "Usage limit" with the time left, never
-  a turn's end for what waits to be sent; `team_working` is
+  a turn's end for what waits to be sent; a `running` chat whose turn ended with background
+  work still running (sub-agents, shells, tasks; servers aside) carries `background`,
+  `{jobs, since_ms}` (live, never history): shown as "Background · 2 jobs · 12m", the time
+  since the turn ended, never as a running turn's timer; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
   `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
   a turn to end or decides what may be sent; `starting` is an

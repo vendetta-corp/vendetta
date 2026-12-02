@@ -76,6 +76,7 @@ fn write_statuses(id: &ProviderId, agents: &[Watched]) {
             stale: false,
             background: Vec::new(),
             limit_resets_ms: None,
+            background_since_ms: None,
         }
         .write(&vendetta_protocol::state_directory());
     }

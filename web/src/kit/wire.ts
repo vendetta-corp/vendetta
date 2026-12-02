@@ -1261,6 +1261,14 @@ export interface Pin {
 	blob: string;
 }
 
+/** Background work that keeps a chat's ended turn running. */
+export interface TopicBackground {
+	/** The jobs left running, servers not counted. */
+	jobs: number;
+	/** When the turn ended. */
+	since_ms: number;
+}
+
 /**
  * The checkout a chat's agent works in: its project's chats are grouped
  * by it.
@@ -1355,6 +1363,12 @@ export interface Topic {
 	 * harness knows; live state, never history.
 	 */
 	limit_resets_ms?: number;
+	/**
+	 * While `running` only for background work its ended turn left (sub-agents,
+	 * shells, tasks; not servers): clients show it as background work since the
+	 * turn ended, never as a running turn; live state, never history.
+	 */
+	background?: TopicBackground;
 	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once

@@ -2164,6 +2164,19 @@ public struct WirePin: Codable, Equatable, Sendable {
 	}
 }
 
+/// Background work that keeps a chat's ended turn running.
+public struct WireTopicBackground: Codable, Equatable, Sendable {
+	/// The jobs left running, servers not counted.
+	public let jobs: UInt32
+	/// When the turn ended.
+	public let since_ms: Int64
+
+	public init(jobs: UInt32, since_ms: Int64) {
+		self.jobs = jobs
+		self.since_ms = since_ms
+	}
+}
+
 /// The checkout a chat's agent works in: its project's chats are grouped
 /// by it.
 public struct WireTopicCheckout: Codable, Equatable, Sendable {
@@ -2266,6 +2279,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// While `limited`: when its provider's usage limit resets, where its
 	/// harness knows; live state, never history.
 	public let limit_resets_ms: Int64?
+	/// While `running` only for background work its ended turn left (sub-agents,
+	/// shells, tasks; not servers): clients show it as background work since the
+	/// turn ended, never as a running turn; live state, never history.
+	public let background: WireTopicBackground?
 	/// When the owner's Stop reached its agent, while it has not exited: clients
 	/// show it stopping, and Force stop (`agents force_stop`) once
 	/// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -2300,7 +2317,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, stopping_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, stopping_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2320,6 +2337,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.reload_pending = reload_pending
 		self.stale_ms = stale_ms
 		self.limit_resets_ms = limit_resets_ms
+		self.background = background
 		self.stopping_ms = stopping_ms
 		self.deletes_ms = deletes_ms
 		self.machine = machine

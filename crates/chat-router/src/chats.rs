@@ -63,6 +63,8 @@ pub(super) struct Flags {
     pub(crate) stale_ms: Option<i64>,
     /// While it is at its usage limit: when that resets, where known.
     pub(crate) limit_resets_ms: Option<i64>,
+    /// While it reads running only for background work its ended turn left.
+    pub(crate) background: Option<vendetta_protocol::agent::BackgroundWork>,
     /// When a Stop reached its agent, which has not exited since.
     pub(crate) stopping_ms: Option<i64>,
     /// It is the Master's.
@@ -238,6 +240,7 @@ impl Router {
                     reload_pending: agent.reload_pending(),
                     stale_ms: agent.bridge_stale_ms,
                     limit_resets_ms: agent.limit_resets_ms,
+                    background: agent.background,
                     stopping_ms: agent.stopping_ms,
                     master: self.is_master(agent),
                 },
@@ -264,6 +267,7 @@ impl Router {
                 reload_pending: listed.reload_pending,
                 stale_ms: listed.stale_ms,
                 limit_resets_ms: listed.limit_resets_ms,
+                background: listed.background,
                 stopping_ms: listed.stopping_ms,
                 master: listed.master,
             });
