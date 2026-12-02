@@ -574,3 +574,13 @@ button.q-grow:disabled {
     padding: 8px var(--space-xs);
   }
 }
+/* The narrow People column: Your agents here wraps its detail rather than cutting it. */
+.people-host .q-grow {
+  align-items: flex-start;
+}
+.people-host .q-grow__sub {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
