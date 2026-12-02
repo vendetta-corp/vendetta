@@ -54,7 +54,7 @@ fn people_and_sandboxes_read_as_on_ios() {
         );
         assert_eq!(status, case["status"], "{i}");
     }
-    for case in fixture["containers"].as_array().unwrap() {
+    for case in fixture["sandboxes"].as_array().unwrap() {
         let p = &case["project"];
         let state = s(&p["state"]);
         assert_eq!(sharing::sandbox_project_state_label(state), case["label"]);

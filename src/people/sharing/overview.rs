@@ -17,7 +17,7 @@ use std::{
 use vendetta_protocol::rpc::people as wire;
 
 /// What turning a person's Master off asks first.
-pub(crate) const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Their Chats container stops with it; their other chats there can be resumed. Turning it on again starts a new Master.";
+pub(crate) const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Their Chats sandbox stops with it; their other chats there can be resumed. Turning it on again starts a new Master.";
 
 pub(super) fn route(control: &mut Control, name: &str, args: &Value) -> Result<Value> {
     let wire::PeopleOverviewRequest {} = serde_json::from_value(args.clone())?;
